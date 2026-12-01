@@ -24,7 +24,7 @@
       "main_requires_pr": true,
       "allow_force_push": false,
       "allow_deletion": false,
-      "allow_squash_merge": true
+      "allow_rebase_merge": true
     }
   },
   "security": {
