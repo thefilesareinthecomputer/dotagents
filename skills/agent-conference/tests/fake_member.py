@@ -8,6 +8,7 @@ AGENT_REVIEW_FAKE_RESPONSES is a JSON object keyed by harness: {"stage1": text, 
 answer to a ranking-block repair brief: a ranking only; "null" returns {"ranking": null}; absent
 or null means the repair fails too), "chair": text,
 "condense": text (the answer to a condense brief; absent, a short text holding every F-ID in the brief),
+"lightning": text (a seat's lightning-round reply), "lightning_chair": text (the round's summary),
 "fail": bool, "fail_when": "<text>", "offline": "<the CLI's error>"}. `fail` fails every stage
 but leaves the ready check passing, so a test can fail a member mid-run; `fail_when` fails only
 the calls whose brief holds that text, such as one topic's question; `offline` fails the ready
@@ -16,6 +17,7 @@ The stage is read from the brief's first heading. A stage-2 ranking is built fro
 labels the brief shows, so the fake never knows who wrote what.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -96,6 +98,21 @@ def main():
                                   "intent_gaps": {c: "none" for c in labels}, "disagreements": "none",
                                   "keep": {c: "none" for c in labels}, "missed_by_all": "none"}) + "\n```\n\n"
                     "```json\n{\"summary\": \"ranked\", \"files_changed\": [], \"notes\": \"\", \"blocked_on\": \"\"}\n```")
+    elif brief.startswith("# Lightning round"):
+        # "lightning": the whole reply; absent, prose and a block naming one item every seat shares
+        # (spelled two ways) and one of its own; no seat name, so a leak in a brief is the script's
+        text = spec.get("lightning")
+        if text is None:
+            spelling = "Property-based testing" if len(harness) % 2 else "property based Testing"
+            own = "Idea " + hashlib.sha256(harness.encode()).hexdigest()[:6]
+            text = ("## Outside the scope\n\nLook into property testing.\n\n## Second thoughts\n\nNo change.\n\n```json\n"
+                    + json.dumps({"look_up": [{"item": spelling, "kind": "method", "why": "finds edge cases"},
+                                              {"item": own, "kind": "tool", "why": "only this seat | piped"}],
+                                  "mind_changed": "partly", "mind_change": "moved a little"}) + "\n```")
+    elif brief.startswith("# Lightning chair"):
+        # "lightning_chair": the summary; absent, one that names every seat label the brief shows
+        labels = re.findall(r"^## Reply from (S\d+)", brief, re.M)
+        text = spec.get("lightning_chair", "## Look-up list\n\nFrom " + ", ".join(labels) + ".\n\n## Second thoughts\n\nNone.")
     else:
         text = spec.get("stage1", f"Answer from {harness}: the files say so.")
     out = {"text": text, "usage": usage, "model": model, "exit_code": 0, "error": None}

@@ -108,14 +108,16 @@ python3 ~/.agents/skills/agent-conference/scripts/conference.py run \
     [--members claude,codex,cursor,antigravity,glm] [--model cursor=grok-4.7 --model glm=glm-5.3:cloud ...] \
     [--effort xhigh | --effort gpt=ultra ...] [--stage2-effort medium] [--out <dir>] [--topic SLUG] [--reviews-dir <dir>] \
     [--no-sanitize] [--chair session|<seat>] [--timeout 1500] \
-    [--stage1-max-words 3000] [--condenser <seat|harness=model>]
+    [--stage1-max-words 3000] [--condenser <seat|harness=model>] [--lightning]
 python3 ~/.agents/skills/agent-conference/scripts/conference.py resume --run <dir>     # after the user's file is written
+python3 ~/.agents/skills/agent-conference/scripts/conference.py lightning --run <dir>  # the optional last round, or close it
 python3 ~/.agents/skills/agent-conference/scripts/conference.py tally --run <dir>       # from the stored ballots; prints what changed
 python3 ~/.agents/skills/agent-conference/scripts/conference.py finalize --run <dir>    # publish the session chair's synthesis.md
 python3 ~/.agents/skills/agent-conference/scripts/conference.py clean [--run <dir> | --older-than-days 14]
 ```
 
-Give the Bash call a timeout above three times `--timeout`: the stages run in
+Give the Bash call a timeout above three times `--timeout`, five times with
+`--lightning` and a headless chair: the stages run in
 sequence, the members within a stage in parallel. A full run takes ten to forty
 minutes and spends on four paid plans and two metered cloud tags at once; keep
 the Mac awake with `caffeinate -i` or a sleeping laptop stalls the vendors'
@@ -266,11 +268,25 @@ connections.
   file, a harness name, or an Ollama member name; `claude` means the first claude-harness
   seat in the roster); `--model chair=` and `--effort chair=`
   override it.
+- **The lightning round** is optional and changes nothing before it. Opt in at the start
+  with `run --lightning`, or at the end with `lightning --run <dir>` on a closed run. It
+  starts once every topic has its synthesis: right after a headless chair, or from
+  `finalize` once the last topic is finalized. Each seat that answered gets one call over
+  every topic. That call holds every answer under the chair's P-labels, the ballot grid
+  and the synthesis, and no files. It asks what the seat would have raised outside the
+  scope, as things to look up, and whether what it saw changed its view
+  (`references/lightning.md`). Code compiles the replies into `lightning/compiled.md`.
+  The chair then writes `lightning/synthesis.md` from `lightning/chair-brief.md`
+  (`references/lightning-chair.md`), naming every seat by its S-label. A headless chair
+  writes it at once. As session chair, write it yourself, then run
+  `lightning --run <dir>` again to publish it. The round lands in the reviews folder as
+  `<date>-conference-<topic>-lightning/` (`-conference-lightning/` for several topics)
+  with a summary `.md` beside it. Each seat costs one more call per run.
 - `--out` names the run folder (must be empty); otherwise a new run lands under
   `~/.local/state/conference/<run-id>/`.
 - The texts a reader wants are copied into the repo when the run ends:
   `tasks/reviews/YYYY-MM-DD-conference-<topic>/` holds every stage-1 answer, every
-  stage-2 review and repair, `tally.md`, `blinding.json`, `question.md` (held back
+  stage-2 review and repair, `tally.md`, `grid.csv`, `blinding.json`, `question.md` (held back
   like `intent.md` under a plain `<root>/reviews/`) and `synthesis.md`, and `YYYY-MM-DD-conference-<topic>.md`
   beside it is the synthesis, so a listing shows the result next to the single
   agent-review files. The folder is resolved by agent-review's rule (`tasks/reviews/`
@@ -287,7 +303,9 @@ status is `awaiting_synthesis` until `finalize` runs; `2` the arguments were bad
 the run was partial, because a member failed mid-run or a review was excluded,
 and the run completed with the rest; `4` fewer than two members answered; `5` the
 run is waiting for the user member's file (`waiting_for` in `run.json`), and
-`resume` continues it; `6` a seat failed the ready check and nothing ran.
+`resume` continues it; `6` a seat failed the ready check and nothing ran. A
+lightning round folds in its own code: `3` when a seat failed it or gave no block,
+or a headless chair wrote no summary; `4` when no seat replied.
 
 **The ready check.** Every `run` starts with one short call per seat, the headless
 chair included, in parallel, asking for the word READY. It proves the CLI is
@@ -318,8 +336,13 @@ result is never read as a full one.
   stage2/<member>-brief.md  <member>.md  <member>.json   what each reviewer saw, said, and how it parsed
   stage2/<member>-repair-brief.md  <member>-repair.md   the second call, when a review lost its ranking block
   blinding.json                              the per-reviewer label map and seed; read it last
-  tally.json  tally.md                       mean peer points, ballots received, the order (ties share a rank) and self-placement
+  tally.json  tally.md                       mean peer points, ballots received, the order (ties share a rank), the
+                                             ballot grid (every reviewer's place for every answer) and self-placement
+  grid.csv                                   the ballot grid as data: seat, model, rank, mean points, then one place
+                                             per reviewer; published beside tally.md for analysis across runs
   chair-brief.md  synthesis.md  chair.json   the chair's input, output and run record
+  lightning/                                 with the lightning round, at the run's top level: each seat's brief,
+                                             reply and record, compiled.md, chair-brief.md, synthesis.md, lightning.json
   run.json                                   the whole run without the texts
 ```
 

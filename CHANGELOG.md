@@ -2,6 +2,13 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-01
+
+### Added
+
+- `agent-conference`: an optional lightning round after the synthesis (`run --lightning`, or `lightning --run <dir>` on a closed run). Each seat makes one call that covers every topic: every answer, the ballot grid and the synthesis. It names what it would have raised outside the scope as things to look up, and says whether its view changed. Code compiles the replies, and the chair writes a deduplicated summary.
+- `agent-conference`: `tally.md` gains a ballot grid that shows every reviewer's place for every answer. Each topic also writes the grid to `grid.csv`, which is published beside `tally.md`. The chair's copy of the tally is unchanged.
+
 ## 2026-11-30 (9)
 
 ### Action needed
