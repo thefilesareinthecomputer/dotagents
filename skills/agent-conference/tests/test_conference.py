@@ -2010,5 +2010,208 @@ class TestEndOfInput(Base):
         self.assertIsNone(cf.condense_why_not("F1 F2", {"text": "F1 F2 kept"}, 100))
 
 
+class TestLightning(Base):
+    """The optional last round: every ballot in one grid per topic, then one call per seat over
+    the whole conference, compiled by code and summarized by the chair."""
+
+    def lightning(self, responses=None, run=None):
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(responses or {m: {"stage2": ALL} for m in MEMBERS}))
+        return subprocess.run([*RUN, "lightning", "--run", str(run or self.out)], env=env, text=True,
+                              capture_output=True, timeout=120)
+
+    def round_calls(self):
+        return [c for c in self.calls() if "/lightning/" in c["brief"]]
+
+    def published(self):
+        run = json.loads((self.out / "run.json").read_text())
+        rdir = Path(run["reviews_dir"])
+        return next(rdir.glob("*-lightning")), rdir
+
+    def test_the_record_tally_stacks_every_ballot_and_the_chair_copy_is_unchanged(self):
+        self.assertEqual(self.run_conference().returncode, 0)
+        tally = json.loads((self.out / "tally.json").read_text())
+        for m in MEMBERS:
+            stored = json.loads((self.out / "stage2" / f"{m}.json").read_text())["parsed"]["ranking"]
+            self.assertEqual(tally["ballots"][m], stored)
+        text = (self.out / "tally.md").read_text()
+        grid = text.split("Ballot grid", 1)[1]
+        self.assertIn("| Answer | " + " | ".join(MEMBERS) + " |", grid)
+        rows = [l for l in grid.splitlines() if l.startswith("| ") and not l.startswith("| Answer")]
+        self.assertEqual([r.split(" | ")[0][2:] for r in rows[:len(MEMBERS)]], tally["order"])
+        self.assertEqual("".join(rows).count("(own)"), len(MEMBERS))
+        own = tally["ballots"]["codex"].index("codex") + 1
+        codex_row = next(r for r in rows if r.startswith("| codex |"))
+        self.assertEqual(codex_row.split(" | ")[1 + MEMBERS.index("codex")].strip(" |"), f"{own} (own)")
+        self.assertNotIn("Ballot grid", (self.out / "chair-brief.md").read_text())
+        # the same grid as data, published beside tally.md for analysis across runs
+        import csv
+        with (self.out / "grid.csv").open() as fh:
+            data = list(csv.DictReader(fh))
+        self.assertEqual([d["answer"] for d in data], tally["order"])
+        for d in data:
+            self.assertEqual(d["model"], tally["models"][d["answer"]])
+            for r in MEMBERS:
+                self.assertEqual(int(d[r]), tally["ballots"][r].index(d["answer"]) + 1)
+        folder = Path(json.loads((self.out / "run.json").read_text())["reviews"]["dir"])
+        self.assertEqual((folder / "grid.csv").read_text(), (self.out / "grid.csv").read_text())
+
+    def test_without_the_flag_nothing_runs_after_the_conference(self):
+        r = self.run_conference()
+        self.assertEqual(r.returncode, 0)
+        self.assertFalse((self.out / "lightning").exists())
+        self.assertEqual(self.round_calls(), [])
+        self.assertNotIn("lightning", r.stdout)
+
+    def test_opted_in_at_the_start_a_headless_chair_runs_the_round_after_its_synthesis(self):
+        r = self.run_conference(extra=["--lightning"])
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        calls = self.round_calls()
+        seats = [c for c in calls if not c["brief"].endswith("chair-brief.md")]
+        self.assertEqual(sorted(c["member"] for c in seats), sorted(MEMBERS))
+        chair_at = next(c["at"] for c in self.calls() if c["brief"] == str(self.out / "chair-brief.md"))
+        self.assertTrue(all(c["at"] > chair_at for c in calls))
+        synthesis = (self.out / "synthesis.md").read_text()
+        for c in seats:
+            brief = c["full_brief"]
+            self.assertEqual(c["stage_files"], [])   # the brief carries everything; no file set rides along
+            self.assertIn(f"Your answer is labeled {self.plabel(c['member'])},", brief)
+            self.assertIn("## Ballot grid", brief)
+            # columns in label order, never the roster's, which would unmask the labels
+            self.assertIn("| Answer | " + " | ".join(f"P{i}" for i in range(1, len(MEMBERS) + 1)) + " |", brief)
+            self.assertIn(synthesis.strip(), brief)
+            self.assertIn("Find real defects", brief)   # the intent record
+            self.assertEqual(brief.count("#### Answer P"), len(MEMBERS))
+            for m in MEMBERS:
+                self.assertNotIn(f"| {m} |", brief)
+        compiled = (self.out / "lightning" / "compiled.md").read_text()
+        shared = next(l for l in compiled.splitlines() if "roperty" in l)
+        self.assertEqual(shared.split(" | ")[2].count(","), len(MEMBERS) - 1)   # two spellings, one row
+        self.assertNotIn("| piped", compiled)
+        state = json.loads((self.out / "lightning" / "lightning.json").read_text())
+        self.assertEqual(state["status"], "done")
+        self.assertEqual(sorted(state["labels"].values()), sorted(MEMBERS))
+        chair_brief = (self.out / "lightning" / "chair-brief.md").read_text()
+        for m in MEMBERS:
+            self.assertNotIn(m, chair_brief)
+        folder, rdir = self.published()
+        self.assertEqual(sorted(p.name for p in (folder / "replies").iterdir()), sorted(f"{m}.md" for m in MEMBERS))
+        self.assertIn("## Seat key", (folder / "synthesis.md").read_text())
+        self.assertEqual((rdir / (folder.name + ".md")).read_text(), (folder / "synthesis.md").read_text())
+        self.assertTrue(folder.name.endswith("-conference-q-lightning"))
+
+    def test_opted_in_at_the_end_the_round_runs_on_a_closed_run(self):
+        self.assertEqual(self.run_conference().returncode, 0)
+        r = self.lightning()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(json.loads((self.out / "lightning" / "lightning.json").read_text())["status"], "done")
+        again = self.lightning()
+        self.assertEqual(again.returncode, 0)
+        self.assertIn("already done", again.stdout)
+        self.assertEqual(len(self.round_calls()), len(MEMBERS) + 1)   # nothing ran twice
+
+    def test_a_session_chair_gets_the_round_after_finalize_and_closes_it_with_a_second_call(self):
+        r = self.run_conference(extra=["--chair", "session", "--lightning"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("lightning: opted in; it starts once", r.stdout)
+        self.assertFalse((self.out / "lightning").exists())
+        refused = self.lightning()
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("still open", refused.stderr)
+        (self.out / "synthesis.md").write_text("Synthesis naming " + ", ".join(self.plabel(m) for m in MEMBERS) + ".\n")
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({m: {"stage2": ALL} for m in MEMBERS}))
+        fz = subprocess.run([*RUN, "finalize", "--run", str(self.out)], env=env, text=True, capture_output=True, timeout=120)
+        self.assertEqual(fz.returncode, 0, fz.stderr + fz.stdout)
+        self.assertIn("awaiting the chair's summary", fz.stdout)
+        self.assertEqual(len(self.round_calls()), len(MEMBERS))
+        state = json.loads((self.out / "lightning" / "lightning.json").read_text())
+        self.assertEqual(state["status"], "awaiting_synthesis")
+        compiled = (self.out / "lightning" / "compiled.md").read_text()
+        for m in MEMBERS:
+            self.assertNotIn(m, compiled)   # the session chair may open it before it writes
+        # an edited record cannot turn a seat name into a path
+        path = self.out / "lightning" / "lightning.json"
+        edited = dict(state, seats={**state["seats"], "../../../x": {}})
+        path.write_text(json.dumps(edited))
+        forged = self.lightning()
+        self.assertEqual(forged.returncode, 2)
+        self.assertIn("names a seat or label this run does not hold", forged.stderr)
+        path.write_text(json.dumps(state))
+        (self.out / "lightning" / "synthesis.md").write_text("Only S1.\n")
+        bad = self.lightning()
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("missing: S2", bad.stderr)
+        (self.out / "lightning" / "synthesis.md").write_text("Summary: " + ", ".join(state["labels"]) + ".\n")
+        ok = self.lightning()
+        self.assertEqual(ok.returncode, 0, ok.stderr + ok.stdout)
+        folder, _ = self.published()
+        self.assertIn("## Seat key", (folder / "synthesis.md").read_text())
+        self.assertEqual(len(self.round_calls()), len(MEMBERS))   # closing spent no model call
+
+    def test_a_round_that_stopped_part_way_or_a_forged_chair_is_refused_with_the_reason(self):
+        self.assertEqual(self.run_conference().returncode, 0)
+        (self.out / "lightning").mkdir()
+        r = self.lightning()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("remove it to run the round again", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        (self.out / "lightning").rmdir()
+        run = json.loads((self.out / "run.json").read_text())
+        run["resume"]["chair_cfg"]["harness"] = "ollama"
+        run["resume"]["chair_cfg"]["model"] = "other:cloud"
+        (self.out / "run.json").write_text(json.dumps(run))
+        r = self.lightning()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("chair record does not match", r.stderr)
+        self.assertFalse([c for c in self.round_calls() if c["brief"].endswith("chair-brief.md")])
+
+    def test_a_seat_that_fails_the_round_leaves_it_partial(self):
+        responses = {m: {"stage2": ALL} for m in MEMBERS}
+        responses["codex"]["fail_when"] = "# Lightning round"
+        responses["glm"]["lightning"] = "Thoughts with no block."
+        r = self.run_conference(responses, extra=["--lightning"])
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertRegex(r.stdout, r"lightning codex .*FAILED")
+        self.assertRegex(r.stdout, r"lightning glm .*no look_up block")
+        state = json.loads((self.out / "lightning" / "lightning.json").read_text())
+        self.assertNotIn("codex", state["labels"].values())
+        self.assertIn("glm", state["labels"].values())
+        self.assertIn("Thoughts with no block.", (self.out / "lightning" / "chair-brief.md").read_text())
+
+    def test_several_topics_take_one_round_with_one_grid_each(self):
+        ux, hard, rd = self.tmp / "ux.md", self.tmp / "hardening.md", self.tmp / "rd"
+        ux.write_text("UX question: is f pleasant to call?\n")
+        hard.write_text("Hardening question: can f fail?\n")
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({m: {"stage2": ALL} for m in MEMBERS}))
+        r = subprocess.run([*RUN, "run", "--out", str(self.out), "--members", ",".join(MEMBERS), "--reviews-dir", str(rd),
+                            "--intent", str(self.intent), "--file", str(self.src / "pkg" / "a.py"), "--chair", "claude",
+                            "--lightning", "--question", str(ux), "--question", str(hard)],
+                           env=env, text=True, capture_output=True, timeout=180)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        seats = [c for c in self.round_calls() if not c["brief"].endswith("chair-brief.md")]
+        self.assertEqual(len(seats), len(MEMBERS))   # one call per seat, not per topic
+        brief = seats[0]["full_brief"]
+        self.assertIn("# Topic 1: ux", brief)
+        self.assertIn("# Topic 2: hardening", brief)
+        self.assertEqual(brief.count("## Ballot grid"), 2)
+        self.assertTrue((self.out / "lightning" / "lightning.json").exists())
+        self.assertFalse((self.out / "topics" / "ux" / "lightning").exists())
+        self.assertEqual(len(list(rd.glob("*-conference-lightning/synthesis.md"))), 1)
+        # the command takes a topic folder too and finds the run it belongs to
+        self.assertIn("already done", self.lightning(run=self.out / "topics" / "ux").stdout)
+
+
+class TestLightningParse(unittest.TestCase):
+    def test_a_reply_without_a_usable_block_is_kept_for_the_chair_and_fields_are_bounded(self):
+        cf = load_module()
+        self.assertEqual(cf.parse_lightning("no block")["why"], "no look_up block")
+        p = cf.parse_lightning('```json\n{"look_up": ["bare | item", {"item": ""}, 3, '
+                               '{"item": "<img src=x> ![a](http://example.org/t.png)"}], "mind_changed": "maybe"}\n```')
+        self.assertTrue(p["valid"])
+        self.assertEqual([i["item"] for i in p["look_up"]],
+                         ["bare / item", "&lt;img src=x> ! [a](http://example.org/t.png)"])
+        self.assertEqual(p["mind_changed"], "unstated")
+        self.assertEqual(cf.item_key("Property-Based  testing!"), cf.item_key("property based testing"))
+
+
 if __name__ == "__main__":
     unittest.main()

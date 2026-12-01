@@ -6,12 +6,13 @@ Commands:
   run    --question <file|-> [--question <file> ...] --file <path> [--file ...] [--members fable,opus,gpt,...]
          [--model member=name ...] [--effort level | member=level ...] [--out <dir>]
          [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--chair session|<seat>] [--timeout 1500]
-         [--stage1-max-words 3000] [--condenser <seat|harness=model>]
+         [--stage1-max-words 3000] [--condenser <seat|harness=model>] [--lightning]
   check [--members ...] [--model ...] [--effort ...] [--chair session|<seat>]
                               the ready check alone, to recheck after fixing a seat
   resume --run <dir>          carry on a run that paused (exit 5) for the user member's text
   tally  --run <dir>          recompute the ranking table from the stored stage-2 ballots
   finalize --run <dir>        publish the session chair's synthesis.md and close the run
+  lightning --run <dir>       the optional last round over a closed run, or publish its summary
   clean  [--run <dir> | --older-than-days N]
 
 Stages, after Karpathy's llm-council:
@@ -52,8 +53,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import datetime as _dt
 import hashlib
+import io
 import json
 import os
 import random
@@ -825,12 +828,14 @@ def compute_tally(reviews: dict, answered: list[str], dropped: dict | None = Non
     received = {m: 0 for m in answered}
     positions: dict[str, list[tuple[str, int]]] = {m: [] for m in answered}   # answer -> (ballot's reviewer, 1-based place)
     valid = []
+    ballots: dict[str, list[str]] = {}
     for reviewer, res in reviews.items():
         parsed = res.get("parsed") or {}
         if not parsed.get("valid"):
             continue
         valid.append(reviewer)
         ranking = parsed["ranking"]
+        ballots[reviewer] = list(ranking)
         for place, m in enumerate(ranking, 1):
             if m in positions:
                 positions[m].append((reviewer, place))
@@ -855,7 +860,7 @@ def compute_tally(reviews: dict, answered: list[str], dropped: dict | None = Non
     return {"answered": answered, "valid_reviews": len(valid),
             "points": points, "ballots_received": received,
             "mean_points": {m: (round(float(v), 4) if v is not None else None) for m, v in mean.items()},
-            "ranks": ranks, "order": order, "self_placement": self_placement,
+            "ranks": ranks, "order": order, "self_placement": self_placement, "ballots": ballots,
             "invalid_reviews": {r: (res.get("parsed") or {}).get("why") for r, res in reviews.items()
                                 if not (res.get("parsed") or {}).get("valid")},
             "dropped": dict(dropped or {}), "models": dict(models or {}), "unconfirmed": dict(unconfirmed or {})}
@@ -887,6 +892,62 @@ def seat_key_markdown(labels: dict[str, str], models: dict, users: set) -> str:
     return "\n".join(lines) + "\n"
 
 
+GRID_NOTE = ("Ballot grid: one row per answer, one column per counted ballot, and each cell is the place that "
+             "reviewer gave the answer (1 is best). `(own)` marks a reviewer's own answer, which the tally leaves out.")
+
+
+def grid_axes(tally: dict, label_key=None) -> tuple[list[str], list[str]]:
+    """(rows, columns) of the ballot grid: answers in tally order then any no ballot scored,
+    reviewers in roster order; with `label_key`, columns and tied rows by label instead."""
+    ballots = tally.get("ballots") or {}
+    rows = list(tally["order"]) + [m for m in tally["answered"] if m not in tally["order"]]
+    cols = [m for m in tally["answered"] if m in ballots] + [m for m in ballots if m not in tally["answered"]]
+    if label_key:
+        ranks = tally.get("ranks") or {}
+        rows = sorted(rows, key=lambda m: (ranks.get(m, len(rows) + 1), label_key(m)))
+        cols = sorted(cols, key=label_key)
+    return rows, cols
+
+
+def grid_csv(tally: dict, cfgs: dict) -> str:
+    """The ballot grid as data, one file per topic, for analysis across runs: a row per answer
+    with its seat, model, rank and mean peer points, then the place each reviewer gave it
+    (empty where a ballot left it out). A reviewer's own answer is where row and column match."""
+    ballots = tally.get("ballots") or {}
+    rows, cols = grid_axes(tally)
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(["answer", "model", "rank", "mean_peer_points"] + cols)
+    for m in rows:
+        model = "undisclosed" if is_user(cfgs, m) else (tally.get("models") or {}).get(m) or cfgs[m]["model"]
+        mean = tally["mean_points"].get(m)
+        w.writerow([m, model, tally["ranks"].get(m, ""), "" if mean is None else f"{mean:.4f}"]
+                   + [ballots[r].index(m) + 1 if m in ballots[r] else "" for r in cols])
+    return buf.getvalue()
+
+
+def write_tally(out: Path, tally: dict, cfgs: dict) -> None:
+    """tally.json, the record's tally.md and, once a ballot counted, grid.csv."""
+    (out / "tally.json").write_text(json.dumps(tally, indent=1), encoding="utf-8")
+    (out / "tally.md").write_text(tally_markdown(tally, cfgs), encoding="utf-8")
+    if tally.get("ballots"):
+        (out / "grid.csv").write_text(grid_csv(tally, cfgs), encoding="utf-8")
+
+
+def grid_lines(tally: dict, name, label_key=None) -> list[str]:
+    """Every counted ballot side by side: rows are the answers in tally order (then any no
+    ballot scored), columns the reviewers in roster order, cells the place given. With
+    `label_key` (a member's neutral-label order) columns and tied rows follow the labels
+    instead, so the roster order cannot unmask them."""
+    ballots = tally.get("ballots") or {}
+    rows, cols = grid_axes(tally, label_key)
+    lines = ["| Answer | " + " | ".join(name(r) for r in cols) + " |", "|---|" + "---|" * len(cols)]
+    for m in rows:
+        cells = [f"{ballots[r].index(m) + 1}{' (own)' if r == m else ''}" if m in ballots[r] else "-" for r in cols]
+        lines.append(f"| {name(m)} | " + " | ".join(cells) + " |")
+    return lines
+
+
 def tally_markdown(tally: dict, cfgs: dict, plabels: dict | None = None) -> str:
     """The tally table. With `plabels` ({label: member}) it is the chair's neutral copy: rows
     by P-label, no model column, dropouts without names, substitutions flagged by label."""
@@ -915,6 +976,9 @@ def tally_markdown(tally: dict, cfgs: dict, plabels: dict | None = None) -> str:
             cell = "" if plabels else f" {model} |"
             lines.append(f"| {rank}{' (tie)' if counts[rank] > 1 else ''} | {name(m)} |{cell} "
                          f"{tally['mean_points'][m]:.2f} | {tally['ballots_received'][m]} |")
+        # the record's copy shows every ballot; the chair's copy stays as it was
+        if not plabels and tally.get("ballots"):
+            lines += ["", GRID_NOTE, "", *grid_lines(tally, name)]
     if tally["dropped"]:
         if plabels:
             lines += ["", "Seated, gave no answer in stage 1: " + "; ".join(
@@ -1319,7 +1383,7 @@ def cmd_run(a: argparse.Namespace) -> int:
                      "reviews": None, "stage2_effort": stage2_effort, "efforts": efforts,
                      "intent": intent_rel, "intent_mode": a.intent_mode,
                      "resume": {"timeout": timeout, "chair_cfg": chair_cfg, "started": started},
-                     "status": "running"}
+                     "lightning": bool(a.lightning), "status": "running"}
         return {"out": tout, "run_id": run_id, "cfgs": cfgs, "review_cfgs": review_cfgs, "members": members, "rels": rels,
                 "question": question, "redaction": redaction, "timeout": timeout, "chair": chair, "chair_cfg": chair_cfg,
                 "rdir": rdir, "run_extra": run_extra, "started": started, "stage": stage,
@@ -1329,15 +1393,29 @@ def cmd_run(a: argparse.Namespace) -> int:
 
     ctxs = {topic: topic_ctx(topic, q) for topic, q in questions.items()}
     if not multi:
-        return _continue(next(iter(ctxs.values())), answers=None)
+        return with_lightning(_continue(next(iter(ctxs.values())), answers=None), out)
     with member_pool(len(ctxs)) as pool:
         codes = dict(zip(ctxs, pool.map(_run_topic, ctxs.values())))
     (out / "run.json").write_text(json.dumps({
-        "run_id": run_id, "files": rels, "members": members,
+        "run_id": run_id, "files": rels, "members": members, "lightning": bool(a.lightning),
         "topics": {t: {"out": str(ctxs[t]["out"]), "exit": c} for t, c in codes.items()}}, indent=1), encoding="utf-8")
     for topic, code in codes.items():
         print(f"  topic {topic:<20} exit {code}  {ctxs[topic]['out']}")
-    return next(c for c in WORST if c in codes.values())
+    return with_lightning(next(c for c in WORST if c in codes.values()), out)
+
+
+def with_lightning(code: int, out: Path) -> int:
+    """The conference's exit code, folded with the lightning round's when the run opted in and
+    this call closed its last topic. A round that fails is reported and never undoes the run."""
+    try:
+        lc = lightning_after(out)
+    except ConferenceError as exc:
+        print(f"  lightning: {exc}", flush=True)
+        lc = exc.code if exc.code != EXIT_ARGS else EXIT_FAILED
+    except Exception as exc:  # noqa: BLE001 - the optional round must not hide the conference's own result
+        print(f"  lightning: failed: {type(exc).__name__}: {exc}", flush=True)
+        lc = EXIT_FAILED
+    return code if lc is None else next(c for c in WORST if c in (code, lc))
 
 
 def _pause(ctx: dict, stage_name: str, why: str, answers: dict, reviews: dict) -> int:
@@ -1419,8 +1497,7 @@ def _finish(ctx: dict, answers: dict, reviews: dict) -> int:
     dropped = {m: answers[m].get("error") for m in members if m not in answered}
     tally = compute_tally(reviews, answered, dropped, {m: effective_model(cfgs[m], answers[m]) for m in answered},
                           unconfirmed_reads(answers, reviews))
-    (out / "tally.json").write_text(json.dumps(tally, indent=1), encoding="utf-8")
-    (out / "tally.md").write_text(tally_markdown(tally, cfgs), encoding="utf-8")
+    write_tally(out, tally, cfgs)
     blinding = json.loads((out / "blinding.json").read_text(encoding="utf-8")) if (out / "blinding.json").exists() else {}
     # a session chair reads the staged files itself; a headless chair gets its runner's note
     tools_note = None if chair_cfg else session_tool_note(ctx["stage"])
@@ -1495,6 +1572,20 @@ def _finish(ctx: dict, answers: dict, reviews: dict) -> int:
     return code
 
 
+def rebuilt_roster(stored: dict) -> dict:
+    """The seats of a stored run, rebuilt from their names through the same resolver as `run`,
+    so an edited run.json cannot swap a model past the cloud gate or point a runner elsewhere;
+    the user member keeps the alias the first stage used."""
+    members = list(stored)
+    models = {m: c["model"] for m, c in stored.items() if not is_user(stored, m)}
+    efforts = {m: c["effort"] for m, c in stored.items() if not is_user(stored, m) and c.get("effort")}
+    cfgs = roster(members, models, efforts, None)
+    for m in members:
+        if is_user(stored, m):
+            cfgs[m]["model"] = stored[m]["model"]
+    return cfgs
+
+
 def cmd_resume(a: argparse.Namespace) -> int:
     """Carry a paused run on. Everything the stages need is read back from the run
     folder; the user's file for the pending stage is checked and the run continues,
@@ -1513,15 +1604,8 @@ def cmd_resume(a: argparse.Namespace) -> int:
     members = list(stored)
     if not any(is_user(stored, m) for m in members):
         raise ConferenceError("this run has no user member to wait for")
-    # the configs are rebuilt from the stored names through the same resolver as `run`, so an
-    # edited run.json cannot swap a model past the cloud gate or point a runner elsewhere;
-    # the user member keeps the alias the first stage used
+    cfgs = rebuilt_roster(stored)
     models = {m: c["model"] for m, c in stored.items() if not is_user(stored, m)}
-    efforts = {m: c["effort"] for m, c in stored.items() if not is_user(stored, m) and c.get("effort")}
-    cfgs = roster(members, models, efforts, None)
-    for m in members:
-        if is_user(stored, m):
-            cfgs[m]["model"] = stored[m]["model"]
     stage2_effort = run.get("stage2_effort")
     review_cfgs = None
     if stage2_effort:
@@ -1554,7 +1638,7 @@ def cmd_resume(a: argparse.Namespace) -> int:
     if not ctx["stage"].is_dir() and out.parent.name == "topics":
         ctx["stage"] = out.parent.parent / "stage"
     print(f"conference {run['run_id']}: resuming, waiting for {run.get('waiting_for')}")
-    return _continue(ctx, answers=_load_results(out, "stage1", members))
+    return with_lightning(_continue(ctx, answers=_load_results(out, "stage1", members)), out)
 
 
 # The intent record holds the user's own words, so it is published beside the reviews only
@@ -1595,6 +1679,8 @@ def publish_reviews(out: Path, rdir: Path, topic: str, members: list[str], with_
         if repair.exists():
             publish(repair, folder / "reviews" / f"{m}-repair.md")
     publish(out / "tally.md", folder / "tally.md")
+    if (out / "grid.csv").exists():
+        publish(out / "grid.csv", folder / "grid.csv")
     if (out / "blinding.json").exists():
         publish(out / "blinding.json", folder / "blinding.json")
     result = {"dir": str(folder), "intent": None, "question": None, "synthesis": None, "invisible_stripped": 0}
@@ -1636,6 +1722,24 @@ def cmd_tally(a: argparse.Namespace) -> int:
     parsed data the run used (repairs included), never from a fresh parse of the text."""
     out = Path(a.run).expanduser().resolve()
     run = load_run(out)
+    tally = stored_tally(out, run)
+    old_path = out / "tally.json"
+    if old_path.exists():
+        try:
+            old = json.loads(old_path.read_text(encoding="utf-8"))
+        except ValueError:
+            old = {}
+        if (old.get("order"), old.get("ranks")) != (tally["order"], tally["ranks"]):
+            print(f"tally changed: order was {' > '.join(old.get('order') or []) or 'none'}; "
+                  f"now {' > '.join(tally['order']) or 'none'}")
+    write_tally(out, tally, run["members"])
+    print((out / "tally.md").read_text(encoding="utf-8"))
+    return EXIT_OK
+
+
+def stored_tally(out: Path, run: dict) -> dict:
+    """The tally recomputed from the ballots a run stored in stage2/<member>.json, the same
+    parsed data the run used (repairs included), never from a fresh parse of the text."""
     if not (out / "blinding.json").exists():
         raise ConferenceError(f"{out} holds no blinding.json; the run has not reached its review stage")
     blinding = json.loads((out / "blinding.json").read_text(encoding="utf-8"))
@@ -1646,21 +1750,8 @@ def cmd_tally(a: argparse.Namespace) -> int:
     answers = _load_results(out, "stage1", members)
     answered = [m for m in members if answers[m].get("text")]
     dropped = {m: answers[m].get("error") for m in members if m not in answered}
-    tally = compute_tally(reviews, answered, dropped, {m: effective_model(run["members"][m], answers[m]) for m in answered},
-                          unconfirmed_reads(answers, reviews))
-    old_path = out / "tally.json"
-    if old_path.exists():
-        try:
-            old = json.loads(old_path.read_text(encoding="utf-8"))
-        except ValueError:
-            old = {}
-        if (old.get("order"), old.get("ranks")) != (tally["order"], tally["ranks"]):
-            print(f"tally changed: order was {' > '.join(old.get('order') or []) or 'none'}; "
-                  f"now {' > '.join(tally['order']) or 'none'}")
-    old_path.write_text(json.dumps(tally, indent=1), encoding="utf-8")
-    (out / "tally.md").write_text(tally_markdown(tally, run["members"]), encoding="utf-8")
-    print((out / "tally.md").read_text(encoding="utf-8"))
-    return EXIT_OK
+    return compute_tally(reviews, answered, dropped, {m: effective_model(run["members"][m], answers[m]) for m in answered},
+                         unconfirmed_reads(answers, reviews))
 
 
 def load_run(out: Path) -> dict:
@@ -1741,7 +1832,7 @@ def cmd_finalize(a: argparse.Namespace) -> int:
         print(f"  synth   : {t}")
     if not folder:
         print("  published: nothing; this run has no review folder, so the synthesis stays in the run folder")
-    return EXIT_OK
+    return with_lightning(EXIT_OK, out)
 
 
 PUBLISHED_FOLDER_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-conference-[a-z0-9-]+$")
@@ -1763,6 +1854,384 @@ def publish_folder(run: dict) -> Path | None:
         raise ConferenceError("run.json's review folder is not a link-free <reviews>/<date>-conference-<topic> "
                               "folder; nothing was published")
     return folder
+
+
+# --------------------------------------------------------------- lightning ---
+#
+# An optional last round, after every topic's synthesis: each seat that answered gets the
+# whole conference (every answer under the chair's P-labels, the ballot grid and the
+# synthesis, per topic) and names what it would have raised outside the scope, as things for
+# the user to look up, and whether what it saw changed its view. Code compiles the replies;
+# the chair writes one deduplicated summary. Nothing in the stages before it changes.
+
+LIGHTNING = "lightning"
+LIGHTNING_WORDS = 600
+MIND_CHANGED = ("yes", "partly", "no")
+# a topic still owed a synthesis or the user's text; the round waits for it
+OPEN_STATUSES = ("awaiting_synthesis", "waiting")
+TOPIC_RE = re.compile(r"^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$")   # the shape ar.slug gives a topic
+
+
+def lightning_root(out: Path) -> Path:
+    """The run a lightning round belongs to: the parent of a topic folder, else the run itself."""
+    parent = out.parent.parent
+    if out.parent.name == "topics" and (parent / "run.json").is_file():
+        if out.name in (json.loads((parent / "run.json").read_text(encoding="utf-8")).get("topics") or {}):
+            return parent
+    return out
+
+
+def topic_runs(root: Path) -> dict[str, tuple[Path, dict | None]]:
+    """Topic -> (run folder, its run.json or None). Folders are derived from the layout, never
+    read from run.json, so an edited record cannot point the round at another folder."""
+    run = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    if "topics" in run:
+        folders = {}
+        for t in run["topics"]:
+            if not TOPIC_RE.match(t):
+                raise ConferenceError(f"run.json names a topic {t!r} that is not a topic slug")
+            folders[t] = root / "topics" / t
+    else:
+        folders = {run.get("topic") or "topic": root}
+    found = {}
+    for t, f in folders.items():
+        if f.is_symlink() or (f / "run.json").is_symlink():
+            raise ConferenceError(f"{f} is a link; the lightning round reads only real run folders")
+        found[t] = (f, json.loads((f / "run.json").read_text(encoding="utf-8")) if (f / "run.json").is_file() else None)
+    return found
+
+
+def lightning_material(root: Path) -> tuple[dict, dict, list[str]]:
+    """(topics with a synthesis -> their material, topics left out -> why, still-open topics)."""
+    included, excluded, still_open = {}, {}, []
+    for t, (f, run) in topic_runs(root).items():
+        status = (run or {}).get("status")
+        if status in OPEN_STATUSES:
+            still_open.append(t)
+        elif status != "done" or not (f / "synthesis.md").is_file() or (f / "synthesis.md").is_symlink():
+            excluded[t] = f"no synthesis (status {status or 'unknown'})"
+        else:
+            included[t] = {"out": f, "run": run}
+    return included, excluded, still_open
+
+
+def answer_section(lab: str, res: dict) -> str:
+    return f"#### Answer {lab}{scan_banner(res)}\n\n{stage2_text(res)}"
+
+
+def lightning_topic(i: int, topic: str, mat: dict, seat: str) -> str:
+    """One topic as a seat reads it: the question, which label is its own, every answer under
+    the chair's P-labels, the ballot grid in the same labels and the chair's synthesis."""
+    plabels = mat["plabels"]
+    to_label = {m: lab for lab, m in plabels.items()}
+    own = to_label.get(seat)
+    whose = (f"Your answer is labeled {own}, and your ballot is the {own} column of the grid." if own
+             else "You gave no answer in this topic.")
+    answers = "\n\n".join(answer_section(lab, mat["answers"][plabels[lab]])
+                          for lab in sorted(plabels, key=lambda x: int(x[1:])))
+    grid = "\n".join(grid_lines(mat["tally"], lambda m: to_label.get(m, "a seat without an answer"),
+                                lambda m: int(to_label[m][1:]) if m in to_label else 999)) \
+        if mat["tally"].get("ballots") else "No ballot was counted in this topic."
+    return (f"# Topic {i}: {topic}\n\n## Question\n\n{mat['question']}\n\n## Your place in this topic\n\n{whose}\n\n"
+            f"## Answers\n\n{answers}\n\n## Ballot grid\n\n{GRID_NOTE}\n\n{grid}\n\n"
+            f"## The chair's synthesis\n\n{mat['synthesis']}")
+
+
+def flat_cell(value, limit: int) -> str:
+    """Model text made safe for one markdown table cell: one line, no pipe, no raw HTML or
+    image a previewer would fetch, bounded."""
+    return " ".join(str(value).split()).replace("|", "/").replace("<", "&lt;").replace("![", "! [")[:limit]
+
+
+def parse_lightning(text: str | None) -> dict:
+    """A seat's reply mapped to the compiled list: its look-up items and its second thoughts.
+    A reply without the block still reaches the chair in full."""
+    if not text:
+        return {"valid": False, "why": "no text", "look_up": []}
+    data = ar.extract_json_block(text, key="look_up")
+    if not data or not isinstance(data.get("look_up"), list):
+        return {"valid": False, "why": "no look_up block", "look_up": []}
+    items = []
+    for it in data["look_up"]:
+        if isinstance(it, dict) and str(it.get("item") or "").strip():
+            items.append({"item": flat_cell(it["item"], 200), "kind": flat_cell(it.get("kind") or "other", 40),
+                          "why": flat_cell(it.get("why") or "", 400)})
+        elif isinstance(it, str) and it.strip():
+            items.append({"item": flat_cell(it, 200), "kind": "other", "why": ""})
+    changed = str(data.get("mind_changed") or "").strip().lower()
+    return {"valid": True, "look_up": items, "mind_changed": changed if changed in MIND_CHANGED else "unstated",
+            "mind_change": flat_cell(data.get("mind_change") or "", 600)}
+
+
+def item_key(item: str) -> str:
+    """Two items merge in the compiled list only when their names match ignoring case and punctuation."""
+    return " ".join(re.sub(r"[^\w+#]", " ", item.casefold()).split())
+
+
+def compiled_markdown(results: dict, name, seated: int) -> str:
+    """The replies compiled by code: one look-up table with exact-name duplicates merged and
+    each item's seats, then each seat's second thoughts. The chair merges what code cannot.
+    `results` holds the seats that replied, named by `name`; `seated` counts every seat asked."""
+    groups: dict[str, dict] = {}
+    for m, res in results.items():
+        for it in (res.get("parsed") or {}).get("look_up") or []:
+            g = groups.setdefault(item_key(it["item"]) or it["item"], {"item": it["item"], "kinds": [], "by": [], "why": []})
+            if m not in g["by"]:
+                g["by"].append(m)
+            if it["kind"] not in g["kinds"]:
+                g["kinds"].append(it["kind"])
+            if it["why"]:
+                g["why"].append(f"{name(m)}: {it['why']}")
+    lines = ["# Lightning round, compiled", "",
+             f"Replies: {len(results)} of {seated} seats. Items merge here only where their names match "
+             "ignoring case and punctuation; near-duplicates stay separate.", "", "## Look-up list", ""]
+    if groups:
+        lines += ["| Item | Kind | Raised by | Why |", "|---|---|---|---|"]
+        for g in sorted(groups.values(), key=lambda g: (-len(g["by"]), g["item"].casefold())):
+            lines.append(f"| {g['item']} | {', '.join(g['kinds'])} | {', '.join(name(m) for m in g['by'])} | "
+                         f"{'; '.join(g['why']) or '-'} |")
+    else:
+        lines.append("No seat named an item.")
+    lines += ["", "## Second thoughts", "", "| Seat | Mind changed | What changed |", "|---|---|---|"]
+    for m, res in results.items():
+        p = res.get("parsed") or {}
+        if p.get("valid"):
+            lines.append(f"| {name(m)} | {p['mind_changed']} | {p['mind_change'] or '-'} |")
+        else:
+            lines.append(f"| {name(m)} | - | no block; the reply text reaches the chair |")
+    return "\n".join(lines) + "\n"
+
+
+def lightning_compiled(results: dict, labels: dict, seated: int) -> str:
+    """The compiled list by S-label, in label order: the chair reads it before the seat key exists."""
+    by_label = {lab: labels[lab] for lab in sorted(labels, key=lambda x: int(x[1:]))}
+    to_label = {m: lab for lab, m in by_label.items()}
+    return compiled_markdown({m: results[m] for m in by_label.values()}, lambda m: to_label[m], seated)
+
+
+def lightning_chair_brief(topics: list[str], results: dict, labels: dict, compiled: str) -> str:
+    """The chair's input: the replies by S-label in label order, and the code-compiled list."""
+    by_label = {lab: labels[lab] for lab in sorted(labels, key=lambda x: int(x[1:]))}
+    replies = "\n\n".join(f"## Reply from {lab}{scan_banner(results[m])}\n\n{results[m]['text']}" for lab, m in by_label.items())
+    return ar.render(read_template("lightning-chair.md"), TOPICS="\n".join(f"- {t}" for t in topics),
+                     COMPILED=compiled, REPLIES=replies)
+
+
+def rebuilt_chair(chair: str | None, stored: dict | None, cfgs: dict) -> dict | None:
+    """A headless chair re-resolved from the seat name the run recorded, through the resolver
+    `run` uses, so an edited record cannot seat another harness or pass the cloud gate. The
+    stored model and effort are kept only on the harness that seat resolves to."""
+    if not stored or not chair or chair == "session":
+        return None
+    if chair_config(chair, {}, {}, None, cfgs)["harness"] != stored.get("harness"):
+        raise ConferenceError(f"run.json's chair record does not match the seat it names ({chair}); nothing was sent")
+    return chair_config(chair, {"chair": stored["model"]} if stored.get("model") else {},
+                        {"chair": stored["effort"]} if stored.get("effort") else {}, None, cfgs)
+
+
+def lightning_after(out: Path) -> int | None:
+    """The round a run opted into with --lightning, started once every topic is closed. None
+    when the run did not opt in, the round already ran, or a topic is still open."""
+    root = lightning_root(out)
+    run = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    if not run.get("lightning") or (root / LIGHTNING / "lightning.json").exists():
+        return None
+    _, _, still_open = lightning_material(root)
+    if still_open:
+        print(f"  lightning: opted in; it starts once {', '.join(still_open)} "
+              f"{'is' if len(still_open) == 1 else 'are'} finalized", flush=True)
+        return None
+    return lightning_round(root)
+
+
+def cmd_lightning(a: argparse.Namespace) -> int:
+    out = Path(a.run).expanduser().resolve()
+    if not (out / "run.json").is_file():
+        raise ConferenceError(f"{out} holds no run.json")
+    return lightning_round(lightning_root(out))
+
+
+def checked_round(root: Path, state: dict) -> list[str]:
+    """The seats a stored round names, held to the run's own roster: lightning.json is
+    editable, and its names become file paths, so a name that is not a model seat of this
+    run, or a label for a seat that was not asked, stops the round."""
+    runs = topic_runs(root)
+    topics = state.get("topics") or []
+    if not topics or any(t not in runs or not runs[t][1] for t in topics):
+        raise ConferenceError("lightning.json names a topic this run does not hold")
+    cfgs = rebuilt_roster(runs[topics[0]][1]["members"])
+    seats = list(state.get("seats") or {})
+    labels = state.get("labels") or {}
+    if not seats or any(m not in cfgs or is_user(cfgs, m) for m in seats) \
+            or any(not re.fullmatch(r"S\d+", lab) or m not in seats for lab, m in labels.items()):
+        raise ConferenceError("lightning.json names a seat or label this run does not hold")
+    return seats
+
+
+def lightning_round(root: Path) -> int:
+    """Run the seats' round, compile it and have the chair summarize it, or carry a round on
+    from where it stands: a session chair writes lightning/synthesis.md and runs this again."""
+    lroot = root / LIGHTNING
+    state_path = lroot / "lightning.json"
+    if lroot.is_symlink() or state_path.is_symlink():
+        raise ConferenceError(f"{lroot} or its lightning.json is a link; the round reads only real files")
+    if state_path.exists():
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        if state.get("status") == "done":
+            print(f"lightning: already done; {state.get('published') or lroot / 'synthesis.md'}")
+            return EXIT_OK
+        if state.get("status") == "failed":
+            raise ConferenceError(f"this run's lightning round failed: no seat replied; remove {lroot} to run it again")
+        members = checked_round(root, state)
+        results = _load_results(root, LIGHTNING, members)
+        for m in members:
+            results[m]["parsed"] = state["seats"][m].get("parsed") or {}
+        return _lightning_close(root, state, results)
+
+    included, excluded, still_open = lightning_material(root)
+    if still_open:
+        raise ConferenceError("the lightning round runs after every topic is closed; still open: " + ", ".join(still_open)
+                              + ". Finalize or resume each, then run lightning again")
+    if not included:
+        raise ConferenceError("no topic of this run has a synthesis, so there is nothing for the round to read")
+    first = next(iter(included.values()))
+    run = first["run"]
+    cfgs = rebuilt_roster(run["members"])
+    # settled before any seat is called, so a record that does not hold up spends nothing
+    chair_cfg = rebuilt_chair(run.get("chair"), (run.get("resume") or {}).get("chair_cfg"), cfgs)
+    timeout = int((run.get("resume") or {}).get("timeout") or DEFAULT_TIMEOUT)
+    rels = run.get("files") or []
+    for t, mat in included.items():
+        f = mat["out"]
+        labels_path = f / "chair-labels.json"
+        if labels_path.is_symlink() or not labels_path.is_file():
+            raise ConferenceError(f"{f} holds no chair-labels.json to name the answers by")
+        mat["plabels"] = json.loads(labels_path.read_text(encoding="utf-8"))["labels"]
+        mat["answers"] = _load_results(f, "stage1", list(run["members"]))
+        mat["tally"] = stored_tally(f, mat["run"])
+        mat["question"] = (f / "question.md").read_text(encoding="utf-8")
+        mat["synthesis"], _ = ar.strip_invisible((f / "synthesis.md").read_text(encoding="utf-8"))
+    seats = [m for m in cfgs if not is_user(cfgs, m)
+             and any(m in mat["plabels"].values() for mat in included.values())]
+    if not seats:
+        raise ConferenceError("no model seat answered in any topic, so no seat can take the round")
+    intent_path = first["out"] / "intent.md"
+    intent = intent_path.read_text(encoding="utf-8") if intent_path.is_file() and not intent_path.is_symlink() \
+        else "No intent record was kept with this run."
+    redaction = ar.REDACTION_NOTE if (run.get("sanitize") or {}).get("on") else ""
+    if lroot.exists():
+        raise ConferenceError(f"{lroot} exists without a finished lightning.json, from a round that stopped "
+                              "part way; remove it to run the round again")
+    lroot.mkdir()
+    briefs = {}
+    for m in seats:
+        topics = "\n\n".join(lightning_topic(i, t, mat, m) for i, (t, mat) in enumerate(included.items(), 1))
+        briefs[m] = lroot / f"{m}-brief.md"
+        briefs[m].write_text(ar.render(read_template("lightning.md"), FILES="\n".join(f"- {r}" for r in rels),
+                                       INTENT=intent, TOPICS=topics, WORDS=str(LIGHTNING_WORDS), REDACTION=redaction),
+                             encoding="utf-8")
+    print(f"lightning round: {len(seats)} seats over {len(included)} topic(s)"
+          + (f"; left out: {'; '.join(f'{t} ({why})' for t, why in excluded.items())}" if excluded else ""), flush=True)
+    # the brief holds everything, so the seats read from an empty stage: no file set rides along
+    with empty_stage(LIGHTNING) as empty:
+        results = _fan_out({m: cfgs[m] for m in seats}, briefs, empty, timeout, lroot)
+    for m, res in results.items():
+        res["parsed"] = parse_lightning(res.get("text"))
+    _write_results(root, LIGHTNING, results)
+    # the chair names the seats by fresh S-labels, as it named the answers by P-labels
+    order = [m for m in seats if results[m].get("text")]
+    seed = secrets.randbits(63)
+    random.Random(seed).shuffle(order)
+    state = {"status": "running", "topics": list(included), "excluded_topics": excluded, "chair": run.get("chair"),
+             "chair_cfg": (run.get("resume") or {}).get("chair_cfg"), "timeout": timeout,
+             "labels": {f"S{i + 1}": m for i, m in enumerate(order)}, "seed": seed,
+             "models": {m: effective_model(cfgs[m], results[m]) for m in seats},
+             "seats": {m: {k: v for k, v in r.items() if k != "text"} for m, r in results.items()}}
+    for m in seats:
+        res, p = results[m], results[m]["parsed"]
+        state_line = (f"ok  {len(p['look_up'])} item(s), mind changed: {p['mind_changed']}" if p.get("valid")
+                      else f"ok  ({p['why']}; the text reaches the chair)" if res.get("text")
+                      else f"FAILED ({res.get('error')})")
+        print(f"  lightning {m:<12} {res.get('elapsed_s', 0):>7}s  {state_line}{model_note(cfgs, m, res)}"
+              f"{ar.scan_note(res.get('scan'))}{unconfirmed_note(res)}", flush=True)
+    if not order:
+        state["status"] = "failed"
+        state_path.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        raise ConferenceError("no seat replied in the lightning round", EXIT_FAILED)
+    # by S-label, so a session chair that opens it still writes before it sees the seats
+    compiled = lightning_compiled(results, state["labels"], len(seats))
+    (lroot / "compiled.md").write_text(compiled, encoding="utf-8")
+    (lroot / "chair-brief.md").write_text(lightning_chair_brief(state["topics"], results, state["labels"], compiled),
+                                          encoding="utf-8")
+    state["status"] = "awaiting_synthesis"
+    state_path.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    if chair_cfg:
+        with empty_stage(LIGHTNING + "-chair") as empty:
+            res = ar.run_harness(chair_cfg, lroot / "chair-brief.md", empty, timeout, lroot)
+        (lroot / "chair.json").write_text(json.dumps({k: v for k, v in res.items() if k != "text"}, indent=1),
+                                          encoding="utf-8")
+        if res.get("text"):
+            (lroot / "synthesis.md").write_text(res["text"], encoding="utf-8")
+            print(f"  lightning chair        {res['elapsed_s']:>7}s  ok{unconfirmed_note(res)}", flush=True)
+        else:
+            print(f"  lightning chair        {res['elapsed_s']:>7}s  FAILED ({res.get('error')}); "
+                  "write the summary from the brief", flush=True)
+    return _lightning_close(root, state, results)
+
+
+def _lightning_close(root: Path, state: dict, results: dict) -> int:
+    """Publish the round once its summary exists; otherwise say where the chair writes it."""
+    lroot = root / LIGHTNING
+    synth = lroot / "synthesis.md"
+    partial = any(not (r.get("parsed") or {}).get("valid") for r in results.values())
+    if synth.is_symlink() or not synth.is_file() or not synth.read_text(encoding="utf-8").strip():
+        print(f"  lightning: awaiting the chair's summary; write {synth} from {lroot / 'chair-brief.md'}, then run "
+              f"conference.py lightning --run {root}", flush=True)
+        print(f"  compiled : {lroot / 'compiled.md'}", flush=True)
+        return EXIT_PARTIAL if partial or state.get("chair_cfg") else EXIT_OK
+    text, _ = ar.strip_invisible(synth.read_text(encoding="utf-8"))
+    absent = [lab for lab in state["labels"] if not re.search(rf"(?<![\w-]){re.escape(lab)}(?![\w-])", text)]
+    if absent:
+        raise ConferenceError("the lightning summary does not name every seat that replied by its S-label; missing: "
+                              + ", ".join(absent))
+    text = text.rstrip("\n") + seat_key_markdown(state["labels"], state.get("models") or {}, set())
+    try:
+        published = publish_lightning(root, state, text, results)
+    except ar.ReviewError as exc:
+        raise ConferenceError(f"the lightning summary could not be published: {exc}", EXIT_FAILED)
+    state["status"] = "done"
+    state["published"] = published
+    (lroot / "lightning.json").write_text(json.dumps(state, indent=1), encoding="utf-8")
+    print(f"  lightning: done; summary {published or synth}", flush=True)
+    return EXIT_PARTIAL if partial else EXIT_OK
+
+
+def publish_lightning(root: Path, state: dict, text: str, results: dict) -> str | None:
+    """Copy the round beside the conference's own review folders: `<date>-conference-<topic>-lightning/`
+    (or `...-lightning/` for several topics) with each reply, the compiled list and the summary, plus
+    the summary as `<stem>.md` beside it. None when the run published to no review folder."""
+    runs = topic_runs(root)
+    if state["topics"][0] not in runs or not runs[state["topics"][0]][1]:
+        raise ConferenceError("lightning.json names a topic this run does not hold; nothing was published")
+    folder = publish_folder(runs[state["topics"][0]][1])
+    if not folder:
+        return None
+    rdir = folder.parent
+    name = f"{state['topics'][0]}-lightning" if len(state["topics"]) == 1 else LIGHTNING
+    stem = ar.unique_path(rdir, ar.review_stem("conference", None, None, name), suffixes=("", ".md")).name
+    dest = rdir / stem
+    (dest / "replies").mkdir(parents=True)
+
+    def publish(src: Path, dst: Path) -> None:
+        if src.is_file() and not src.is_symlink():
+            ar.write_new(dst, ar.strip_invisible(src.read_text(encoding="utf-8"))[0].encode("utf-8"))
+
+    for m in results:
+        publish(root / LIGHTNING / f"{m}.md", dest / "replies" / f"{m}.md")
+    publish(root / LIGHTNING / "compiled.md", dest / "compiled.md")
+    for target in (dest / "synthesis.md", rdir / (stem + ".md")):
+        ar.write_new(target, text.encode("utf-8"))
+    return str(rdir / (stem + ".md"))
 
 
 def cmd_clean(a: argparse.Namespace) -> int:
@@ -1815,6 +2284,9 @@ def main(argv: list[str] | None = None) -> int:
                    help=f"a stage-1 answer over this many words is condensed by code before stage 2; default {STAGE1_MAX_WORDS}")
     r.add_argument("--condenser", help="seat name or harness=model that condenses an answer its author could not;"
                                        " default: the seats file's `condenser`, else none")
+    r.add_argument("--lightning", action="store_true",
+                   help="after every topic's synthesis, run the lightning round: each seat names what to look up beyond "
+                        "the scope and whether the answers, grid and synthesis changed its view")
     r.set_defaults(fn=cmd_run)
     ck = sub.add_parser("check", help="ready check: one short call per seat, to confirm every one answers before a run")
     ck.add_argument("--members", default=None, help="the same members the run will seat")
@@ -1841,6 +2313,9 @@ def main(argv: list[str] | None = None) -> int:
     rs = sub.add_parser("resume", help="carry on a run that paused for the user member's answer or review")
     rs.add_argument("--run", required=True)
     rs.set_defaults(fn=cmd_resume)
+    li = sub.add_parser("lightning", help="the optional last round over a closed run, or carry one on to its summary")
+    li.add_argument("--run", required=True, help="the run folder, or any of its topic folders")
+    li.set_defaults(fn=cmd_lightning)
     t.set_defaults(fn=cmd_tally)
     c = sub.add_parser("clean")
     c.add_argument("--run")
