@@ -110,14 +110,16 @@ python3 ~/.agents/skills/agent-conference/scripts/conference.py run \
     [--no-sanitize] [--chair session|<seat>] [--timeout 1500] \
     [--stage1-max-words 3000] [--condenser <seat|harness=model>] [--lightning]
 python3 ~/.agents/skills/agent-conference/scripts/conference.py resume --run <dir>     # after the user's file is written
-python3 ~/.agents/skills/agent-conference/scripts/conference.py lightning --run <dir>  # the optional last round, or close it
+python3 ~/.agents/skills/agent-conference/scripts/conference.py lightning --run <dir>  # the optional last round; rerun to publish a session chair's summary
 python3 ~/.agents/skills/agent-conference/scripts/conference.py tally --run <dir>       # from the stored ballots; prints what changed
 python3 ~/.agents/skills/agent-conference/scripts/conference.py finalize --run <dir>    # publish the session chair's synthesis.md
 python3 ~/.agents/skills/agent-conference/scripts/conference.py clean [--run <dir> | --older-than-days 14]
 ```
 
 Give the Bash call a timeout above three times `--timeout`, five times with
-`--lightning` and a headless chair: the stages run in
+`--lightning` and a headless chair. The round adds up to two of the run's `--timeout`
+(the seats, then a headless chair) to whichever call closes the last topic: a `finalize`
+needs above twice, a `resume` its remaining stages plus two, and `lightning --run` twice. The stages run in
 sequence, the members within a stage in parallel. A full run takes ten to forty
 minutes and spends on four paid plans and two metered cloud tags at once; keep
 the Mac awake with `caffeinate -i` or a sleeping laptop stalls the vendors'
@@ -268,20 +270,18 @@ connections.
   file, a harness name, or an Ollama member name; `claude` means the first claude-harness
   seat in the roster); `--model chair=` and `--effort chair=`
   override it.
-- **The lightning round** is optional and changes nothing before it. Opt in at the start
-  with `run --lightning`, or at the end with `lightning --run <dir>` on a closed run. It
-  starts once every topic has its synthesis: right after a headless chair, or from
-  `finalize` once the last topic is finalized. Each seat that answered gets one call over
-  every topic. That call holds every answer under the chair's P-labels, the ballot grid
-  and the synthesis, and no files. It asks what the seat would have raised outside the
-  scope, as things to look up, and whether what it saw changed its view
-  (`references/lightning.md`). Code compiles the replies into `lightning/compiled.md`.
-  The chair then writes `lightning/synthesis.md` from `lightning/chair-brief.md`
-  (`references/lightning-chair.md`), naming every seat by its S-label. A headless chair
-  writes it at once. As session chair, write it yourself, then run
-  `lightning --run <dir>` again to publish it. The round lands in the reviews folder as
-  `<date>-conference-<topic>-lightning/` (`-conference-lightning/` for several topics)
-  with a summary `.md` beside it. Each seat costs one more call per run.
+- **The lightning round** is optional and changes nothing before it.
+  - **Opting in.** At the start, use `run --lightning`. At the end, use `lightning --run <dir>`, where `<dir>` is the run folder or any of its topic folders; it works on any run, opted in or not.
+  - **When it starts.** An opted-in run waits until no topic is still awaiting its synthesis or the user's text. It then starts from whichever call closed the last topic: `run` with a headless chair, `finalize`, or `resume`. A manual `lightning --run` on a run with an open topic refuses and names it.
+  - **Which topics it reads.** A topic that failed or has no synthesis is left out and named on stdout.
+  - **Who takes part.** Each model seat that answered makes one call over every topic. The user member is not asked. There is no ready check, so a lapsed login shows as a failed seat.
+  - **What the call holds.** For each topic: the question, every answer under the chair's P-labels, the ballot grid in the same labels, and the synthesis. It also holds the file names and the full intent record. It holds no file contents.
+  - **What it asks.** What the seat would have raised outside the scope, as things to look up, and whether what it saw changed its view (`references/lightning.md`).
+  - **S-labels.** Code compiles the replies into `lightning/compiled.md`, naming the seats that replied by fresh neutral labels (S1, S2, and so on).
+  - **The chair's summary.** The chair writes `lightning/synthesis.md` from `lightning/chair-brief.md`, which also carries each topic's synthesis (`references/lightning-chair.md`). It must name every S-label. A headless chair writes it at once. As session chair, write it yourself, then run `lightning --run <dir>` again. A summary missing an S-label is refused; fix the file and rerun.
+  - **Publishing.** The round is copied to the reviews folder as `<date>-conference-<topic>-lightning/`, or `-conference-lightning/` when it read several topics. The copy holds `replies/<seat>.md`, `compiled.md` and `synthesis.md`, with a Seat key appended to the summary and to its `.md` beside the folder. A run with no reviews folder keeps the summary in the run folder without the key; `lightning/lightning.json` maps its S-labels under `labels`.
+  - **Retrying.** A round that failed or stopped part way blocks a rerun until you remove `lightning/` at the run's top level, not in a topic folder.
+  - **Cost.** One call per seat over all topics, plus one call for a headless chair.
 - `--out` names the run folder (must be empty); otherwise a new run lands under
   `~/.local/state/conference/<run-id>/`.
 - The texts a reader wants are copied into the repo when the run ends:
@@ -304,8 +304,12 @@ the run was partial, because a member failed mid-run or a review was excluded,
 and the run completed with the rest; `4` fewer than two members answered; `5` the
 run is waiting for the user member's file (`waiting_for` in `run.json`), and
 `resume` continues it; `6` a seat failed the ready check and nothing ran. A
-lightning round folds in its own code: `3` when a seat failed it or gave no block,
-or a headless chair wrote no summary; `4` when no seat replied.
+lightning round run by `run`, `resume` or `finalize` folds in as `3` when a seat failed
+it or gave no block, a headless chair wrote no summary, or the round stopped with an
+error. The conference's own result stands. `lightning --run` exits `0` when the round is
+done or awaits a session chair's summary, `3` on the same partial cases, `2` on a refusal
+(a topic still open, no synthesis, a summary missing an S-label), and `4` when no seat
+replied or the copy could not be published.
 
 **The ready check.** Every `run` starts with one short call per seat, the headless
 chair included, in parallel, asking for the word READY. It proves the CLI is
@@ -337,12 +341,18 @@ result is never read as a full one.
   stage2/<member>-repair-brief.md  <member>-repair.md   the second call, when a review lost its ranking block
   blinding.json                              the per-reviewer label map and seed; read it last
   tally.json  tally.md                       mean peer points, ballots received, the order (ties share a rank), the
-                                             ballot grid (every reviewer's place for every answer) and self-placement
-  grid.csv                                   the ballot grid as data: seat, model, rank, mean points, then one place
-                                             per reviewer; published beside tally.md for analysis across runs
+                                             ballot grid (one column per counted ballot, the place it gave each
+                                             answer, `(own)` on the reviewer's own, `-` where it left one out)
+                                             and self-placement
+  grid.csv                                   the ballot grid as data: answer (its seat), model, rank, mean_peer_points,
+                                             then one place per counted ballot, named by its reviewer's seat; a
+                                             reviewer's own answer is the cell where row and column name the same
+                                             seat, which the tally leaves out; published beside tally.md for
+                                             analysis across runs; absent when no ballot counted
   chair-brief.md  synthesis.md  chair.json   the chair's input, output and run record
   lightning/                                 with the lightning round, at the run's top level: each seat's brief,
-                                             reply and record, compiled.md, chair-brief.md, synthesis.md, lightning.json
+                                             reply and record, compiled.md, chair-brief.md, synthesis.md, chair.json
+                                             (headless chair), lightning.json
   run.json                                   the whole run without the texts
 ```
 

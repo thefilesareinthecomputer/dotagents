@@ -2,6 +2,13 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-01 (2)
+
+### Changed
+
+- `agent-conference`: the lightning chair's brief carries each topic's synthesis, so the summary can drop items the conference already covered and name a ruling a seat's second thoughts undercut.
+- `agent-conference`: a lightning round that stops with an error under `run`, `resume` or `finalize` now exits `3`, and the conference's own result stands.
+
 ## 2026-12-01
 
 ### Added
