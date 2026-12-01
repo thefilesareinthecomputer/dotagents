@@ -244,7 +244,7 @@ class TestGitHubRules(TempRepo):
             self.assertEqual(got[rule], rp.DRIFT, rule)
 
     def test_a_public_copy_needs_the_codeql_gate(self):
-        meta = {"private": False, "default_branch": "main", "allow_squash_merge": True,
+        meta = {"private": False, "default_branch": "main", "allow_rebase_merge": True,
                 "security_and_analysis": {"secret_scanning": {"status": "enabled"},
                                           "secret_scanning_push_protection": {"status": "enabled"}}}
         rules = [{"type": "pull_request"}, {"type": "non_fast_forward"}, {"type": "deletion"}]
@@ -259,7 +259,7 @@ class TestGitHubRules(TempRepo):
         self.assertIn("does NOT gate", got["github.codeql"].detail)
 
     def test_unreadable_security_settings_are_unchecked_not_passed(self):
-        meta = {"private": False, "default_branch": "main", "allow_squash_merge": True}
+        meta = {"private": False, "default_branch": "main", "allow_rebase_merge": True}
         r = self.repo("publish-copy", meta, {
             "repos/o/r/branches/main/protection": (404, None), "repos/o/r/rules/branches/main": (200, []),
             "repos/o/r/vulnerability-alerts": (403, None),

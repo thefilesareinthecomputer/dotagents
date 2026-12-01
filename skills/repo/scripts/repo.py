@@ -297,8 +297,14 @@ def check_github(repo: Repo, std: dict) -> list[Result]:
         out.append(res("github.merge_settings", bool(ok), f"merge commits {'on' if meta.get('allow_merge_commit') else 'OFF'}, "
                        f"delete branch on merge {'ON' if meta.get('delete_branch_on_merge') else 'off'}"))
     else:
-        out.append(res("github.merge_settings", bool(meta.get("allow_squash_merge")),
-                       f"squash merges {'on' if meta.get('allow_squash_merge') else 'OFF'}"))
+        # rebase keeps the locally made publish commit's author; squash and merge commits
+        # are authored by GitHub under the account's profile name
+        ok = all(bool(meta.get(k)) == bool(b.get(k, False))
+                 for k in ("allow_rebase_merge", "allow_squash_merge", "allow_merge_commit"))
+        out.append(res("github.merge_settings", bool(ok),
+                       f"rebase merges {'on' if meta.get('allow_rebase_merge') else 'OFF'}, squash "
+                       f"{'ON' if meta.get('allow_squash_merge') else 'off'}, merge commits "
+                       f"{'ON' if meta.get('allow_merge_commit') else 'off'}"))
     st, _ = repo.gh(f"repos/{slug}/vulnerability-alerts")
     if st in (200, 204, 404):                      # 404 is GitHub's "off"; anything else is unread
         out.append(res("github.dependabot_alerts", st != 404, "on" if st != 404 else "off"))
@@ -533,7 +539,8 @@ def plan_fix(rule: str, repo: Repo, std: dict) -> tuple[str, callable] | None:
             lambda: gh_write("PUT", f"repos/{slug}/branches/{branch}/protection", body)
     if rule == "github.merge_settings":
         body = ({"allow_merge_commit": True, "delete_branch_on_merge": False} if repo.kind == "working"
-                else {"allow_squash_merge": True})
+                else {k: bool(b.get(k, False)) for k in ("allow_rebase_merge", "allow_squash_merge",
+                                                          "allow_merge_commit")})
         return f"set {body}", lambda: gh_write("PATCH", f"repos/{slug}", body)
     if rule == "github.dependabot_alerts":
         return "turn on Dependabot alerts", lambda: gh_write("PUT", f"repos/{slug}/vulnerability-alerts", None)
@@ -592,7 +599,7 @@ RULES = {
     "github.default_branch": "develop for a working repo, main for a publish copy",
     "github.protect_main": "main takes changes only by PR; no force-push or deletion",
     "github.protect_develop": "develop refuses force-push and deletion (working repos)",
-    "github.merge_settings": "merge commits on and branch deletion off (working); squash on (publish copy)",
+    "github.merge_settings": "merge commits on and branch deletion off (working); rebase only (publish copy)",
     "github.dependabot_alerts": "Dependabot alerts on",
     "github.security_updates": "Dependabot security updates on (working) or off (publish copy)",
     "github.secret_scanning": "secret scanning and push protection on (public repos)",

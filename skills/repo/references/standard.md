@@ -32,8 +32,9 @@ The values are in `../standard.json`; this file gives the reason for each rule i
 - **`github.protect_develop`** - `develop` refuses force-push and deletion; work is pushed to it
   directly.
 - **`github.merge_settings`** - merge commits on and "delete branch on merge" off in a working
-  repo, so merging a `develop` PR never tries to remove `develop`. A publish copy squash-merges
-  each publish branch.
+  repo, so merging a `develop` PR never tries to remove `develop`. A publish copy takes rebase
+  merges only: a rebase keeps the locally made publish commit's author, while a squash or merge
+  commit is authored by GitHub under the account's profile name, which can be a real name.
 
 ## Security
 
