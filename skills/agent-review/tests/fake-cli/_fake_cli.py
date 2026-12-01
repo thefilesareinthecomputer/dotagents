@@ -10,6 +10,7 @@ the calls whose prompt or argv holds the text."""
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -29,6 +30,26 @@ def main(name: str) -> int:
         print("Fetching available models...")
         for slug in spec.get("models", AGY_MODELS):
             print(f"{slug}\t{slug.replace('-', ' ').title()}")
+        return 0
+    if name == "codex" and sys.argv[1:3] == ["debug", "models"]:
+        # the real CLI's listing: JSON with one row per slug; spec["windows"] maps slug -> context_window
+        # spec["levels"] maps slug -> the levels its row lists, as the real rows do ({"effort": name, ...})
+        windows, levels = spec.get("windows") or {}, spec.get("levels") or {}
+        rows = [{"slug": slug, "visibility": "list", "priority": i,
+                 **({"context_window": windows[slug]} if windows.get(slug) else {}),
+                 **({"supported_reasoning_levels": [{"effort": lv, "description": lv} for lv in levels[slug]]}
+                    if slug in levels else {})}
+                for i, slug in enumerate(dict.fromkeys([*windows, *levels]))]
+        print(json.dumps({"models": rows}))
+        return 0
+    if name == "agent" and sys.argv[1:] == ["models"]:
+        # the real CLI: a header, then one `<slug> - <label>` per line; without spec["models"] it lists nothing
+        if "models" not in spec:
+            print("error: could not list models", file=sys.stderr)
+            return 1
+        print("Available models\n")
+        for slug in spec["models"]:
+            print(f"{slug} - {slug}")
         return 0
     if spec.get("hang") and spec.get("hang_when", "") in stdin + "\n".join(sys.argv):
         os.execv(sys.executable, [sys.executable, "-c", HANGER, spec["hang"]])
@@ -62,6 +83,15 @@ def main(name: str) -> int:
                                  "env": sorted(os.environ), "sandboxed": write_outside == "denied",
                                  "write_outside": write_outside}) + "\n")
     text = spec.get("text", f"Review from {name}: the files say so.")
+    # a model that read its whole input repeats the INPUT-END line the prompt ends with; the
+    # prompt is on stdin, on argv, or (agy's file route) in prompt.md. "skip_input_end" opts out.
+    held = stdin + "\n".join(sys.argv)
+    prompt_file = Path(os.getcwd()) / "prompt.md"
+    if name == "agy" and prompt_file.is_file():
+        held += prompt_file.read_text(encoding="utf-8")
+    nonce = re.findall(r"INPUT-END-[0-9a-f]{16}", held)
+    if nonce and not spec.get("skip_input_end"):
+        text = text + "\n" + nonce[-1]
     fail = spec.get("fail")
     if name == "claude":
         model = spec.get("model") or sys.argv[sys.argv.index("--model") + 1]

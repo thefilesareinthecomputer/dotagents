@@ -1,0 +1,8 @@
+{
+  "members": ["claude", "claude-2", "codex", "cursor", "antigravity", "glm"],
+  "seats": {
+    "claude-2": {"harness": "claude", "model": "claude-opus-5-5", "effort": "high"},
+    "codex-2": {"harness": "codex", "model": "<a second model `codex debug models` lists>", "effort": "high"},
+    "mistral": {"harness": "ollama", "model": "mistral-large-4:cloud", "effort": "high"}
+  }
+}

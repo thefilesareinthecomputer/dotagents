@@ -151,7 +151,24 @@ argument-driven (`argument-hint`), not model-triggered.
   shells, servers and background work. Each one spawns through a byte-identical
   copy of `scripts/procguard.py`, so every child has a time limit, its whole
   process group stops on every exit path, and models are released.
-  `scripts/check_spawns.py` enforces the rules.
+  `scripts/check_spawns.py` lints each spawn site; the repo's
+  `tests/test_procguard_copies.py` keeps the copies byte-identical.
+
+## Every machine, not this one (core tenet)
+
+A skill runs on several machines, each with its own home folder, OS version,
+installed tools, models, memory and harness versions. It never assumes the one
+it was written on:
+
+- Paths come from `~`, `$HOME`, the skill's own location or an argument, never a
+  literal home folder, user name or one machine's folder layout.
+- Tools, models and versions are probed at run time; a missing one stops with a
+  message naming what to install, not a traceback.
+- Limits (memory, cores, model size, timeouts) are read or passed in, never tuned
+  to one machine's hardware.
+- Machine facts (names, term lists, tokens) live in gitignored manifests or are
+  asked live.
+- A test that passes only on the author's machine is a failing test.
 
 ## Cross-OS scripts
 
@@ -189,6 +206,8 @@ Run over `skills/*/SKILL.md`, `agents/*.md`, `commands/*.md`:
    actually uses it in?
 8. Spawns: `scripts/check_spawns.py <skill-dir>` exits 0.
 9. Cross-OS: `scripts/check_portable.py <changed scripts>` exits 0.
+10. Every machine: no literal home path, user name, machine name, or a limit
+    or tool version tuned to one machine (see the core tenet above).
 
 ## Tooling
 
@@ -205,14 +224,16 @@ Run over `skills/*/SKILL.md`, `agents/*.md`, `commands/*.md`:
 - `scripts/procguard.py` is the spawn guard every process-starting skill copies.
   `scripts/check_spawns.py` lints spawns, or with `--inventory` lists every spawn
   site.
-- `scripts/check_portable.py` lints scripts for constructs that break on Windows.
+- `scripts/check_portable.py` lints Python scripts for constructs that break on Windows.
+  It does not read shell, PowerShell or cmd files; review those by hand.
 
 ### Eval convention
 
 **Trigger evals run on `scripts/trigger_eval.py`, which measures what a real
-session does.** For each case it runs `claude -p` on this station, with the skill as
-installed (`sync-skills.sh` first for a new one), in a fresh git project, six probes
-at a time (`--jobs`), and scores the result:
+session does.** For each case it runs `claude -p` on the local machine, with the skill as
+installed (run the repo-root `sync-skills.sh` first for a new one, which links it into
+`~/.claude/skills`), in a fresh git project, six probes at a time (`--jobs`), and scores
+the result. It needs the `claude` CLI signed in, and macOS or Linux:
 
 - **The fixture.** A skill whose cases name files (`tasks/SPEC-X.md`, a vault, a
   board) ships invented stand-ins under `evals/fixture/`, mirroring the real layout;
@@ -226,14 +247,16 @@ at a time (`--jobs`), and scores the result:
 - **The model is pinned** to a full ID (`claude-sonnet-5-5`), and a probe that
   reports another model stops the run.
 
-Usage:
+Usage, from the repo root:
 
-    python3 scripts/trigger_eval.py skills/<name>                  # 3 runs per case
-    python3 scripts/trigger_ab.py <name> --dry-run                  # A/B call count
+    python3 skills/skill-authoring/scripts/trigger_eval.py skills/<name>       # 3 runs per case
+    python3 skills/skill-authoring/scripts/trigger_ab.py <name> --dry-run      # A/B call count
 
 `--description` writes a variant into the skill's `SKILL.md` for the run and restores
-the file afterwards; `trigger_ab.py` uses it for the old and new variants. A 6-case set
-at 3 runs takes under a minute.
+the file afterwards; `trigger_ab.py` uses it for the old and new variants, and skips a
+skill whose description matches the committed one. A run takes minutes, so start it
+with the Bash tool's `run_in_background` in the guarded form the `background_guard`
+hook requires: `python3 ~/.claude/hooks/procguard.py --timeout 1800 -- python3 ...`.
 
 The plugin's `run_eval.py` registered a renamed command copy and scored only the
 first tool call, so a model that looked around first, or saw the real skill
@@ -264,14 +287,14 @@ installed beside the copy, scored a miss. Results recorded with it before
   It lists every case whose verdict flipped, and a regression exits 1.
   `--dry-run` prints the call count (cases x runs x 2), and `--runs 3` settles a flip
   seen at the default of one run.
-  Run it in the background, because a run takes minutes.
+  Run it in the background, in the guarded form above.
 - `tests/` (does the code work) sits alongside `evals/` (does the skill fire and
   behave); they answer different questions and both gate merge. See the test
   convention below for what a skill shipping executable code owes.
 - **A new skill has no committed description to compare**, so run
   `trigger_eval.py` on it directly. Each case costs one `claude -p` per run, stopped
   as soon as the case is decided: a 20-case set at 3 runs is 60 short probes. Run
-  it in the background with its output sent to a file.
+  it in the background, in the guarded form above.
 - **A recall waiver needs evidence from this runner.** Read each failing run's tool
   sequence first: a fixture the case needs, or a description gap, explains most
   misses. Only a precondition no fixture can stand in for (a live database, a

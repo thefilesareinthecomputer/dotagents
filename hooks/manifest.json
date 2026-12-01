@@ -142,12 +142,25 @@
       "bindings": [{"event": "SessionStart", "sources": ["startup", "resume"], "timeout": 15}]
     },
     {
+      "script": "ollama_exposure_check.py",
+      "harnesses": ["claude-code"],
+      "advisory": true,
+      "bindings": [{"event": "SessionStart", "sources": ["startup", "resume"], "timeout": 15}]
+    },
+    {
       "script": "web_fetch_guard.py",
       "harnesses": ["claude-code"],
       "bindings": [
         {"event": "PreToolUse", "matcher": ["web"], "timeout": 10},
         {"event": "PostToolUse", "matcher": ["web"], "timeout": 5},
         {"event": "PostToolUseFailure", "matcher": ["web"], "timeout": 5}
+      ]
+    },
+    {
+      "script": "sanitize_guard.py",
+      "harnesses": ["claude-code"],
+      "bindings": [
+        {"event": "PreToolUse", "matcher": ["web", "web-search", "agent"], "timeout": 10}
       ]
     },
     {

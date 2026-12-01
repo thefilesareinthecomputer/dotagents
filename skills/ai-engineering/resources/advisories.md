@@ -1,7 +1,7 @@
 ---
 name: advisories
 description: Security record per catalogued tool. GENERATED from advisories.tsv by scripts/ledger.py render-advisories - do not hand-edit.
-updated: 2026-11-10
+updated: 2026-11-28
 ---
 
 # Security record
@@ -85,8 +85,20 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-06-05 · high · vuln · [CVE-2026-54077](https://github.com/ArcadeData/arcadedb/security/advisories/GHSA-8w86-m9h8-hvqg) - IMPORT DATABASE allows SSRF and arbitrary local file read by authenticated users
 - 2026-04-27 · critical · vuln · [CVE-2026-44221](https://github.com/ArcadeData/arcadedb/security/advisories/GHSA-fxc7-fm93-6q77) - Cross-database authorization bypass and unsecured newly-created databases
 
-## https://github.com/BerriAI/litellm - **pattern**: 1 supply-chain or malicious-release incident(s); 12 critical/high advisories
+## https://github.com/BerriAI/litellm - **pattern**: 1 supply-chain or malicious-release incident(s); 15 critical/high advisories
 
+- 2026-11-24 · high · vuln · [CVE-2026-93355](https://github.com/BerriAI/litellm/security/advisories/GHSA-w5h5-479w-p5hx) - JWT and SSO email fallback can sign in as another user when the IdP lets users choose their email address
+- 2026-11-24 · medium · vuln · [GHSA-p377-4hwj-f3fh](https://github.com/BerriAI/litellm/security/advisories/GHSA-p377-4hwj-f3fh) - Bulk user update with all_users=true stored passwords in plaintext
+- 2026-11-23 · medium · vuln · [GHSA-2364-6whj-g7vx](https://github.com/BerriAI/litellm/security/advisories/GHSA-2364-6whj-g7vx) - Authenticated users can read proxy-wide cache activity and every key alias via /global/activity/cache_hits
+- 2026-11-23 · medium · vuln · [GHSA-28j3-9x3h-556f](https://github.com/BerriAI/litellm/security/advisories/GHSA-28j3-9x3h-556f) - Unauthenticated /public/mcp_hub lists every MCP server by default
+- 2026-11-23 · medium · vuln · [GHSA-34v7-jqrg-944p](https://github.com/BerriAI/litellm/security/advisories/GHSA-34v7-jqrg-944p) - Persistent Global Callback Injection Enables Cross-User Data Exfiltration in LiteLLM Proxy
+- 2026-11-23 · medium · vuln · [GHSA-fjxr-j47c-4x2x](https://github.com/BerriAI/litellm/security/advisories/GHSA-fjxr-j47c-4x2x) - Authenticated users can read any tenant's request tags and spend via /spend/tags
+- 2026-11-23 · high · vuln · [GHSA-m8fp-3f3g-j5p7](https://github.com/BerriAI/litellm/security/advisories/GHSA-m8fp-3f3g-j5p7) - Persistent Deployment Poisoning via Client-Side api_base in LiteLLM Proxy
+- 2026-11-23 · low · vuln · [GHSA-mpqq-3cc5-fgh2](https://github.com/BerriAI/litellm/security/advisories/GHSA-mpqq-3cc5-fgh2) - Virtual keys stored unhashed in spend logs and logging callbacks when a request fails authorization checks
+- 2026-11-23 · medium · vuln · [GHSA-wpm4-hgr2-xjwr](https://github.com/BerriAI/litellm/security/advisories/GHSA-wpm4-hgr2-xjwr) - Team and key router_settings fallbacks can route requests to models the caller is not allowed to use
+- 2026-11-23 · medium · vuln · [GHSA-xpf6-jpp2-mm7r](https://github.com/BerriAI/litellm/security/advisories/GHSA-xpf6-jpp2-mm7r) - Request headers, including Authorization and Cookie, stored in spend logs when prompt logging is enabled
+- 2026-11-20 · medium · vuln · [GHSA-4xm2-x5g5-wc8q](https://github.com/BerriAI/litellm/security/advisories/GHSA-4xm2-x5g5-wc8q) - Virtual keys with no assigned user can read metadata of other userless keys via /key/info
+- 2026-11-12 · high · vuln · [GHSA-2rwg-2wh4-7c4f](https://github.com/BerriAI/litellm/security/advisories/GHSA-2rwg-2wh4-7c4f) - Authenticated secret exfiltration via Azure Entra credential parameters in the request body
 - 2026-10-27 · critical · vuln · [GHSA-w4c7-34wj-hqm8](https://github.com/BerriAI/litellm/security/advisories/GHSA-w4c7-34wj-hqm8) - Unauthenticated file read leaks master key on Enterprise proxy
 - 2026-10-01 · high · vuln · [GHSA-g5ff-637f-6q2m](https://github.com/BerriAI/litellm/security/advisories/GHSA-g5ff-637f-6q2m) - internal_user_viewer arbitrary local file read via `vertex_ai_credentials`
 - 2026-09-30 · critical · vuln · [CVE-2026-114612](https://github.com/BerriAI/litellm/security/advisories/GHSA-7hp6-4w63-5g45) - Privilege Escalation to Proxy Admin via Cross-Domain Reuse of the Salt Key
@@ -106,6 +118,12 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-04-03 · high · vuln · [CVE-2026-35029](https://github.com/BerriAI/litellm/security/advisories/GHSA-53mr-6c8q-9789) - Privilege escalation via unrestricted proxy configuration endpoint
 - 2026-04-03 · critical · vuln · [CVE-2026-35030](https://github.com/BerriAI/litellm/security/advisories/GHSA-jjhc-v7c2-5hh6) - Authentication bypass via OIDC userinfo cache key collision
 - 2026-03-24 · critical · malicious-release · [PYPI-litellm-1.82.7-1.82.8](https://docs.litellm.ai/blog/security-update-march-2026) - Malicious litellm 1.82.7 and 1.82.8 published to PyPI and quarantined after about 40 minutes; maintainers believe a compromised CI dependency (Trivy) was the origin
+
+## https://github.com/EverMind-AI/EverOS - **pattern**: 3 critical/high advisories
+
+- 2026-11-25 · high · vuln · [GHSA-wrfw-xrp7-7pf4](https://github.com/EverMind-AI/EverOS/security/advisories/GHSA-wrfw-xrp7-7pf4) - Cross-origin local file disclosure via permissive CORS and unrestricted file:// ingestion
+- 2026-07-30 · high · vuln · [CVE-2026-115875](https://github.com/EverMind-AI/EverOS/security/advisories/GHSA-grm3-hcqf-hm28) - Path traversal in EverOS knowledge document upload via unvalidated filename
+- 2026-06-19 · high · vuln · [CVE-2026-58499](https://github.com/EverMind-AI/EverOS/security/advisories/GHSA-c795-2g9c-j48m) - Path traversal in EverOS /api/v1/memory/add via unvalidated sender_id
 
 ## https://github.com/HKUDS/LightRAG - **pattern**: 12 critical/high advisories
 
@@ -144,6 +162,17 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-03-27 · high · vuln · [CVE-2026-33654](https://github.com/HKUDS/nanobot/security/advisories/GHSA-4gmr-2vc8-7qh3) - Zero-Click Indirect Prompt Injection and Authentication Bypass via Email Polling
 - 2026-03-11 · critical · vuln · [CVE-2026-31977](https://github.com/HKUDS/nanobot/security/advisories/GHSA-g6cf-xjwr-pm77) - `is_allowed` Authorization Bypass via `|`-Separated Sender ID Injection
 
+## https://github.com/LMCache/LMCache - **pattern**: 6 critical/high advisories
+
+- 2026-11-23 · critical · vuln · [GHSA-hhqh-8jpj-27rf](https://github.com/LMCache/LMCache/security/advisories/GHSA-hhqh-8jpj-27rf) - Unauthenticated proxy reaches any local UNIX socket, giving environment disclosure and remote code execution
+- 2026-11-23 · medium · vuln · [GHSA-jg4p-wprm-8hph](https://github.com/LMCache/LMCache/security/advisories/GHSA-jg4p-wprm-8hph) - KV cache shared across LoRA adapters and the base model in multiprocess mode
+- 2026-11-18 · high · vuln · [GHSA-59pj-5774-xp3f](https://github.com/LMCache/LMCache/security/advisories/GHSA-59pj-5774-xp3f) - Legacy LMCacheServer accepts unvalidated TCP message lengths, enabling denial of service
+- 2026-11-18 · medium · vuln · [GHSA-799h-gjjf-wfm7](https://github.com/LMCache/LMCache/security/advisories/GHSA-799h-gjjf-wfm7) - LMCache RESP client can exhaust memory on unterminated server response
+- 2026-11-18 · critical · vuln · [GHSA-qr43-hv93-6x7p](https://github.com/LMCache/LMCache/security/advisories/GHSA-qr43-hv93-6x7p) - Unauthenticated pickle deserialization in LMCache multiprocess commit_store (distinct sink from CVE-2026-105192)
+- 2026-11-18 · high · vuln · [GHSA-xv3r-8wjc-26q5](https://github.com/LMCache/LMCache/security/advisories/GHSA-xv3r-8wjc-26q5) - Unauthenticated clients can overwrite reusable KV cache entries
+- 2026-10-30 · critical · vuln · [CVE-2026-107204](https://github.com/LMCache/LMCache/security/advisories/GHSA-7p86-8g3v-vgv9) - Unauthenticated code execution through the /run_script endpoint in LMCache through 0.5.5
+- 2026-10-13 · critical · vuln · [CVE-2026-105192](https://github.com/LMCache/LMCache/security/advisories/GHSA-w5f2-9q9c-ff4h) - Remote code execution via unsafe deserialization in multiprocess mode transport
+
 ## https://github.com/LearningCircuit/local-deep-research - **pattern**: 3 critical/high advisories
 
 - 2026-09-13 · medium · vuln · [GHSA-6hgg-v642-2r66](https://github.com/LearningCircuit/local-deep-research/security/advisories/GHSA-6hgg-v642-2r66) - User-configurable SearXNG URLs allowed requests to internal services
@@ -174,14 +203,61 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-11-01 · high · vuln · [GHSA-jj3q-3mpv-f853](https://github.com/TableProApp/TablePro/security/advisories/GHSA-jj3q-3mpv-f853) - External statement gate classifies some writes and file access as reads
 - 2026-11-01 · critical · vuln · [GHSA-rhxc-5m3h-r5ch](https://github.com/TableProApp/TablePro/security/advisories/GHSA-rhxc-5m3h-r5ch) - Git status in a linked folder runs commands from the repository configuration
 
+## https://github.com/aaif-goose/goose - **pattern**: 4 critical/high advisories
+
+- 2026-11-26 · high · vuln · [GHSA-422j-768j-jmgx](https://github.com/aaif-goose/goose/security/advisories/GHSA-422j-768j-jmgx) - Recipe parameter template injection on ACP session load runs shell commands
+- 2026-11-26 · high · vuln · [GHSA-48cx-gcc2-3hmh](https://github.com/aaif-goose/goose/security/advisories/GHSA-48cx-gcc2-3hmh) - Goose Desktop loads .env from cwd, so a cloned repo can run code at launch
+- 2026-11-26 · high · vuln · [GHSA-5pvv-4hwj-j3mj](https://github.com/aaif-goose/goose/security/advisories/GHSA-5pvv-4hwj-j3mj) - Forged tool approvals in imported sessions run shell commands on open
+- 2026-07-24 · high · vuln · [CVE-2026-72718](https://github.com/aaif-goose/goose/security/advisories/GHSA-r5pp-p5r8-466r) - Arbitrary command execution in goose CLI via `goose review` via git core.fsmonitor
+
 ## https://github.com/anomalyco/opencode - **pattern**: 3 critical/high advisories
 
 - 2026-09-24 · high · vuln · [GHSA-632h-h47v-g4x4](https://github.com/anomalyco/opencode/security/advisories/GHSA-632h-h47v-g4x4) - Cross-site OpenCode server upgrade request can install arbitrary packages for npm-based installations
 - 2026-01-12 · high · vuln · [CVE-2026-22812](https://github.com/anomalyco/opencode/security/advisories/GHSA-vxw4-wv6m-9hhh) - Unauthenticated HTTP Server Allows Arbitrary Command Execution
 - 2026-01-12 · critical · vuln · [CVE-2026-22813](https://github.com/anomalyco/opencode/security/advisories/GHSA-c83v-7274-4vgp) - Malicious website can execute commands on the local system through XSS in the OpenCode web UI
 
-## https://github.com/docling-project/docling - **pattern**: 5 critical/high advisories
+## https://github.com/codewhale-hq/Codewhale - **pattern**: 14 critical/high advisories
 
+- 2026-11-12 · high · vuln · [CVE-2026-83816](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-3mgh-93r5-r7jf) - exec_shell parallel-readonly classifier auto-approves fd/rg/git grep exec flags enabling silent RCE
+- 2026-11-12 · high · vuln · [CVE-2026-83817](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-8hp3-xxrg-v9c8) - Automation auto_approve defaults to true, bypassing the task-path hardening fix for silent recurring agent execution
+- 2026-07-16 · high · vuln · [GHSA-62f5-cp2p-vq95](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-62f5-cp2p-vq95) - Project config `instructions` override enables arbitrary file read into AI system prompt via cloned repository
+- 2026-07-16 · high · vuln · [GHSA-6v2g-fpxh-pmmh](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-6v2g-fpxh-pmmh) - SSRF bypass - TOCTOU on DNS failure for DNS pinning
+- 2026-07-16 · critical · vuln · [GHSA-7j5w-7r7x-9v27](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-7j5w-7r7x-9v27) - Argument Injection in `git_show` Tool Allows Arbitrary File Write Without Approval
+- 2026-07-16 · high · vuln · [GHSA-c6mw-8xh8-gpq6](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-c6mw-8xh8-gpq6) - Argument Injection in `git_blame` Tool Allows Arbitrary File Read Without Approval
+- 2026-07-16 · high · vuln · [GHSA-g29h-pfmp-qp9r](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-g29h-pfmp-qp9r) - exec_shell_interact sends LLM-controlled input to a running shell without an approval prompt (privilege escalation)
+- 2026-07-16 · high · vuln · [GHSA-gx45-xrj5-g6c4](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-gx45-xrj5-g6c4) - (CVE-2026-75911) Project config `allow_shell` override enables arbitrary shell command execution via cloned repository
+- 2026-07-16 · high · vuln · [GHSA-h539-c7r8-3xq4](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-h539-c7r8-3xq4) - js_execution leaks parent environment to model context via missing env scrub
+- 2026-07-16 · medium · vuln · [GHSA-w7wx-5q49-r59w](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-w7wx-5q49-r59w) - image_analyze follows workspace symlinks, leaking external file bytes
+- 2026-07-16 · high · vuln · [GHSA-wrj3-vj8c-784f](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-wrj3-vj8c-784f) - rlm_eval auto-approves arbitrary Python execution, bypassing the user's approval policy (RCE)
+- 2026-05-10 · high · vuln · [CVE-2026-45373](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-88gh-2526-gfrr) - SSRF IPV6 bypass
+- 2026-05-10 · critical · vuln · [CVE-2026-45374](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-72w5-pf8h-xfp4) - task_create Insecure Defaults Enable RCE via Prompt Injection in Project Files
+- 2026-05-09 · high · vuln · [CVE-2026-45310](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-96ff-gc8g-wpvg) - SSRF via HTTP Redirect Bypass in fetch_url Tool
+- 2026-05-09 · critical · vuln · [CVE-2026-45311](https://github.com/codewhale-hq/Codewhale/security/advisories/GHSA-wx44-2q6h-j6p8) - run_tests Tool Enables RCE via Malicious Repository Without Approval
+
+## https://github.com/copilotkit/copilotkit - **pattern**: 4 critical/high advisories
+
+- 2026-11-24 · high · vuln · [GHSA-3w7c-xq6m-jjwx](https://github.com/CopilotKit/CopilotKit/security/advisories/GHSA-3w7c-xq6m-jjwx) - @copilotkit/channels-core: inline action ids are not bound to their conversation, allowing cross-conversation action invocation
+- 2026-11-24 · critical · vuln · [GHSA-5g7p-q5gj-xqqx](https://github.com/CopilotKit/CopilotKit/security/advisories/GHSA-5g7p-q5gj-xqqx) - @copilotkit/channels-teams: unauthenticated agent access, bot token disclosure, and attachment SSRF
+- 2026-11-24 · high · vuln · [GHSA-9wvp-77p3-9wf3](https://github.com/CopilotKit/CopilotKit/security/advisories/GHSA-9wvp-77p3-9wf3) - Runtime thread routes allow cross-user read, replay, clear and stop of conversation threads
+- 2026-11-18 · high · vuln · [GHSA-wqvw-w93g-337m](https://github.com/CopilotKit/CopilotKit/security/advisories/GHSA-wqvw-w93g-337m) - @copilotkit/runtime: SSRF in BuiltInAgent attachment and media URL downloads
+
+## https://github.com/docling-project/docling - **pattern**: 6 critical/high advisories
+
+- 2026-11-26 · medium · vuln · [GHSA-22fq-rcgj-7r62](https://github.com/docling-project/docling/security/advisories/GHSA-22fq-rcgj-7r62) - iWork backends limit Snappy decompression per member, not per document, so a small file can exhaust memory
+- 2026-11-26 · medium · vuln · [GHSA-5vv3-8qw3-vx9m](https://github.com/docling-project/docling/security/advisories/GHSA-5vv3-8qw3-vx9m) - PPTX backend looks up each table cell with an XPath query over the whole table, so a small file can exhaust CPU
+- 2026-11-26 · high · vuln · [GHSA-73f3-fm24-hwwp](https://github.com/docling-project/docling/security/advisories/GHSA-73f3-fm24-hwwp) - docling CLI loads a .env file from the working directory or a parent directory, so an untrusted folder can run a program or redirect convert-remote
+- 2026-11-26 · medium · vuln · [GHSA-93mg-6p66-56j5](https://github.com/docling-project/docling/security/advisories/GHSA-93mg-6p66-56j5) - LaTeX backend expands user-defined macros without a limit, so a small .tex file can exhaust memory and CPU
+- 2026-11-26 · medium · vuln · [GHSA-hf4h-9fqx-vxqc](https://github.com/docling-project/docling/security/advisories/GHSA-hf4h-9fqx-vxqc) - Generic ZIP input decompresses members without a default size limit, so a small archive can exhaust memory
+- 2026-11-26 · medium · vuln · [GHSA-j6r9-346p-3jwx](https://github.com/docling-project/docling/security/advisories/GHSA-j6r9-346p-3jwx) - EPUB, PPTX and XLSX backends process one archive member once per reference, so a small file can exhaust memory and CPU
+- 2026-11-26 · medium · vuln · [GHSA-ph55-ff4r-394x](https://github.com/docling-project/docling/security/advisories/GHSA-ph55-ff4r-394x) - METS-GBS input reads tar extended-header data without a limit, so a small archive can exhaust memory
+- 2026-11-19 · medium · vuln · [GHSA-39r3-7827-8r2r](https://github.com/docling-project/docling/security/advisories/GHSA-39r3-7827-8r2r) - XLSX and AsciiDoc backends size table work by declared ranges and spans, so a small file can exhaust memory
+- 2026-11-19 · medium · vuln · [GHSA-4gw8-58r9-7492](https://github.com/docling-project/docling/security/advisories/GHSA-4gw8-58r9-7492) - USPTO patent XML backend joins text in quadratic time, so a small file can exhaust CPU
+- 2026-11-19 · medium · vuln · [GHSA-5246-gwx6-qh49](https://github.com/docling-project/docling/security/advisories/GHSA-5246-gwx6-qh49) - Embedded pictures choose their own Pillow decoder, so an EPS picture in an Office document runs Ghostscript when it is installed
+- 2026-11-19 · medium · vuln · [GHSA-7hgp-2gq7-jfvr](https://github.com/docling-project/docling/security/advisories/GHSA-7hgp-2gq7-jfvr) - PPTX and DOCX backends size chart data by the declared point count, so a small file can exhaust memory
+- 2026-11-19 · low · vuln · [GHSA-fjj3-mv58-3ggf](https://github.com/docling-project/docling/security/advisories/GHSA-fjj3-mv58-3ggf) - Legacy Office conversion through LibreOffice follows linked images, so a crafted .xls can embed a local image or PDF despite enable_local_fetch=False
+- 2026-11-19 · medium · vuln · [GHSA-g38r-q9hq-84mq](https://github.com/docling-project/docling/security/advisories/GHSA-g38r-q9hq-84mq) - METS-GBS backend resizes page images to the size declared in the OCR data without a pixel limit, so a small archive can exhaust memory
+- 2026-11-19 · medium · vuln · [GHSA-gv93-x34v-mgwq](https://github.com/docling-project/docling/security/advisories/GHSA-gv93-x34v-mgwq) - PPTX backend decompresses archive members without a size limit, so a small presentation can exhaust memory
+- 2026-11-19 · medium · vuln · [GHSA-p85c-4jcv-5vh7](https://github.com/docling-project/docling/security/advisories/GHSA-p85c-4jcv-5vh7) - ODS backend expands repeated rows and columns without a limit, so a small spreadsheet can exhaust CPU and memory
 - 2026-10-23 · medium · vuln · [GHSA-48p5-hc4j-vw33](https://github.com/docling-project/docling/security/advisories/GHSA-48p5-hc4j-vw33) - Unbounded merged-cell and hyperlink ranges in the XLSX backend cause memory exhaustion
 - 2026-10-23 · low · vuln · [GHSA-69wq-5mw3-2r48](https://github.com/docling-project/docling/security/advisories/GHSA-69wq-5mw3-2r48) - XBRL backend does not check taxonomy URLs when remote fetch is enabled (SSRF and local-fetch bypass)
 - 2026-10-23 · medium · vuln · [GHSA-75hv-jmgq-436v](https://github.com/docling-project/docling/security/advisories/GHSA-75hv-jmgq-436v) - LaTeX backend does not bound \multicolumn spans, so a tiny .tex file can exhaust memory
@@ -218,8 +294,33 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2025-08-26 · high · vuln · [CVE-2025-57818](https://github.com/firecrawl/firecrawl/security/advisories/GHSA-p2wg-prhf-jx79) - SSRF Vulnerability via malicious webhook
 - 2024-12-30 · high · vuln · [CVE-2024-56800](https://github.com/firecrawl/firecrawl/security/advisories/GHSA-vjp8-2wgg-p734) - SSRF Vulnerability via malicious scrape target
 
-## https://github.com/google/agentmesh - **pattern**: 3 critical/high advisories
+## https://github.com/ggml-org/llama.cpp - **pattern**: 6 critical/high advisories
 
+- 2026-03-26 · critical · vuln · [CVE-2026-34159](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-j8rj-fmpv-wcxw) - Unauthenticated RCE via GRAPH_COMPUTE buffer=0 bypass in llama.cpp RPC backend
+- 2026-03-18 · high · vuln · [CVE-2026-33298](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-96jg-mvhq-q7q7) - Heap Buffer Overflow via Integer Overflow in GGUF Tensor Parsing
+- 2026-03-12 · high · vuln · [CVE-2026-27940](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-3p4r-fq3f-q74v) - Heap Buffer Overflow via Integer Overflow in `mem_size` Calculation — Bypass of CVE-2025-53630 Fix
+- 2026-01-05 · low · vuln · [CVE-2026-21869](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-8947-pfff-2f3c) - Out-of-bounds Write in llama.cpp llama-server
+- 2025-07-10 · high · vuln · [CVE-2025-53630](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-vgg9-87g3-85w8) - Integer Overflow in GGUF Parser can lead to Heap Out-of-Bounds Read/Write in gguf
+- 2025-06-25 · medium · vuln · [GHSA-g4cc-763q-h9h6](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-g4cc-763q-h9h6) - Heap-based Buffer Over-read in llama_model_load
+- 2025-06-23 · high · vuln · [CVE-2025-52566](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-7rxv-5jhh-j6xx) - Tokenizer signed vs. unsigned heap overflow
+- 2025-06-14 · high · vuln · [CVE-2025-49847](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-8wwf-w4qm-gpqr) - Buffer Overflow in llama.cpp via Malicious GGUF Model – Exploitable via Vocabulary Loading (`llama_vocab::impl::token_to_piece`)
+- 2024-08-12 · medium · vuln · [CVE-2024-42477](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-mqp6-7pv6-fqjf) - global-buffer-overflow in ggml_type_size
+- 2024-08-12 · medium · vuln · [CVE-2024-42478](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-5vm9-p64x-gqw9) - Arbitrary Address Read in rpc_server::get_tensor
+- 2024-08-12 · critical · vuln · [CVE-2024-42479](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-wcr5-566p-9cwj) - Write-what-where in rpc_server::set_tensor
+- 2024-07-22 · medium · vuln · [CVE-2024-41130](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-49q7-2jmh-92fp) - Null pointer dereference in gguf_init_from_file
+- 2024-04-26 · high · vuln · [CVE-2024-32878](https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-p5mv-gjc5-mwqv) - Use of Uninitialized Variable Vulnerability in gguf_init_from_file
+
+## https://github.com/google/agentmesh - **pattern**: 7 critical/high advisories
+
+- 2026-11-27 · high · vuln · [GHSA-2g97-3v45-p9f4](https://github.com/google/agentmesh/security/advisories/GHSA-2g97-3v45-p9f4) - Public /ext_authz and gRPC Check endpoints return the brokered upstream credential to any Biscuit-holding caller, violating the documented "agent never holds the credential" invariant
+- 2026-11-27 · medium · vuln · [GHSA-g2j8-hmvc-5r3x](https://github.com/google/agentmesh/security/advisories/GHSA-g2j8-hmvc-5r3x) - /sts/token skips the served_by and audience checks when reading egress destinations fails
+- 2026-11-27 · high · vuln · [GHSA-g9hr-vm84-pjjr](https://github.com/google/agentmesh/security/advisories/GHSA-g9hr-vm84-pjjr) - MCP tool-authorization bypass via Go encoding/json case-insensitive key matching (parser differential between gateway PEP and backend)
+- 2026-11-27 · medium · vuln · [GHSA-gw5v-gc33-3wg6](https://github.com/google/agentmesh/security/advisories/GHSA-gw5v-gc33-3wg6) - One member can hide every provider of a service type: directory answers exceed the frame their readers accept
+- 2026-11-27 · high · vuln · [GHSA-gwq9-733j-cg85](https://github.com/google/agentmesh/security/advisories/GHSA-gwq9-733j-cg85) - `/sts/token` mints a border JWT with another destination's pinned audience, and skips `served_by`/audience checks when the egress policy read fails
+- 2026-11-27 · low · vuln · [GHSA-h9gm-855f-88jw](https://github.com/google/agentmesh/security/advisories/GHSA-h9gm-855f-88jw) - JS and Python SDKs lift a re-ban when an older `/info` answer arrives
+- 2026-11-27 · medium · vuln · [GHSA-qg99-6frq-2h5m](https://github.com/google/agentmesh/security/advisories/GHSA-qg99-6frq-2h5m) - Integer overflow of `expires_in` in the OAuth token exchange mints a Biscuit the node PEP never expires
+- 2026-11-27 · low · vuln · [GHSA-qgh6-qr94-7prg](https://github.com/google/agentmesh/security/advisories/GHSA-qgh6-qr94-7prg) - Node sends the caller's Biscuit to an unverified peer on the MCP data path (call_remote_tool)
+- 2026-11-27 · high · vuln · [GHSA-qp8f-gxq7-x6h9](https://github.com/google/agentmesh/security/advisories/GHSA-qp8f-gxq7-x6h9) - MCP tool-authorization bypass: client-supplied X-Mesh-Mcp-Tool header is trusted and disables body inspection (TAR allowed_tools bypass)
 - 2026-09-06 · critical · vuln · [GHSA-cgmg-9xf6-rrgw](https://github.com/google/agentmesh/security/advisories/GHSA-cgmg-9xf6-rrgw) - Insecure default policy and unrestricted enrollment in SAM enable full mesh compromise
 - 2026-09-06 · high · vuln · [GHSA-hp3x-79wr-rx66](https://github.com/google/agentmesh/security/advisories/GHSA-hp3x-79wr-rx66) - Unauthenticated GET /enroll/status returns an approved peer's Biscuit, which the same control plane then accepts as a bearer credential
 - 2026-09-04 · critical · vuln · [GHSA-r6hp-67wp-c7jx](https://github.com/google/agentmesh/security/advisories/GHSA-r6hp-67wp-c7jx) - Authorization bypass via unauthenticated /libp2p-http ingress in google/sam (Sovereign Agent Mesh)
@@ -333,8 +434,10 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2025-11-05 · high · vuln · [CVE-2025-64439](https://github.com/langchain-ai/langgraph/security/advisories/GHSA-wwqv-p2pp-99h5) - RCE in "json" mode of JsonPlusSerializer
 - 2025-10-29 · high · vuln · [CVE-2025-64104](https://github.com/langchain-ai/langgraph/security/advisories/GHSA-7p73-8jqx-23r8) - SQLite Filter Key SQL Injection POC for SqliteStore
 
-## https://github.com/langflow-ai/langflow - **pattern**: 30 critical/high advisories
+## https://github.com/langflow-ai/langflow - **pattern**: 32 critical/high advisories
 
+- 2026-11-26 · critical · vuln · [CVE-2026-9103](https://github.com/langflow-ai/langflow/security/advisories/GHSA-fjgc-vj2f-77hm) - Unauthenticated Superuser Token Issuance via Default-Enabled auto_login Endpoint
+- 2026-11-17 · critical · vuln · [CVE-2026-7646](https://github.com/langflow-ai/langflow/security/advisories/GHSA-95rw-c7w3-xh7f) - MCP Path Traversal Allows Full-Filesystem Read and JWT Secret Exfiltration Leading to Account Takeover
 - 2026-11-05 · medium · vuln · [GHSA-qvqp-mxh4-f27w](https://github.com/langflow-ai/langflow/security/advisories/GHSA-qvqp-mxh4-f27w) - Langflow URL component: unbounded response size allows denial of service via memory exhaustion
 - 2026-09-28 · critical · vuln · [CVE-2026-105697](https://github.com/langflow-ai/langflow/security/advisories/GHSA-w794-rj3p-xv45) - Langflow &lt; 1.10.3: OS command injection (RCE) via arbitrary command in MCP stdio server configuration
 - 2026-09-28 · medium · vuln · [CVE-2026-105698](https://github.com/langflow-ai/langflow/security/advisories/GHSA-gh98-4phw-6fmw) - Langflow &lt; 1.10.1: Cross-user flow access and vertex execution via deprecated /api/v1/build/{flow_id}/vertices endpoints
@@ -376,6 +479,7 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 
 ## https://github.com/langgenius/dify - **pattern**: 8 critical/high advisories
 
+- 2026-11-14 · medium · vuln · [GHSA-6j8g-rp8v-55vr](https://github.com/langgenius/dify/security/advisories/GHSA-6j8g-rp8v-55vr) - Per-IP Rate Limit Bypass via Spoofable X-Forwarded-For and CF-Connecting-IP Headers
 - 2026-08-19 · high · vuln · [CVE-2026-105761](https://github.com/langgenius/dify/security/advisories/GHSA-ccrj-frp2-c945) - IDOR in AppMCPServer PUT Endpoint Allows Modification of Other Apps' MCP Servers
 - 2026-07-15 · high · vuln · [GHSA-5vmp-5q9h-hmr7](https://github.com/langgenius/dify/security/advisories/GHSA-5vmp-5q9h-hmr7) - Cross-Tenant External API Detail Disclosure
 - 2026-07-15 · high · vuln · [GHSA-9c9q-5rj5-mjj2](https://github.com/langgenius/dify/security/advisories/GHSA-9c9q-5rj5-mjj2) - Cross-Tenant File Preview via Unscoped Console `file_id`
@@ -398,6 +502,34 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2025-04-18 · medium · vuln · [CVE-2025-32796](https://github.com/langgenius/dify/security/advisories/GHSA-hqcx-598m-pjq4) - Unauthorized APP Enable/Disable via API
 - 2025-04-17 · medium · vuln · [CVE-2025-32790](https://github.com/langgenius/dify/security/advisories/GHSA-jp6m-v4gw-5vgp) - Insecure User Role Access Control for APP DSL Exporting
 
+## https://github.com/langroid/langroid - **pattern**: 21 critical/high advisories
+
+- 2026-11-28 · high · vuln · [GHSA-78x2-mgm6-3qgc](https://github.com/langroid/langroid/security/advisories/GHSA-78x2-mgm6-3qgc) - Langroid TaskTool lets a chat user run a parent tool the application registered as not usable
+- 2026-11-28 · medium · vuln · [GHSA-v6ch-vpg9-38xq](https://github.com/langroid/langroid/security/advisories/GHSA-v6ch-vpg9-38xq) - Langroid's default PDF parser (pypdfium2) lacks a decompression budget so a few hundred KB PDF can exhaust process memory (decompression bomb)
+- 2026-11-25 · high · vuln · [GHSA-654h-g4xx-qpxj](https://github.com/langroid/langroid/security/advisories/GHSA-654h-g4xx-qpxj) - The `SYSTEM` prefix of Langroid's interactive input can be forged by chat users, bypassing the USER-origin tool filter and clearing the taint mark to directly trigger handle-only privileged tools.
+- 2026-11-24 · critical · vuln · [GHSA-jccq-v27v-rhjv](https://github.com/langroid/langroid/security/advisories/GHSA-jccq-v27v-rhjv) - Langroid's default pandas sandbox (full_eval=False) allows a sandbox escape to remote code execution
+- 2026-11-21 · low · vuln · [GHSA-599m-2rw9-c28w](https://github.com/langroid/langroid/security/advisories/GHSA-599m-2rw9-c28w) - Retrieved document content is re-parsed as Rich markup when printed via print_long_text(), unlike the project's own escaped call sites
+- 2026-11-19 · high · vuln · [GHSA-mhh2-32xg-4cpg](https://github.com/langroid/langroid/security/advisories/GHSA-mhh2-32xg-4cpg) - Git argument injection in langroid RepoLoader.clone executes arbitrary commands
+- 2026-11-03 · high · vuln · [GHSA-vqhw-xhff-464q](https://github.com/langroid/langroid/security/advisories/GHSA-vqhw-xhff-464q) - Langroid 0.69.18 SQL validator omits SQLite readfile() and writefile()
+- 2026-10-09 · medium · vuln · [GHSA-v46x-w252-4793](https://github.com/langroid/langroid/security/advisories/GHSA-v46x-w252-4793) - DOCX decompression can exhaust resources and bypass max_chunks
+- 2026-10-07 · high · vuln · [GHSA-2xfq-2j89-qc8j](https://github.com/langroid/langroid/security/advisories/GHSA-2xfq-2j89-qc8j) - SQLChatAgent PostgreSQL description extractor interpolates table names into SQL via f-string
+- 2026-07-26 · high · vuln · [GHSA-3gpx-vwr3-xvwx](https://github.com/langroid/langroid/security/advisories/GHSA-3gpx-vwr3-xvwx) - SQLChatAgent SELECT-only allowlist bypassed by data-modifying CTE and SELECT...INTO
+- 2026-07-25 · high · vuln · [GHSA-2j3c-5vm9-xppx](https://github.com/langroid/langroid/security/advisories/GHSA-2j3c-5vm9-xppx) - Handle-only tools invokable by untrusted USER content laundered through RecipientTool/AddRecipientTool
+- 2026-07-25 · high · vuln · [GHSA-4fpx-72j9-gwg3](https://github.com/langroid/langroid/security/advisories/GHSA-4fpx-72j9-gwg3) - Handle-only tools invokable by untrusted USER content laundered through RewindTool via create_llm_response
+- 2026-07-25 · critical · vuln · [GHSA-83w4-crcp-3w4p](https://github.com/langroid/langroid/security/advisories/GHSA-83w4-crcp-3w4p) - CSVGraphAgent.pandas_to_kg executes LLM-generated Cypher without the allow_dangerous_operations validation gate
+- 2026-07-25 · medium · vuln · [GHSA-99m6-3pvg-q66h](https://github.com/langroid/langroid/security/advisories/GHSA-99m6-3pvg-q66h) - RepoLoader follows symlinks and reads local files outside the ingested repository or folder
+- 2026-06-15 · high · vuln · [CVE-2026-55615](https://github.com/langroid/langroid/security/advisories/GHSA-2pq5-3q89-j7cc) - Neo4jChatAgent executes LLM-generated Cypher without validation (prompt-to-Cypher injection; config-conditional RCE), mirroring the SQLChatAgent bug fixed in CVE-2026-25879
+- 2026-06-09 · high · vuln · [CVE-2026-54760](https://github.com/langroid/langroid/security/advisories/GHSA-6xc5-4r68-67fc) - SQLChatAgent dangerous-function blocklist can be bypassed with quoted or schema-qualified pg_read_file calls
+- 2026-06-09 · critical · vuln · [CVE-2026-54769](https://github.com/langroid/langroid/security/advisories/GHSA-q9p7-wqxg-mrhc) - Sandbox Escape to Remote Code Execution via Incomplete `eval()` Mitigation in TableChatAgent
+- 2026-06-09 · high · vuln · [CVE-2026-54771](https://github.com/langroid/langroid/security/advisories/GHSA-gjgq-w2m6-wr5q) - handle_message() executes user-supplied tool JSON without sender verification
+- 2026-05-28 · high · vuln · [CVE-2026-50180](https://github.com/langroid/langroid/security/advisories/GHSA-pmch-g965-grmr) - SQLChatAgent _validate_query blocklist misses pg_read_file family enabling arbitrary file read
+- 2026-05-28 · high · vuln · [CVE-2026-50181](https://github.com/langroid/langroid/security/advisories/GHSA-fg23-3346-88f5) - Path traversal in Langroid file tools allows read/write outside configured current directory
+- 2026-05-27 · critical · vuln · [CVE-2026-25879](https://github.com/langroid/langroid/security/advisories/GHSA-mxfr-6hcw-j9rq) - Security Vulnerability Report: Prompt to SQL Injection leading to RCE in latest Langroid
+- 2026-02-01 · critical · vuln · [CVE-2026-25481](https://github.com/langroid/langroid/security/advisories/GHSA-x34r-63hx-w57f) - Security Vulnerability Report: WAF Bypass Leading to RCE in TableChatAgent
+- 2025-05-20 · critical · vuln · [CVE-2025-46724](https://github.com/langroid/langroid/security/advisories/GHSA-jqq5-wc57-f8hj) - Code Injection vulnerability in TableChatAgent
+- 2025-05-20 · high · vuln · [CVE-2025-46725](https://github.com/langroid/langroid/security/advisories/GHSA-22c2-9gwg-mj59) - Code Injection vulnerability in LanceDocChatAgent through vector_store
+- 2025-05-05 · high · vuln · [CVE-2025-46726](https://github.com/langroid/langroid/security/advisories/GHSA-pw95-88fg-3j6f) - XXE Injection via XMLToolMessage
+
 ## https://github.com/lfnovo/open-notebook - **pattern**: 9 critical/high advisories
 
 - 2026-11-07 · critical · vuln · [GHSA-2wr8-9h8v-j8cm](https://github.com/lfnovo/open-notebook/security/advisories/GHSA-2wr8-9h8v-j8cm) - Remote code execution via React Server Components in the bundled Next.js frontend (CVE-2025-55182)
@@ -412,8 +544,10 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-04-09 · high · vuln · [GHSA-x4q2-89g5-594v](https://github.com/lfnovo/open-notebook/security/advisories/GHSA-x4q2-89g5-594v) - Arbitrary file write via path traversal in file upload
 - 2026-04-07 · high · vuln · [GHSA-5wj9-f8q5-8f9c](https://github.com/lfnovo/open-notebook/security/advisories/GHSA-5wj9-f8q5-8f9c) - SurrealDB injection via unsanitized order_by parameter
 
-## https://github.com/milvus-io/milvus - **pattern**: 4 critical/high advisories
+## https://github.com/milvus-io/milvus - **pattern**: 6 critical/high advisories
 
+- 2026-11-24 · critical · vuln · [GHSA-v48h-wg8v-4qxq](https://github.com/milvus-io/milvus/security/advisories/GHSA-v48h-wg8v-4qxq) - Unauthenticated management endpoints allow configuration changes that disable authentication and compromise the cluster
+- 2026-11-24 · high · vuln · [GHSA-wmff-wfqp-j3gr](https://github.com/milvus-io/milvus/security/advisories/GHSA-wmff-wfqp-j3gr) - Unauthenticated sensitive configuration disclosure through alternate key spellings on the management port
 - 2026-10-28 · medium · vuln · [GHSA-39xr-fgh7-mh3c](https://github.com/milvus-io/milvus/security/advisories/GHSA-39xr-fgh7-mh3c) - Missing authorization on client telemetry administration APIs
 - 2026-10-28 · medium · vuln · [GHSA-6hp9-pxpj-9f64](https://github.com/milvus-io/milvus/security/advisories/GHSA-6hp9-pxpj-9f64) - Import-job status APIs disclose cross-database metadata
 - 2026-10-28 · medium · vuln · [GHSA-9xrh-vcf6-jc93](https://github.com/milvus-io/milvus/security/advisories/GHSA-9xrh-vcf6-jc93) - DescribeCollection cache and ID lookup bypass collection visibility checks
@@ -452,8 +586,9 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2025-05-07 · high · vuln · [GHSA-7hpg-6pc7-cx86](https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-7hpg-6pc7-cx86) - Ollama token leak in `systemSettings.js` (`GHSL-2025-056`)
 - 2024-01-18 · high · vuln · [CVE-2024-22422](https://github.com/Mintplex-Labs/anything-llm/security/advisories/GHSA-xmj6-g32r-fc5q) - Unauthenticated Denial of Service (DOS) attack in File Exports
 
-## https://github.com/mlflow/mlflow - **pattern**: 4 critical/high advisories
+## https://github.com/mlflow/mlflow - **pattern**: 5 critical/high advisories
 
+- 2026-11-13 · high · vuln · [CVE-2026-118628](https://github.com/mlflow/mlflow/security/advisories/GHSA-mr9f-g8qf-4w4j) - Server-Side Request Forgery in the MLflow tracking server via client-supplied artifact locations and model version sources
 - 2026-10-28 · medium · vuln · [GHSA-4449-4cjp-ffp5](https://github.com/mlflow/mlflow/security/advisories/GHSA-4449-4cjp-ffp5) - Missing authorization on gateway secret creation in MLflow basic-auth with workspaces enabled
 - 2026-10-22 · medium · vuln · [CVE-2026-115886](https://github.com/mlflow/mlflow/security/advisories/GHSA-2wqp-q3c6-ccj5) - SSRF on unauthenticated MLflow servers via third-party scorer kwargs in the scorer invoke, register, and GenAI evaluate endpoints
 - 2026-10-13 · high · vuln · [CVE-2026-116690](https://github.com/mlflow/mlflow/security/advisories/GHSA-m65p-9j7q-6w33) - Arbitrary file read on unauthenticated MLflow servers via prompt model version source
@@ -482,6 +617,255 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2025-07-04 · high · vuln · [CVE-2025-53365](https://github.com/modelcontextprotocol/python-sdk/security/advisories/GHSA-j975-95f5-7wqh) - Unhandled Exception in Streamable HTTP Transport Leading to Denial of Service
 - 2025-07-04 · high · vuln · [CVE-2025-53366](https://github.com/modelcontextprotocol/python-sdk/security/advisories/GHSA-3qhf-m339-9g5v) - MCP SDK FastMCP Server Validation Error Leading to Denial of Service
 
+## https://github.com/n8n-io/n8n - **pattern**: 127 critical/high advisories
+
+- 2026-11-26 · medium · vuln · [GHSA-g45f-rmpv-24vc](https://github.com/n8n-io/n8n/security/advisories/GHSA-g45f-rmpv-24vc) - Chroma Vector Store Node Gives Members Access to the Host's Chroma Cloud Account
+- 2026-11-26 · medium · vuln · [GHSA-p3cc-p7wp-f2x7](https://github.com/n8n-io/n8n/security/advisories/GHSA-p3cc-p7wp-f2x7) - Unclaimed WebSocket Upgrade Requests Exhaust File Descriptors in the n8n Server
+- 2026-11-26 · medium · vuln · [GHSA-rqx8-m8xf-23ff](https://github.com/n8n-io/n8n/security/advisories/GHSA-rqx8-m8xf-23ff) - Execution Data Redaction Sends Unredacted Node Errors to the Editor
+- 2026-11-26 · high · vuln · [GHSA-w6f8-8qh4-h3j4](https://github.com/n8n-io/n8n/security/advisories/GHSA-w6f8-8qh4-h3j4) - Expression Sandbox Escape Allows Code Execution in the Main Process
+- 2026-11-13 · high · vuln · [CVE-2026-130166](https://github.com/n8n-io/n8n/security/advisories/GHSA-m7qq-gm3x-v79g) - Invitation Acceptance Endpoint Lets a Member Take Over Pending User Accounts
+- 2026-11-13 · high · vuln · [CVE-2026-130167](https://github.com/n8n-io/n8n/security/advisories/GHSA-q8rc-7m84-mfvj) - Custom Instance Role with User Management Permissions Gives Control of the Owner Account
+- 2026-11-13 · medium · vuln · [GHSA-c772-hjfp-gfc2](https://github.com/n8n-io/n8n/security/advisories/GHSA-c772-hjfp-gfc2) - Integration Nodes Send Authenticated Requests to Unintended API Endpoints
+- 2026-11-13 · medium · vuln · [GHSA-g333-hr44-g82p](https://github.com/n8n-io/n8n/security/advisories/GHSA-g333-hr44-g82p) - AWS Bedrock Nodes Skip SSRF Protection for Custom Runtime Endpoints
+- 2026-11-13 · medium · vuln · [GHSA-h59h-rf6m-7jp5](https://github.com/n8n-io/n8n/security/advisories/GHSA-h59h-rf6m-7jp5) - Workflow Activation Allows Trigger Nodes to Use Credentials the Publisher Cannot Access
+- 2026-10-28 · medium · vuln · [GHSA-2x68-96jw-5r6c](https://github.com/n8n-io/n8n/security/advisories/GHSA-2x68-96jw-5r6c) - SQL Injection via Metadata Filter Key in the Vector Store (OracleDB) Node
+- 2026-10-28 · medium · vuln · [GHSA-426f-xmcv-g8pg](https://github.com/n8n-io/n8n/security/advisories/GHSA-426f-xmcv-g8pg) - OAuth Account Hijack in the End-User Credential Connect Flow via Unauthenticated Callback
+- 2026-10-28 · medium · vuln · [GHSA-4v22-g448-h4rg](https://github.com/n8n-io/n8n/security/advisories/GHSA-4v22-g448-h4rg) - MongoDB Node Update Operations Can Modify Unintended Documents
+- 2026-10-28 · high · vuln · [GHSA-9p7v-45m2-wxgj](https://github.com/n8n-io/n8n/security/advisories/GHSA-9p7v-45m2-wxgj) - Deprecated Code Nodes Allow Code Execution in the n8n Main Process
+- 2026-10-28 · medium · vuln · [GHSA-9qx8-fhxv-w794](https://github.com/n8n-io/n8n/security/advisories/GHSA-9qx8-fhxv-w794) - Browser Use Upload Tool Reads Arbitrary Files from the n8n Server
+- 2026-10-28 · high · vuln · [GHSA-f2cw-9483-7vcp](https://github.com/n8n-io/n8n/security/advisories/GHSA-f2cw-9483-7vcp) - Insecure GraphicsMagick Configuration
+- 2026-10-28 · high · vuln · [GHSA-gx3v-3x3v-f8r5](https://github.com/n8n-io/n8n/security/advisories/GHSA-gx3v-3x3v-f8r5) - Insufficient Isolation in Workflow Expression Evaluation
+- 2026-10-28 · medium · vuln · [GHSA-jmcg-c7p5-q69g](https://github.com/n8n-io/n8n/security/advisories/GHSA-jmcg-c7p5-q69g) - NocoDB Node Sends Its API Token to Attacker-Chosen Hosts When Downloading Attachments
+- 2026-10-28 · medium · vuln · [GHSA-mx4r-96jx-v278](https://github.com/n8n-io/n8n/security/advisories/GHSA-mx4r-96jx-v278) - Asana Trigger: Unauthenticated Request Can Reset Webhook Verification Secret
+- 2026-10-28 · medium · vuln · [GHSA-prmc-fg87-r4gh](https://github.com/n8n-io/n8n/security/advisories/GHSA-prmc-fg87-r4gh) - Credential-Using Nodes Forward Authentication Headers on Cross-Origin Redirects
+- 2026-10-28 · medium · vuln · [GHSA-pwj5-wwm6-g83j](https://github.com/n8n-io/n8n/security/advisories/GHSA-pwj5-wwm6-g83j) - Chat Trigger Embedded Chat Does Not Enforce n8n User Auth on All Requests
+- 2026-10-28 · medium · vuln · [GHSA-rc3w-8jc8-7x3w](https://github.com/n8n-io/n8n/security/advisories/GHSA-rc3w-8jc8-7x3w) - Open Redirect via MCP OAuth Dynamic Client Registration
+- 2026-10-14 · medium · vuln · [GHSA-3c3p-5959-3ghr](https://github.com/n8n-io/n8n/security/advisories/GHSA-3c3p-5959-3ghr) - Unauthenticated Slack Token Exfiltration and Full-Response SSRF via the Slack Trigger Webhook
+- 2026-10-14 · medium · vuln · [GHSA-43v8-hjhm-chjp](https://github.com/n8n-io/n8n/security/advisories/GHSA-43v8-hjhm-chjp) - Chat Hub: chat-only users can register tool types the product already tries to sandbox
+- 2026-10-14 · medium · vuln · [GHSA-65mv-v8rp-54wc](https://github.com/n8n-io/n8n/security/advisories/GHSA-65mv-v8rp-54wc) - Quick Base Node Allows Filter Injection Through the Where Parameter
+- 2026-10-14 · medium · vuln · [GHSA-8crx-5h96-q72q](https://github.com/n8n-io/n8n/security/advisories/GHSA-8crx-5h96-q72q) - Execute Sub-workflow `source: url` / `source: localFile` Bypasses Shared-Workflow Credential Guard
+- 2026-10-14 · medium · vuln · [GHSA-8vrr-mgc5-jg55](https://github.com/n8n-io/n8n/security/advisories/GHSA-8vrr-mgc5-jg55) - Credential Permission Check Skips Inline Sub-Workflow Nodes With a Non-Boolean Disabled Value
+- 2026-10-14 · medium · vuln · [GHSA-crfj-5wv6-8v86](https://github.com/n8n-io/n8n/security/advisories/GHSA-crfj-5wv6-8v86) - SeaTable Trigger Node Stores the API Token in Failed Poll Execution Data
+- 2026-10-14 · medium · vuln · [GHSA-cwm2-vhf5-27q9](https://github.com/n8n-io/n8n/security/advisories/GHSA-cwm2-vhf5-27q9) - Local Gateway Deep-Link Connect Silently Re-pairs to Attacker-Controlled Instance
+- 2026-10-14 · high · vuln · [GHSA-fvv4-gmv9-xqf5](https://github.com/n8n-io/n8n/security/advisories/GHSA-fvv4-gmv9-xqf5) - Prototype Pollution in Workflow History Compaction Causes Denial of Service
+- 2026-10-14 · high · vuln · [GHSA-m7gv-mpg5-7c9v](https://github.com/n8n-io/n8n/security/advisories/GHSA-m7gv-mpg5-7c9v) - Read/Write Files Node Glob Pattern Causes Unbounded Event-Loop Block
+- 2026-10-14 · medium · vuln · [GHSA-mgpr-56r4-5c67](https://github.com/n8n-io/n8n/security/advisories/GHSA-mgpr-56r4-5c67) - OData $filter Injection in Microsoft Outlook and SharePoint v1 Nodes
+- 2026-10-14 · high · vuln · [GHSA-mp7q-23hg-35cf](https://github.com/n8n-io/n8n/security/advisories/GHSA-mp7q-23hg-35cf) - Webhook Responses Without the Sandbox Policy Allow Stored Cross-Site Scripting
+- 2026-10-14 · medium · vuln · [GHSA-pcr3-v5vr-qppf](https://github.com/n8n-io/n8n/security/advisories/GHSA-pcr3-v5vr-qppf) - Per-User Credential Theft via Error-Workflow Execution Context Inheritance
+- 2026-10-14 · medium · vuln · [GHSA-qmvv-q3c9-wpp7](https://github.com/n8n-io/n8n/security/advisories/GHSA-qmvv-q3c9-wpp7) - Credential Secrets Exposed in Execution Error Data of Several Nodes
+- 2026-10-14 · medium · vuln · [GHSA-v9cx-v88r-42vw](https://github.com/n8n-io/n8n/security/advisories/GHSA-v9cx-v88r-42vw) - Credential Permission Check Skips Nodes Whose Default Parameters Are Omitted
+- 2026-10-14 · high · vuln · [GHSA-wvjj-qg37-pv73](https://github.com/n8n-io/n8n/security/advisories/GHSA-wvjj-qg37-pv73) - Crafted Workflow ID Gives Access to Data Tables in Other Projects
+- 2026-09-30 · high · vuln · [GHSA-29xw-66fq-4xc3](https://github.com/n8n-io/n8n/security/advisories/GHSA-29xw-66fq-4xc3) - Stored XSS via Same-Origin Blob URL in the Binary-Data File Preview
+- 2026-09-30 · medium · vuln · [GHSA-2r5r-xgvc-rj4p](https://github.com/n8n-io/n8n/security/advisories/GHSA-2r5r-xgvc-rj4p) - Cross-Project Agent Ownership Transfer via Client-Supplied Agent ID
+- 2026-09-30 · medium · vuln · [GHSA-3p2g-2wpm-8h3g](https://github.com/n8n-io/n8n/security/advisories/GHSA-3p2g-2wpm-8h3g) - Prototype Pollution in the AI Workflow Builder Connection Merge
+- 2026-09-30 · high · vuln · [GHSA-3qcw-p65v-c7vq](https://github.com/n8n-io/n8n/security/advisories/GHSA-3qcw-p65v-c7vq) - Unauthenticated Unbounded OAuth Client Persistence via the Authorize Endpoint
+- 2026-09-30 · medium · vuln · [GHSA-4c7j-qff5-r9cx](https://github.com/n8n-io/n8n/security/advisories/GHSA-4c7j-qff5-r9cx) - Unauthenticated Cross-Project Workflow Execution via Webhook Path-Only Resolution
+- 2026-09-30 · high · vuln · [GHSA-5jr4-xmvf-frmj](https://github.com/n8n-io/n8n/security/advisories/GHSA-5jr4-xmvf-frmj) - Shared Prototype Mutation Through the MCP Workflow-Validation Interpreter Allows Owner Account Takeover
+- 2026-09-30 · high · vuln · [GHSA-5qpp-pqww-h7fp](https://github.com/n8n-io/n8n/security/advisories/GHSA-5qpp-pqww-h7fp) - SQL Injection in the Microsoft SQL Node via Expression Interpolation into the Query Field
+- 2026-09-30 · high · vuln · [GHSA-728h-pmr2-7cgh](https://github.com/n8n-io/n8n/security/advisories/GHSA-728h-pmr2-7cgh) - Send-and-Wait HMAC Bypass Allows Unauthenticated Approval of Waiting Executions
+- 2026-09-30 · high · vuln · [GHSA-866p-xg8v-g2q7](https://github.com/n8n-io/n8n/security/advisories/GHSA-866p-xg8v-g2q7) - Execute Sub-workflow Inline JSON Allows Member to Spoof Workflow Identity for Credential Authorization, Static Data, and Error-Workflow Dispatch
+- 2026-09-30 · medium · vuln · [GHSA-p3pg-xw4f-m72c](https://github.com/n8n-io/n8n/security/advisories/GHSA-p3pg-xw4f-m72c) - Cross-User Agent Chat Resume Allows Hijacking Another User's Pending Tool Approval
+- 2026-09-30 · high · vuln · [GHSA-r6g9-5cpp-ppwr](https://github.com/n8n-io/n8n/security/advisories/GHSA-r6g9-5cpp-ppwr) - Shared-Workflow Credential Check Misses Nested and Tool Inline Sub-Workflows
+- 2026-09-30 · high · vuln · [GHSA-x25p-9mr6-cwgp](https://github.com/n8n-io/n8n/security/advisories/GHSA-x25p-9mr6-cwgp) - Shared-Workflow Credential Check Misses Agent Node Parameter Credentials
+- 2026-09-30 · high · vuln · [GHSA-x5cw-hm7v-q7mj](https://github.com/n8n-io/n8n/security/advisories/GHSA-x5cw-hm7v-q7mj) - n8n Chat Trigger Stored XSS via customCss Parameter on Hosted-Chat Page
+- 2026-09-30 · high · vuln · [GHSA-x8wx-g24x-3549](https://github.com/n8n-io/n8n/security/advisories/GHSA-x8wx-g24x-3549) - Code Execution in the Git Node Log Operation via Unneutralized Repository Configuration
+- 2026-09-16 · medium · vuln · [GHSA-342v-gmh6-738j](https://github.com/n8n-io/n8n/security/advisories/GHSA-342v-gmh6-738j) - Approval Bypass in the Send and Wait Node's Approve Within Chat Mode
+- 2026-09-16 · high · vuln · [GHSA-4wf3-rgqr-xcp3](https://github.com/n8n-io/n8n/security/advisories/GHSA-4wf3-rgqr-xcp3) - SQL Injection in Oracle Database Node Delete Table Drop Operation
+- 2026-09-16 · high · vuln · [GHSA-597w-c3jh-g8fg](https://github.com/n8n-io/n8n/security/advisories/GHSA-597w-c3jh-g8fg) - Path Traversal in Signed Resume URL Generation Enables Cross-Project Approval Forgery
+- 2026-09-16 · medium · vuln · [GHSA-5pg9-2vqx-r6jm](https://github.com/n8n-io/n8n/security/advisories/GHSA-5pg9-2vqx-r6jm) - Unescaped Parameter Interpolation into Third-Party Query Languages Enables Filter Bypass and Bulk Data Disclosure
+- 2026-09-16 · high · vuln · [GHSA-7gjv-rcf8-x5qc](https://github.com/n8n-io/n8n/security/advisories/GHSA-7gjv-rcf8-x5qc) - Duplicate Node IDs Bypass Workflow Credential Tamper Guard, Exposing Credentials to a Shared Workflow Editor
+- 2026-09-16 · high · vuln · [GHSA-7gvh-q9w3-wqqx](https://github.com/n8n-io/n8n/security/advisories/GHSA-7gvh-q9w3-wqqx) - Credential Test Endpoint Resolves Project-Scoped Variables from Attacker-Controlled Project ID
+- 2026-09-16 · high · vuln · [GHSA-89p4-6h98-c7xm](https://github.com/n8n-io/n8n/security/advisories/GHSA-89p4-6h98-c7xm) - Path Traversal in the n8n Node Redirects Public API Calls to Unintended Resources
+- 2026-09-16 · high · vuln · [GHSA-9rhv-fhr8-7q5r](https://github.com/n8n-io/n8n/security/advisories/GHSA-9rhv-fhr8-7q5r) - Inline Agent Node-Tool Introspection Decrypts Any Instance Credential Without Ownership Check
+- 2026-09-16 · medium · vuln · [GHSA-c2wp-6fgc-xjq4](https://github.com/n8n-io/n8n/security/advisories/GHSA-c2wp-6fgc-xjq4) - Stored DOM XSS via Resource Locator Dropdown Link Handling
+- 2026-09-16 · high · vuln · [GHSA-fmmv-p585-7c8x](https://github.com/n8n-io/n8n/security/advisories/GHSA-fmmv-p585-7c8x) - Community Package Install Validation Bypass via PubSub in Queue Mode Deployments
+- 2026-09-16 · high · vuln · [GHSA-gx6g-2hm7-c4xf](https://github.com/n8n-io/n8n/security/advisories/GHSA-gx6g-2hm7-c4xf) - Wekan and Baserow Credentials Leak Account Password to Unvalidated Host via preAuthentication Hook
+- 2026-09-16 · medium · vuln · [GHSA-hwv9-jhc7-f7c4](https://github.com/n8n-io/n8n/security/advisories/GHSA-hwv9-jhc7-f7c4) - Missing Webhook Signature Verification in Webflow Trigger Node Allows Forged Event Injection
+- 2026-09-16 · high · vuln · [GHSA-rqch-9jrh-cr8w](https://github.com/n8n-io/n8n/security/advisories/GHSA-rqch-9jrh-cr8w) - Path Traversal and Query Injection via the Supabase Node Table Name
+- 2026-09-16 · high · vuln · [GHSA-rx55-8qhx-4hwx](https://github.com/n8n-io/n8n/security/advisories/GHSA-rx55-8qhx-4hwx) - Dynamic Credentials Authorize Endpoint Leaks Session Token to Attacker-Controlled Resolver
+- 2026-09-16 · high · vuln · [GHSA-w24g-6454-7w7f](https://github.com/n8n-io/n8n/security/advisories/GHSA-w24g-6454-7w7f) - NoSQL Injection in MongoDB Chat Memory Node Allows Unauthenticated Cross-Session Chat History Disclosure
+- 2026-09-16 · high · vuln · [GHSA-xrqg-3xcp-h45x](https://github.com/n8n-io/n8n/security/advisories/GHSA-xrqg-3xcp-h45x) - Supabase Node Filters (String) Mode Allows PostgREST Filter Injection
+- 2026-09-03 · medium · vuln · [CVE-2026-86073](https://github.com/n8n-io/n8n/security/advisories/GHSA-cw9w-vv67-hf73) - Per-Resource OAuth Consent Bypass via Unbound Refresh Token Resource Substitution
+- 2026-09-02 · medium · vuln · [CVE-2026-86074](https://github.com/n8n-io/n8n/security/advisories/GHSA-q5wm-mgqx-fv2f) - Instance AI Credential Setup Accepts Unvalidated Probe URL from Fetched Content
+- 2026-09-02 · high · vuln · [CVE-2026-86075](https://github.com/n8n-io/n8n/security/advisories/GHSA-hh89-3r9w-qj3j) - Unauthenticated Persistent Storage Exhaustion via OAuth Dynamic Client Registration Endpoint
+- 2026-09-02 · high · vuln · [CVE-2026-86076](https://github.com/n8n-io/n8n/security/advisories/GHSA-hw8v-xxg5-vvvx) - Expression Sandbox Escape via Class-Field Sanitizer Rebinding Can Lead to Code Execution
+- 2026-09-02 · medium · vuln · [CVE-2026-86077](https://github.com/n8n-io/n8n/security/advisories/GHSA-35jj-42hp-8gmq) - Anonymous Approval-Gate Bypass via Reused resumeToken over the Chat WebSocket
+- 2026-09-02 · medium · vuln · [CVE-2026-86078](https://github.com/n8n-io/n8n/security/advisories/GHSA-679f-58pq-4v2c) - Prototype Pollution via Workflow Structure Summary Can Lead to Denial of Service
+- 2026-09-02 · medium · vuln · [CVE-2026-86079](https://github.com/n8n-io/n8n/security/advisories/GHSA-f2cp-m7mv-8jpv) - Path Injection in Elasticsearch and ElasticSecurity Nodes via Unencoded Identifiers
+- 2026-09-02 · medium · vuln · [CVE-2026-86080](https://github.com/n8n-io/n8n/security/advisories/GHSA-5m98-cgcr-xx3q) - GitHub Trigger 422 Reuse Path Skips Webhook Secret Storage, Causing Signature Verification to Fail-Open
+- 2026-09-02 · high · vuln · [CVE-2026-86081](https://github.com/n8n-io/n8n/security/advisories/GHSA-j535-v25q-vx3q) - Regular Expression Denial of Service in the Default Blocked-File-Pattern Match via a Git Node Clone Path
+- 2026-09-02 · high · vuln · [CVE-2026-86082](https://github.com/n8n-io/n8n/security/advisories/GHSA-34ff-336r-5q23) - Domain-Restriction Bypass via Unguarded Model-Search Endpoint in OpenAI Chat Model Node
+- 2026-09-02 · high · vuln · [CVE-2026-86083](https://github.com/n8n-io/n8n/security/advisories/GHSA-6xcw-7xm6-48c6) - Expression Sandbox Escape via Shared Builtin Tampering and Code-Printer Injection Leads to Code Execution
+- 2026-09-02 · medium · vuln · [CVE-2026-86084](https://github.com/n8n-io/n8n/security/advisories/GHSA-pf83-w3f9-8m37) - Disabled OIDC SSO Endpoints Remain Active and Issue Valid Sessions
+- 2026-09-02 · medium · vuln · [CVE-2026-86085](https://github.com/n8n-io/n8n/security/advisories/GHSA-cqr2-h44g-v75v) - Cross-Tenant Project-Member PII Disclosure via Missing Per-Project Scope Check on Role Assignment Endpoints
+- 2026-09-02 · medium · vuln · [CVE-2026-86993](https://github.com/n8n-io/n8n/security/advisories/GHSA-pq6c-vh67-xpm3) - Log Streaming Event Destinations Decrypt Generic-Auth Credentials Without Ownership Check
+- 2026-09-02 · medium · vuln · [CVE-2026-86994](https://github.com/n8n-io/n8n/security/advisories/GHSA-65xw-2v52-jhxc) - Cross-User Active Workflow ID and Lifecycle Event Disclosure via Missing userId Filter
+- 2026-09-02 · medium · vuln · [CVE-2026-86995](https://github.com/n8n-io/n8n/security/advisories/GHSA-qgpw-8g46-w95v) - Git Node branch.&lt;name>.remote Config Key Bypasses Sandbox Path Restriction, Enabling Local Git Repository Read
+- 2026-09-02 · medium · vuln · [CVE-2026-86996](https://github.com/n8n-io/n8n/security/advisories/GHSA-7hgx-277f-7vmg) - Agent Workflow Tool Bypasses Sub-Workflow Caller Policy
+- 2026-09-02 · medium · vuln · [GHSA-fm93-2x43-6676](https://github.com/n8n-io/n8n/security/advisories/GHSA-fm93-2x43-6676) - Git Node File Sandbox Escape via Relative Remote URL Base-Directory Mismatch
+- 2026-09-02 · medium · vuln · [GHSA-hvrx-jc5j-pg3w](https://github.com/n8n-io/n8n/security/advisories/GHSA-hvrx-jc5j-pg3w) - Improper Authorization in Source Control Push Allows Cross-Project Workflow and Credential Deletion
+- 2026-08-19 · high · vuln · [GHSA-4r56-g65c-fm83](https://github.com/n8n-io/n8n/security/advisories/GHSA-4r56-g65c-fm83) - Shared-Workflow Editor Can Exfiltrate Credentials via Workflow Tool Node Inline Sub-Workflow
+- 2026-08-19 · high · vuln · [GHSA-95ph-833c-4wrp](https://github.com/n8n-io/n8n/security/advisories/GHSA-95ph-833c-4wrp) - Gmail and Brevo nodes accept non-string content, enabling local file read and SSRF
+- 2026-08-19 · high · vuln · [GHSA-9x83-43r8-5hwc](https://github.com/n8n-io/n8n/security/advisories/GHSA-9x83-43r8-5hwc) - Expression Sandbox Escape via $fromAI Prototype Leak Leads to Host RCE
+- 2026-08-19 · high · vuln · [GHSA-fg85-4wv2-p98j](https://github.com/n8n-io/n8n/security/advisories/GHSA-fg85-4wv2-p98j) - Expression Sandbox SpreadElement Bypass Enables Persistent Cross-Evaluation Native Object Mutation
+- 2026-08-19 · medium · vuln · [GHSA-jmmj-93rg-6j39](https://github.com/n8n-io/n8n/security/advisories/GHSA-jmmj-93rg-6j39) - Insights API Missing Per-Project Authorization Exposes Workflow Names and Execution Stats Across Projects
+- 2026-08-19 · medium · vuln · [GHSA-jp9j-jr97-w9pj](https://github.com/n8n-io/n8n/security/advisories/GHSA-jp9j-jr97-w9pj) - Legacy Request Helper SSRF Check Validates uri While Axios Dispatches url
+- 2026-08-19 · high · vuln · [GHSA-mwp5-2m32-r54h](https://github.com/n8n-io/n8n/security/advisories/GHSA-mwp5-2m32-r54h) - Git Node Remote Code Execution via Incomplete Repository-Local Configuration Neutralization
+- 2026-08-19 · high · vuln · [GHSA-vrv8-j27g-g7cr](https://github.com/n8n-io/n8n/security/advisories/GHSA-vrv8-j27g-g7cr) - Strapi, SeaTable, and Mailcheck Nodes Leak Decrypted Credential Secrets into Persisted Execution Error Data
+- 2026-08-19 · medium · vuln · [GHSA-wxwj-8wv6-vpw2](https://github.com/n8n-io/n8n/security/advisories/GHSA-wxwj-8wv6-vpw2) - Query Injection in Elasticsearch and Google Cloud Firestore Nodes via Unescaped Expression Interpolation
+- 2026-08-05 · medium · vuln · [GHSA-233r-fpgw-fx8x](https://github.com/n8n-io/n8n/security/advisories/GHSA-233r-fpgw-fx8x) - Edit Image Node Injection Enables Blind SSRF
+- 2026-08-05 · high · vuln · [GHSA-6h4x-896x-fw5m](https://github.com/n8n-io/n8n/security/advisories/GHSA-6h4x-896x-fw5m) - RCE in the n8n Main Process via Path Traversal in MCP Node-Schema Loading
+- 2026-08-05 · high · vuln · [GHSA-953p-jm2c-8h5j](https://github.com/n8n-io/n8n/security/advisories/GHSA-953p-jm2c-8h5j) - MongoDB Node NoSQL Injection in Find, Delete, and Aggregate Operations via Unescaped Expression Interpolation
+- 2026-08-05 · high · vuln · [GHSA-9fqj-7wc5-cwhx](https://github.com/n8n-io/n8n/security/advisories/GHSA-9fqj-7wc5-cwhx) - GraphQL Node Raw Error Re-throw Leaks Decrypted Credential Headers into Persisted Execution Data
+- 2026-08-05 · medium · vuln · [GHSA-9rp2-wm75-c5fj](https://github.com/n8n-io/n8n/security/advisories/GHSA-9rp2-wm75-c5fj) - SSRF Protection Bypass via SearXNG Tool Allows Member Users to Read Internal Service Responses
+- 2026-08-05 · low · vuln · [GHSA-c4f6-59xq-95ww](https://github.com/n8n-io/n8n/security/advisories/GHSA-c4f6-59xq-95ww) - SSRF Protection Bypass via OAuth2 Credential Token Exchange Reflects Internal Response Body
+- 2026-08-05 · medium · vuln · [GHSA-c9c6-rq46-h25v](https://github.com/n8n-io/n8n/security/advisories/GHSA-c9c6-rq46-h25v) - Sandbox Escape in JavaScript Code Node via Prototype Pollution
+- 2026-08-05 · high · vuln · [GHSA-f4f3-2g67-4vhm](https://github.com/n8n-io/n8n/security/advisories/GHSA-f4f3-2g67-4vhm) - Supabase Node PostgREST Filter Injection in Row Get Many, Delete, and Update Operations
+- 2026-08-05 · high · vuln · [GHSA-fh4c-9rr2-p7qc](https://github.com/n8n-io/n8n/security/advisories/GHSA-fh4c-9rr2-p7qc) - Resource Locator Link Preview Expression Injection Allows Cross-User Script Execution
+- 2026-08-05 · high · vuln · [GHSA-m3hg-p5r9-fg9h](https://github.com/n8n-io/n8n/security/advisories/GHSA-m3hg-p5r9-fg9h) - JavaScript Task Runner VM Sandbox Escape via EventEmitter Prototype Pollution Leads to Remote Code Execution
+- 2026-08-05 · high · vuln · [GHSA-m87g-qr43-ccvc](https://github.com/n8n-io/n8n/security/advisories/GHSA-m87g-qr43-ccvc) - Code execution in the n8n Git node via unchecked repository-local git configuration
+- 2026-08-05 · medium · vuln · [GHSA-q3fv-295f-qfpf](https://github.com/n8n-io/n8n/security/advisories/GHSA-q3fv-295f-qfpf) - ReDoS in Filter and Switch Node Regex Matching Allows Worker Denial of Service
+- 2026-08-05 · high · vuln · [GHSA-r4j2-j3wm-q689](https://github.com/n8n-io/n8n/security/advisories/GHSA-r4j2-j3wm-q689) - Snowflake Node Arbitrary File Read and Write via Client-Side Commands
+- 2026-08-05 · high · vuln · [GHSA-rmr5-775f-jvm2](https://github.com/n8n-io/n8n/security/advisories/GHSA-rmr5-775f-jvm2) - Form Node Completion Page Sandbox CSP Bypass Leads to Stored XSS
+- 2026-08-05 · medium · vuln · [GHSA-vfrj-582q-mvcp](https://github.com/n8n-io/n8n/security/advisories/GHSA-vfrj-582q-mvcp) - MCP create_workflow_from_code Accepts Cross-Project Credentials When Auth Type Is an Expression
+- 2026-08-05 · medium · vuln · [GHSA-wcv8-x773-j96r](https://github.com/n8n-io/n8n/security/advisories/GHSA-wcv8-x773-j96r) - GraphQL Node Allowed-Domains Bypass Permits Restricted Credential Exfiltration
+- 2026-08-05 · high · vuln · [GHSA-xhmh-8fgr-xqhj](https://github.com/n8n-io/n8n/security/advisories/GHSA-xhmh-8fgr-xqhj) - Custom-role deletion's reassignment path bypasses project-scoped authorization
+- 2026-07-22 · high · vuln · [CVE-2026-72774](https://github.com/n8n-io/n8n/security/advisories/GHSA-6qc9-mqvw-jg7x) - Credential Authorization Bypass via Expression in HTTP Request Node `genericAuthType`
+- 2026-07-22 · high · vuln · [GHSA-2x35-3fw4-9jr4](https://github.com/n8n-io/n8n/security/advisories/GHSA-2x35-3fw4-9jr4) - Send Email Node Arbitrary File Read and SSRF via Nodemailer Content-Object Type Confusion
+- 2026-07-22 · high · vuln · [GHSA-64xh-79j6-r5v8](https://github.com/n8n-io/n8n/security/advisories/GHSA-64xh-79j6-r5v8) - Bypass "Allowed HTTP Request Domains" Credential Restriction in Multiple AI and LLM Nodes
+- 2026-07-22 · medium · vuln · [GHSA-652q-gvq3-74qv](https://github.com/n8n-io/n8n/security/advisories/GHSA-652q-gvq3-74qv) - Snowflake Node executeQuery Operation Allows SQL Injection via Unparameterized Expression Interpolation
+- 2026-07-22 · high · vuln · [GHSA-8342-988q-86cr](https://github.com/n8n-io/n8n/security/advisories/GHSA-8342-988q-86cr) - Account Takeover via Unverified Email Claim in Token Exchange Embed Login
+- 2026-07-22 · medium · vuln · [GHSA-9cmh-xcqm-5hqr](https://github.com/n8n-io/n8n/security/advisories/GHSA-9cmh-xcqm-5hqr) - Cross-Tenant Module-Cache Poisoning in the JS Task Runner
+- 2026-07-22 · high · vuln · [GHSA-cj9h-qx8g-pq2g](https://github.com/n8n-io/n8n/security/advisories/GHSA-cj9h-qx8g-pq2g) - Shared-Workflow Editor Can Exfiltrate Credentials via Inline Sub-Workflow JSON
+- 2026-07-22 · high · vuln · [GHSA-gf29-4f56-r2jf](https://github.com/n8n-io/n8n/security/advisories/GHSA-gf29-4f56-r2jf) - Git Node fetch/pull/pushTags Operations Bypass Sandbox Path Restriction
+- 2026-07-22 · high · vuln · [GHSA-gv7g-jm28-cr3m](https://github.com/n8n-io/n8n/security/advisories/GHSA-gv7g-jm28-cr3m) - Expression sandbox escape via arrow-function bodies enabling command execution
+- 2026-07-22 · high · vuln · [GHSA-hx4h-vr3m-45vh](https://github.com/n8n-io/n8n/security/advisories/GHSA-hx4h-vr3m-45vh) - Prototype Pollution via VM Expression Engine Sandbox Escape Leads to Code Execution
+- 2026-07-22 · medium · vuln · [GHSA-jqwr-vx3p-r266](https://github.com/n8n-io/n8n/security/advisories/GHSA-jqwr-vx3p-r266) - PostgresTrigger Node SQL Injection Allows Authenticated Users to Execute Arbitrary SQL on Connected PostgreSQL Instances
+- 2026-07-22 · medium · vuln · [GHSA-pf2q-pxhf-hgmw](https://github.com/n8n-io/n8n/security/advisories/GHSA-pf2q-pxhf-hgmw) - Path-Confinement Bypass in computer-use search_files Allows Reading Files Outside the Base Directory
+- 2026-07-22 · high · vuln · [GHSA-rcv6-pvrj-4xcg](https://github.com/n8n-io/n8n/security/advisories/GHSA-rcv6-pvrj-4xcg) - Authenticated code execution in the n8n Git node
+- 2026-07-22 · medium · vuln · [GHSA-vhf8-cg2h-cg3p](https://github.com/n8n-io/n8n/security/advisories/GHSA-vhf8-cg2h-cg3p) - SSRF Protection Bypass via MCP Client Node
+- 2026-07-22 · high · vuln · [GHSA-xmc9-4f2h-jf9c](https://github.com/n8n-io/n8n/security/advisories/GHSA-xmc9-4f2h-jf9c) - Edit Image Node Format Injection Allows Arbitrary File Write
+- 2026-07-22 · high · vuln · [GHSA-xwx6-jjhv-84p8](https://github.com/n8n-io/n8n/security/advisories/GHSA-xwx6-jjhv-84p8) - Prototype Pollution via Dot-Notation Field Names Leads To Instance-Wide Denial of Service
+- 2026-07-08 · high · vuln · [CVE-2026-71539](https://github.com/n8n-io/n8n/security/advisories/GHSA-g3r5-9h93-4j2c) - Race Condition in Git Clone Node Allows Authenticated Users to Achieve Remote Code Execution
+- 2026-07-08 · medium · vuln · [GHSA-33q9-f52j-gc75](https://github.com/n8n-io/n8n/security/advisories/GHSA-33q9-f52j-gc75) - Unauthenticated Endpoint Allows Cancellation of Any User's Active Test Webhook
+- 2026-07-08 · high · vuln · [GHSA-35q8-9mj6-wjmf](https://github.com/n8n-io/n8n/security/advisories/GHSA-35q8-9mj6-wjmf) - SSO Instance-Role Provisioning Allows Privilege Escalation to Instance Owner
+- 2026-07-08 · high · vuln · [GHSA-777w-rpr6-c52h](https://github.com/n8n-io/n8n/security/advisories/GHSA-777w-rpr6-c52h) - Privilege Escalation and Code Execution via Full Public API Key Scope Assignment to Token Exchange JWTs
+- 2026-07-08 · medium · vuln · [GHSA-89gh-3pgc-v5h2](https://github.com/n8n-io/n8n/security/advisories/GHSA-89gh-3pgc-v5h2) - Custom Header Credential Values Leaked in Plaintext into LLM Node Execution Data
+- 2026-07-08 · medium · vuln · [GHSA-9r8p-h6cc-6qhm](https://github.com/n8n-io/n8n/security/advisories/GHSA-9r8p-h6cc-6qhm) - Google Service Account Private Key Exposed in JWT Header
+- 2026-07-08 · medium · vuln · [GHSA-9w78-79q7-r4fp](https://github.com/n8n-io/n8n/security/advisories/GHSA-9w78-79q7-r4fp) - Authenticated SSRF via Dynamic Node Parameters Endpoints Allows Internal Network Access
+- 2026-07-08 · high · vuln · [GHSA-9wcp-9r3j-383q](https://github.com/n8n-io/n8n/security/advisories/GHSA-9wcp-9r3j-383q) - Stored DOM XSS via Resource Locator `cachedResultUrl`
+- 2026-07-08 · medium · vuln · [GHSA-fpg6-x68q-5793](https://github.com/n8n-io/n8n/security/advisories/GHSA-fpg6-x68q-5793) - computer-use Shell Sandbox Not Enforced on Linux and Windows
+- 2026-07-08 · medium · vuln · [GHSA-gq66-9cw5-j5jm](https://github.com/n8n-io/n8n/security/advisories/GHSA-gq66-9cw5-j5jm) - GraphQL Node Bypasses "Allowed HTTP Request Domains" Restriction
+- 2026-07-08 · high · vuln · [GHSA-p3rg-hrf9-w9gj](https://github.com/n8n-io/n8n/security/advisories/GHSA-p3rg-hrf9-w9gj) - DOM-Based XSS via Unsandboxed iframe srcdoc in HTML Preview
+- 2026-07-08 · high · vuln · [GHSA-pm35-fqvh-cq5g](https://github.com/n8n-io/n8n/security/advisories/GHSA-pm35-fqvh-cq5g) - Legacy Expression Evaluator Sanitizer Bypass Leads to Authenticated Code Execution
+- 2026-07-08 · medium · vuln · [GHSA-q5xf-xhwf-cwqf](https://github.com/n8n-io/n8n/security/advisories/GHSA-q5xf-xhwf-cwqf) - Member-Level Users Can Execute Other Users' MCP Server Trigger Workflows via Missing OAuth Authorization Check
+- 2026-07-08 · high · vuln · [GHSA-x5vx-c2c8-m3w9](https://github.com/n8n-io/n8n/security/advisories/GHSA-x5vx-c2c8-m3w9) - AI Agents Project Viewer Privilege Escalation via run_node_tool
+- 2026-06-24 · high · vuln · [CVE-2026-59206](https://github.com/n8n-io/n8n/security/advisories/GHSA-75qm-gp28-rcq9) - Prototype Pollution via Workflow Credentials Leads to Unauthenticated User and Project Enumeration
+- 2026-06-24 · high · vuln · [CVE-2026-59207](https://github.com/n8n-io/n8n/security/advisories/GHSA-h44j-f5r5-ph73) - "Allowed HTTP Request Domains" Restriction Bypass via AI Agents MCP Connector
+- 2026-06-24 · high · vuln · [CVE-2026-59208](https://github.com/n8n-io/n8n/security/advisories/GHSA-mq3m-f8x3-579w) - Cross-Issuer Token Exchange Account Binding via Subject-Only Identity Resolution
+- 2026-06-24 · high · vuln · [CVE-2026-59209](https://github.com/n8n-io/n8n/security/advisories/GHSA-q3j5-8vrg-4p9q) - Shared Credential Header Leak via HTTP Request Pagination Expression
+- 2026-06-24 · medium · vuln · [GHSA-2434-3x6q-8r99](https://github.com/n8n-io/n8n/security/advisories/GHSA-2434-3x6q-8r99) - External Secrets Accessible via Workflow Expressions Outside Credentials
+- 2026-06-24 · medium · vuln · [GHSA-2xgm-wc4g-5jvg](https://github.com/n8n-io/n8n/security/advisories/GHSA-2xgm-wc4g-5jvg) - Improper Authorization Allows Authenticated Users to Assign Workflows to Folders in Other Projects
+- 2026-06-24 · medium · vuln · [GHSA-hwmj-qg4v-cvg9](https://github.com/n8n-io/n8n/security/advisories/GHSA-hwmj-qg4v-cvg9) - MySQL v1 Node executeQuery Operation Allows SQL Injection via Unparameterized Expression Interpolation
+- 2026-06-24 · medium · vuln · [GHSA-jp7m-xcgx-57qm](https://github.com/n8n-io/n8n/security/advisories/GHSA-jp7m-xcgx-57qm) - External Secrets Permission Bypass via Expression Parser Mismatch
+- 2026-06-24 · medium · vuln · [GHSA-w867-jm58-p9pv](https://github.com/n8n-io/n8n/security/advisories/GHSA-w867-jm58-p9pv) - Authenticated Users Can Exhaust Temporary Disk Storage via Data-Table File Uploads
+- 2026-06-10 · high · vuln · [CVE-2026-54301](https://github.com/n8n-io/n8n/security/advisories/GHSA-v733-mwr6-fgcm) - Same-Origin XSS in Respond to Webhook Node
+- 2026-06-10 · high · vuln · [CVE-2026-54302](https://github.com/n8n-io/n8n/security/advisories/GHSA-42h7-m79w-wvg5) - Stored XSS in Chat Trigger Node
+- 2026-06-10 · medium · vuln · [CVE-2026-54303](https://github.com/n8n-io/n8n/security/advisories/GHSA-h86q-fx34-gfjr) - Reflected XSS via Facebook, WhatsApp, and Microsoft Teams Trigger Webhook Verification Endpoints
+- 2026-06-10 · high · vuln · [CVE-2026-54304](https://github.com/n8n-io/n8n/security/advisories/GHSA-rm2v-h48j-895m) - SecurityScorecard Node Leaks API Token to User-Controlled Host
+- 2026-06-10 · high · vuln · [CVE-2026-54305](https://github.com/n8n-io/n8n/security/advisories/GHSA-2j5h-858j-5mpf) - Cross-Tenant Credential Takeover via Dynamic Credentials EE Endpoints
+- 2026-06-10 · medium · vuln · [CVE-2026-54306](https://github.com/n8n-io/n8n/security/advisories/GHSA-2vff-hj5x-8gq7) - Prototype Pollution enables confused-deputy execution via public webhooks
+- 2026-06-10 · high · vuln · [CVE-2026-54307](https://github.com/n8n-io/n8n/security/advisories/GHSA-pmqw-72cg-wx85) - Credential Exfiltration via Permission Bypass
+- 2026-06-10 · medium · vuln · [CVE-2026-54308](https://github.com/n8n-io/n8n/security/advisories/GHSA-jvc7-762p-3743) - Missing Token Validation on Microsoft Agent 365 Trigger and Stripe Nodes
+- 2026-06-10 · high · vuln · [CVE-2026-54309](https://github.com/n8n-io/n8n/security/advisories/GHSA-qrx8-25qr-5r7v) - n8n MCP Browser HTTP Transport Exposes Unauthenticated Browser-Control Sessions
+- 2026-06-10 · medium · vuln · [CVE-2026-54310](https://github.com/n8n-io/n8n/security/advisories/GHSA-c37g-w77q-m4vp) - SQL Injection in Postgres v1/TimesclaeDB Nodes
+- 2026-06-10 · medium · vuln · [CVE-2026-54311](https://github.com/n8n-io/n8n/security/advisories/GHSA-9c38-2mcm-q7f7) - Merge Node SQL Mode Prototype Pollution
+- 2026-06-10 · high · vuln · [CVE-2026-54312](https://github.com/n8n-io/n8n/security/advisories/GHSA-x6p3-m6h9-fx7r) - Microsoft SQL Node Prototype Pollution
+- 2026-06-10 · medium · vuln · [CVE-2026-54313](https://github.com/n8n-io/n8n/security/advisories/GHSA-jpq7-226w-6cxx) - NoSQL Injection in MongoDB Node Find And Replace Operation
+- 2026-06-10 · medium · vuln · [CVE-2026-54314](https://github.com/n8n-io/n8n/security/advisories/GHSA-jqpw-qww5-cj4c) - Denial of Service via ZIP decompression in webhook workflow
+- 2026-06-10 · medium · vuln · [GHSA-664h-gpgq-h6xx](https://github.com/n8n-io/n8n/security/advisories/GHSA-664h-gpgq-h6xx) - Wrong OAuth Scope on Evaluation Test Runs Endpoints
+- 2026-06-10 · medium · vuln · [GHSA-h3jj-5f3v-3685](https://github.com/n8n-io/n8n/security/advisories/GHSA-h3jj-5f3v-3685) - Public API Execution Retry Authorization Bypass
+- 2026-06-10 · medium · vuln · [GHSA-hv7x-3x78-gx53](https://github.com/n8n-io/n8n/security/advisories/GHSA-hv7x-3x78-gx53) - Wrong OAuth Scope On Evaluations Test Run Creation Endpoint
+- 2026-06-10 · medium · vuln · [GHSA-jwm3-qcfw-c5pp](https://github.com/n8n-io/n8n/security/advisories/GHSA-jwm3-qcfw-c5pp) - Python Code Node AST Validator Bypass
+- 2026-05-27 · high · vuln · [CVE-2026-49444](https://github.com/n8n-io/n8n/security/advisories/GHSA-9pq8-m8gp-4p53) - Python sandbox escape
+- 2026-05-27 · medium · vuln · [CVE-2026-49465](https://github.com/n8n-io/n8n/security/advisories/GHSA-5xp3-2w67-427v) - Git Node Clone and Push Operations Bypass File Sandbox
+- 2026-05-13 · critical · vuln · [CVE-2026-44789](https://github.com/n8n-io/n8n/security/advisories/GHSA-c8xv-5998-g76h) - HTTP Request Node Pagination Prototype Pollution to RCE
+- 2026-05-13 · critical · vuln · [CVE-2026-44790](https://github.com/n8n-io/n8n/security/advisories/GHSA-57g9-58c2-xjg3) - Arbitrary File Read via Git Node
+- 2026-05-13 · critical · vuln · [CVE-2026-44791](https://github.com/n8n-io/n8n/security/advisories/GHSA-wrwr-h859-xh2r) - XML Node Prototype Pollution Patch Bypass
+- 2026-05-13 · high · vuln · [CVE-2026-44792](https://github.com/n8n-io/n8n/security/advisories/GHSA-mhrx-qhrj-673w) - Source Control Pull SQL Injection
+- 2026-05-13 · high · vuln · [CVE-2026-45732](https://github.com/n8n-io/n8n/security/advisories/GHSA-6h4j-wcr9-2vg7) - Cross-user Authorization Bypass in Dynamic Credential OAuth Endpoints
+- 2026-05-13 · medium · vuln · [GHSA-2vx9-7wpg-88jq](https://github.com/n8n-io/n8n/security/advisories/GHSA-2vx9-7wpg-88jq) - Legacy ExecuteWorkflow Node Bypassed File Path Restrictions
+- 2026-05-13 · medium · vuln · [GHSA-3875-8gcx-7v46](https://github.com/n8n-io/n8n/security/advisories/GHSA-3875-8gcx-7v46) - Credential exfiltration via Allowed HTTP Request Domains Bypass
+- 2026-04-22 · high · vuln · [CVE-2026-42226](https://github.com/n8n-io/n8n/security/advisories/GHSA-r4v6-9fqc-w5jr) - Credential Authorization Bypass in dynamic-node-parameters Allows Foreign API Key Replay
+- 2026-04-22 · medium · vuln · [CVE-2026-42227](https://github.com/n8n-io/n8n/security/advisories/GHSA-756q-gq9h-fp22) - Public API Variables IDOR Allows Cross-Project Secret Disclosure
+- 2026-04-22 · medium · vuln · [CVE-2026-42228](https://github.com/n8n-io/n8n/security/advisories/GHSA-f77h-j2v7-g6mw) - Hijacking of Unauthenticated Chat Execution
+- 2026-04-22 · medium · vuln · [CVE-2026-42229](https://github.com/n8n-io/n8n/security/advisories/GHSA-mp4j-h6gh-f6mp) - SQL Injection in SeaTable Node
+- 2026-04-22 · medium · vuln · [CVE-2026-42230](https://github.com/n8n-io/n8n/security/advisories/GHSA-f6x8-65q6-j9m9) - Open Redirect in MCP OAuth Consent Flow
+- 2026-04-22 · critical · vuln · [CVE-2026-42231](https://github.com/n8n-io/n8n/security/advisories/GHSA-q5f4-99jv-pgg5) - Prototype Pollution in XML Webhook Body Parser Leads to RCE
+- 2026-04-22 · critical · vuln · [CVE-2026-42232](https://github.com/n8n-io/n8n/security/advisories/GHSA-hqr4-h3xv-9m3r) - XML Node Prototype Pollution to RCE
+- 2026-04-22 · medium · vuln · [CVE-2026-42233](https://github.com/n8n-io/n8n/security/advisories/GHSA-r6jc-mpqw-m755) - SQL Injection in Oracle Database Node via Limit Field
+- 2026-04-22 · high · vuln · [CVE-2026-42234](https://github.com/n8n-io/n8n/security/advisories/GHSA-44v6-jhgm-p3m4) - Python Task Runner Sandbox Escape
+- 2026-04-22 · high · vuln · [CVE-2026-42235](https://github.com/n8n-io/n8n/security/advisories/GHSA-537j-gqpc-p7fq) - XSS via MCP OAuth client
+- 2026-04-22 · high · vuln · [CVE-2026-42236](https://github.com/n8n-io/n8n/security/advisories/GHSA-49m9-pgww-9vq6) - Unauthenticated Denial of Service via MCP Client Registration
+- 2026-04-22 · medium · vuln · [CVE-2026-42237](https://github.com/n8n-io/n8n/security/advisories/GHSA-hp3c-vfpm-q4f7) - SQL Injection in Snowflake and MySQL Nodes
+- 2026-03-25 · high · vuln · [CVE-2026-27496](https://github.com/n8n-io/n8n/security/advisories/GHSA-xvh5-5qg4-x9qp) - In-Process Memory Disclosure in Task Runner
+- 2026-03-25 · critical · vuln · [CVE-2026-33660](https://github.com/n8n-io/n8n/security/advisories/GHSA-58qr-rcgv-642v) - RCE via SQL Mode of Merge Node
+- 2026-03-25 · high · vuln · [CVE-2026-33663](https://github.com/n8n-io/n8n/security/advisories/GHSA-m63j-689w-3j35) - Credential Theft via Name-Based Resolution and Permission Checker Bypass in Community Edition
+- 2026-03-25 · high · vuln · [CVE-2026-33665](https://github.com/n8n-io/n8n/security/advisories/GHSA-c545-x2rh-82fc) - LDAP Email-Based Account Linking Allows Privilege Escalation and Account Takeover
+- 2026-03-25 · critical · vuln · [CVE-2026-33696](https://github.com/n8n-io/n8n/security/advisories/GHSA-mxrg-77hm-89hv) - Prototype Pollution in GSuiteAdmin node parameters leads to RCE
+- 2026-03-25 · high · vuln · [CVE-2026-33713](https://github.com/n8n-io/n8n/security/advisories/GHSA-98c2-4cr3-4jc3) - SQL Injection in Data Table Node via orderByColumn Expression
+- 2026-03-25 · medium · vuln · [CVE-2026-33720](https://github.com/n8n-io/n8n/security/advisories/GHSA-vpgc-2f6g-7w7x) - Authorization Bypass in OAuth Callback via N8N_SKIP_AUTH_ON_OAUTH_CALLBACK
+- 2026-03-25 · high · vuln · [CVE-2026-33722](https://github.com/n8n-io/n8n/security/advisories/GHSA-fxcw-h3qj-8m8p) - External Secrets Authorization Bypass in Credential Saving
+- 2026-03-25 · medium · vuln · [CVE-2026-33724](https://github.com/n8n-io/n8n/security/advisories/GHSA-43v7-fp2v-68f6) - MITM Vulnerability for Source Control with SSH
+- 2026-03-25 · medium · vuln · [CVE-2026-33749](https://github.com/n8n-io/n8n/security/advisories/GHSA-qfc3-hm4j-7q77) - XSS via Binary Data Inline HTML Rendering
+- 2026-03-25 · medium · vuln · [CVE-2026-33751](https://github.com/n8n-io/n8n/security/advisories/GHSA-w83q-mcmx-mh42) - LDAP Filter Injection in LDAP Node
+- 2026-03-25 · medium · vuln · [GHSA-364x-8g5j-x2pr](https://github.com/n8n-io/n8n/security/advisories/GHSA-364x-8g5j-x2pr) - XSS in Credential Management Flow
+- 2026-03-25 · medium · vuln · [GHSA-3c7f-5hgj-h279](https://github.com/n8n-io/n8n/security/advisories/GHSA-3c7f-5hgj-h279) - XSS in Chat Trigger Node via Custom CSS
+- 2026-03-25 · medium · vuln · [GHSA-q4fm-pjq6-m63g](https://github.com/n8n-io/n8n/security/advisories/GHSA-q4fm-pjq6-m63g) - Stored XSS in Form Trigger
+- 2026-03-25 · medium · vuln · [GHSA-w673-8fjw-457c](https://github.com/n8n-io/n8n/security/advisories/GHSA-w673-8fjw-457c) - XSS and Open Redirect in Form Node
+- 2026-02-25 · high · vuln · [CVE-2026-27493](https://github.com/n8n-io/n8n/security/advisories/GHSA-75g8-rv7v-32f7) - Unauthenticated Expression Evaluation via Form Node
+- 2026-02-25 · critical · vuln · [CVE-2026-27494](https://github.com/n8n-io/n8n/security/advisories/GHSA-mmgg-m5j7-f83h) - Python Code Node Sandbox Escape
+- 2026-02-25 · critical · vuln · [CVE-2026-27495](https://github.com/n8n-io/n8n/security/advisories/GHSA-jjpj-p2wh-qf23) - Sandbox Escape in JavaScript Task Runner
+- 2026-02-25 · critical · vuln · [CVE-2026-27497](https://github.com/n8n-io/n8n/security/advisories/GHSA-wxx7-mcgf-j869) - Remote Code Execution via Merge Node
+- 2026-02-25 · critical · vuln · [CVE-2026-27498](https://github.com/n8n-io/n8n/security/advisories/GHSA-x2mw-7j39-93xq) - Arbitrary Command Execution via File Write and Git Operations
+- 2026-02-25 · critical · vuln · [CVE-2026-27577](https://github.com/n8n-io/n8n/security/advisories/GHSA-vpcf-gvg4-6qwr) - Expression Sandbox Escape Leading to RCE
+- 2026-02-25 · high · vuln · [CVE-2026-27578](https://github.com/n8n-io/n8n/security/advisories/GHSA-2p9h-rqjw-gm92) - Stored XSS via Various Nodes
+- 2026-02-25 · medium · vuln · [GHSA-38c7-23hj-2wgq](https://github.com/n8n-io/n8n/security/advisories/GHSA-38c7-23hj-2wgq) - Webhook Forgery on Zendesk Trigger
+- 2026-02-25 · medium · vuln · [GHSA-f3f2-mcxc-pwjx](https://github.com/n8n-io/n8n/security/advisories/GHSA-f3f2-mcxc-pwjx) - SQL Injection in MySQL, PostgreSQL, and Microsoft SQL nodes
+- 2026-02-25 · medium · vuln · [GHSA-fvfv-ppw4-7h2w](https://github.com/n8n-io/n8n/security/advisories/GHSA-fvfv-ppw4-7h2w) - n8n Guardrail Node Bypass
+- 2026-02-25 · medium · vuln · [GHSA-jh8h-6c9q-7gmw](https://github.com/n8n-io/n8n/security/advisories/GHSA-jh8h-6c9q-7gmw) - Authentication Bypass in Chat Trigger Node
+- 2026-02-25 · medium · vuln · [GHSA-mqpr-49jj-32rc](https://github.com/n8n-io/n8n/security/advisories/GHSA-mqpr-49jj-32rc) - Webhook Forgery on Github Webhook Trigger
+- 2026-02-25 · medium · vuln · [GHSA-vjf3-2gpj-233v](https://github.com/n8n-io/n8n/security/advisories/GHSA-vjf3-2gpj-233v) - SSO Enforcement Bypass
+- 2026-02-04 · high · vuln · [CVE-2025-61917](https://github.com/n8n-io/n8n/security/advisories/GHSA-49mx-fj45-q3p6) - Unsafe Buffer Allocation Allows In-Process Memory Disclosure in Task Runner
+- 2026-02-04 · low · vuln · [CVE-2026-21893](https://github.com/n8n-io/n8n/security/advisories/GHSA-7c4h-vh2m-743m) - Command Injection in Community Package Installation
+- 2026-02-04 · critical · vuln · [CVE-2026-25049](https://github.com/n8n-io/n8n/security/advisories/GHSA-6cqr-8cfr-67f8) - Expression Escape Vulnerability Leading to RCE
+- 2026-02-04 · high · vuln · [CVE-2026-25051](https://github.com/n8n-io/n8n/security/advisories/GHSA-825q-w924-xhgx) - Improper CSP Enforcement in Webhook Responses May Allow Stored XSS
+- 2026-02-04 · critical · vuln · [CVE-2026-25052](https://github.com/n8n-io/n8n/security/advisories/GHSA-gfvg-qv54-r4pc) - Improper File Access Controls Allow Arbitrary File Read by Authenticated Users
+- 2026-02-04 · critical · vuln · [CVE-2026-25053](https://github.com/n8n-io/n8n/security/advisories/GHSA-9g95-qf3f-ggrw) - OS Command Injection in Git Node
+- 2026-02-04 · high · vuln · [CVE-2026-25054](https://github.com/n8n-io/n8n/security/advisories/GHSA-qpq4-pw7f-pp8w) - Stored Cross-Site Scripting via Markdown Rendering in Workflow UI
+- 2026-02-04 · high · vuln · [CVE-2026-25055](https://github.com/n8n-io/n8n/security/advisories/GHSA-m82q-59gv-mcr9) - Arbitrary File Write on Remote Systems via SSH Node
+- 2026-02-04 · critical · vuln · [CVE-2026-25056](https://github.com/n8n-io/n8n/security/advisories/GHSA-hv53-3329-vmrm) - Arbitrary File Write leading to RCE in n8n Merge Node
+- 2026-02-04 · critical · vuln · [CVE-2026-25115](https://github.com/n8n-io/n8n/security/advisories/GHSA-8398-gmmx-564h) - Python sandbox escape
+- 2026-02-04 · medium · vuln · [CVE-2026-25631](https://github.com/n8n-io/n8n/security/advisories/GHSA-2xcx-75h9-vr9h) - Domain allowlist bypass enables credential exfiltration
+- 2026-01-13 · medium · vuln · [CVE-2025-68949](https://github.com/n8n-io/n8n/security/advisories/GHSA-w96v-gf22-crwp) - IP Whitelist Bypass via Partial String Matching
+- 2026-01-07 · critical · vuln · [CVE-2026-21858](https://github.com/n8n-io/n8n/security/advisories/GHSA-v4pr-fm98-w9pg) - Unauthenticated File Access via Improper Webhook Request Handling
+- 2026-01-07 · medium · vuln · [CVE-2026-21894](https://github.com/n8n-io/n8n/security/advisories/GHSA-jf52-3f2h-h9j5) - Missing Stripe-Signature Verification Allows Unauthenticated Forged Webhooks
+- 2026-01-06 · critical · vuln · [CVE-2026-21877](https://github.com/n8n-io/n8n/security/advisories/GHSA-v364-rw7m-3263) - RCE via Arbitrary File Write
+- 2025-12-26 · high · vuln · [CVE-2025-61914](https://github.com/n8n-io/n8n/security/advisories/GHSA-58jc-rcg5-95f3) - Possible Stored XSS in “Respond to Webhook” Node May Execute Outside Sandbox
+- 2025-12-24 · critical · vuln · [CVE-2025-68668](https://github.com/n8n-io/n8n/security/advisories/GHSA-62r4-hw23-cc8v) - Arbitrary Command Execution in Pyodide based Python Code Node
+- 2025-12-24 · high · vuln · [CVE-2025-68697](https://github.com/n8n-io/n8n/security/advisories/GHSA-j4p8-h8mh-rh8q) - Legacy Code node enables file read/write in self-hosted n8n
+- 2025-12-19 · critical · vuln · [CVE-2025-68613](https://github.com/n8n-io/n8n/security/advisories/GHSA-v98v-ff95-f3cp) - n8n Remote Code Execution via Expression Injection
+- 2025-12-08 · critical · vuln · [CVE-2025-65964](https://github.com/n8n-io/n8n/security/advisories/GHSA-wpqc-h9wp-chmq) - Remote Code Execution via Git Node Custom Pre-Commit Hook
+- 2025-10-30 · high · vuln · [CVE-2025-62726](https://github.com/n8n-io/n8n/security/advisories/GHSA-xgp7-7qjq-vg47) - Remote Code Execution via Git Node Pre-Commit Hook
+- 2025-10-08 · high · vuln · [GHSA-365g-vjw2-grx8](https://github.com/n8n-io/n8n/security/advisories/GHSA-365g-vjw2-grx8) - Execute Command Node in n8n Allows Authenticated Users to Run Arbitrary Commands on Host
+- 2025-09-14 · medium · vuln · [CVE-2025-58177](https://github.com/n8n-io/n8n/security/advisories/GHSA-mvh4-2cm2-6hpg) - Stored XSS in n8n LangChain Chat Trigger Node via initialMessages Parameter
+- 2025-08-20 · medium · vuln · [CVE-2025-57749](https://github.com/n8n-io/n8n/security/advisories/GHSA-ggjm-f3g4-rwmm) - Symlink traversal vulnerability in "Read/Write File" node allows access to restricted files
+- 2025-08-19 · high · vuln · [CVE-2025-52478](https://github.com/n8n-io/n8n/security/advisories/GHSA-hfmv-hhh3-43f2) - Stored XSS in n8n Form Trigger allows Account Takeover via injected iframe and video/source
+- 2025-07-03 · medium · vuln · [CVE-2025-49595](https://github.com/n8n-io/n8n/security/advisories/GHSA-pr9r-gxgp-9rm8) - Denial of Service via Malformed Binary Data Requests
+- 2025-07-03 · medium · vuln · [CVE-2025-52554](https://github.com/n8n-io/n8n/security/advisories/GHSA-gq57-v332-7666) - Improper Authorization in Workflow Execution Stop Endpoint Allows Terminating Other Users’ Workflows
+- 2025-06-26 · medium · vuln · [CVE-2025-49592](https://github.com/n8n-io/n8n/security/advisories/GHSA-5vj6-wjr7-5v9f) - Open Redirect Vulnerability in n8n Login Flow
+- 2025-04-28 · medium · vuln · [CVE-2025-46343](https://github.com/n8n-io/n8n/security/advisories/GHSA-c8hm-hr8h-5xjw) - Stored XSS through Attachments View Endpoint
+
 ## https://github.com/omnigent-ai/omnigent - **pattern**: 13 critical/high advisories
 
 - 2026-10-14 · critical · vuln · [GHSA-x6v6-fg8x-997h](https://github.com/omnigent-ai/omnigent/security/advisories/GHSA-x6v6-fg8x-997h) - Omnigent default header authentication trusts client-controlled X-Forwarded-Email, enabling remote user impersonation
@@ -498,8 +882,9 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-06-29 · high · vuln · [CVE-2026-62676](https://github.com/omnigent-ai/omnigent/security/advisories/GHSA-7mqg-cx4g-x2rf) - Guardrail policy bypass: shell-command parser fails open (CWE-184) in policies/builtins/_shell.py
 - 2026-06-29 · high · vuln · [CVE-2026-62677](https://github.com/omnigent-ai/omnigent/security/advisories/GHSA-p8rw-8qj3-hf33) - Unvalidated os_env.cwd in agent bundle yields arbitrary host filesystem access on runners without OMNIGENT_RUNNER_WORKSPACE
 
-## https://github.com/openclaw/openclaw - **pattern**: 263 critical/high advisories
+## https://github.com/openclaw/openclaw - **pattern**: 264 critical/high advisories
 
+- 2026-11-19 · high · vuln · [GHSA-pw3x-g8v8-fvj2](https://github.com/openclaw/openclaw/security/advisories/GHSA-pw3x-g8v8-fvj2) - OpenClaw delegation could skip approval for restricted agents
 - 2026-09-11 · high · vuln · [GHSA-224w-vfr9-h35c](https://github.com/openclaw/openclaw/security/advisories/GHSA-224w-vfr9-h35c) - Google Meet node commands could skip exec approvals
 - 2026-09-11 · medium · vuln · [GHSA-22v4-33m3-8p7m](https://github.com/openclaw/openclaw/security/advisories/GHSA-22v4-33m3-8p7m) - Memory dreaming changes could omit owner checks
 - 2026-09-11 · medium · vuln · [GHSA-356g-m7rx-7pm3](https://github.com/openclaw/openclaw/security/advisories/GHSA-356g-m7rx-7pm3) - ACP file URLs could skip out-of-cwd read approval
@@ -1223,6 +1608,12 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-01-31 · high · vuln · [CVE-2026-25157](https://github.com/openclaw/openclaw/security/advisories/GHSA-q284-4pvr-m585) - OS Command Injection via Project Root Path in sshNodeCommand
 - 2026-01-31 · high · vuln · [GHSA-g8p2-7wf7-98mq](https://github.com/openclaw/openclaw/security/advisories/GHSA-g8p2-7wf7-98mq) - 1-Click RCE via Authentication Token Exfiltration From gatewayUrl
 
+## https://github.com/oraios/serena - **pattern**: 3 critical/high advisories
+
+- 2026-10-14 · high · vuln · [GHSA-pp6p-xvxf-8hhx](https://github.com/oraios/serena/security/advisories/GHSA-pp6p-xvxf-8hhx) - Remote Code Execution via insecure pickle deserialization of LSP symbol cache (malicious repository → RCE on project activation)
+- 2026-08-09 · critical · vuln · [GHSA-pp25-4cg4-qcr9](https://github.com/oraios/serena/security/advisories/GHSA-pp25-4cg4-qcr9) - Server-Side Template Injection (SSTI) in mode/context prompt rendering → RCE on project activation, bypassing `trusted_project_path_patterns`
+- 2026-07-01 · high · vuln · [CVE-2026-49471](https://github.com/oraios/serena/security/advisories/GHSA-37h2-6p4f-mp3q) - Unauthenticated Flask dashboard on fixed port enables DNS rebinding → memory poisoning → RCE
+
 ## https://github.com/paperclipai/paperclip - **pattern**: 9 critical/high advisories
 
 - 2026-07-22 · critical · vuln · [GHSA-x8hx-rhr2-9rf7](https://github.com/paperclipai/paperclip/security/advisories/GHSA-x8hx-rhr2-9rf7) - Drive-by RCE Against Local Paperclip Instances via DNS Rebinding
@@ -1245,8 +1636,17 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-05-15 · high · vuln · [CVE-2026-44716](https://github.com/pipecat-ai/pipecat/security/advisories/GHSA-3363-2ph6-35wh) - Path Traversal in Pipecat Runner `/files` Endpoint — Arbitrary File Read via `%2F`-Encoded Separator
 - 2026-04-23 · critical · vuln · [CVE-2025-62373](https://github.com/pipecat-ai/pipecat/security/advisories/GHSA-c2jg-5cp7-6wc7) - Remote Code Execution by Pickle Deserialization via LivekitFrameSerializer in pipecat-ai/pipecat
 
-## https://github.com/pydantic/pydantic-ai - **pattern**: 7 critical/high advisories
+## https://github.com/pydantic/pydantic-ai - **pattern**: 9 critical/high advisories
 
+- 2026-11-25 · medium · vuln · [CVE-2026-136638](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-g87v-g79r-whvj) - `PlaywrightBrowser` egress policy skips requests whose URL query contains a backslash
+- 2026-11-25 · low · vuln · [CVE-2026-136641](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-mj96-6529-3cpf) - `PlaywrightBrowser`'s egress policy does not cover WebRTC, WebTransport, `WebSocketStream` or FedCM traffic
+- 2026-11-25 · low · vuln · [GHSA-7xcv-6766-v6v5](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-7xcv-6766-v6v5) - Online evaluation lets inbound OpenTelemetry baggage set evaluation result attributes
+- 2026-11-25 · low · vuln · [GHSA-gm2p-369w-rcgv](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-gm2p-369w-rcgv) - Realtime sessions on ElevenLabs Agents record credentials from model settings in trace spans
+- 2026-11-25 · low · vuln · [GHSA-p2q8-3252-77c3](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-p2q8-3252-77c3) - `PlaywrightBrowser`'s private-address block lets NAT64 forms of cloud metadata addresses and ISATAP forms of private addresses through
+- 2026-11-25 · low · vuln · [GHSA-wm3r-gc4c-q7qg](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-wm3r-gc4c-q7qg) - `PlaywrightBrowser`'s private-address block does not cover IPv6 site-local addresses
+- 2026-11-18 · high · vuln · [CVE-2026-133161](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-m4cr-m4qc-9hh3) - Harness `ToolOutputLimits` ANSI stripping can take quadratic time, blocking the event loop
+- 2026-11-18 · high · vuln · [GHSA-5m5q-5qj4-gx9h](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-5m5q-5qj4-gx9h) - Harness JWT redaction can take quadratic time, blocking the event loop
+- 2026-11-04 · medium · vuln · [CVE-2026-133505](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-4cj4-hgwf-4hc4) - Tool result data shaped like a file is rebuilt as a file download or provider file reference when message history is reloaded
 - 2026-11-04 · medium · vuln · [GHSA-484x-x9m4-62cj](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-484x-x9m4-62cj) - Decision models expand tool argument schemas without a limit
 - 2026-11-04 · medium · vuln · [GHSA-4cj4-hgwf-4hc4](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-4cj4-hgwf-4hc4) - Tool result data shaped like a file is rebuilt as a file download or provider file reference when message history is reloaded
 - 2026-11-04 · medium · vuln · [GHSA-5fj9-5pjw-vpwc](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-5fj9-5pjw-vpwc) - SSRF cloud-metadata guard does not block Tencent Cloud's metadata service (169.254.0.23)
@@ -1276,6 +1676,22 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-05-20 · medium · vuln · [CVE-2026-46678](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-cqp8-fcvh-x7r3) - SSRF cloud-metadata blocklist bypass via IPv6-encoded address forms
 - 2026-02-06 · high · vuln · [CVE-2026-25580](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-2jrp-274c-jhv3) - Server-Side Request Forgery (SSRF) in URL Download Handling
 - 2026-02-06 · high · vuln · [CVE-2026-25640](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-wjp5-868j-wqv7) - Stored XSS via Path Traversal in Web UI CDN URL
+
+## https://github.com/ruvnet/ruflo - **pattern**: 6 critical/high advisories
+
+- 2026-11-23 · low · vuln · [GHSA-6m52-2492-94jj](https://github.com/ruvnet/ruflo/security/advisories/GHSA-6m52-2492-94jj) - `daemon stop` signals whatever PID the repository’s `.claude-flow/daemon.pid` names
+- 2026-11-23 · medium · vuln · [GHSA-824f-vf3p-849w](https://github.com/ruvnet/ruflo/security/advisories/GHSA-824f-vf3p-849w) - metaharness MCP tools read and write arbitrary file paths supplied by the caller
+- 2026-11-23 · medium · vuln · [GHSA-ccc6-8rp2-chc3](https://github.com/ruvnet/ruflo/security/advisories/GHSA-ccc6-8rp2-chc3) - Browser and memory MCP tools resolve their `npx` fallback from the opened repository
+- 2026-11-23 · medium · vuln · [GHSA-v68m-49gm-5hgw](https://github.com/ruvnet/ruflo/security/advisories/GHSA-v68m-49gm-5hgw) - Startup update check executes code from node_modules in the current working directory
+- 2026-11-05 · critical · vuln · [GHSA-5pxg-x8g8-fw4j](https://github.com/ruvnet/ruflo/security/advisories/GHSA-5pxg-x8g8-fw4j) - browser_open passes caller-supplied Chromium launch flags, allowing command execution
+- 2026-11-05 · high · vuln · [GHSA-6rwv-52g2-vx7j](https://github.com/ruvnet/ruflo/security/advisories/GHSA-6rwv-52g2-vx7j) - Prototype pollution through "__proto__" ids in the agent, task and terminal stores
+- 2026-11-05 · high · vuln · [GHSA-8jjw-xqg5-7pvx](https://github.com/ruvnet/ruflo/security/advisories/GHSA-8jjw-xqg5-7pvx) - ruvocal mcp-bridge: a web page can drive the bridge on loopback when no token is set (CORS * and DNS rebinding)
+- 2026-11-05 · high · vuln · [GHSA-hgp6-gm2j-hx55](https://github.com/ruvnet/ruflo/security/advisories/GHSA-hgp6-gm2j-hx55) - ruvocal: SSRF through user-supplied MCP server URLs
+- 2026-11-05 · medium · vuln · [GHSA-hmmg-9p82-2m6q](https://github.com/ruvnet/ruflo/security/advisories/GHSA-hmmg-9p82-2m6q) - x.ruv.io gateway: client-supplied X-Forwarded-For bypasses every per-IP limit
+- 2026-11-05 · medium · vuln · [GHSA-jwwq-crgq-c4c7](https://github.com/ruvnet/ruflo/security/advisories/GHSA-jwwq-crgq-c4c7) - Federation BBS: a pinned peer can forge the origin of an envelope
+- 2026-11-05 · medium · vuln · [GHSA-rx87-v2fr-76xf](https://github.com/ruvnet/ruflo/security/advisories/GHSA-rx87-v2fr-76xf) - Repository-controlled files are injected into the model's context as the user's own memory or learned patterns
+- 2026-11-05 · high · vuln · [GHSA-vqpp-qh58-2p7h](https://github.com/ruvnet/ruflo/security/advisories/GHSA-vqpp-qh58-2p7h) - memory_export writes to an arbitrary path and memory_import reads one
+- 2026-07-01 · critical · vuln · [CVE-2026-59726](https://github.com/ruvnet/ruflo/security/advisories/GHSA-c4hm-4h84-2cf3) - Unauthenticated RCE in ruflo MCP bridge default docker-compose deployment
 
 ## https://github.com/superloglabs/superlog - **pattern**: 3 critical/high advisories
 
@@ -1410,10 +1826,13 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2024-08-27 · medium · vuln · [CVE-2024-47833](https://github.com/Avaiga/taipy/security/advisories/GHSA-r3jq-4r5c-j9hp) - Session Cookie without Secure and HTTPOnly flags on taipy 3.1.1
 - 2024-08-27 · medium · vuln · [CVE-2024-5629](https://github.com/Avaiga/taipy/security/advisories/GHSA-pp84-v3mw-gg4w) - CVEs on flask-core and pymongo affects Taipy 3.1.1
 
-## https://github.com/EverMind-AI/EverOS
+## https://github.com/DeusData/codebase-memory-mcp
 
-- 2026-07-30 · high · vuln · [CVE-2026-115875](https://github.com/EverMind-AI/EverOS/security/advisories/GHSA-grm3-hcqf-hm28) - Path traversal in EverOS knowledge document upload via unvalidated filename
-- 2026-06-19 · high · vuln · [CVE-2026-58499](https://github.com/EverMind-AI/EverOS/security/advisories/GHSA-c795-2g9c-j48m) - Path traversal in EverOS /api/v1/memory/add via unvalidated sender_id
+- 2026-11-17 · high · vuln · [CVE-2026-114494](https://github.com/DeusData/codebase-memory-mcp/security/advisories/GHSA-vpgh-g3jg-ggx9) - Stack out-of-bounds write in query_graph projection handling
+- 2026-11-17 · high · vuln · [CVE-2026-114495](https://github.com/DeusData/codebase-memory-mcp/security/advisories/GHSA-8xwq-xv2x-853r) - Heap buffer overflow on artifact import via int-truncated decompression capacity
+- 2026-11-17 · medium · vuln · [CVE-2026-114496](https://github.com/DeusData/codebase-memory-mcp/security/advisories/GHSA-2vj2-hwgx-6f23) - git option injection through base_branch in detect_changes allows writing a file outside the project
+- 2026-11-17 · medium · vuln · [CVE-2026-114497](https://github.com/DeusData/codebase-memory-mcp/security/advisories/GHSA-r2qv-x3rg-p49m) - UI process-kill route skipped the ownership check on Windows, allowing termination of arbitrary processes
+- 2026-11-17 · medium · vuln · [CVE-2026-114499](https://github.com/DeusData/codebase-memory-mcp/security/advisories/GHSA-cjhf-76h2-4hwg) - Catastrophic backtracking in .gitignore glob matching lets a repository stall the indexer
 
 ## https://github.com/Giskard-AI/giskard-oss
 
@@ -1424,15 +1843,15 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 
 ## https://github.com/Graphify-Labs/graphify
 
+- 2026-11-23 · high · vuln · [GHSA-g6c9-j4vm-mwq4](https://github.com/Graphify-Labs/graphify/security/advisories/GHSA-g6c9-j4vm-mwq4) - Indexing a repository stats UNC paths chosen by the repository (bash `source` lines and a `.git` gitdir), coercing outbound SMB authentication on Windows
 - 2026-09-27 · high · vuln · [GHSA-pcc4-rvhr-2pr8](https://github.com/Graphify-Labs/graphify/security/advisories/GHSA-pcc4-rvhr-2pr8) - Fortran extractor: incomplete cpp #include hardening allows arbitrary host-file read/exfiltration when indexing an untrusted repo
-
-## https://github.com/LMCache/LMCache
-
-- 2026-10-30 · critical · vuln · [CVE-2026-107204](https://github.com/LMCache/LMCache/security/advisories/GHSA-7p86-8g3v-vgv9) - Unauthenticated code execution through the /run_script endpoint in LMCache through 0.5.5
-- 2026-10-13 · critical · vuln · [CVE-2026-105192](https://github.com/LMCache/LMCache/security/advisories/GHSA-w5f2-9q9c-ff4h) - Remote code execution via unsafe deserialization in multiprocess mode transport
 
 ## https://github.com/MakazhanAlpamys/Soup
 
+- 2026-11-19 · low · vuln · [GHSA-7934-7p2w-8fg6](https://github.com/MakazhanAlpamys/Soup/security/advisories/GHSA-7934-7p2w-8fg6) - `.can` packing embeds the registry config verbatim, including URL credentials, and `soup can publish` pushes it to the Hub
+- 2026-11-19 · low · vuln · [GHSA-j8wx-w55h-8r75](https://github.com/MakazhanAlpamys/Soup/security/advisories/GHSA-j8wx-w55h-8r75) - soup train --push-as auto-creates the Hub repo as public; checkpoints are published without an opt-out
+- 2026-11-19 · low · vuln · [GHSA-w2q2-968q-vrxj](https://github.com/MakazhanAlpamys/Soup/security/advisories/GHSA-w2q2-968q-vrxj) - merge-freshness imports PR-controlled Python modules before evaluating the gate
+- 2026-11-19 · medium · vuln · [GHSA-wmxg-px3w-f825](https://github.com/MakazhanAlpamys/Soup/security/advisories/GHSA-wmxg-px3w-f825) - The `.crash` bundle written by `soup train` did not redact URL credentials, query-string tokens and GitHub tokens, and the CLI asks users to attach it to reports
 - 2026-10-01 · medium · vuln · [GHSA-9f49-hqpf-c849](https://github.com/MakazhanAlpamys/Soup/security/advisories/GHSA-9f49-hqpf-c849) - SSRF: HTTPS private/link-local URLs bypass URL validators in vLLM, generate, UI chat, and judge
 - 2026-09-21 · high · vuln · [GHSA-63h4-gvp4-r26g](https://github.com/MakazhanAlpamys/Soup/security/advisories/GHSA-63h4-gvp4-r26g) - Multiple security issues in soup-cli fixed in 0.75.1 (credential exposure, integrity checks, Web UI, local servers)
 
@@ -1445,17 +1864,37 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2024-03-27 · high · vuln · [CVE-2024-0081](https://github.com/NVIDIA-NeMo/Speech/security/advisories/GHSA-x392-p65g-4rxx) - Unicode use in a user-controlled filename may cause a server-side DoS
 - 2022-01-06 · low · vuln · [CVE-2022-22821](https://github.com/NVIDIA-NeMo/Speech/security/advisories/GHSA-rpx7-33j2-xx9x) - Arbitrary file deletion in NeMo ASR webapp
 
+## https://github.com/NVIDIA/OpenShell
+
+- 2026-11-27 · medium · vuln · [GHSA-ph5m-9489-x9qm](https://github.com/ai-openshell/openshell/security/advisories/GHSA-ph5m-9489-x9qm) - Credential boundary bypass: provider secrets resolved into any request location and reflected to the sandboxed agent
+- 2026-11-27 · medium · vuln · [GHSA-rh98-cmrc-mr4w](https://github.com/ai-openshell/openshell/security/advisories/GHSA-rh98-cmrc-mr4w) - Policy DNS destination authorization
+- 2026-11-24 · medium · vuln · [GHSA-94c7-w546-2p4f](https://github.com/ai-openshell/openshell/security/advisories/GHSA-94c7-w546-2p4f) - Sandbox Landlock policy follows a workload-planted symlink at the working directory on later exec sessions
+
+## https://github.com/NousResearch/hermes-agent
+
+- 2026-11-19 · high · vuln · [CVE-2026-130164](https://github.com/NousResearch/hermes-agent/security/advisories/GHSA-p22p-9ph6-gmrh) - Bot Desktop screen env file from the terminal backend sets arbitrary environment variables for agent-machine processes
+
 ## https://github.com/OpenHands/OpenHands
 
 - 2026-03-23 · high · vuln · [CVE-2026-33718](https://github.com/OpenHands/OpenHands/security/advisories/GHSA-7h8w-hj9j-8rjw) - Command Injection in Git Diff Handler
 
-## https://github.com/aaif-goose/goose
+## https://github.com/OpenHands/software-agent-sdk
 
-- 2026-07-24 · high · vuln · [CVE-2026-72718](https://github.com/aaif-goose/goose/security/advisories/GHSA-r5pp-p5r8-466r) - Arbitrary command execution in goose CLI via `goose review` via git core.fsmonitor
+- 2026-11-13 · high · vuln · [GHSA-f55r-3mcp-7vvh](https://github.com/OpenHands/software-agent-sdk/security/advisories/GHSA-f55r-3mcp-7vvh) - OpenAI-compatible gateway resumes Docker-owned conversations in the outer Agent Server, enabling sandbox escape
+- 2026-11-13 · high · vuln · [GHSA-h7m4-392w-vpjj](https://github.com/OpenHands/software-agent-sdk/security/advisories/GHSA-h7m4-392w-vpjj) - OpenAI-compatible gateway bypasses the Docker sandbox for new conversations, allowing agent commands to run on the host
 
 ## https://github.com/ag-ui-protocol/ag-ui
 
+- 2026-11-24 · medium · vuln · [GHSA-3x5m-rwhh-34x6](https://github.com/ag-ui-protocol/ag-ui/security/advisories/GHSA-3x5m-rwhh-34x6) - ag-ui-openai-agents: client-forged tool calls run when a resume entry approves them
+- 2026-11-24 · medium · vuln · [GHSA-4mp8-xf4q-8m7h](https://github.com/ag-ui-protocol/ag-ui/security/advisories/GHSA-4mp8-xf4q-8m7h) - Array-shaped run state bypasses the app:/user: scope filter from GHSA-chx5-hp6j-gv92 when allow_scoped_state_keys is enabled
+- 2026-11-24 · medium · vuln · [GHSA-8pmf-88v6-pfx2](https://github.com/ag-ui-protocol/ag-ui/security/advisories/GHSA-8pmf-88v6-pfx2) - ag-ui-adk: client-supplied state.headers override real request headers, allowing user ID impersonation
+- 2026-11-24 · medium · vuln · [GHSA-jhvp-j8pf-5vh5](https://github.com/ag-ui-protocol/ag-ui/security/advisories/GHSA-jhvp-j8pf-5vh5) - `/agents/state` bypasses FastAPI authentication dependencies configured on the AG-UI ADK endpoint helper
+- 2026-11-24 · high · vuln · [GHSA-qjj5-3932-qh6q](https://github.com/ag-ui-protocol/ag-ui/security/advisories/GHSA-qjj5-3932-qh6q) - ag-ui-langgraph: client can choose the resume node and write any state channel
 - 2026-10-21 · high · vuln · [GHSA-chx5-hp6j-gv92](https://github.com/ag-ui-protocol/ag-ui/security/advisories/GHSA-chx5-hp6j-gv92) - Client-supplied state can modify shared ADK application and user state
+
+## https://github.com/agentclientprotocol/rust-sdk
+
+- 2026-11-21 · medium · vuln · [GHSA-57cv-67j2-fw5q](https://github.com/agentclientprotocol/rust-sdk/security/advisories/GHSA-57cv-67j2-fw5q) - Stored cross-site scripting when opening untrusted traces in the ACP trace viewer
 
 ## https://github.com/agentclientprotocol/typescript-sdk
 
@@ -1484,9 +1923,16 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 
 ## https://github.com/comet-ml/opik
 
+- 2026-11-18 · medium · vuln · [GHSA-4q9p-679h-2hwg](https://github.com/comet-ml/opik/security/advisories/GHSA-4q9p-679h-2hwg) - Dataset and experiment item APIs omit RBAC grants used on metadata endpoints
+- 2026-11-18 · medium · vuln · [GHSA-c6rh-xvfm-649p](https://github.com/comet-ml/opik/security/advisories/GHSA-c6rh-xvfm-649p) - Opik's OpenTelemetry trace ingestion bypasses workspace quotas
 - 2026-11-05 · low · vuln · [GHSA-2xwj-cg3g-7hxg](https://github.com/comet-ml/opik/security/advisories/GHSA-2xwj-cg3g-7hxg) - ClickHouse query log_comment built with incomplete SQL string escaping
 - 2026-11-05 · high · vuln · [GHSA-5mc6-2qfj-59cg](https://github.com/comet-ml/opik/security/advisories/GHSA-5mc6-2qfj-59cg) - Opik SDKs render Jinja2/Nunjucks prompt templates without a sandbox, allowing code execution
 - 2026-09-18 · medium · vuln · [GHSA-87xc-vmvv-2g6f](https://github.com/comet-ml/opik/security/advisories/GHSA-87xc-vmvv-2g6f) - Opik: server-side request forgery via the alert webhook test endpoint
+
+## https://github.com/crewAIInc/crewAI
+
+- 2026-11-23 · high · vuln · [GHSA-r7cq-p8qg-7h3w](https://github.com/crewAIInc/crewAI/security/advisories/GHSA-r7cq-p8qg-7h3w) - SQL filter injection in the default LanceDB memory backend
+- 2026-11-19 · high · vuln · [GHSA-wp6h-6xxh-g8fp](https://github.com/crewAIInc/crewAI/security/advisories/GHSA-wp6h-6xxh-g8fp) - CREWAI_DESERIALIZE_CALLBACKS guard bypass in BaseTool deserialization, NL2SQLTool read-only mode SQL bypasses, and FilePath symlink containment bypasses
 
 ## https://github.com/deepset-ai/haystack
 
@@ -1512,6 +1958,13 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-11-09 · medium · vuln · [GHSA-8g49-pg6g-xgrf](https://github.com/headroomlabs-ai/headroom/security/advisories/GHSA-8g49-pg6g-xgrf) - headroom MCP Server vulnerable to arbitrary file read in headroom_read tool
 - 2026-08-27 · high · vuln · [CVE-2026-71416](https://github.com/headroomlabs-ai/headroom/security/advisories/GHSA-h46j-26q3-rggf) - Headroom vulnerable to Cross-Site WebSocket Hijacking (CSWSH)
 
+## https://github.com/hiyouga/LlamaFactory
+
+- 2025-10-07 · high · vuln · [CVE-2025-61784](https://github.com/hiyouga/LlamaFactory/security/advisories/GHSA-527m-2xhr-j27g) - Critical SSRF and LFI Vulnerabilities in LLaMA Factory's Chat API
+- 2025-06-26 · high · vuln · [CVE-2025-53002](https://github.com/hiyouga/LlamaFactory/security/advisories/GHSA-xj56-p8mm-qmxj) - LLaMA-Factory Remote Code Execution (RCE) Vulnerability
+- 2025-04-23 · medium · vuln · [CVE-2025-46567](https://github.com/hiyouga/LlamaFactory/security/advisories/GHSA-f2f7-gj54-6vpv) - Arbitrary Code Execution via Unsafe Deserialization in Ilamafy_baichuan2.py
+- 2024-11-21 · high · vuln · [CVE-2024-52803](https://github.com/hiyouga/LlamaFactory/security/advisories/GHSA-hj3w-wrh4-44vp) - Llama Factory Remote OS Command Injection Vulnerability
+
 ## https://github.com/lancedb/lancedb
 
 - 2026-10-29 · high · vuln · [GHSA-x8v2-vj73-gfwm](https://github.com/lancedb/lancedb/security/advisories/GHSA-x8v2-vj73-gfwm) - Arbitrary code execution when opening/querying a table whose embedding-function metadata names a remote-code model (trust_remote_code defaults to True)
@@ -1524,6 +1977,7 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 
 ## https://github.com/langchain-ai/deepagentsjs
 
+- 2026-11-13 · medium · vuln · [GHSA-h4qc-jp6f-vcc5](https://github.com/langchain-ai/deepagentsjs/security/advisories/GHSA-h4qc-jp6f-vcc5) - Tool permission decisions may not prevent execution in deepagents-acp
 - 2026-10-15 · medium · vuln · [GHSA-wcqq-jj54-gfgm](https://github.com/langchain-ai/deepagentsjs/security/advisories/GHSA-wcqq-jj54-gfgm) - Filesystem permission rules may be bypassed through alternate path forms
 
 ## https://github.com/langchain-ai/langchain-nvidia
@@ -1582,6 +2036,15 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 
 ## https://github.com/modelcontextprotocol/registry
 
+- 2026-11-27 · low · vuln · [GHSA-5wxh-cqfc-g442](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-5wxh-cqfc-g442) - Registry writes could repeat package ownership checks within a single request
+- 2026-11-27 · low · vuln · [GHSA-63qw-32rh-g9jv](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-63qw-32rh-g9jv) - Registry edits can exceed the 4 KiB publisher-metadata limit
+- 2026-11-27 · medium · vuln · [GHSA-6whf-f7gm-x9cg](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-6whf-f7gm-x9cg) - GitHub Pages site control could grant publishing rights for an organization’s registry namespace
+- 2026-11-27 · low · vuln · [GHSA-gghq-332h-wjmj](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-gghq-332h-wjmj) - Oversized published records inflate catalog listing responses
+- 2026-11-27 · low · vuln · [GHSA-h327-wjfh-fpwr](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-h327-wjfh-fpwr) - Concurrent publishes could mark multiple versions of a server as latest
+- 2026-11-27 · medium · vuln · [GHSA-hmqx-f27x-7xgw](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-hmqx-f27x-7xgw) - A registry listing could block another publisher from listing the same remote endpoint
+- 2026-11-27 · low · vuln · [GHSA-rxhc-fwc2-57jq](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-rxhc-fwc2-57jq) - Generic OIDC authentication can panic when matching list-valued claims
+- 2026-11-27 · low · vuln · [GHSA-v3gx-9qjq-qw99](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-v3gx-9qjq-qw99) - Generic OIDC authentication could panic when comparing object-valued claims
+- 2026-11-27 · medium · vuln · [GHSA-wqm4-g6j3-7272](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-wqm4-g6j3-7272) - mcp-publisher login could leave credentials in the project directory
 - 2026-05-12 · low · vuln · [CVE-2026-45781](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-2v5f-5r6w-p67r) - OCI validator skips ownership check on upstream rate limits
 - 2026-05-04 · low · vuln · [CVE-2026-44427](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-v8vw-gw5j-w7m6) - Open redirect via protocol-relative path in trailing-slash middleware
 - 2026-05-04 · low · vuln · [CVE-2026-44428](https://github.com/modelcontextprotocol/registry/security/advisories/GHSA-95c3-6vvw-4mrq) - GitHub OIDC tokens replayable across registry deployments due to shared audience
@@ -1591,6 +2054,14 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 ## https://github.com/mvanhorn/cli-printing-press
 
 - 2026-10-23 · high · vuln · [GHSA-jh26-vhqh-692c](https://github.com/mvanhorn/cli-printing-press/security/advisories/GHSA-jh26-vhqh-692c) - Generated CLIs/MCP servers: argument injection in git-backed share and arbitrary local-file read via multipart file params
+
+## https://github.com/nicedreamzapp/claude-code-local
+
+- 2026-10-25 · high · vuln · [GHSA-xqc9-f3vr-p5pp](https://github.com/nicedreamzapp/claude-code-local/security/advisories/GHSA-xqc9-f3vr-p5pp) - limit-handoff hook: folder names with control characters can inject commands into the Terminal fallback
+
+## https://github.com/nousresearch/hermes-agent
+
+- 2026-11-19 · high · vuln · [CVE-2026-130164](https://github.com/NousResearch/hermes-agent/security/advisories/GHSA-p22p-9ph6-gmrh) - Bot Desktop screen env file from the terminal backend sets arbitrary environment variables for agent-machine processes
 
 ## https://github.com/openai/codex
 

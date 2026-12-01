@@ -14,7 +14,9 @@ A project vault is the hub object of a knowledge stack. It is one flat directory
 | Workspace of projects | `<root>/PROJECTS/<NAME>/` | the `PROJECTS/<NAME>-DELIVERABLES/` sibling | `--target <root> --name <NAME>` |
 | Knowledge engine | queries one, some or all of a workspace's vaults | not applicable | markdown-kg's `search --all` |
 
-Where a repo's `docs/`, `tasks/` and `kb/` each fit, how content graduates into `docs/`, which way links may point, and how to read a query across graphs are in `references/lanes.md`, the one statement of that model.
+Where a repo's `docs/`, `tasks/` and `kb/` each fit, how content graduates into `docs/`, and which way links may point are in the `repo` skill's `references/layout.md`.
+How to read a query across graphs is in the `markdown-kg` skill's `references/graphs.md`.
+The skills that write `kb/` notes, and workspaces of several projects, are in this skill's `references/vault-in-a-repo.md`.
 
 ## Commands
 
@@ -140,7 +142,7 @@ Before changing a family, a filename, a `type` value or the heading grammar, gre
 - `templates/templates/` - the BRD, solution design, ADR and knowledge-base entry templates
 - `templates/knowledge-vault-repo/` - repo mode's variants of the seed files that would link a role the repo owns
 - `templates/deliverables/` - a workspace vault's deliverables folder seed, including its own `AGENTS.md`
-- `references/lanes.md` - the one statement of the `docs/`, `tasks/` and `kb/` model, linked by every skill that touches those folders
+- `references/vault-in-a-repo.md` - the skills that write `kb/` notes, and workspaces of several projects
 - `templates/markdown-kg-profiles.md` - the graph config rows the scaffolder merges
 - `scripts/vault_scaffold.py`, `scripts/vault_lint.py`
 - `tests/` - scaffold and graph seeding, one adversarial fixture per linter check, and the compatibility tests against sprint-board and markdown-kg

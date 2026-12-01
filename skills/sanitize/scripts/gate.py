@@ -6,6 +6,7 @@
   sanitize.py gate --range A..B           on demand: every commit in a range
   sanitize.py gate --message FILE         commit-msg: the message text
   sanitize.py gate --files PATH...        whole files at the review tier
+  sanitize.py gate --tier publish --files PATH...   the check before a public copy
 
 Every detector runs over the full post-image of each touched file, and a finding is
 reported only when its span touches an added line. A range is scanned commit by commit,
@@ -277,12 +278,38 @@ def inbox_paths() -> list[Finding]:
             for p in (n.decode("utf-8", "replace") for n in names if n) if INBOX.search(p)]
 
 
+def moved_out_of_private(name_status: bytes) -> list[str]:
+    """Post-image paths renamed or copied from a private root (where a term only warns) to
+    anywhere else. Such a move adds no lines, so its whole file must be read as added."""
+    fields = name_status.split(b"\0")
+    out, i = [], 0
+    while i < len(fields) and fields[i]:
+        status = fields[i]
+        if status[:1] in (b"R", b"C") and i + 2 < len(fields):
+            old, new = (f.decode("utf-8", "replace") for f in fields[i + 1:i + 3])
+            if old.startswith(detect.PRIVATE_ROOTS) and not new.startswith(detect.PRIVATE_ROOTS):
+                out.append(new)
+            i += 3
+        else:
+            i += 2
+    return out
+
+
+def with_moves(blobs: Blobs, rev: str, added: dict[str, set[int]], moved: list[str]) -> dict[str, set[int]]:
+    for path in moved:
+        data = blobs.read(rev, path)
+        if data is not None:
+            added[path] = set(range(1, data.count(b"\n") + 2))
+    return added
+
+
 def staged(terms) -> list[Finding]:
     patch = git("diff", "--cached", "-M", *DIFF_FLAGS)
+    moved = moved_out_of_private(git("diff", "--cached", "-M", "--name-status", "-z"))
     findings: list[Finding] = inbox_paths()
     blobs = Blobs()
     try:
-        for path, lines in added_lines(patch).items():
+        for path, lines in with_moves(blobs, "", added_lines(patch), moved).items():
             findings += scan_blob(blobs, "", path, lines, terms, "")
     finally:
         blobs.close()
@@ -305,7 +332,9 @@ def commit_range(rev_args: list[str], terms) -> list[Finding]:
             parents = git("rev-list", "--parents", "-n", "1", sha).decode().split()[1:]
             mode = ["--cc"] if len(parents) > 1 else ["-M", "--root"]
             patch = git("diff-tree", "-p", "-r", *mode, *DIFF_FLAGS, sha)
-            for path, lines in added_lines(patch).items():
+            moved = [] if len(parents) > 1 else moved_out_of_private(
+                git("diff-tree", "-r", "-M", "--root", "--no-commit-id", "--name-status", "-z", sha))
+            for path, lines in with_moves(blobs, sha, added_lines(patch), moved).items():
                 findings += scan_blob(blobs, sha, path, lines, terms, label)
     finally:
         blobs.close()
@@ -398,6 +427,10 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--range", metavar="A..B", help="every commit in a revision range")
     mode.add_argument("--message", metavar="FILE", help="commit-msg: the message file")
     mode.add_argument("--files", nargs="+", metavar="PATH", help="whole files at the review tier")
+    ap.add_argument("--tier", choices=("review", "publish"), default="review",
+                    help="--files only: review (default), or publish - terms, home and temp paths and "
+                         "hidden-character attacks block, lockfiles and minified files are skipped, and a "
+                         "missing term list blocks")
     ap.add_argument("--remote", help="pre-push: the remote name git passes the hook")
     ap.add_argument("--json", action="store_true", help="print findings as JSON on stdout")
     try:
@@ -423,15 +456,25 @@ def main(argv: list[str] | None = None) -> int:
             findings = [Finding("message", f.line, f.cls, f.rule, f.tier)
                         for f in scan_text("message", text, terms, "gate", None, message=True)]
         else:
+            if args.tier == "publish" and terms_skipped:
+                print("sanitize gate: blocked - the station term list is missing, and a publish is "
+                      "never checked without it", file=sys.stderr)
+                return EXIT_BLOCK
             findings = []
             for raw in args.files:
                 p = Path(raw)
+                if args.tier == "publish":
+                    if excluded(raw.replace(os.sep, "/")):
+                        continue
+                    # a name is published too: a term or home path in a folder or file name
+                    findings += [Finding(str(p), 0, f.cls, "file-name", f.tier)
+                                 for f in scan_text(str(p), raw, terms, "publish", None)]
                 if p.stat().st_size > MAX_TEXT_BYTES:
                     findings.append(Finding(str(p), 0, "too-large", "over-1-GiB", detect.BLOCK))
                     continue
                 text = decode(p.read_bytes())
                 if text is not None:
-                    findings += scan_text(str(p), text, terms, "review", None)
+                    findings += scan_text(str(p), text, terms, args.tier, None)
         return report(findings, args.json, terms_skipped)
     except GitError as exc:
         print(f"sanitize gate: blocked - {exc}. A step that could not read what it checks is not a "
@@ -442,6 +485,11 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return EXIT_BLOCK
     except Exception as exc:                                  # never brick every commit on a bug here
+        if args.files and args.tier == "publish":
+            # a publish is rare and run by hand, so an unchecked copy never goes out
+            print(f"sanitize gate: blocked - internal error ({type(exc).__name__}); the publish was "
+                  "not checked", file=sys.stderr)
+            return EXIT_BLOCK
         print(f"sanitize gate: internal error ({type(exc).__name__}); this commit was not checked",
               file=sys.stderr)
         return 0

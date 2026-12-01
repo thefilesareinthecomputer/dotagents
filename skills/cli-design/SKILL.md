@@ -52,6 +52,7 @@ These rules are the ones callers break on most. The full standard, with the sour
 - `--json` puts one JSON value, or one JSON object per line, on stdout with nothing else, in a shape that only grows.
 - Every network call and child process has a time limit, and children stop when the program stops.
 - Running a command twice is safe.
+- A missing or broken dependency leads to the next candidate, then a smaller mode that still does the core job, announced as such. Recovery and safety tools follow all of section 14, resilience, in `references/standard.md`.
 
 Read `references/standard.md` when designing the contract, when a rule here needs its detail, and for configuration, secrets and programs that agents call.
 
@@ -67,9 +68,10 @@ python3 scripts/cli_probe.py --sub init --sub run -- COMMAND
 python3 scripts/cli_probe.py --no-args --json-args 'list --json' -- COMMAND
 ```
 
-`scripts/cli_probe.py` is relative to the folder this file is in; call it by its full path from wherever the program lives. It needs `python3`.
+`scripts/cli_probe.py` is relative to the folder this file is in; call it by its full path from wherever the program lives. It needs `python3` and the `procguard.py` beside it.
+The probe's own options go before `--`.
 One check runs the program on a pseudo-terminal, a stand-in that makes the program believe it is writing to a real terminal. Windows has none, so the check is skipped there.
-`COMMAND` is everything after `--`: a program on `PATH`, a path to one, or an interpreter and a script (`-- python3 tool.py`). The probe exits 2 when it cannot find it.
+`COMMAND` is everything after `--`: a program on `PATH`, a path to one, or an interpreter and a script (`-- python3 tool.py`). The probe exits 2 when it cannot find the first word; a missing script after a found interpreter shows up as failed checks instead.
 
 **Before the first probe, confirm the program parses its arguments.** A script with no argument parser may do its real work when called with `--help` or an unknown flag. Read its entry point first. A parser is anything that rejects an unknown flag before the work starts: `argparse`, `getopts`, a command framework, or a hand-written check. When there is none, that is the first finding, and the probe waits until one exists. Check too that `-h` and `--version` either mean help and version or are not defined: a program where `-h` means "host" or "halt" would act on the probe's call.
 
@@ -92,11 +94,11 @@ Each line of the report is a status, a check name, and what was seen.
 |---|---|---|
 | `FAIL` | A rule is broken | Fix it |
 | `WARN` | A judgment call, such as no example in the help or no `-h` | Fix it, or say why it stands |
-| `SKIP` | The `no-color` check could not run: no pseudo-terminal, or `--help` never returned | Report it as not checked |
+| `SKIP` | The `no-color` check could not run: no pseudo-terminal, the program would not start on one, or `--help` never returned there | Report it as not checked |
 | `PASS` | The check held | Nothing |
 
 With `--json` the statuses are lowercase, and the report has `command`, `results` and `summary`. Each result's `rule` is a section name in `references/standard.md`.
-The probe exits 0 with no failures, 1 with a failure, and 2 when it was called wrongly.
+The probe exits 0 with no failures, 1 with a failure, 2 when it was called wrongly, and 130 on Ctrl-C.
 
 The probe sees only the surface, and it is lenient where a rule needs judgment. It accepts any nonzero code for a usage error and notes when it is not 2. It does not test `TERM=dumb` or `--no-color`. It cannot check that a result is correct, that `--dry-run` matches the real run, that a destructive command asks first, or how a session program behaves once inside. Check those by running the program, and say which ones were checked.
 

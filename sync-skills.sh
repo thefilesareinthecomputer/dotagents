@@ -186,5 +186,23 @@ echo "== agents =="
 sync_md_files   "$AGENTS_ROOT/agents"   "$CLAUDE_ROOT/agents"
 echo "== commands =="
 sync_md_files   "$AGENTS_ROOT/commands" "$CLAUDE_ROOT/commands"
+# The nuke command is a real installed copy, not a link, so it keeps working when this
+# repo is mid-rebase or gone. Re-install it whenever it has drifted from the repo.
+NUKE_INSTALL="$AGENTS_ROOT/skills/nuke/scripts/install.sh"
+if [ -f "$NUKE_INSTALL" ]; then
+  echo "== nuke command =="
+  if sh "$NUKE_INSTALL" --check >/dev/null 2>&1; then
+    echo "nuke           : installed copy is current"
+  elif ! git -C "$AGENTS_ROOT" diff --quiet HEAD -- skills/nuke/scripts 2>/dev/null; then
+    # an uncommitted or unreviewed edit never lands on PATH by itself
+    echo "warning: skills/nuke/scripts has uncommitted changes; nuke was not re-installed (commit, then re-run)" >&2
+  elif [ -n "$DRY" ]; then
+    echo "DRY: sh $NUKE_INSTALL"
+  elif sh "$NUKE_INSTALL"; then
+    echo "nuke           : installed copy updated"
+  else
+    echo "warning: the nuke install failed; run sh $NUKE_INSTALL to see why" >&2
+  fi
+fi
 
 echo "done. ~/.claude/{skills,agents,commands} now mix global symlinks + local real entries."

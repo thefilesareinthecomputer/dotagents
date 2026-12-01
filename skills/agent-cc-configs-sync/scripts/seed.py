@@ -596,6 +596,54 @@ def run_via(argv: list[str], home: Path) -> tuple[int, str]:
     return p.returncode, (p.stdout + p.stderr)
 
 
+def prerequisites(home: Path, repo: Path) -> list[tuple[str, bool, str]]:
+    """Station steps this seeder never applies, each as (name, in place, what to do).
+
+    A clean seed plan covers only the rows in seed.json. These are the required steps
+    outside it, so a station is not reported as set up while one of them is missing.
+    Nothing here reads or prints a secret's value.
+    """
+    out: list[tuple[str, bool, str]] = []
+    want = (repo / "hooks" / "git").resolve()
+    code, text = run_via(["git", "config", "--global", "--get", "core.hooksPath"], home)
+    got = text.strip()
+    hooks_ok = code == 0 and bool(got) and Path(got).expanduser().resolve() == want
+    out.append(("station git hooks (sanitize gate on commit and push)", hooks_ok,
+                f"core.hooksPath is {got or 'unset'}; run sh {repo}/hooks/git/install.sh"))
+    code, text = run_via(["git", "config", "--global", "--get", "safe.bareRepository"], home)
+    bare = text.strip() if code == 0 else ""
+    out.append(("git opens a bare repository only when named (--git-dir or GIT_DIR)", bare == "explicit",
+                f"safe.bareRepository is {bare or 'unset'}; "
+                "run git config --global safe.bareRepository explicit"))
+    token_ok = False
+    try:
+        mem = json.loads((home / ".claude-mem" / "settings.json").read_text(encoding="utf-8"))
+        token_ok = bool(str(mem.get("CLAUDE_MEM_LOCAL_API_TOKEN") or "").strip())
+    except (OSError, ValueError):
+        pass
+    out.append(("claude-mem local API token", token_ok,
+                "set it with the steps in SPEC-CLAUDE-CODE section 3.1 (the user runs them)"))
+    terms = home / ".claude" / "private" / "identifier-terms.txt"
+    terms_ok = terms.is_file() and terms.stat().st_size > 0
+    out.append(("private identifier term list", terms_ok,
+                "the user writes ~/.claude/private/identifier-terms.txt, one term per line"))
+    if shutil.which("local-security") and sys.platform == "darwin":
+        plist = home / "Library" / "LaunchAgents" / "com.local-security.signatures.plist"
+        out.append(("local-security nightly signature updates", plist.is_file(),
+                    "local-security schedule install --lane signatures"))
+    return out
+
+
+def print_prerequisites(home: Path, repo: Path) -> None:
+    checks = prerequisites(home, repo)
+    missing = [c for c in checks if not c[1]]
+    print(f"prerequisites outside the seed: {len(checks) - len(missing)} of {len(checks)} in place")
+    for name, ok, fix in checks:
+        print(f"  {'ok' if ok else 'missing':<8} {name}" + ("" if ok else f": {fix}"))
+    if missing:
+        print("  The station is not fully set up until every prerequisite is in place.")
+
+
 def seed_harness(harness: str, home: Path, repo: Path, write: bool, elements: list[str], force: bool,
                  only_keys: list[str] = ()) -> int:
     row = probe_row(harness)
@@ -669,6 +717,8 @@ def main(argv=None) -> int:
     try:
         for h in names:
             rc = seed_harness(h, home, repo, a.cmd == "apply", a.element, a.force, a.key) or rc
+        if "claude-code" in names and not a.element and not a.key:
+            print_prerequisites(home, repo)
     except SeedError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

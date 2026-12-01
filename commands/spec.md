@@ -20,8 +20,8 @@ durable essence graduates into `docs/` (rewrite, do not append): what the system
 is becomes a section of `docs/SPEC.md` (the root `SPEC.md` in a repo that has not
 moved it), and a choice between options becomes an ADR in `docs/adr/`. The husk moves
 to `tasks/completed/SPEC-FEATURE-NAME-YYYY-MM-DD.md` as a real file move. Where
-`docs/`, `tasks/` and `kb/` each fit is in the `project-knowledge-vault` skill's
-`references/lanes.md`.
+`docs/`, `tasks/` and `kb/` each fit is in the `repo` skill's
+`references/layout.md`.
 
 If the `agent-skills:spec-driven-development` skill is installed, invoke it and
 follow its fuller procedure. This command stands on its own without it.

@@ -85,6 +85,12 @@ also runs by hand (`bash ~/.agents/sync-skills.sh`). It is idempotent and never
 clobbers a real local entry. If it errors on a parent-level symlink, follow the
 message it prints. Hooks go through `seed_hooks.py`, which the `Hooks` row runs.
 
+With Claude Code in scope, `plan` and `apply` end with `prerequisites outside the
+seed: N of M in place`: the station git hooks, the claude-mem API token, the
+private term list and, where local-security is installed, its nightly signature
+updates. The seeder applies none of them. Report the station as set up only when
+every row reads `ok`; a `missing` row names the step the user takes.
+
 ## Phase 2 - Seed-file parity
 
 First, see what is installed:

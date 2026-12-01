@@ -5,10 +5,9 @@
 # SPEC-CLAUDE-CODE.md §8). Run: bash tests/station-hooks/test-block-env-files.sh
 # Exit 0 = all green; nonzero = failures listed.
 #
-# Contract: a file tool naming a dotenv file is DENIED; a Bash command that
-# mentions one is ASKED, because the text may be a commit message, a pattern or
-# a string literal rather than an access; the committed non-secret variants and
-# everything else are silent.
+# Contract: a file tool naming a dotenv file is DENIED, and so is a Bash command
+# that mentions one, since an "ask" was observed to let the command run in auto
+# mode with no prompt reaching the user; the committed non-secret variants and everything else are silent.
 set -u
 
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -48,13 +47,21 @@ check silent "read-envrc"         "$(file_payload Read /repo/.envrc)"
 check silent "read-environment"   "$(file_payload Read /repo/.environment.md)"
 check deny   "grep-glob-dotenv"    '{"tool_name":"Grep","tool_input":{"pattern":"KEY","path":"config","glob":".env*"}}'
 
-# ---- Bash: ASK, never deny - the text may not be an access ------------------
-check ask    "bash-cat"           "$(bash_payload 'cat .env')"
-check ask    "bash-cp-nested"     "$(bash_payload 'cp config/.env.local /tmp/x')"
-check ask    "bash-commit-msg"    "$(bash_payload 'git commit -m "docs: mention .env handling"')"
-check ask    "bash-string-literal" "$(bash_payload "python3 -c \"print('.env')\"")"
+# ---- Bash: DENY on any mention - an ask is not shown to the user in auto mode
+check deny   "bash-cat"           "$(bash_payload 'cat .env')"
+check deny   "bash-cp-nested"     "$(bash_payload 'cp config/.env.local /tmp/x')"
+check deny   "bash-grep-glob"     "$(bash_payload 'grep -rlF model ~/dev/*/.env* ~/.config')"
+check deny   "bash-commit-msg"    "$(bash_payload 'git commit -m "docs: mention .env handling"')"
+check deny   "bash-string-literal" "$(bash_payload "python3 -c \"print('.env')\"")"
+check deny   "bash-backticks"     "$(bash_payload 'echo `cat .env`')"
+check deny   "bash-brace-list"    "$(bash_payload 'cat {.env,}')"
+check deny   "bash-brace-suffix"  "$(bash_payload 'cat .env{,}')"
+check deny   "bash-upper-case"    "$(bash_payload 'cat .ENV')"
+check deny   "bash-mixed-local"   "$(bash_payload 'cat .Env.local')"
+check deny   "bash-backslash"     "$(bash_payload 'cat .e\nv')"
 
 # ---- Bash: silent ----------------------------------------------------------
+check silent "bash-commit-file"   "$(bash_payload 'git commit -F /tmp/commit-msg.txt')"
 check silent "bash-example"       "$(bash_payload 'cat .env.example')"
 check silent "bash-process-env"   "$(bash_payload 'grep -rn process.env src/')"
 check silent "bash-plain"         "$(bash_payload 'git status --short')"

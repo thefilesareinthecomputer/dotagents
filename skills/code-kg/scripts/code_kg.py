@@ -81,14 +81,19 @@ if LIB_DIR not in sys.path:
     sys.path.insert(0, LIB_DIR)
 try:
     from kg_core import (
-        GIT_STATES, GLOB_MAX_LEN, RELATED_DAMPING, TREE_LIMIT, UNSAFE_RE,
-        ParseCache, Store, bfs_path, changed_keys, doc_rank, emit,
+        GIT_STATES, GLOB_MAX_LEN, MEDIA_EXTS, NO_TERMS, RELATED_DAMPING,
+        TREE_LIMIT, UNSAFE_RE, dir_arg, meta_value,
+        ParseCache, Store, bfs_levels, bfs_path, changed_keys, doc_rank, emit,
         engine_fingerprint, est_tokens, git_status, glob_match,
-        greedy_modularity, line_starts, linked_store,
-        now_utc, other_file_rows, path_filter, print_capped, rank_from,
-        relation_ruling, render_migrate, run_cli, run_sibling, seal,
+        line_starts, linked_store, missing_session_error, now_utc,
+        other_file_rows, partition,
+        path_filter, print_capped, rank_from,
+        record_relation, relation_conflicts, relation_ruling, render_migrate,
+        render_relate, render_relations, run_cli, run_sibling, seal,
         search_rungs, tokenize, tree_command, unit_diff, walk_tree,
-        write_checkpoint)
+        weighted_graph, write_checkpoint, print_checkpoint, file_stamp,
+        manifest_digest)
+    from kg_core import reconcile_extractions as shared_reconcile
 except ModuleNotFoundError as e:
     if e.name != "kg_core":
         raise
@@ -107,7 +112,7 @@ kg_dir, db_path, prev_db_path, config_path, migrate = (
 # Bump when a parser or schema change must re-index a repo whose files have
 # not changed. The manifest folds it in, so the next read command re-ingests
 # once instead of answering from tables the old engine never filled.
-INDEX_REV = 4
+INDEX_REV = 6   # 6: imports after sys.path.insert, and spec_from_file_location loads
 
 # Folders that are never source: build output, package caches, third-party deps.
 SKIP_FOLDERS = {
@@ -166,7 +171,7 @@ PATHY_EXTS = (
     ".sql", ".json", ".yml", ".yaml", ".tf", ".tfvars", ".toml", ".md",
     ".env", ".txt", ".cfg", ".ini", ".go", ".rs", ".java", ".cs", ".ps1",
     ".psm1", ".html", ".css",
-)
+) + tuple(sorted(f".{e}" for e in MEDIA_EXTS))
 
 # Edge kinds that carry execution/use semantics; `path-ref` and `link` are
 # textual references and count only as weak evidence of use.
@@ -484,10 +489,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
 
 
 def repo_dir(arg: str) -> Path:
-    repo = Path(arg).expanduser().resolve()
-    if not repo.is_dir():
-        sys.exit(f"error: repo directory not found: {arg}")
-    return repo
+    return dir_arg(arg, "repo")
 
 
 # Columns a table gained after databases were already built.
@@ -773,26 +775,13 @@ def manifest(repo: Path, paths: list[Path] | None = None) -> str:
     """Cheap fingerprint of every file the walk sees: path, size, mtime.
     Read commands compare it to detect drift and re-ingest without being
     asked. `paths` is a walk the caller already made."""
-    parts = []
-    for p in scan_repo(repo)[0] if paths is None else paths:
-        st = p.stat()
-        parts.append(f"{p.relative_to(repo).as_posix()}|{st.st_size}|"
-                     f"{int(st.st_mtime_ns)}")
-    cfg = config_path(repo)
-    if cfg.exists():
-        parts.append(f"__config__|{cfg.stat().st_size}|"
-                     f"{int(cfg.stat().st_mtime_ns)}")
     # Lockfiles stand in for the dependency tree: walking node_modules on
     # every read would be slow, and installs always touch a lockfile.
-    for name in LOCKFILE_NAMES:
-        lock = repo / name
-        if lock.is_file() and not lock.is_symlink():
-            st = lock.stat()
-            parts.append(f"__lock__{name}|{st.st_size}|{int(st.st_mtime_ns)}")
-    parts.append(f"__index__|{INDEX_REV}")
-    digest = hashlib.sha256("\n".join(parts).encode()).hexdigest()
-    # Sealed, so a database that arrives with the repo re-ingests here once.
-    return seal(digest) or digest
+    locks = [file_stamp(repo / name, name=f"__lock__{name}")
+             for name in LOCKFILE_NAMES
+             if (repo / name).is_file() and not (repo / name).is_symlink()]
+    return manifest_digest(repo, scan_repo(repo)[0] if paths is None
+                           else paths, config_path(repo), locks, INDEX_REV)
 
 
 def ensure_fresh(repo: Path) -> None:
@@ -868,6 +857,106 @@ def _pathy_candidates(text: str, line_no: int, ex: Extraction,
 
 
 # -- python --
+# A script that puts a folder on sys.path, or loads a file by path, before
+# importing: the folder or file is read statically from the common forms
+# built on __file__ (Path(__file__).resolve().parents[N] / "lib",
+# os.path.dirname and os.path.join chains, and module-level names holding
+# them). Anything else stays unresolved; nothing is guessed.
+_PATH_PASS = {"Path", "PurePath", "PurePosixPath", "str", "fspath",
+              "abspath", "realpath", "normpath", "resolve", "absolute",
+              "expanduser"}
+
+
+def _py_static_path(node, rel: str, names: dict) -> str | None:
+    """A repo-relative folder or file the expression names, or None."""
+    def up(p: str | None, n: int) -> str | None:
+        for _ in range(n):
+            if p is None or p == "":
+                return None          # above the repo root
+            p = posixpath.dirname(p)
+        return p
+
+    def ev(n) -> str | None:
+        if isinstance(n, ast.Name):
+            return rel if n.id == "__file__" else names.get(n.id)
+        if isinstance(n, ast.Attribute) and n.attr == "parent":
+            return up(ev(n.value), 1)
+        if (isinstance(n, ast.Subscript) and isinstance(n.value, ast.Attribute)
+                and n.value.attr == "parents"):
+            idx = n.slice.value if isinstance(n.slice, ast.Constant) else None
+            if isinstance(idx, int) and 0 <= idx < 32:
+                return up(ev(n.value.value), idx + 1)
+            return None
+        if (isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div)
+                and isinstance(n.right, ast.Constant)
+                and isinstance(n.right.value, str)):
+            left = ev(n.left)
+            return None if left is None else posixpath.join(left, n.right.value)
+        if isinstance(n, ast.Call):
+            f = n.func
+            fname = f.attr if isinstance(f, ast.Attribute) else (
+                f.id if isinstance(f, ast.Name) else "")
+            if fname in _PATH_PASS:
+                if isinstance(f, ast.Attribute) and not n.args and fname in (
+                        "resolve", "absolute", "expanduser"):
+                    return ev(f.value)
+                return ev(n.args[0]) if len(n.args) == 1 else None
+            if fname == "dirname" and len(n.args) == 1:
+                return up(ev(n.args[0]), 1)
+            if fname == "join" and n.args:
+                parts = [ev(n.args[0])] + [
+                    a.value if isinstance(a, ast.Constant)
+                    and isinstance(a.value, str) else None for a in n.args[1:]]
+                return None if None in parts else posixpath.join(*parts)
+        return None
+
+    got = ev(node)
+    if got is None:
+        return None
+    got = posixpath.normpath(got) if got else ""
+    if got == ".":
+        return ""
+    return None if got.startswith("..") or got.startswith("/") else got
+
+
+def _py_path_dirs(tree: ast.Module, rel: str) -> tuple[list[str], list[tuple]]:
+    """(folders this file puts on sys.path, (file, line) it loads by
+    spec_from_file_location), read statically."""
+    try:
+        return _py_path_dirs_walk(tree, rel)
+    except RecursionError:
+        # a hostile, deeply nested expression: no dynamic paths, the
+        # file's ordinary imports still stand
+        return [], []
+
+
+def _py_path_dirs_walk(tree: ast.Module, rel: str) -> tuple[list[str], list[tuple]]:
+    names: dict = {}
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)):
+            got = _py_static_path(node.value, rel, names)
+            if got is not None:
+                names[node.targets[0].id] = got
+    dirs, loads = [], []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        f = node.func
+        if (f.attr in ("insert", "append") and isinstance(f.value, ast.Attribute)
+                and f.value.attr == "path" and isinstance(f.value.value, ast.Name)
+                and f.value.value.id == "sys"):
+            arg = node.args[-1] if node.args else None
+            got = _py_static_path(arg, rel, names) if arg is not None else None
+            if got is not None and got not in dirs:
+                dirs.append(got)
+        elif f.attr == "spec_from_file_location" and len(node.args) >= 2:
+            got = _py_static_path(node.args[1], rel, names)
+            if got:
+                loads.append((got, node.lineno))
+    return dirs, loads
+
+
 def extract_python(rel: str, text: str, ex: Extraction) -> str:
     try:
         tree = ex.tree = ast.parse(text)
@@ -897,6 +986,10 @@ def extract_python(rel: str, text: str, ex: Extraction) -> str:
 
     walk_defs(tree.body, "", 0)
     dotted_refs = 0
+    py_dirs, loads = _py_path_dirs(tree, rel)
+    for target, line in loads:
+        _add_ref(ex, target, "path-ref", line)
+    first_ref = len(ex.refs)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -931,6 +1024,10 @@ def extract_python(rel: str, text: str, ex: Extraction) -> str:
                     and isinstance(t.comparators[0], ast.Constant)
                     and t.comparators[0].value == "__main__"):
                 ex.entries.append(("main-guard", ""))
+    if py_dirs:
+        for ref in ex.refs[first_ref:]:
+            if ref["kind"] in ("import", "from-import", "from-import-sub"):
+                ref["py_path"] = py_dirs
     return ""
 
 
@@ -1948,9 +2045,12 @@ def load_aliases(repo: Path, cfg: dict) \
 
 class Resolver:
     def __init__(self, repo: Path, cfg: dict, file_ids: set[str],
-                 profiles: tuple = ()) -> None:
+                 profiles: tuple = (), assets: set[str] = frozenset()) -> None:
         self.repo = repo
         self.files = file_ids
+        # Media files in the inventory: never read, but a literal path to
+        # one resolves, so `importers <asset>` shows where it is used.
+        self.assets = assets
         self.profiles = set(profiles)
         self.dirs = {posixpath.dirname(f) for f in file_ids}
         self.aliases, self.alias_notes, self.base_url = load_aliases(repo,
@@ -2057,7 +2157,7 @@ class Resolver:
             return None, "external"
         base = posixpath.dirname(src)
         for cand in (self.norm(base, target), self.norm("", target)):
-            if cand in self.files:
+            if cand in self.files or cand in self.assets:
                 return cand, "resolved"
         return None, "unresolved"
 
@@ -2128,7 +2228,8 @@ class Resolver:
                 return dst, "resolved"
         return None, "drop"
 
-    def resolve_python(self, src: str, module: str) -> tuple[str | None, str]:
+    def resolve_python(self, src: str, module: str,
+                       py_path: list | None = None) -> tuple[str | None, str]:
         level = len(module) - len(module.lstrip("."))
         name = module[level:]
         cands = []
@@ -2145,12 +2246,26 @@ class Resolver:
             if not name:
                 return None, "unresolved"
             relpath = name.replace(".", "/")
-            for root in self.py_roots:
+
+            def under(root: str) -> list[str]:
                 stem = posixpath.join(root, relpath) if root else relpath
-                for cand in (stem + ".py",
-                             posixpath.join(stem, "__init__.py")):
-                    if cand in self.files:
-                        cands.append(cand)
+                return [c for c in (stem + ".py",
+                                    posixpath.join(stem, "__init__.py"))
+                        if c in self.files]
+            for root in self.py_roots:
+                cands += under(root)
+            # A file in a folder that is no package runs as a script, and
+            # Python puts a script's own folder on its path, so a bare
+            # import of a sibling finds it. Tried only when no root did.
+            here = posixpath.dirname(src)
+            if not cands and here not in self.py_roots and \
+                    posixpath.join(here, "__init__.py") not in self.files:
+                cands = under(here)
+            # Folders the file itself put on sys.path, in its own order.
+            for d in py_path or ():
+                if cands:
+                    break
+                cands = under(d)
         uniq = sorted(set(cands))
         if not uniq:
             if level:
@@ -2337,11 +2452,11 @@ class Resolver:
             return (dst, status) if status == "resolved" else (None,
                                                                "unresolved")
         if kind == "from-import-sub":
-            dst, status = self.resolve_python(src, target)
+            dst, status = self.resolve_python(src, target, ref.get("py_path"))
             return (dst, "resolved") if status == "resolved" else (None,
                                                                    "drop")
         if kind in ("import", "from-import") and lang == "python":
-            return self.resolve_python(src, target)
+            return self.resolve_python(src, target, ref.get("py_path"))
         if kind == "import" and posixpath.basename(src) == "pyproject.toml":
             return self.resolve_python(src, target)
         if kind in ("import", "import-type", "require", "dynamic-import",
@@ -5180,7 +5295,8 @@ def ingest(repo: Path, keep_previous: bool = False,
     bodies = {f["id"]: f["body"] for f in files
               if f["id"] in ("package.json",)}
     profiles = detect_profiles(cfg, file_ids, bodies)
-    resolver = Resolver(repo, cfg, file_ids, tuple(profiles))
+    assets = {o[0] for o in others if o[1].lstrip(".") in MEDIA_EXTS}
+    resolver = Resolver(repo, cfg, file_ids, tuple(profiles), assets)
     all_symbols, all_edges, all_entries = [], [], []
     parse_errors = {}
     markers = CORE_MARKERS + tuple(cfg.get("markers", []))
@@ -5354,11 +5470,9 @@ def ingest(repo: Path, keep_previous: bool = False,
         # Everything else is rebuilt in full: it is small, and a change in
         # one file reaches it through the others.
         old = dict(con.execute("SELECT id, content_hash FROM files"))
-        recorded = con.execute("SELECT value FROM meta WHERE key ="
-                               " 'per_file_basis'").fetchone()
+        recorded = meta_value(con, "per_file_basis")
         basis = _per_file_basis(con, engine)
-        incremental = bool(basis) and recorded is not None \
-            and recorded[0] == basis
+        incremental = bool(basis) and recorded == basis
         dirty = ({f["id"] for f in every if old.get(f["id"]) != f["hash"]}
                  | (set(old) - {f["id"] for f in every})
                  if incremental else set(old) | {f["id"] for f in every})
@@ -5507,11 +5621,16 @@ def ingest(repo: Path, keep_previous: bool = False,
 
 
 # ---------- file / symbol access ----------
-def resolve_file_arg(con: sqlite3.Connection, name: str) -> str:
+def resolve_file_arg(con: sqlite3.Connection, name: str,
+                     assets: bool = False) -> str:
     """Resolve a CLI file argument: exact path, then case-insensitive path
-    suffix or basename."""
+    suffix or basename. With `assets`, the media files in the inventory
+    count too: they are edge targets, never parsed."""
     n = name.strip().strip("/")
     ids = [r[0] for r in con.execute("SELECT id FROM files ORDER BY id")]
+    if assets:
+        ids += [r[0] for r in con.execute("SELECT path FROM other_files")
+                if r[0].rpartition(".")[2].lower() in MEDIA_EXTS]
     if n in ids:
         return n
     nl = n.lower()
@@ -5577,8 +5696,10 @@ def search(repo: Path, question: str, limit: int = 10,
     con = open_fresh(repo)
     phrases, terms = tokenize(question, STOPWORDS)
     if not phrases and not terms:
+        stamp = meta_value(con, "ingested_at")
         con.close()
-        sys.exit("error: empty question")
+        return {"question": question, "rung": "", "scope": "", "results": [],
+                "status": NO_TERMS, "total": 0, "ingested_at": stamp}
     # Files a hit may not come from: dependency code unless asked for, and
     # anything outside the `--git` status asked for.
     hidden = {r[0] for r in con.execute(
@@ -5625,6 +5746,7 @@ def search(repo: Path, question: str, limit: int = 10,
                 break
         if len(collected) >= RELAX_MIN:
             break
+    dropped = 0
     if per_file > 0:
         # Diversity: at most `per_file` hits from any one file, best first.
         seen: dict[str, int] = {}
@@ -5634,6 +5756,7 @@ def search(repo: Path, question: str, limit: int = 10,
             seen[f] = seen.get(f, 0) + 1
             if seen[f] <= per_file:
                 kept.append(hit)
+        dropped = len(collected) - len(kept)
         collected = kept
     hits = collected[:limit]
     results = []
@@ -5665,8 +5788,13 @@ def search(repo: Path, question: str, limit: int = 10,
         else f"TRUNCATED {limit} shown"
     if relaxed:
         status += f"; +{relaxed} relaxed"
+    # `total` counts the candidates kept before `limit`: a lower bound, since
+    # the ladder stops collecting once it has enough.
     out = {"question": question, "rung": rung_used, "scope": scope,
-           "results": results, "status": status}
+           "results": results, "status": status, "total": len(collected),
+           "ingested_at": meta_value(con, "ingested_at")}
+    if per_file > 0:
+        out["per_file_dropped"] = dropped
     if budget:
         out.update(_pack(con, results, budget))
     con.close()
@@ -5747,21 +5875,18 @@ def bfs_reach(adj: dict[str, set[str]], roots: set[str]) -> set[str]:
 
 
 def neighbors(repo: Path, name: str, depth: int = 1) -> list[dict]:
+    """Files within `depth` hops over resolved edges, either direction, each
+    with the file it was reached from (`via`) and that edge's kind."""
     con = open_fresh(repo)
     fid = resolve_file_arg(con, name)
-    adj = _undirected(_adjacency(con))
-    seen, frontier, out = {fid}, [fid], []
-    for d in range(1, depth + 1):
-        nxt = []
-        for node in frontier:
-            for other in sorted(adj.get(node, ())):
-                if other not in seen:
-                    seen.add(other)
-                    nxt.append(other)
-                    out.append({"file": other, "depth": d})
-        frontier = nxt
+    adj: dict[str, list[tuple[str, str]]] = {}
+    for src, dst, kind in con.execute(
+            "SELECT src, dst, kind FROM edges WHERE status='resolved'"):
+        adj.setdefault(src, []).append((dst, kind))
+        adj.setdefault(dst, []).append((src, kind))
     con.close()
-    return out
+    return [{"file": r["id"], "depth": r["depth"], "via": r["via"],
+             "edge": r["edge"]} for r in bfs_levels(adj, fid, depth)]
 
 
 def shortest_path(repo: Path, a: str, b: str) -> list[str] | None:
@@ -5835,7 +5960,7 @@ def dead_report(repo: Path, include_weak: bool = True) -> dict:
 
 
 # ---------- communities ----------
-def _live_adjacency(repo: Path) -> tuple[dict, dict, float]:
+def _live_adjacency(repo: Path) -> dict[str, dict[str, float]]:
     """Undirected weighted adjacency over executable edges, project origin
     only. Direction is dropped on purpose: for "what belongs together",
     importer and imported are the same subsystem. Parallel edges between a
@@ -5851,16 +5976,7 @@ def _live_adjacency(repo: Path) -> tuple[dict, dict, float]:
         f" WHERE e.dst IS NOT NULL AND e.src != e.dst"
         f" AND e.kind IN ({marks})", kinds).fetchall()
     con.close()
-    adj: dict[str, dict[str, float]] = {}
-    for src, dst, _kind in rows:
-        a, b = (src, dst) if src < dst else (dst, src)
-        adj.setdefault(a, {})
-        adj.setdefault(b, {})
-        adj[a][b] = adj[a].get(b, 0.0) + 1.0
-        adj[b][a] = adj[b].get(a, 0.0) + 1.0
-    deg = {n: sum(w.values()) for n, w in adj.items()}
-    m = sum(deg.values()) / 2.0
-    return adj, deg, m
+    return weighted_graph((src, dst) for src, dst, _kind in rows)
 
 
 def _community_label(files: list[str]) -> str:
@@ -5891,56 +6007,28 @@ def communities_report(repo: Path) -> dict:
     is arbitrary, which is the expected answer for a small or a uniformly
     connected repo. Files with no executable edge cannot be placed at all
     and are returned as `singletons`, not forced into a group."""
-    adj, deg, m = _live_adjacency(repo)
-    comm = greedy_modularity(adj, deg, m)
-    groups: dict[int, list[str]] = {}
-    for node, cid in comm.items():
-        groups.setdefault(cid, []).append(node)
-
+    split = partition(_live_adjacency(repo), _community_label)
     con = open_fresh(repo)
     all_files = {r[0] for r in con.execute(
         "SELECT id FROM files WHERE origin = 'project'")}
     con.close()
 
-    singletons = sorted(all_files - {n for g in groups.values()
-                                     for n in g if len(groups[comm[n]]) > 1})
-    kept = [sorted(g) for g in groups.values() if len(g) > 1]
-    # Size first, then label, then the member list: a total order, so two
-    # runs over the same graph emit byte-identical output.
-    kept.sort(key=lambda g: (-len(g), _community_label(g), g))
-
     # Two communities can still share a plurality directory. A label that
     # names two different things is worse than a longer one, so collisions
     # get a rank suffix rather than being left ambiguous.
     seen: dict[str, int] = {}
-    labels = []
-    for files in kept:
+    out = []
+    for idx, (files, internal, external) in enumerate(split["groups"]):
         base = _community_label(files)
         seen[base] = seen.get(base, 0) + 1
-        labels.append(base if seen[base] == 1 else f"{base} #{seen[base]}")
-
-    out = []
-    for idx, files in enumerate(kept):
-        inside = set(files)
-        internal = sum(w for a in files for b, w in adj.get(a, {}).items()
-                       if b in inside) / 2.0
-        external = sum(w for a in files for b, w in adj.get(a, {}).items()
-                       if b not in inside)
-        out.append({"id": idx, "label": labels[idx],
+        out.append({"id": idx,
+                    "label": base if seen[base] == 1
+                    else f"{base} #{seen[base]}",
                     "size": len(files), "files": files,
-                    "internal_edges": int(internal),
-                    "external_edges": int(external)})
-
-    q = 0.0
-    if m > 0:
-        for files in kept + [[s] for s in singletons if s in adj]:
-            inside = set(files)
-            in_w = sum(w for a in files for b, w in adj.get(a, {}).items()
-                       if b in inside) / 2.0
-            tot_w = sum(deg.get(a, 0.0) for a in files)
-            q += in_w / m - (tot_w / (2.0 * m)) ** 2
-    return {"communities": out, "modularity": round(q, 4),
-            "singletons": singletons, "edge_weight": int(m)}
+                    "internal_edges": internal, "external_edges": external})
+    return {"communities": out, "modularity": split["modularity"],
+            "singletons": sorted(all_files - split["placed"]),
+            "edge_weight": split["edge_weight"]}
 
 
 # ---------- degree ----------
@@ -6079,8 +6167,7 @@ def annotations_report(repo: Path, marker: str | None = None,
     rows = con.execute(
         "SELECT file_id, line, marker, owner, payload, symbol_id"
         " FROM annotations ORDER BY file_id, line, marker").fetchall()
-    seen = con.execute(
-        "SELECT value FROM meta WHERE key='annotations_seen'").fetchone()
+    seen = meta_value(con, "annotations_seen")
     con.close()
     if path:
         rows = [r for r in rows if glob_match(r[0], path)]
@@ -6095,7 +6182,7 @@ def annotations_report(repo: Path, marker: str | None = None,
         "status": ("COMPLETE" if len(shown) == total
                    else f"TRUNCATED {len(shown)} of {total}"),
         "total": total, "counts": dict(sorted(counts.items())),
-        "capped": bool(seen and int(seen[0]) > ANNOTATION_CAP),
+        "capped": bool(seen and int(seen) > ANNOTATION_CAP),
         "rows": [{"file": f, "line": ln, "marker": m, "owner": o,
                   "payload": p, "symbol": s} for f, ln, m, o, p, s in shown]}
 
@@ -6915,8 +7002,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
 
     def render(c):
         if "checkpoint" in c:
-            print(f"checkpoint: {c['checkpoint']}" if c["checkpoint"]
-                  else "checkpoint: none written (no previous db to keep)")
+            print_checkpoint(c["checkpoint"])
         print(f"ingested {c['files']} files, {c['symbols']} symbols,"
               f" {c['edges']} edges, {c['entry_points']} entry points"
               f" ({c['ignored']} ignored, {c['parse_errors']} parse errors)")
@@ -6936,6 +7022,10 @@ def cmd_search(args: argparse.Namespace) -> int:
                                       for h in result["results"]], "search")
 
     def render(r):
+        if r["status"] == NO_TERMS:
+            print(f"no searchable terms in {r['question']!r}: every word is"
+                  " a stopword")
+            return 0
         print(f"[{r['scope']}/{r['rung']}] {r['status']}")
         for hit in r["results"]:
             tag = f"  [{hit['rung']}]" if "rung" in hit else ""
@@ -6950,6 +7040,9 @@ def cmd_search(args: argparse.Namespace) -> int:
             if "text" in hit:
                 print(hit["text"])
                 print("---")
+        if r.get("per_file_dropped"):
+            print(f"{r['per_file_dropped']} more hit(s) from files already"
+                  f" shown, past --per-file {args.per_file}")
         if "budget" in r:
             print(f"budget {r['spent']}/{r['budget']} tokens")
         return 0
@@ -7104,15 +7197,20 @@ def cmd_read(args: argparse.Namespace) -> int:
         record_reads(repo, args.session, units, "read")
     else:
         con.close()
-    print(f"# {fid}:{a}-{b}")
-    print("\n".join(lines[a - 1:b]))
-    return 0
+    payload = {"target": args.target, "file": fid, "lines": f"{a}-{b}",
+               "text": "\n".join(lines[a - 1:b])}
+
+    def render(p):
+        print(f"# {p['file']}:{p['lines']}")
+        print(p["text"])
+        return 0
+    return emit(args, payload, render)
 
 
 def _edge_list(args: argparse.Namespace, direction: str) -> int:
     repo = repo_dir(args.repo)
     con = open_fresh(repo)
-    fid = resolve_file_arg(con, args.path)
+    fid = resolve_file_arg(con, args.path, assets=direction == "in")
     if direction == "out":
         rows = con.execute(
             "SELECT kind, target, status, dst, line FROM edges WHERE src=?"
@@ -7726,9 +7824,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
             "SELECT rule, count(*) FROM ignored GROUP BY rule")),
         "coverage_files": con.execute(
             "SELECT count(DISTINCT file_id) FROM coverage").fetchone()[0],
-        "ingested_at": (con.execute(
-            "SELECT value FROM meta WHERE key='ingested_at'").fetchone()
-            or [""])[0],
+        "ingested_at": meta_value(con, "ingested_at") or "",
     }
     con.close()
 
@@ -8357,6 +8453,23 @@ def dead_symbols_report(repo: Path, limit: int = SYMBOLS_LIMIT) -> dict:
             "SELECT candidates FROM symbol_edges WHERE status IN"
             " ('weak','ambiguous')"):
         matched.update(cands.split("\n"))
+    # A property is read as an attribute, never called, and a read on an
+    # unknown receiver resolves to nothing: `.name` anywhere in the
+    # project's python counts as a name match.
+    decorated = {s for s, in con.execute(
+        "SELECT src FROM symbol_edges WHERE kind='decorated-by' AND target"
+        " IN ('property', 'functools.cached_property', 'cached_property')")}
+    props = {sid: name for sid, name, kind in syms if kind == "method"
+             and sid in decorated and sid not in used}
+    if props:
+        attr_re = re.compile(r"\.(" + "|".join(sorted(
+            {re.escape(n) for n in props.values()})) + r")\b")
+        read = set()
+        for body, in con.execute(
+                "SELECT body FROM files WHERE language='python'"
+                " AND origin='project'"):
+            read.update(attr_re.findall(body))
+        matched.update(sid for sid, name in props.items() if name in read)
     # A traced run can add use, never take it away.
     ran = {s for s, in con.execute(
         "SELECT symbol FROM observed_entries WHERE run_id = (SELECT max(id)"
@@ -8530,19 +8643,6 @@ def cmd_diff(args: argparse.Namespace) -> int:
 RELATED_LIMIT = 10
 
 
-def _weighted(pairs) -> dict:
-    """An undirected weighted graph from (a, b) rows: each row adds 1 to
-    the pair, so two units joined several times weigh more."""
-    graph: dict[str, dict[str, float]] = {}
-    for a, b in pairs:
-        if not a or not b or a == b:
-            continue
-        for x, y in ((a, b), (b, a)):
-            graph.setdefault(x, {})
-            graph[x][y] = graph[x].get(y, 0.0) + 1.0
-    return graph
-
-
 def pick_unit(con: sqlite3.Connection, name: str) -> tuple[str, str]:
     """A CLI argument naming a file or a symbol, as (id, 'file' or
     'symbol'): a path any file matches is a file, anything else a symbol."""
@@ -8584,7 +8684,7 @@ def related_report(repo: Path, name: str, limit: int = RELATED_LIMIT,
                 pairs.append((subj.split("::")[0], obj.split("::")[0]))
             elif "::" in subj and "::" in obj:
                 pairs.append((subj, obj))
-    graph = _weighted(pairs)
+    graph = weighted_graph(pairs)
     con.close()
     if not graph.get(unit):
         return {"unit": unit, "graph": kind, "status": "NO_LINKS",
@@ -8634,50 +8734,21 @@ def relate_record(repo: Path, unit: str, predicate: str, target: str,
                  " relation keeps its evidence, and the evidence must be"
                  " readable where it is cited")
     line = first + text.count("\n", 0, at)
-    dup = con.execute(
-        "SELECT id FROM extractions WHERE kind='relation' AND unit_id=?"
-        " AND subject=? AND predicate=? AND object=? AND status='hot'",
-        (subject, subject, predicate, obj)).fetchone()
-    if dup:
-        con.close()
-        return {"id": dup[0], "existing": True, "subject": subject,
-                "predicate": predicate, "object": obj, "conflicts": []}
-    others = [r[0] for r in con.execute(
-        "SELECT id FROM extractions WHERE kind='relation' AND subject=?"
-        " AND predicate=? AND object != ? AND status='hot' ORDER BY id",
-        (subject, predicate, obj))]
-    new_id = con.execute(
-        "INSERT INTO extractions(unit_id, unit_hash, kind, subject,"
-        " predicate, object, quote, line, observed_at, status)"
-        " VALUES (?,?,'relation',?,?,?,?,?,?,'hot')",
-        (subject, _text_hash(text), subject, predicate, obj, quote, line,
-         now_utc())).lastrowid
-    seqs = [con.execute(
-        "INSERT INTO conflicts(detected_at, key, kind, a_extraction,"
-        " b_extraction, state) VALUES (?,?,'relation',?,?,'hot')",
-        (now_utc(), f"{subject}|{predicate}", other, new_id)).lastrowid
-        for other in others]
-    con.commit()
+    payload = record_relation(con, "unit_id", "unit_hash", {
+        "unit_id": subject, "unit_hash": _text_hash(text),
+        "subject": subject, "predicate": predicate, "object": obj,
+        "quote": quote, "line": line})
     con.close()
-    return {"id": new_id, "existing": False, "subject": subject,
-            "predicate": predicate, "object": obj, "conflicts": seqs}
+    return payload
 
 
 def reconcile_extractions(con: sqlite3.Connection) -> None:
-    """Judgments survive a rebuild. One whose anchor changed or is gone goes
-    cold with its evidence intact; one whose anchor came back unchanged goes
-    hot again; `retired` is sticky. Nothing is deleted."""
-    for eid, unit, digest in con.execute(
-            "SELECT id, unit_id, unit_hash FROM extractions"
-            " WHERE status != 'retired'").fetchall():
+    """Judgments survive a rebuild; kg_core.reconcile_extractions has the
+    rules. A file's or symbol's hash is its current text's."""
+    def current(unit):
         got = _unit_text(con, unit)
-        status = "hot" if got and _text_hash(got[1]) == digest else "cold"
-        con.execute("UPDATE extractions SET status=? WHERE id=?",
-                    (status, eid))
-    con.execute("UPDATE conflicts SET state='cold' WHERE a_extraction IN"
-                " (SELECT id FROM extractions WHERE status != 'hot')"
-                " OR b_extraction IN"
-                " (SELECT id FROM extractions WHERE status != 'hot')")
+        return _text_hash(got[1]) if got else None
+    shared_reconcile(con, "unit_id", "unit_hash", current)
 
 
 def relations_report(repo: Path, unit: str | None = None,
@@ -8698,28 +8769,15 @@ def relations_report(repo: Path, unit: str | None = None,
     out: dict = {"relations": [dict(zip(keys, r)) for r in con.execute(
         q + " ORDER BY id", params)]}
     if conflicts:
-        out["conflicts"] = [
-            {"seq": s, "key": k, "a": a, "b": b, "state": st,
-             "resolution": res} for s, k, a, b, st, res in con.execute(
-                "SELECT seq, key, a_extraction, b_extraction, state,"
-                " resolution FROM conflicts ORDER BY seq")]
+        out["conflicts"] = relation_conflicts(con)
     con.close()
     return out
 
 
 def cmd_relate(args: argparse.Namespace) -> int:
-    payload = relate_record(repo_dir(args.repo), args.unit, args.predicate,
-                            args.target, args.quote)
-
-    def render(p):
-        print(f"{'already recorded' if p['existing'] else 'recorded'}"
-              f" #{p['id']}: {p['subject']} -[{p['predicate']}]->"
-              f" {p['object']}")
-        for seq in p["conflicts"]:
-            print(f"conflict #{seq}: same subject and predicate already"
-                  " points elsewhere - see `relations --conflicts`")
-        return 0
-    return emit(args, payload, render)
+    return emit(args, relate_record(repo_dir(args.repo), args.unit,
+                                    args.predicate, args.target, args.quote),
+                render_relate)
 
 
 def cmd_relations(args: argparse.Namespace) -> int:
@@ -8727,22 +8785,10 @@ def cmd_relations(args: argparse.Namespace) -> int:
     ruled = relation_ruling(args, lambda: open_fresh(repo))
     if ruled is not None:
         return ruled
-    payload = relations_report(repo, args.unit, args.include_cold,
-                               args.conflicts)
-
-    def render(p):
-        for r in p["relations"]:
-            state = "" if r["status"] == "hot" else f"  [{r['status']}]"
-            print(f"#{r['id']}  {r['subject']} -[{r['predicate']}]->"
-                  f" {r['object']}{state}  (line {r['line']})")
-        print(f"{len(p['relations'])} recorded relation(s)")
-        for c in p.get("conflicts", []):
-            res = f"  resolution: {c['resolution']}" if c["resolution"] \
-                else ""
-            print(f"conflict #{c['seq']} [{c['state']}]  {c['key']}"
-                  f"  #{c['a']} vs #{c['b']}{res}")
-        return 0
-    return emit(args, payload, render)
+    return emit(args, relations_report(repo, args.unit, args.include_cold,
+                                       args.conflicts),
+                lambda p: render_relations(
+                    p, lambda r: f"line {r['line']}", "recorded"))
 
 
 def cmd_related(args: argparse.Namespace) -> int:
@@ -8843,7 +8889,7 @@ def cmd_reads(args: argparse.Namespace) -> int:
         sys.exit("error: pass --session to report or --forget to delete,"
                  " not both")
     if not args.session and not args.forget:
-        sys.exit("error: reads needs --session ID (or --forget ID)")
+        sys.exit(missing_session_error("reads", STORE.recorded_sessions(repo)))
     if args.forget:
         con = connect(repo, must_exist=True)
         n = con.execute("DELETE FROM session_reads WHERE session_id=?",
@@ -8890,8 +8936,14 @@ def cmd_tree(args: argparse.Namespace) -> int:
 
 # ---------- CLI ----------
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="code_kg.py", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        prog="code_kg.py", description=__doc__,
+        epilog="Examples:\n  code_kg.py ingest .\n"
+               "  code_kg.py search . \"invoice totals\"\n"
+               "  code_kg.py importers . src/billing.py --json",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version",
+                    version=f"code-kg index {INDEX_REV}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, **kw):

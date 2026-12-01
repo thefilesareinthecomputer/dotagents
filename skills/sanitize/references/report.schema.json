@@ -10,7 +10,7 @@
     "removed": {
       "type": "object",
       "description": "hits by class across every file; term and ban split by view",
-      "propertyNames": {"enum": ["secret", "email", "phone", "home_path", "role_code", "catalog",
+      "propertyNames": {"enum": ["secret", "email", "phone", "home_path", "temp_path", "role_code", "catalog",
                                  "term", "term-normalized", "term-encoded",
                                  "ban", "ban-normalized", "ban-encoded", "pattern", "path"]},
       "additionalProperties": {"type": "integer"}

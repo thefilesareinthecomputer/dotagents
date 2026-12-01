@@ -542,7 +542,9 @@ class WikiVaultLinkTests(VaultCase):
             ("guides/sub/deep", "Notes.md", "ambiguous"),
             ("guides/sub/deep", "../../../elsewhere.md", "unresolved"),
             ("guides/setup", "levels.csv", "unresolved"),
-            ("guides/setup", "/docs/intro", "unresolved")})
+            ("guides/setup", "/docs/intro", "unresolved"),
+            # A broken image is a broken file link, in either syntax.
+            ("guides/setup", "diagram.png", "unresolved")})
 
     def test_non_notes_and_fenced_links_make_no_edge(self):
         targets = {r[0] for r in self.rows(
@@ -1184,6 +1186,20 @@ class FileLinkTests(LinkedCase):
               "md"),
              ("index", "sample-readings.csv", "sample-readings.csv", "wiki")])
 
+    def test_both_image_forms_are_recorded_alike(self):
+        (self.vault / "img").mkdir()
+        (self.vault / "img" / "flow.png").write_bytes(b"\x89PNG")
+        (self.vault / "media.md").write_text(
+            "# Media\n\nThe flow: ![flow chart](img/flow.png \"Flow\")\n\n"
+            "Same chart: ![[flow.png]]\n\n"
+            "Remote art ![logo](https://example.org/logo.png) is skipped.\n",
+            encoding="utf-8")
+        run("ingest", str(self.vault))
+        rows = self.rows("SELECT path, target, syntax FROM file_links"
+                         " WHERE src='media' ORDER BY syntax")
+        self.assertEqual(rows[0], ("img/flow.png", "img/flow.png", "md"))
+        self.assertEqual([r[2] for r in rows], ["md", "wiki"])
+
     def test_the_row_names_the_section_the_link_was_written_in(self):
         self.assertEqual(
             self.rows("SELECT s.heading FROM file_links f JOIN sections s"
@@ -1210,7 +1226,8 @@ class FileLinkTests(LinkedCase):
         self.assertEqual(
             [r[0] for r in self.rows(
                 "SELECT path FROM file_links WHERE src='extra' ORDER BY 1")],
-            ["../LICENSE", "../src", "../src/my file.py", "assets/logo.svg"])
+            ["../LICENSE", "../src", "../src/my file.py", "assets/logo.svg",
+             "pic.png"])
 
     def test_a_database_from_before_the_table_upgrades_on_read(self):
         con = sqlite3.connect(kg.db_path(self.vault))

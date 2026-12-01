@@ -6,10 +6,11 @@
 
 Answer each in turn, under its own heading, and say "none found" where that is the honest answer.
 
-1. **Correctness.** List inputs that produce a wrong result, a crash, a hang or a silent no-op. For each, give the file and line, the input that triggers it, what happens, and what should happen.
-2. **Security and safety.** Report anything that reads, writes, runs or sends more than the brief allows: path handling, symlinks, shell or subprocess construction, untrusted input reaching a command, a file or a model, secrets in output or logs, a check that fails open.
-3. **Simplification.** Point out code that does the same thing twice, a branch that cannot run, an abstraction with one caller, or a dependency a stdlib call replaces. Raise one only where the simpler form is shorter and no less clear.
-4. **Tests.** Name the cases the tests do not cover that the findings above need, and any test that passes without exercising the behavior it names.
+1. **Fit to purpose.** Where the code runs correctly and still misses the stated goal, with file:line and the change needed.
+2. **Correctness.** List inputs that produce a wrong result, a crash, a hang or a silent no-op. For each, give the file and line, the input that triggers it, what happens, and what should happen.
+3. **Security and safety.** Report anything that reads, writes, runs or sends more than the brief allows: path handling, symlinks, shell or subprocess construction, untrusted input reaching a command, a file or a model, secrets in output or logs, a check that fails open.
+4. **Simplification.** Point out code that does the same thing twice, a branch that cannot run, an abstraction with one caller, or a dependency a stdlib call replaces. Raise one only where the simpler form is shorter and no less clear.
+5. **Tests.** Name the cases the tests do not cover that the findings above need, and any test that passes without exercising the behavior it names.
 
 # Severity
 

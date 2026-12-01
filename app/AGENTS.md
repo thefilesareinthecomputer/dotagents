@@ -112,9 +112,8 @@ they touched, and answer exactly `PASS` to yield.
   through `procguard.wrap` in their own process group and stop through
   `procguard.stop`, and `agents down` signals only a group it can prove is its own.
 - Nothing personal, client-specific, or machine-specific enters this repo.
-- Work on `develop`; `main` advances only by fast-forward refspec
-  (`git push origin develop:main`) after a feature is tested - never merge
-  or rebase across them. Run `uv run pytest` here before any commit that
-  touches this module.
+- Work on `develop`; `main` advances only by a pull request from `develop`,
+  merged with a merge commit, after a feature is tested (the repo-device-sync
+  route). Run `uv run pytest` here before any commit that touches this module.
 - American English. No em dashes (use a spaced hyphen). No emojis.
 - Each vault tier folder has its own `AGENTS.md` describing its role.

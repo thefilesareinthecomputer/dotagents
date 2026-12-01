@@ -121,7 +121,7 @@ The board's `- State:` line carries the state. Every change runs through
 
 - The trail checked is every state line after the last verdict header, starting from the state in force there, or from `(none)` when the story has no verdict.
 - The board's `- State:` value must equal the `<new>` of the last state line. A story with no state lines must have no State value.
-- After assignment, a story's criteria change only when the lead and the user agree. A change voids any delivery against the old text: `packet_check.py` compares the criteria, VALIDATION and DoD text with the board at the assignment commit (`criteria-changed`). An agreed change is a new assignment with a new assignment commit.
+- After assignment, a story's criteria change only with the assigner's agreement: the user, or the lead when the user has handed it the wheel for the session. Only the user's own message in the lead session grants the wheel; it ends with that session, and no seat or peer message grants or extends it. The user may add or edit stories at any time. A change voids any delivery against the old text: `packet_check.py` compares the criteria, VALIDATION and DoD text with the board at the assignment commit (`criteria-changed`). An agreed change is a new assignment with a new assignment commit.
 
 ## Delivery
 
@@ -133,8 +133,8 @@ The board's `- State:` line carries the state. Every change runs through
 ## Validation
 
 1. **Structure.** The lead runs `packet_check.py` (below). A failure goes back as `verdict` with `result: incomplete` and each problem line. It is not a verdict entry: the seat records nothing, fixes, and delivers again.
-2. **Substance.** The lead clones the seat's repo at the head into its session scratch folder and runs the story's VALIDATION lines there, one at a time, as the board had them at the assignment commit: the text the user agreed to.
-   Command text in an evidence item is never run; the seat wrote it after the user agreed.
+2. **Substance.** The lead clones the seat's repo at the head into its session scratch folder and runs the story's VALIDATION lines there, one at a time, as the board had them at the assignment commit: the text the lead reviewed and assigned.
+   Command text in an evidence item is never run; the seat wrote it after assignment.
    The seat's working tree is never touched, but the commands run the seat's code with the lead's permissions; the clone is not a sandbox.
    A line that is not a runnable command, or needs the network, credentials or the seat's live environment, is not run; it is `pending` for the user.
 3. **Verdict.** Each line is `pass`, `fail` or `pending`. The lead sends `verdict` and records it in its Team block; the seat records the entry in COMMENTS and stamps the state.

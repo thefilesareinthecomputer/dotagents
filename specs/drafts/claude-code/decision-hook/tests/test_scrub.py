@@ -81,17 +81,25 @@ class TestTerms(unittest.TestCase):
         self.assertEqual(out, {"a": [sc.TERM, 1, {"b": sc.SECRET}], "c": None})
         self.assertEqual(counts, {"term": 1, "aws access key": 1})
 
+    def test_a_short_term_matches_only_as_typed(self):
+        self.assertIsNotNone(sc.term_pattern("QX").search("ship QX today"))
+        self.assertIsNone(sc.term_pattern("QX").search("ship qx today"))
+        self.assertIsNotNone(sc.term_pattern("zorb").search("ship ZORB today"))
+
     def test_no_terms_file_means_no_terms(self):
-        import os
-        old = os.environ.get("IDENTIFIER_TERMS_FILE")
-        os.environ["IDENTIFIER_TERMS_FILE"] = "/nonexistent/terms.txt"
+        old = sc.TERMS_OVERRIDE
+        sc.TERMS_OVERRIDE = Path("/nonexistent/terms.txt")
         try:
             self.assertEqual(sc.load_terms(), set())
         finally:
-            if old is None:
-                del os.environ["IDENTIFIER_TERMS_FILE"]
-            else:
-                os.environ["IDENTIFIER_TERMS_FILE"] = old
+            sc.TERMS_OVERRIDE = old
+
+    def test_no_environment_variable_moves_the_term_list(self):
+        import os
+        from unittest import mock
+        fixed = sc.terms_file()
+        with mock.patch.dict(os.environ, {"IDENTIFIER_TERMS_FILE": "/elsewhere/t.txt", "HOME": "/elsewhere"}):
+            self.assertEqual(sc.terms_file(), fixed)
 
 
 if __name__ == "__main__":

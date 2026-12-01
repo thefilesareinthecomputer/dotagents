@@ -3,6 +3,7 @@
 No model, no network. Run: python3 -m unittest discover -s skills/agent-review/tests -v
 """
 
+import atexit
 import importlib.util
 import json
 import os
@@ -22,6 +23,14 @@ HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "scripts" / "agent_review.py"
 FAKE = HERE / "fake_harness.py"
 
+# An invented term list, so the suite never depends on, or names, the station's own. It reaches
+# the script only through its leading test flag; no environment variable moves the station list.
+_TERMS_DIR = tempfile.mkdtemp(prefix="agent-review-terms-")
+atexit.register(shutil.rmtree, _TERMS_DIR, True)
+TERMS = Path(_TERMS_DIR) / "terms.txt"
+TERMS.write_text("# invented\nzorbulate\n")
+RUN = [sys.executable, str(SCRIPT), "--terms-file", str(TERMS)]
+
 spec = importlib.util.spec_from_file_location("agent_review", SCRIPT)
 ar = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ar)
@@ -29,10 +38,47 @@ spec.loader.exec_module(ar)
 
 class TestResolve(unittest.TestCase):
     def test_defaults_per_harness_with_effort_high(self):
-        for harness, model in (("claude", "claude-fable-5-1"), ("codex", "gpt-6-astra"),
+        for harness, model in (("claude", "claude-fable-5-2"), ("codex", "gpt-6-astra"),
                                ("cursor", "grok-4.7"), ("antigravity", "gemini-4-argon")):
             cfg = ar.resolve(harness, None, None)
             self.assertEqual((cfg["model"], cfg["effort"]), (model, "high"), harness)
+
+
+class TestLiveModelLists(unittest.TestCase):
+    def test_codex_listing_keeps_picker_order_and_drops_hidden(self):
+        out = json.dumps({"models": [
+            {"slug": "m-three", "priority": 3, "visibility": "list"},
+            {"slug": "m-hidden", "priority": 2, "visibility": "hide"},
+            {"slug": "m-one", "priority": 1, "visibility": "list"}]})
+        self.assertEqual(ar.parse_codex_models(out), ["m-one", "m-three"])
+
+    def test_codex_listing_drops_unsafe_names_and_odd_priorities(self):
+        out = json.dumps({"models": [{"slug": "bad\x1b[2J", "priority": 1},
+                                     {"slug": "m-b", "priority": "x"}, {"slug": "m-a", "priority": 2}]})
+        self.assertEqual(ar.parse_codex_models(out), ["m-a", "m-b"])
+        with self.assertRaises((TypeError, AttributeError, ValueError)):
+            ar.parse_codex_models("3")
+
+    def test_cursor_listing_reads_slug_lines_only(self):
+        out = "Available models\n\nauto - Auto\nmodel-a-high - Model A High\nnot a row\n"
+        self.assertEqual(ar.parse_cursor_models(out), ["auto", "model-a-high"])
+
+    def test_claude_ids_first_mention_first_without_repeats(self):
+        html = "<td>claude-opus-5-5</td> x claude-fable-5-2 y claude-opus-5-5 z claude-haiku-4-5-20251001"
+        self.assertEqual(ar.parse_claude_ids(html),
+                         ["claude-opus-5-5", "claude-fable-5-2", "claude-haiku-4-5-20251001"])
+
+    def test_pin_status(self):
+        live = ["grok-9-high", "grok-9-high-fast", "model-x"]
+        self.assertEqual(ar.pin_status("model-x", live), "listed")
+        self.assertEqual(ar.pin_status("grok-9-fast", live), "listed with a level")
+        self.assertEqual(ar.pin_status("model-y", live), "NOT listed")
+        self.assertEqual(ar.pin_status("model-x", None), "unknown")
+
+    def test_claude_needs_docs_flag_and_never_fetches_without_it(self):
+        live, why = ar.live_models("claude", docs=False)
+        self.assertIsNone(live)
+        self.assertIn("--docs", why)
 
 
 class TestAgyModelChoice(unittest.TestCase):
@@ -83,7 +129,7 @@ class TestAgyModelChoice(unittest.TestCase):
         with self.assertRaises(ar.ReviewError):
             ar.resolve("gemini", None, None)
         with self.assertRaises(ar.ReviewError):
-            ar.resolve("claude", None, "ultra")
+            ar.resolve("claude", None, "ultra now")
         with self.assertRaises(ar.ReviewError):
             ar.resolve("codex", "gpt 6", None)
 
@@ -154,6 +200,345 @@ class TestRender(unittest.TestCase):
         self.assertEqual(out, "x x y {{NOPE}}")
 
 
+class TestInputEnd(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="agent-review-test-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.tmp / "stage").mkdir()
+        (self.tmp / "stage" / "a.py").write_text("x = 1\n")
+        self.brief = self.tmp / "brief.md"
+        self.brief.write_text("Is x right?\n")
+
+    def test_the_check_is_the_last_text_with_a_fresh_nonce_per_call(self):
+        p1, m1 = ar.build_prompt(self.brief, self.tmp / "stage", None, "m")
+        p2, m2 = ar.build_prompt(self.brief, self.tmp / "stage", None, "m")
+        self.assertRegex(m1["input_end"], r"^[0-9a-f]{16}$")
+        self.assertNotEqual(m1["input_end"], m2["input_end"])
+        self.assertIn("including any required JSON block", p1)
+        self.assertEqual(p1.rstrip().splitlines()[-1].count(f"INPUT-END-{m1['input_end']}"), 1)
+        self.assertTrue(p1.rstrip().endswith("is removed before your answer is used."))
+
+    def test_the_ready_check_can_opt_out(self):
+        prompt, meta = ar.build_prompt(self.brief, self.tmp / "stage", None, "m", end_check=False)
+        self.assertNotIn("input_end", meta)
+        self.assertNotIn("INPUT-END", prompt)
+
+    def test_confirm_strips_only_a_matching_last_non_empty_line(self):
+        self.assertEqual(ar.confirm_input_end("answer\n\nINPUT-END-abc\n\n", "abc"), ("answer", True))
+        self.assertEqual(ar.confirm_input_end("INPUT-END-abc\nanswer", "abc"), ("INPUT-END-abc\nanswer", False))
+        self.assertEqual(ar.confirm_input_end("answer\nINPUT-END-zzz", "abc"), ("answer\nINPUT-END-zzz", False))
+
+
+class TestWindowsAndRouting(unittest.TestCase):
+    # The shape of the real page (2026-11-29) with invented models: a comparison table of ids and
+    # one window per id, then an "All models" table of display names and window figures.
+    PAGE = ("<table><tr><th>Claude API ID</th><td>claude-opus-9-1</td><td>claude-sonnet-9-0-20990101</td></tr>"
+            "<tr><th>Capabilities</th><td>x</td><td>y</td></tr>"
+            "<tr><th>Context window</th><td>1M tokens</td><td>200K tokens</td></tr></table>"
+            "<table><tr><th>Name</th><th>Context window</th></tr>"
+            "<tr><td>Claude Opus 9.1</td><td>1M</td><td>tokens</td></tr>"
+            "<tr><td>Claude Haiku 9.0</td><td>see notes</td></tr></table><p>claude-haiku-9-0</p>")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="agent-review-test-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.tmp / "stage").mkdir()
+        (self.tmp / "stage" / "a.py").write_text("x = 1\n")
+        self.brief = self.tmp / "brief.md"
+        self.brief.write_text("Is x right?\n")
+        (self.tmp / "work").mkdir()
+        saved = dict(ar._WINDOWS)
+        self.addCleanup(lambda: (ar._WINDOWS.clear(), ar._WINDOWS.update(saved)))
+        ar._WINDOWS.clear()
+
+    def test_provider_comes_from_the_model_name(self):
+        for model, want in (("claude-fable-5-2", "claude"), ("gpt-6-astra", "gpt"), ("gemini-4-argon-high", "gemini"),
+                            ("grok-4.7-fast", "grok"), ("glm-5.3-flash:cloud", "glm"), ("deepseek-v4.1-flash:cloud", "deepseek"),
+                            ("mistral-large-4:cloud", "mistral"), ("kimi-k3:cloud", "kimi"), ("llama-9", "unknown"), (None, "unknown")):
+            self.assertEqual(ar.provider_of(model), want, model)
+
+    def test_claude_page_parser_reads_one_figure_per_model_and_skips_models_without_one(self):
+        got = ar.parse_claude_windows(self.PAGE)
+        self.assertEqual(got, {"claude-opus-9-1": 1_000_000, "claude-sonnet-9-0-20990101": 200_000})
+        # the two tables disagreeing on a model leaves it unknown rather than picking one
+        clash = self.PAGE.replace("<td>Claude Opus 9.1</td><td>1M</td>", "<td>Claude Opus 9.1</td><td>200K</td>")
+        self.assertNotIn("claude-opus-9-1", ar.parse_claude_windows(clash))
+        # a display name whose id the page never names is not mapped
+        orphan = "<table><tr><td>Claude Opus 9.7</td><td>1M</td><td>tokens</td></tr></table>"
+        self.assertEqual(ar.parse_claude_windows(orphan), {})
+
+    def test_codex_listing_parser_keeps_whole_number_windows_only(self):
+        out = json.dumps({"models": [{"slug": "m-a", "context_window": 272000}, {"slug": "m-b", "context_window": "big"},
+                                     {"slug": "m-c"}, {"slug": "m-d", "context_window": True}]})
+        self.assertEqual(ar.parse_codex_windows(out), {"m-a": 272000})
+
+    def test_sources_in_order_then_unknown_and_never_a_stand_in(self):
+        ar._WINDOWS["codex_out"] = json.dumps({"models": [{"slug": "gpt-x", "context_window": 123_456}]})
+        ar._WINDOWS["claude_page"] = (self.PAGE, "")
+        got = ar.settle_window(ar.resolve("codex", "gpt-x", None))
+        self.assertEqual((got["window"], got["window_source"]), (123_456, "codex debug models"))
+        # the harness's own report outranks the seat's figure
+        got = ar.settle_window(ar.resolve("codex", "gpt-x", None, window=9_999))
+        self.assertEqual(got["window"], 123_456)
+        got = ar.settle_window(ar.resolve("claude", "claude-sonnet-9-0", None))      # undated name, dated page id
+        self.assertEqual((got["window"], got["window_source"]), (200_000, ar.CLAUDE_MODELS_URL))
+        got = ar.settle_window(ar.resolve("claude", "claude-haiku-9-0", None, window=77_000))
+        self.assertEqual((got["window"], got["window_source"]), (77_000, "seats file"))
+        got = ar.settle_window(ar.resolve("cursor", "grok-4.7", None))
+        self.assertEqual((got["window"], got["window_source"]), (None, "unknown"))
+        self.assertTrue(all("window" not in row for row in ar.HARNESSES.values()))
+        with self.assertRaises(ar.ReviewError):
+            ar.resolve("cursor", "grok-4.7", None, window=0)
+
+    def test_a_failed_page_fetch_is_not_an_error_and_is_kept(self):
+        ar._WINDOWS["claude_page"] = (None, "offline")
+        got = ar.settle_window(ar.resolve("claude", "claude-opus-9-1", None))
+        self.assertEqual((got["window"], got["window_source"]), (None, "unknown"))
+
+    def _routed(self, **row):
+        cfg = dict(ar.resolve("claude", "claude-opus-9-1", None), **row)
+        return ar.routed_prompt(cfg, self.brief, self.tmp / "stage", self.tmp / "work")
+
+    def test_a_row_that_reads_files_sends_a_long_prompt_as_prompt_md(self):
+        prompt, meta, cwd = self._routed(inline_limit=50, reads_files=True)
+        self.assertEqual(prompt, ar.READ_PROMPT)
+        self.assertEqual(meta["prompt_via"], "file")
+        held = (cwd / ar.PROMPT_FILE).read_text()
+        self.assertIn("x = 1", held)
+        self.assertIn("INPUT-END-" + meta["input_end"], held.rstrip().splitlines()[-1])   # the check ends the file
+
+    def test_a_row_that_cannot_read_files_refuses_a_long_prompt_before_any_call(self):
+        with self.assertRaises(ar.ReviewError) as caught:
+            self._routed(inline_limit=50, reads_files=False)
+        self.assertIn("cannot read a prompt file", str(caught.exception))
+        self.assertFalse((self.tmp / "work" / "cwd-claude" / ar.PROMPT_FILE).exists())
+
+    def test_a_prompt_under_the_limit_or_a_row_with_none_goes_inline(self):
+        for row in ({"inline_limit": 10_000_000, "reads_files": True}, {"inline_limit": None, "reads_files": False}):
+            prompt, meta, _ = self._routed(**row)
+            self.assertIn("Is x right?", prompt)
+            self.assertNotIn("prompt_via", meta)
+
+
+class TestPageFetchAndParse(unittest.TestCase):
+    """The Anthropic models page is read from the network: no redirect, no proxy, one total deadline and
+    a byte cap on the fetch, a linear parser, and a window only in a sane range."""
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/redirect":
+                    self.send_response(302)
+                    self.send_header("Location", "/ok")
+                    self.end_headers()
+                elif self.path == "/slow":
+                    self.send_response(200)
+                    self.end_headers()
+                    try:
+                        for _ in range(40):
+                            self.wfile.write(b"x")
+                            self.wfile.flush()
+                            time.sleep(0.1)
+                    except OSError:
+                        pass
+                else:
+                    body = b"y" * 5000 if self.path == "/big" else b"<p>hello</p>"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def test_a_page_is_read_whole(self):
+        self.assertEqual(ar.fetch_page(self.base + "/ok"), ("<p>hello</p>", ""))
+
+    def test_a_redirect_is_refused_as_the_page_being_unavailable(self):
+        page, why = ar.fetch_page(self.base + "/redirect")
+        self.assertIsNone(page)
+        self.assertIn("redirect", why)
+
+    def test_an_answer_from_another_address_is_refused(self):
+        from unittest import mock
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        resp.geturl.return_value = "https://other.example/page"
+        opener = mock.MagicMock()
+        opener.open.return_value = resp
+        with mock.patch.object(ar.urllib.request, "build_opener", return_value=opener):
+            page, why = ar.fetch_page("https://docs.example/page")
+        self.assertIsNone(page)
+        self.assertIn("other.example", why)
+        resp.read1.assert_not_called()
+
+    def test_a_page_over_the_byte_cap_is_unavailable(self):
+        page, why = ar.fetch_page(self.base + "/big", max_bytes=1000)
+        self.assertIsNone(page)
+        self.assertIn("over 1000 bytes", why)
+
+    def test_a_server_that_dribbles_bytes_hits_the_total_deadline(self):
+        start = time.monotonic()
+        page, why = ar.fetch_page(self.base + "/slow", deadline_s=1)
+        self.assertIsNone(page)
+        self.assertIn("within 1 s", why)
+        self.assertLess(time.monotonic() - start, 3)
+
+    def test_an_unreachable_address_is_unavailable_not_an_error(self):
+        page, why = ar.fetch_page("http://127.0.0.1:9/none", deadline_s=2)
+        self.assertIsNone(page)
+        self.assertTrue(why)
+
+    def test_the_fetch_ignores_a_proxy_from_the_environment(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9"}):
+            self.assertEqual(ar.fetch_page(self.base + "/ok")[0], "<p>hello</p>")
+
+    def test_a_hostile_page_parses_in_well_under_a_second(self):
+        for page in ("<script " * 40000, "<!--" * 100000, "<a " * 100000 + ">", "<a x='>" * 100000, "&#" * 200000):
+            start = time.monotonic()
+            ar._page_cells(page)
+            ar.parse_claude_windows(page)
+            self.assertLess(time.monotonic() - start, 1.0, page[:12])
+
+    def test_cells_skip_script_and_style_and_split_at_tags(self):
+        page = "<style>b{}</style><td>Claude API ID</td><script>var x = 'claude-fake-1-1';</script><td> a  b </td>tail"
+        self.assertEqual(ar._page_cells(page), ["Claude API ID", "a b", "tail"])
+
+    def test_a_window_outside_the_sane_range_is_unknown(self):
+        self.assertEqual((ar._tokens("999", None), ar._tokens("1,000", None)), (None, 1000))
+        self.assertEqual((ar._tokens("100", "M"), ar._tokens("101", "M")), (100_000_000, None))
+        self.assertIsNone(ar._tokens("9" * 400, None))
+        page = TestWindowsAndRouting.PAGE.replace("1M tokens", "500M tokens").replace("<td>1M</td>", "<td>500M</td>")
+        self.assertNotIn("claude-opus-9-1", ar.parse_claude_windows(page))
+        out = json.dumps({"models": [{"slug": "m-lo", "context_window": 999}, {"slug": "m-ok", "context_window": 1000},
+                                     {"slug": "m-top", "context_window": 100_000_000},
+                                     {"slug": "m-hi", "context_window": 100_000_001}]})
+        self.assertEqual(ar.parse_codex_windows(out), {"m-ok": 1000, "m-top": 100_000_000})
+
+
+class TestEffortLevels(unittest.TestCase):
+    """Effort levels are per model, from the harness's own listing, and unknown where it lists none."""
+    CURSOR = ["grok-4.7-low", "grok-4.7-high", "grok-4.7-low-fast", "grok-4.7-high-fast", "composer-2"]
+    AGY = ["gemini-4-argon-low", "gemini-4-argon-medium", "gemini-4-argon-high", "gemini-3.8-flash-low"]
+
+    def setUp(self):
+        saved = dict(ar._WINDOWS)
+        self.addCleanup(lambda: (ar._WINDOWS.clear(), ar._WINDOWS.update(saved)))
+        ar._WINDOWS.clear()
+        saved_agy = ar._AGY_MODELS
+        self.addCleanup(lambda: setattr(ar, "_AGY_MODELS", saved_agy))
+
+    def test_no_row_states_levels(self):
+        self.assertTrue(all("levels" not in row for row in ar.HARNESSES.values()))
+
+    def test_codex_levels_come_from_the_models_own_row(self):
+        out = json.dumps({"models": [
+            {"slug": "m-a", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}, {"effort": "ultra"}]},
+            {"slug": "m-b", "supported_reasoning_levels": ["medium"]},
+            {"slug": "m-c", "supported_reasoning_levels": []},
+            {"slug": "m-d"}]})
+        self.assertEqual(ar.parse_codex_levels(out), {"m-a": ["low", "high", "ultra"], "m-b": ["medium"], "m-c": []})
+        ar._WINDOWS["codex_out"] = out
+        self.assertEqual(ar.level_info("codex", "m-a"), (["low", "high", "ultra"], "codex debug models"))
+        self.assertEqual(ar.level_info("codex", "m-d"), (None, "unknown"))      # a row that states none
+        self.assertEqual(ar.level_info("codex", "m-z"), (None, "unknown"))      # a model it does not list
+        got = ar.settle_levels(ar.resolve("codex", "m-a", "ultra"))
+        self.assertEqual((got["effort"], got["levels_source"]), ("ultra", "codex debug models"))
+        with self.assertRaisesRegex(ar.ReviewError, "low, high, ultra.*codex debug models.*'max'"):
+            ar.settle_levels(ar.resolve("codex", "m-a", "max"))
+        self.assertIsNone(ar.settle_levels(ar.resolve("codex", "m-c", None))["effort"])    # lists none: the default is dropped
+        with self.assertRaisesRegex(ar.ReviewError, "lists no effort levels"):
+            ar.settle_levels(ar.resolve("codex", "m-c", "low"))
+        self.assertEqual(ar.settle_levels(ar.resolve("codex", "m-d", "max"))["effort"], "max")   # unknown: passed through
+
+    def test_a_codex_listing_that_cannot_be_read_leaves_the_levels_unknown(self):
+        ar._WINDOWS["codex_out"] = "not json"
+        self.assertEqual(ar.level_info("codex", "m-a"), (None, "unknown"))
+        ar._WINDOWS["codex_out"] = None
+        self.assertEqual(ar.level_info("codex", "m-a"), (None, "unknown"))
+
+    def test_cursor_levels_are_the_suffixes_a_base_model_is_listed_with(self):
+        self.assertEqual(ar.levels_from_listing(self.CURSOR, "grok-4.7"), ["low", "high"])
+        self.assertEqual(ar.levels_from_listing(self.CURSOR, "grok-4.7-fast"), ["low", "high"])
+        self.assertEqual(ar.levels_from_listing(self.CURSOR[:3], "grok-4.7-fast"), ["low"])
+        ar._WINDOWS["cursor_models"] = self.CURSOR
+        self.assertEqual(ar.level_info("cursor", "grok-4.7"), (["low", "high"], "agent models"))
+        self.assertEqual(ar.level_info("cursor", "composer-2"), ([], "agent models"))
+        self.assertEqual(ar.level_info("cursor", "other-1"), (None, "unknown"))
+        self.assertEqual(ar.settle_levels(ar.resolve("cursor", "grok-4.7", "low"))["effort"], "low")
+        with self.assertRaisesRegex(ar.ReviewError, "low, high.*agent models.*'max'"):
+            ar.settle_levels(ar.resolve("cursor", "grok-4.7", "max"))
+        self.assertIsNone(ar.settle_levels(ar.resolve("cursor", "composer-2", None))["effort"])
+        with self.assertRaisesRegex(ar.ReviewError, "lists no effort levels"):
+            ar.settle_levels(ar.resolve("cursor", "composer-2", "high"))
+        self.assertEqual(ar.settle_levels(ar.resolve("cursor", "other-1", "max"))["effort"], "max")
+
+    def test_a_cursor_listing_that_fails_leaves_the_levels_unknown(self):
+        ar._WINDOWS["cursor_models"] = None
+        got = ar.settle_levels(ar.resolve("cursor", "grok-4.7", "max"))
+        self.assertEqual((got["effort"], got["levels"], got["levels_source"]), ("max", None, "unknown"))
+
+    def test_agy_levels_are_derived_from_its_listing_and_a_missing_one_is_substituted_later(self):
+        ar._AGY_MODELS = self.AGY
+        self.assertEqual(ar.level_info("antigravity", "gemini-4-argon"), (["low", "medium", "high"], "agy models"))
+        got = ar.settle_levels(ar.resolve("antigravity", "gemini-4-argon", "xhigh"))
+        self.assertEqual((got["effort"], got["levels"]), ("xhigh", ["low", "medium", "high"]))   # pick_agy_model substitutes
+        ar._AGY_MODELS = None
+        self.assertEqual(ar.level_info("antigravity", "gemini-4-argon"), (None, "unknown"))
+
+    def test_claude_levels_are_unknown_and_the_effort_is_passed_through(self):
+        self.assertEqual(ar.level_info("claude", "claude-fable-5-2"), (None, "unknown"))
+        got = ar.settle_levels(ar.resolve("claude", None, "ultra"))
+        self.assertEqual((got["effort"], got["levels"], got["levels_source"]), ("ultra", None, "unknown"))
+
+    def test_ollama_levels_are_the_tags_listed_think_values(self):
+        self.assertEqual(ar.ollama_levels({"thinking": {"values": ["low", "high", "max"]}}), ["low", "high", "max"])
+        self.assertEqual(ar.ollama_levels({"thinking": {"values": [False, "low", "high"]}}), ["off", "low", "high"])
+        self.assertEqual(ar.ollama_levels({"thinking": {"values": [False, True]}}), ["off"])
+        self.assertEqual(ar.ollama_levels({}), ["off"])
+        from unittest import mock
+        with mock.patch.object(ar, "ollama_request", return_value={"thinking": {"values": ["low", "max"]}}):
+            self.assertEqual(ar.levels_report("ollama", "glm-5.3-flash:cloud"),
+                             {"levels": ["low", "max"], "levels_source": "ollama /api/show"})
+        with mock.patch.object(ar, "ollama_request", side_effect=ar.ReviewError("down")):
+            self.assertEqual(ar.levels_report("ollama", "glm-5.3-flash:cloud"), {"levels": None, "levels_source": "unknown"})
+
+    def test_models_prints_each_seats_levels_and_their_source(self):
+        import contextlib
+        import io
+        from unittest import mock
+        ar._WINDOWS["cursor_models"] = self.CURSOR
+        for harness, live in (("cursor", (self.CURSOR, "agent models")), ("claude", (None, "no list"))):
+            with mock.patch.object(ar, "live_models", return_value=live), \
+                    mock.patch.object(ar, "window_report", return_value={"window": None, "window_source": "unknown"}):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    self.assertEqual(ar.main(["models", "--harness", harness, "--json"]), 0)
+                report = json.loads(buf.getvalue())[harness]
+                if harness == "cursor":
+                    self.assertEqual((report["default_levels"], report["default_levels_source"]), (["low", "high"], "agent models"))
+                    self.assertEqual(sorted(report["model_levels"]), ["composer-2"])   # leveled slugs fold into their base
+                else:
+                    self.assertEqual((report["default_levels"], report["default_levels_source"]), (None, "unknown"))
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    ar.main(["models", "--harness", harness])
+                self.assertIn("levels low, high (agent models)" if harness == "cursor" else "levels unknown", buf.getvalue())
+
+
 class TestJsonBlocks(unittest.TestCase):
     def test_key_picks_the_block_even_when_a_summary_block_follows(self):
         text = ('x\n```json\n{"ranking": ["B", "A"], "rationale": {}}\n```\n'
@@ -177,11 +562,8 @@ class Base(unittest.TestCase):
         self.brief.write_text("Is f correct?\n")
         self.out = self.tmp / "out"
         self.record = self.tmp / "calls.jsonl"
-        # An invented term list, so the suite never depends on, or names, the station's own.
-        self.terms = self.tmp / "terms.txt"
-        self.terms.write_text("# invented\nzorbulate\n")
         self.env = dict(os.environ, AGENT_REVIEW_TEST="1", AGENT_REVIEW_FAKE_BIN=str(FAKE), AGENT_REVIEW_STATE=str(self.tmp / "state"),
-                        AGENT_REVIEW_FAKE_RECORD=str(self.record), IDENTIFIER_TERMS_FILE=str(self.terms))
+                        AGENT_REVIEW_FAKE_RECORD=str(self.record))
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -189,7 +571,7 @@ class Base(unittest.TestCase):
     def run_review(self, harness="codex", responses=None, extra=(), files=None):
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(responses or {}))
         files = files or [str(self.src / "pkg" / "a.py"), str(self.src / "notes.md")]
-        args = [sys.executable, str(SCRIPT), "run", "--harness", harness, "--brief", str(self.brief), "--out", str(self.out), *extra]
+        args = [*RUN, "run", "--harness", harness, "--brief", str(self.brief), "--out", str(self.out), *extra]
         for f in files:
             args += ["--file", f]
         return subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
@@ -297,8 +679,8 @@ class TestSanitizedStage(Base):
         self.assertNotIn("redactions", self.calls()[0]["brief_text"])
 
     def test_a_missing_term_list_refuses_unless_sanitize_is_off(self):
-        env_missing = dict(self.env, IDENTIFIER_TERMS_FILE=str(self.tmp / "nope.txt"))
-        args = [sys.executable, str(SCRIPT), "run", "--harness", "codex", "--brief", str(self.brief), "--out", str(self.out),
+        env_missing = dict(self.env, IDENTIFIER_TERMS_FILE=str(TERMS))   # ignored: only the flag moves the list
+        args = [sys.executable, str(SCRIPT), "--terms-file", str(self.tmp / "nope.txt"), "run", "--harness", "codex", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "notes.md")]
         r = subprocess.run(args, env=env_missing, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 2, r.stderr)
@@ -327,7 +709,7 @@ class TestOneShotRunners(Base):
     def run_one(self, harness, extra=(), responses=None):
         env_responses = {self.CLI[harness]: responses or {}}
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(env_responses))
-        args = [sys.executable, str(SCRIPT), "run", "--harness", harness, "--brief", str(self.brief), "--out", str(self.out),
+        args = [*RUN, "run", "--harness", harness, "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "pkg" / "a.py"), "--file", str(self.src / "pkg" / "b.py"), *extra]
         return subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
 
@@ -436,7 +818,7 @@ class TestOneShotRunners(Base):
         cfg.write_text('{"permissions": {"allow": []}, "version": 1}\n')
         before = cfg.read_bytes()
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({"agent": {"write_config": str(cfg)}}))
-        args = [sys.executable, str(SCRIPT), "run", "--harness", "cursor", "--brief", str(self.brief), "--out", str(self.out),
+        args = [*RUN, "run", "--harness", "cursor", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "pkg" / "a.py")]
         r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -454,7 +836,7 @@ class TestOneShotRunners(Base):
         held = os.open(self.cursor_home / "cli-config.lock", os.O_CREAT | os.O_RDWR, 0o600)
         fcntl.flock(held, fcntl.LOCK_EX)       # another run is mid-call
         env = dict(self.env, AGENT_REVIEW_CURSOR_LOCK_WAIT="1")
-        args = [sys.executable, str(SCRIPT), "run", "--harness", "cursor", "--brief", str(self.brief), "--out", str(self.out),
+        args = [*RUN, "run", "--harness", "cursor", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "pkg" / "a.py")]
         r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 4, r.stderr + r.stdout)
@@ -476,9 +858,9 @@ class TestOneShotRunners(Base):
         self.cursor_home.mkdir(exist_ok=True)
         held = os.open(self.cursor_home / "cli-config.lock", os.O_CREAT | os.O_RDWR, 0o600)
         fcntl.flock(held, fcntl.LOCK_EX)
-        threading.Timer(2.0, os.close, [held]).start()
+        threading.Timer(4.0, os.close, [held]).start()   # the run's own start-up (listings, staging) takes part of it
         env = dict(self.env, AGENT_REVIEW_CURSOR_LOCK_WAIT="30")
-        args = [sys.executable, str(SCRIPT), "run", "--harness", "cursor", "--brief", str(self.brief), "--out", str(self.out),
+        args = [*RUN, "run", "--harness", "cursor", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "pkg" / "a.py"), "--timeout", "300"]
         r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -505,7 +887,7 @@ class TestOneShotRunners(Base):
         (root / "lib" / "x.py").write_text("x = 1\n")
         (root / "reviews").symlink_to(self.tmp / "elsewhere")
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES="{}")
-        args = [sys.executable, str(SCRIPT), "run", "--harness", "codex", "--brief", str(self.brief), "--out", str(self.out),
+        args = [*RUN, "run", "--harness", "codex", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(root / "lib" / "x.py")]
         r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 2, r.stderr)
@@ -546,26 +928,66 @@ class TestOneShotRunners(Base):
         self.assertEqual(Path(run["review"]).read_text(), "Fine review with a hidden part and a BOM.")
         self.assertEqual(run["invisible_stripped"], 4)
 
-    def test_claude_asks_for_the_fallback_and_accepts_only_it_or_the_model_asked(self):
+    def test_claude_passes_no_fallback_by_default_and_a_named_one_is_accepted_and_recorded(self):
         r = self.run_one("claude")
         self.assertEqual(r.returncode, 0, r.stderr)
         argv = [c for c in self.calls() if c["cli"] == "claude"][-1]["argv"]
-        self.assertEqual(argv[argv.index("--fallback-model") + 1], "claude-opus-5-5")
+        self.assertNotIn("--fallback-model", argv)
         self.assertFalse(json.loads((self.out / "run.json").read_text())["usage"]["fallback_used"])
         shutil.rmtree(self.out)
+        # without a fallback named, an answer from another model is a visible failure
         r = self.run_one("claude", responses={"model": "claude-opus-5-5"})
-        self.assertEqual(r.returncode, 0, r.stderr)
-        run = json.loads((self.out / "run.json").read_text())
-        self.assertEqual((run["model_reported"], run["usage"]["fallback_used"]), ("claude-opus-5-5", True))
-        self.assertIsNotNone(run["review"])
-        shutil.rmtree(self.out)
-        r = self.run_one("claude", responses={"model": "claude-opus-5"})
         self.assertEqual(r.returncode, 4)
         self.assertIn("model mismatch", json.loads((self.out / "run.json").read_text())["error"])
         shutil.rmtree(self.out)
-        r = self.run_one("claude", extra=["--model", "claude-opus-5-5"])
+        r = self.run_one("claude", responses={"model": "claude-opus-5-5"}, extra=["--fallback-model", "claude-opus-5-5"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        argv = [c for c in self.calls() if c["cli"] == "claude"][-1]["argv"]
+        self.assertEqual(argv[argv.index("--fallback-model") + 1], "claude-opus-5-5")
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["model_reported"], run["model_effective"], run["usage"]["fallback_used"]),
+                         ("claude-opus-5-5", "claude-opus-5-5", True))
+        self.assertIsNotNone(run["review"])
+        shutil.rmtree(self.out)
+        r = self.run_one("claude", responses={"model": "claude-opus-5"}, extra=["--fallback-model", "claude-opus-5-5"])
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("model mismatch", json.loads((self.out / "run.json").read_text())["error"])
+        shutil.rmtree(self.out)
+        r = self.run_one("claude", extra=["--model", "claude-opus-5-5", "--fallback-model", "claude-opus-5-5"])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("--fallback-model", [c for c in self.calls() if c["cli"] == "claude"][-1]["argv"])
+
+    def test_levels_flow_from_each_harnesss_listing_into_the_run_record(self):
+        r = self.run_one("claude", extra=["--effort", "ultra"])      # claude lists none: passed through, recorded unknown
+        self.assertEqual(r.returncode, 0, r.stderr)
+        argv = [c for c in self.calls() if c["cli"] == "claude"][-1]["argv"]
+        self.assertEqual(argv[argv.index("--effort") + 1], "ultra")
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["levels"], run["levels_source"]), (None, "unknown"))
+        shutil.rmtree(self.out)
+        r = self.run_one("codex", extra=["--model", "gpt-x", "--effort", "ultra"],
+                         responses={"levels": {"gpt-x": ["low", "ultra"]}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["levels"], run["levels_source"]), (["low", "ultra"], "codex debug models"))
+        shutil.rmtree(self.out)
+        r = self.run_one("codex", extra=["--model", "gpt-x", "--effort", "max"], responses={"levels": {"gpt-x": ["low", "ultra"]}})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("low, ultra", r.stderr)
+        self.assertFalse(self.out.exists() and any(self.out.iterdir()))     # refused before anything was staged
+        r = self.run_one("cursor", extra=["--model", "grok-4.7", "--effort", "max"],
+                         responses={"models": ["grok-4.7-low", "grok-4.7-high"]})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("agent models", r.stderr)
+
+    def test_a_fallback_model_is_a_plain_name_for_claude_only(self):
+        self.assertEqual(ar.resolve("claude", None, None, fallback="claude-opus-5-5")["fallback"], "claude-opus-5-5")
+        self.assertNotIn("fallback", ar.resolve("claude", None, None))
+        for harness in ("codex", "cursor"):
+            with self.assertRaisesRegex(ar.ReviewError, "claude harness only"):
+                ar.resolve(harness, None, None, fallback="gpt-x")
+        with self.assertRaisesRegex(ar.ReviewError, "plain token"):
+            ar.resolve("claude", None, None, fallback="not a model")
 
     def test_a_failing_cli_exits_4_with_its_reason_and_no_review(self):
         for harness in ("claude", "codex", "cursor", "antigravity"):
@@ -580,15 +1002,145 @@ class TestOneShotRunners(Base):
 
     def test_oversized_prompt_is_refused_by_the_window_and_agy_by_argv_bytes(self):
         (self.src / "pkg" / "b.py").write_text("x = 1\n" * 160_000)  # about 960 KB, about 320K tokens
-        r = self.run_one("codex")  # 400K stand-in window: 320K is over 80%
+        # a window the harness itself reports (the fixture's listing says 400000): 320K is over 80%
+        r = self.run_one("codex", responses={"windows": {"gpt-6-astra": 400_000}})
         self.assertEqual(r.returncode, 4, r.stderr + r.stdout)
         self.assertRegex(json.loads((self.out / "run.json").read_text())["error"], r"over 80% of gpt-6-astra's 400000-token window")
         self.assertEqual([c for c in self.calls() if c["cli"] == "codex"], [])
         shutil.rmtree(self.out)
-        r = self.run_one("antigravity")  # 1M window passes; argv does not
+        # a window the seat sets, none from the harness
+        r = self.run_one("antigravity", extra=["--window", "300000"])
         self.assertEqual(r.returncode, 4, r.stderr + r.stdout)
-        self.assertIn("agy takes it on argv", json.loads((self.out / "run.json").read_text())["error"])
-        self.assertEqual([c for c in self.calls() if c["cli"] == "agy"], [])
+        self.assertRegex(json.loads((self.out / "run.json").read_text())["error"], r"over 80% of .*300000-token window")
+        shutil.rmtree(self.out)
+        # no source answers: the pre-check is skipped, and the too-long-for-argv prompt goes as a file
+        r = self.run_one("antigravity")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["window"], run["window_source"]), (None, "unknown"))
+
+    def test_agy_gets_a_long_prompt_as_a_file_and_a_short_one_on_argv(self):
+        self.assertEqual(ar.HARNESSES["antigravity"]["inline_limit"], 180_000)
+        (self.src / "pkg" / "b.py").write_text("x = 1\n" * 40_000 + "TAIL-MARKER = 1\n")  # about 240 KB
+        r = self.run_one("antigravity")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        call = [c for c in self.calls() if c["cli"] == "agy" and c["argv"][:1] != ["models"]][-1]
+        sent = call["argv"][call["argv"].index("-p") + 1]
+        self.assertEqual(sent, ar.READ_PROMPT)
+        held = (Path(call["cwd"]) / ar.PROMPT_FILE).read_text()
+        self.assertGreater(len(held.encode()), ar.HARNESSES["antigravity"]["inline_limit"])
+        self.assertIn("TAIL-MARKER = 1", held)   # the whole prompt, to its last file's last line
+        self.assertRegex(held.rstrip().splitlines()[-1], r"INPUT-END-[0-9a-f]{16}")   # the end check comes last
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual(run["usage"]["prompt_via"], "file")
+        review = Path(run["review"]).read_text()
+        self.assertNotIn("INPUT-END-", review)   # the confirmation line is removed from the answer
+        # a prompt under the cap still rides on argv, with no file
+        shutil.rmtree(self.out)
+        (self.src / "pkg" / "b.py").write_text("x = 1\n")
+        self.assertEqual(self.run_one("antigravity").returncode, 0)
+        call = [c for c in self.calls() if c["cli"] == "agy" and c["argv"][:1] != ["models"]][-1]
+        self.assertNotEqual(call["argv"][call["argv"].index("-p") + 1], ar.READ_PROMPT)
+        self.assertFalse((Path(call["cwd"]) / ar.PROMPT_FILE).exists())
+
+    def test_agy_file_route_without_the_end_line_keeps_the_reply_unconfirmed(self):
+        (self.src / "pkg" / "b.py").write_text("x = 1\n" * 40_000)
+        r = self.run_one("antigravity", responses={"skip_input_end": True})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual(run["usage"]["prompt_via"], "file")
+        self.assertIs(run["input_end_confirmed"], False)
+        self.assertIn("Review from agy", Path(run["review"]).read_text())
+        self.assertIn("input end not confirmed", r.stdout)   # said on the state line, not only in run.json
+
+    def test_each_model_gets_its_own_window_from_the_harness_and_the_provider_is_recorded(self):
+        listing = {"windows": {"gpt-6-astra": 111_000, "gpt-6-sol": 222_000}}
+        for model, want in (("gpt-6-astra", 111_000), ("gpt-6-sol", 222_000)):
+            shutil.rmtree(self.out, ignore_errors=True)
+            r = self.run_one("codex", extra=["--model", model], responses=listing)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            run = json.loads((self.out / "run.json").read_text())
+            self.assertEqual((run["window"], run["window_source"], run["provider"]), (want, "codex debug models", "gpt"))
+        shutil.rmtree(self.out)
+        r = self.run_one("codex", extra=["--model", "gpt-6-other"], responses=listing)   # not listed: unknown, not a default
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["window"], run["window_source"]), (None, "unknown"))
+        shutil.rmtree(self.out)
+        r = self.run_one("codex", extra=["--model", "gpt-6-other", "--window", "42000000"], responses=listing)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["window"], run["window_source"]), (42_000_000, "seats file"))
+
+    def test_a_claude_window_comes_from_the_models_page_when_one_is_available(self):
+        page = self.tmp / "page.html"
+        page.write_text("<table><tr><th>Claude API ID</th><td>claude-fable-5-2</td></tr>"
+                        "<tr><th>Context window</th><td>321K tokens</td></tr></table>")
+        self.env["AGENT_REVIEW_CLAUDE_PAGE"] = str(page)
+        r = self.run_one("claude")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["window"], run["window_source"]), (321_000, ar.CLAUDE_MODELS_URL))
+
+    def test_every_runner_confirms_and_strips_the_end_line_or_keeps_the_reply_unconfirmed(self):
+        for harness in ("claude", "codex", "cursor", "antigravity"):
+            with self.subTest(harness=harness, line="echoed"):
+                shutil.rmtree(self.out, ignore_errors=True)
+                r = self.run_one(harness)
+                self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+                run = json.loads((self.out / "run.json").read_text())
+                self.assertIs(run["input_end_confirmed"], True)
+                self.assertNotIn("input_end", run["usage"])   # the nonce stays out of the record
+                review = Path(run["review"]).read_text()
+                self.assertNotIn("INPUT-END-", review)
+                self.assertIn(f"Review from {self.CLI[harness]}", review)
+            with self.subTest(harness=harness, line="missing"):
+                shutil.rmtree(self.out, ignore_errors=True)
+                r = self.run_one(harness, responses={"skip_input_end": True})
+                self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+                run = json.loads((self.out / "run.json").read_text())
+                self.assertIs(run["input_end_confirmed"], False)
+                self.assertIn(f"Review from {self.CLI[harness]}", Path(run["review"]).read_text())
+
+    def test_a_linked_working_folder_is_refused(self):
+        work = Path(tempfile.mkdtemp(prefix="agy-work-")).resolve()
+        target = Path(tempfile.mkdtemp(prefix="agy-target-")).resolve()
+        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, target, ignore_errors=True)
+        cfg = {"member": "gem", "harness": "antigravity"}
+        (work / "cwd-gem").symlink_to(target)
+        with self.assertRaises(ar.ReviewError):
+            ar.empty_cwd(work, cfg)
+        (work / "cwd-gem").unlink()
+        cwd = ar.empty_cwd(work, cfg)
+        self.assertTrue(cwd.is_dir() and not cwd.is_symlink())
+
+    def test_model_effective_and_verified_across_harness_paths(self):
+        r = self.run_one("claude", responses={"model": "claude-opus-5-5"},   # the named fallback model answered
+                         extra=["--fallback-model", "claude-opus-5-5"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["model_effective"], run["model_verified"]), ("claude-opus-5-5", True))
+        shutil.rmtree(self.out)
+        r = self.run_one("antigravity", extra=["--model", "gemini-3.1-pro", "--effort", "high"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["model_effective"], run["model_verified"]), ("gemini-4-argon-high", False))
+        shutil.rmtree(self.out)
+        r = self.run_one("codex")   # reports no model: the configured one, unverified
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["model_effective"], run["model_verified"]), (run["model"], False))
+
+    def test_agy_substitution_leaves_the_callers_cfg_unchanged(self):
+        from unittest import mock
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({"agy": {}}))
+        with mock.patch.dict(os.environ, env):
+            cfg = ar.resolve("antigravity", "gemini-3.1-pro", "high")
+            stage = Path(tempfile.mkdtemp(prefix="stage-", dir=self.tmp))
+            (stage / "a.py").write_text("x = 1\n")
+            before = dict(cfg)
+            res = ar._run_agy(cfg, self.brief, stage, 60, self.tmp)
+        self.assertEqual(cfg, before)
+        self.assertEqual(cfg["model"], "gemini-3.1-pro")
+        self.assertEqual(res["model_substituted"]["to"], "gemini-4-argon-high")
 
     def test_a_missing_cli_exits_3_before_anything_is_created_and_the_fake_dir_is_bounded(self):
         self.env["AGENT_REVIEW_CLI_DIR"] = str(self.tmp / "no-such")
@@ -610,7 +1162,7 @@ class TestOneShotRunners(Base):
         self.env["AGENT_REVIEW_CLI_DIR"] = str(HERE / "fake-cli")
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES="{}",
                    PATH=os.pathsep.join([os.path.dirname(shutil.which("git")), "/bin"]))
-        args = [sys.executable, str(SCRIPT), "run", "--harness", "antigravity", "--brief", str(self.brief), "--out", str(self.out),
+        args = [*RUN, "run", "--harness", "antigravity", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "pkg" / "a.py")]
         r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -670,6 +1222,23 @@ class TestOllama(Base):
         self.assertIn("OK: the files say so.", Path(run["review"]).read_text())
         self.assertEqual(Path(run["review"]).name, f"{date.today().isoformat()}-review-ollama-deepseek-v4-1-flash-cloud-brief.md")
 
+    def test_the_end_line_is_confirmed_and_stripped_or_the_reply_kept_unconfirmed(self):
+        self.serve()
+        r = self.run_ollama()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertIs(run["input_end_confirmed"], True)
+        self.assertNotIn("input_end", run["usage"])
+        self.assertEqual(Path(run["review"]).read_text().strip(), "OK: the files say so.")
+        self.fake.stop()
+        shutil.rmtree(self.out)
+        self.serve(echo_input_end=False)
+        r = self.run_ollama()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertIs(run["input_end_confirmed"], False)
+        self.assertIn("OK: the files say so.", Path(run["review"]).read_text())
+
     def test_thinking_goes_beside_the_run_and_never_into_the_review(self):
         self.serve(thinking={"values": [False, True], "default": True}, thinking_text="private reasoning")
         r = self.run_ollama(extra=["--effort", "max"])
@@ -695,12 +1264,14 @@ class TestOllama(Base):
         self.assertIn("cannot turn thinking off", run["error"])
 
     def test_oversized_input_is_refused_before_the_call_and_names_the_figure(self):
-        fake = self.serve(context=200)
+        # the smallest window the range check accepts, and a file well past 80% of it
+        fake = self.serve(context=1000)
+        (self.src / "pkg" / "a.py").write_text("x = 1\n" * 1500)
         r = self.run_ollama()
         self.assertEqual(r.returncode, 4, r.stderr + r.stdout)
         self.assertEqual(fake.posts("/api/chat"), [])
         run = json.loads((self.out / "run.json").read_text())
-        self.assertRegex(run["error"], r"about \d+ tokens, over 80% of .*200-token window")
+        self.assertRegex(run["error"], r"about \d+ tokens, over 80% of .*1000-token window")
         self.assertIsNone(run["review"])
 
     def test_cloud_gate_both_ways_exits_2_before_anything_is_created(self):
@@ -926,9 +1497,46 @@ class TestOllama(Base):
         self.assertEqual(len(fake.posts("/api/chat")), 1)
         self.assertLess(elapsed, 3)
 
+    def test_a_reply_cut_by_the_token_cap_is_kept_as_a_partial_and_never_the_review(self):
+        fake = self.serve(done_reason="length", reply="A half-finished verdict that stops mid")
+        res, _ = self.in_process(fake, 30)
+        self.assertEqual(res["exit_code"], 4)
+        self.assertIsNone(res["text"])
+        self.assertIn("done_reason 'length'", res["error"])
+        partial = self.tmp / "partial-deepseek-v4-1-flash-cloud.md"
+        self.assertIn(str(partial), res["error"])
+        self.assertEqual(partial.read_text(), "A half-finished verdict that stops mid")
+        self.assertEqual(len(fake.posts("/api/chat")), 1)
+
+    def test_a_first_attempts_partial_text_survives_a_successful_retry(self):
+        from unittest import mock
+        fake = self.serve(cut_first=1, reply="The first words of an answer that gets cut")
+        with mock.patch.object(ar, "OLLAMA_RETRY_PAUSE_S", 0):
+            res, _ = self.in_process(fake, 60)
+        self.assertEqual(res["exit_code"], 0, res)
+        self.assertEqual(res["usage"]["attempts"], 2)
+        kept = res["attempt_partials"]
+        self.assertEqual(kept, [str(self.tmp / "partial-deepseek-v4-1-flash-cloud-attempt1.md")])
+        self.assertIn("The first words", Path(kept[0]).read_text())
+
+    def test_a_tag_with_no_context_length_runs_with_window_unknown_and_a_warning(self):
+        import io
+        from contextlib import redirect_stderr
+        fake = self.serve(context=None)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            res, _ = self.in_process(fake, 30)
+        self.assertEqual(res["exit_code"], 0, res)
+        self.assertIs(res["window_unknown"], True)
+        self.assertEqual(err.getvalue().count("\n"), 1)
+        self.assertIn("no context_length", err.getvalue())
+        fake2 = self.serve()
+        res, _ = self.in_process(fake2, 30)
+        self.assertNotIn("window_unknown", res)
+
     def test_harnesses_table_lists_ollama(self):
         self.serve()
-        r = subprocess.run([sys.executable, str(SCRIPT), "harnesses"], env=self.env, text=True, capture_output=True)
+        r = subprocess.run([*RUN, "harnesses"], env=self.env, text=True, capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         line = [l for l in r.stdout.splitlines() if l.startswith("ollama")][0]
         self.assertIn("(a :cloud tag)", line)
@@ -1021,7 +1629,7 @@ class TestReviewPaths(Base):
 
     def test_bad_harness_and_effort_exit_2(self):
         self.assertEqual(self.run_review(harness="gemini").returncode, 2)
-        self.assertEqual(self.run_review(extra=["--effort", "ludicrous"]).returncode, 2)
+        self.assertEqual(self.run_review(extra=["--effort", "not a level"]).returncode, 2)   # a word that is no plain token
 
     def test_fake_bin_needs_the_opt_in_and_a_tests_folder(self):
         from unittest import mock
@@ -1054,7 +1662,7 @@ class TestReviewPaths(Base):
 
     def test_harnesses_table_prints_availability(self):
         env = dict(self.env, AGENT_REVIEW_FAKE_MISSING="cursor")
-        r = subprocess.run([sys.executable, str(SCRIPT), "harnesses"], env=env, text=True, capture_output=True)
+        r = subprocess.run([*RUN, "harnesses"], env=env, text=True, capture_output=True)
         self.assertEqual(r.returncode, 0)
         rows = {line.split()[0]: line for line in r.stdout.splitlines()[1:]}
         for name in ("claude", "codex", "antigravity"):
@@ -1066,7 +1674,7 @@ class TestReviewPaths(Base):
         empty = self.tmp / "nobin"
         empty.mkdir()
         env["PATH"] = str(empty)
-        args = [sys.executable, str(SCRIPT), "run", "--harness", "claude", "--brief", str(self.brief),
+        args = [*RUN, "run", "--harness", "claude", "--brief", str(self.brief),
                 "--out", str(self.out), "--file", str(self.src / "notes.md")]
         r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 3, r.stderr + r.stdout)
@@ -1148,7 +1756,7 @@ class TestProcessLifecycle(Base):
     def stop_parent(self, sig):
         log = (self.tmp / "parent.log").open("w")
         self.addCleanup(log.close)
-        args = [sys.executable, str(SCRIPT), "run", "--harness", "claude", "--brief", str(self.brief), "--out", str(self.out),
+        args = [*RUN, "run", "--harness", "claude", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "pkg" / "a.py"), "--no-sanitize", "--timeout", "300"]
         parent = subprocess.Popen(args, env=self.env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         self.addCleanup(lambda: parent.poll() is None and parent.kill())

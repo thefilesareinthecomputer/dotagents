@@ -39,8 +39,40 @@ SECRET_PATTERNS = [
 ]
 
 
+# Set only by a leading `--terms-file PATH` (take_terms_file), for tests. No environment
+# variable moves the station term list.
+TERMS_OVERRIDE: Path | None = None
+
+
+def account_home() -> Path:
+    """The account's home folder from the user database, not $HOME. Where there is none
+    (Windows, or an account with no database entry), it is the folder Path.home() reports."""
+    getuid = getattr(os, "getuid", None)
+    try:
+        import pwd
+    except ImportError:
+        pwd = None
+    if pwd is None or getuid is None:
+        return Path.home()
+    try:
+        home = Path(pwd.getpwuid(getuid()).pw_dir)
+    except KeyError:
+        return Path.home()
+    return home if home.is_absolute() else Path.home()
+
+
 def terms_file() -> Path:
-    return Path(os.environ.get("IDENTIFIER_TERMS_FILE") or Path.home() / ".claude" / "private" / "identifier-terms.txt")
+    if TERMS_OVERRIDE is not None:
+        return Path(TERMS_OVERRIDE)
+    return account_home() / ".claude" / "private" / "identifier-terms.txt"
+
+
+def take_terms_file(argv: list[str]) -> list[str]:
+    global TERMS_OVERRIDE
+    if len(argv) >= 2 and argv[0] == "--terms-file":
+        TERMS_OVERRIDE = Path(argv[1])
+        return argv[2:]
+    return argv
 
 
 def load_terms() -> set[str]:
@@ -58,9 +90,10 @@ def load_terms() -> set[str]:
 
 
 def term_pattern(term: str) -> re.Pattern:
-    """The identifier hook's rule: single-case terms match any case, mixed-case terms match as typed,
-    and the edges are 'no word character on either side' so symbol-edged terms still match whole."""
-    flags = re.I if (term == term.upper() or term == term.lower()) else 0
+    """The identifier hook's rule: single-case terms of four or more characters match any case;
+    shorter and mixed-case terms match as typed; the edges are 'no word character on either
+    side' so symbol-edged terms still match whole."""
+    flags = re.I if (len(term) >= 4 and (term == term.upper() or term == term.lower())) else 0
     return re.compile(r"(?<!\w)" + re.escape(term) + r"(?!\w)", flags)
 
 

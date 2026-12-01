@@ -3,6 +3,7 @@ without a daemon or a model: /api/tags, /api/show and /api/chat. Binds 127.0.0.1
 free port and records every request."""
 
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,7 +13,7 @@ class FakeOllama:
     def __init__(self, tags=("deepseek-v4.1-flash:cloud",), thinking=None, context=1048576,
                  reply="OK: the files say so.", thinking_text=None, status=200, model_in_reply=None,
                  fail_first=0, cut_stream=False, chunk_delay=0.0, framing="close", error_chunk=None,
-                 raw_lines=None, dribble=None):
+                 raw_lines=None, dribble=None, done_reason="stop", cut_first=0, echo_input_end=True):
         self.tags = list(tags)
         self.thinking = thinking                  # the /api/show `thinking` block, or None to omit it
         self.context = context                    # model_info["<arch>.context_length"], or None to omit
@@ -27,6 +28,9 @@ class FakeOllama:
         self.error_chunk = error_chunk            # a string: after the first content chunk, send {"error": <string>} and stop
         self.raw_lines = raw_lines                # a list of raw byte lines to send in place of the content chunks (malformed streams)
         self.dribble = dribble                    # (bytes_per_write, seconds_between): send one long line one byte group at a time, never a newline
+        self.done_reason = done_reason            # the final chunk's done_reason ("length" is a reply cut by num_predict)
+        self.cut_first = cut_first                # cut the stream of only the first N /api/chat calls
+        self.echo_input_end = echo_input_end      # repeat the prompt's INPUT-END line after the reply; False tests the unconfirmed path
         self.chat_calls = 0
         self.requests = []
         self._server = None
@@ -76,10 +80,17 @@ class FakeOllama:
                     if fake.status != 200:
                         self._send(fake.status, {"error": "boom"})
                         return
+                    cut = fake.cut_stream or fake.chat_calls <= fake.cut_first
                     reply = fake.reply(body) if callable(fake.reply) else fake.reply
+                    if fake.echo_input_end and reply and fake.done_reason == "stop":
+                        # a model that read its whole input and finished repeats the INPUT-END line the prompt ends with
+                        held = "\n".join(m.get("content", "") for m in body.get("messages", []))
+                        nonce = re.findall(r"INPUT-END-[0-9a-f]{16}", held)
+                        if nonce:
+                            reply = reply + "\n" + nonce[-1]
                     model = fake.model_in_reply or body.get("model")
                     prompt = sum(len(m.get("content", "")) for m in body.get("messages", []))
-                    final = {"model": model, "done": True, "done_reason": "stop",
+                    final = {"model": model, "done": True, "done_reason": fake.done_reason,
                              "message": {"role": "assistant", "content": ""},
                              "prompt_eval_count": prompt // 4, "prompt_eval_cached_count": 0,
                              "eval_count": max(1, len(reply) // 4), "total_duration": 123_000_000}
@@ -102,7 +113,7 @@ class FakeOllama:
                         lines = [l if l.endswith(b"\n") else l + b"\n" for l in fake.raw_lines]
                     if fake.error_chunk is not None:
                         lines = lines[:1] + [(json.dumps({"error": fake.error_chunk}) + "\n").encode()]
-                    elif not fake.cut_stream and fake.raw_lines is None:
+                    elif not cut and fake.raw_lines is None:
                         lines.append((json.dumps(final) + "\n").encode())
                     self.send_response(200)
                     self.send_header("Content-Type", "application/x-ndjson")
@@ -127,7 +138,7 @@ class FakeOllama:
                             self.wfile.write(frame(l))
                             self.wfile.flush()
                         if chunked:
-                            if fake.cut_stream:
+                            if cut:
                                 # announce a chunk and close inside it: the client's read raises IncompleteRead
                                 self.wfile.write(b"400\r\n" + b"{")
                                 self.wfile.flush()

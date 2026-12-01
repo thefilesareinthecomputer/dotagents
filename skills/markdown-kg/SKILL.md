@@ -1,6 +1,6 @@
 ---
 name: markdown-kg
-description: Builds and queries a SQLite+FTS5 knowledge graph over any markdown corpus - an Obsidian vault, a docs tree, a knowledge base - addressing sections rather than whole files. Parses wikilinks, embeds, markdown links, frontmatter properties/aliases/tags and heading structure. Use when asked to index, search, query or traverse a vault or markdown corpus ("make this vault queryable", "what links to note Y", "backlinks for Z", "how are these notes connected"), when answering a factual question from a corpus too large to read, when a corpus needs summarizing over time, when a note needs its history traced, when generating an index of a vault, or when diagnosing link problems an ingest reported. Prefer it over grep for any corpus larger than context. Fully offline and deterministic.
+description: Builds and queries a SQLite+FTS5 knowledge graph over any markdown corpus - an Obsidian vault, a docs tree, a knowledge base - addressing sections rather than whole files. Parses wikilinks, embeds, markdown links, frontmatter properties/aliases/tags and heading structure. Use when asked to index, search, query or traverse a vault or markdown corpus ("make this vault queryable", "what links to note Y", "backlinks for Z", "how are these notes connected"), when answering a factual question from a corpus too large to read, when a corpus needs summarizing over time, when a note needs its history traced, when generating an index of a vault, or when diagnosing link problems an ingest reported. Prefer it over grep for any corpus larger than context. A lookup across a repo's code and docs together starts in kg. Fully offline and deterministic.
 compatibility: Needs the lib/ folder of the repo it ships in (lib/kg_core.py, shared with code-kg) and python3 3.9 or newer.
 metadata:
   ships: repo-lib
@@ -55,8 +55,8 @@ path and no submission protocol. Field reference: `references/config.md`.
 
 ## Several graphs: scope, link status, `--all`
 
-A repo or workspace keeps one graph per lane (`docs/`, `kb/`, `PROJECTS/<NAME>/`), never one merged index.
-The model is in the `project-knowledge-vault` skill's `references/lanes.md`.
+A repo or workspace keeps one graph per folder (`docs/`, `kb/`, `PROJECTS/<NAME>/`), never one merged index.
+Graphs, link statuses and the `holdback` config are in `references/graphs.md`; the folder layout is in the `repo` skill's `references/layout.md`.
 A graph's **label** is its folder's path from the workspace root (the first folder up that holds `PROJECTS/` or `.git`).
 
 ```bash
@@ -70,7 +70,7 @@ python3 <skill-dir>/scripts/markdown_kg.py links     <vault> --forbidden       #
 ```
 
 - **The scope line.** `search`, `query`, `links`, `backlinks`, `refs` and `stats` print `scope: <graph> (ingested <time>); not searched: <labels>; not indexed: <lanes>` first.
-  With `--json`, stdout is unchanged and the scope goes to stderr as one line, `{"scope": {"searched": [{"graph", "ingested_at"}], "not_searched", "not_indexed", "git"}}`; `git` says whether the tracked-state check ran (`links`, `stats`).
+  With `--json`, stdout is unchanged and the scope goes to stderr as one line, `{"scope": {"searched": [{"graph", "ingested_at"}], "not_searched", "not_indexed", "git"}}`; `git` says whether the tracked-state check ran (`links`, `stats`), and is `null` for a command that never consults git.
 - **A zero-result answer is a scoped miss**, followed by `This covers only <labels>. To widen: <command>` (`--all`, the same command on each other graph, or `init` and `ingest` for an unindexed lane). Run it before saying something does not exist.
 - **`search --all` and `--graphs`** run each graph's own search (up to `--limit` hits each), fuse them by reciprocal rank, never by bm25 score, and return the best `--limit` overall. `--graphs` adds the named graphs to this one; `--all` wins over it.
   `--per-note`, `--path` and `--git` apply per graph, `--budget` after fusion; `--session` and `--slot` are refused. Other graphs open read-only and are never refreshed.
@@ -113,12 +113,18 @@ python3 <skill-dir>/scripts/markdown_kg.py links     <vault> --forbidden       #
    ```
 
    Results carry a section id and a `line_start-line_end` range. Read the source
-   with those lines, or pull the section whole:
+   with those lines, or pull the section whole (a note name instead of a
+   section id returns the whole note):
 
    ```bash
    python3 <skill-dir>/scripts/markdown_kg.py sections <vault> "Field Journal"
+   python3 <skill-dir>/scripts/markdown_kg.py outline  <vault> "Field Journal" --level 2
    python3 <skill-dir>/scripts/markdown_kg.py read <vault> "journal#Field Journal > 2026-06-08"
    ```
+
+   `sections` lists the indexed sections; `outline` lists every heading in
+   order, indented by nesting, short subsections folded into a parent
+   section included, each with the section `read` opens for it.
 
    `--budget N` returns a token-bounded pack of section text instead of
    snippets, so budget arithmetic does not fall on you. Relevance orders the
@@ -156,6 +162,7 @@ python3 <skill-dir>/scripts/markdown_kg.py links     <vault> --forbidden       #
    (its body contains theirs); a child never counts its parent. An unknown
    session reports zero touched with the full inventory. `--scope` is
    optional; `coverage --forget <id>` deletes a finished session's ledger.
+   `reads` is the same command, under the name code-kg uses for it.
 
 4. **Traverse the link graph.** Notes resolve by basename or frontmatter alias,
    case-insensitive, the way Obsidian resolves `[[links]]`:
@@ -168,7 +175,8 @@ python3 <skill-dir>/scripts/markdown_kg.py links     <vault> --forbidden       #
    ```
 
    `backlinks` names the section each inbound link sits in, which answers "in
-   what context". `links --unresolved` is a worklist of broken and ambiguous
+   what context"; with `--sections`, `links` and `backlinks` list every
+   section that writes the link and how many times, not only the first. `links --unresolved` is a worklist of broken and ambiguous
    links, and links to files that do not exist, with the note that wrote them.
 
    Standard markdown links become edges the same way wikilinks do:
@@ -200,8 +208,8 @@ python3 <skill-dir>/scripts/markdown_kg.py links     <vault> --forbidden       #
    score; below about 0.3, treat the groups as a hint rather than as real
    structure.
 
-   A link to a file that is not a note (code, data, a wikilink embed of an
-   image) is kept with the section it was written in.
+   A link to a file that is not a note (code, data, an image in either
+   embed form) is kept with the section it was written in.
 
    ```bash
    python3 <skill-dir>/scripts/markdown_kg.py refs <vault> ../src/tool.py
@@ -331,7 +339,8 @@ python3 <skill-dir>/scripts/markdown_kg.py links     <vault> --forbidden       #
 8. **Orient.** `tree <vault> [FOLDER]` counts every file by folder: the
    notes, and by extension the attachments no parser reads. `--files` lists
    each file and `--absolute` gives this system's full paths, the same shape
-   as code-kg's `tree`. `stats` reports counts, orphans, unresolved and ambiguous links,
+   as code-kg's `tree`. `stats` reports counts, orphans (a backticked path
+   naming another note counts as a weak link), unresolved and ambiguous links,
    what an ignore rule excluded, and repeated heading paths - those get section
    ids disambiguated by ordinal, so inserting one shifts the rest and breaks
    citations to them. Renaming the headings is the fix. It also lists suspect

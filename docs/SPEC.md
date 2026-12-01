@@ -12,11 +12,11 @@ available to Claude Code (and other skill-aware agents) on every device.
 Third-party/upstream skills are **not** published here - they are consumed from
 installed plugins (e.g. `agent-skills@addy-agent-skills`), which auto-update and
 expose namespaced `plugin:skill` entries. This repo carries only what the user
-authors or forks (**37 skills** `agent-conference`, `agent-cc-configs-sync`,
+authors or forks (**38 skills** `agent-conference`, `agent-cc-configs-sync`,
 `agent-mail`, `agent-review`, `agent-team`, `ai-engineering`, `ai-slop-magic-eraser`,
 `cmon`, `code-kg`, `compact-notes`, `compress-media`,
 `deep-research`, `focus`, `frontend-aesthetics`, `gather-learnings`, `get-ready`,
-`goldfish`, `hi`, `local-model-task`, `markdown-kg`, `meta-loop`,
+`goldfish`, `hi`, `kg`, `local-model-task`, `markdown-kg`, `meta-loop`,
 `my-security-review-checklist`, `notes`, `obsidian`, `pr-review`,
 `project-knowledge-vault`, `reflect`, `repo-device-sync`,
 `sanitize`, `scan`, `skill-authoring`, `sprint-board`, `support-local`, `task`, `teach-me`,
@@ -145,8 +145,9 @@ says "local" excludes them.
 (gemma-class 8B or similar) is deliberately unresolved and low priority; the
 proof of concept stays on cloud.
 
-**Ollama is reached through the Ollama app only.** Never the public HTTP API,
-never a non-loopback bind. `OLLAMA_HOST` is never set to `0.0.0.0` or any
+**Ollama is reached through the Ollama app only.** Local tools may call the app's
+HTTP API on `127.0.0.1:11434`; what is forbidden is exposure, meaning any bind,
+forward or proxy off loopback. `OLLAMA_HOST` is never set to `0.0.0.0` or any
 routable address, on any machine, for any reason, however temporary. Binding the
 model server off loopback publishes an unauthenticated inference endpoint and, on
 any network that is not fully trusted, hands arbitrary parties a free model and a
@@ -166,13 +167,16 @@ foothold. This is not a preference to weigh against convenience.
 2. `sync-skills.sh` is idempotent and non-destructive: it refreshes global links,
    prunes only dangling links, and never clobbers a real local skill that shares a
    name (local wins).
-3. Default working branch is `develop`; `main` is stable. Changes land on `develop`,
-   then fast-forward to `main`.
+3. Default working branch is `develop`; `main` is stable and protected. Changes land on
+   `develop` and reach `main` by a pull request merged with a merge commit; `develop` then
+   fast-forwards to `main`. Neither branch takes a force-push or a deletion.
 4. Changes are global by blast radius - edit deliberately, read before overwrite,
    per the user's non-destructive rule.
 5. **Ollama is never exposed off loopback.** `OLLAMA_HOST` is never `0.0.0.0` or
-   any routable address; access goes through the Ollama app, never its public
-   HTTP API. No exception, no temporary override, no "just for this test".
+   any routable address. Tools and harnesses on the same machine may call the
+   app's HTTP API on `127.0.0.1:11434`; nothing binds, forwards or proxies that
+   port to another address. No exception, no temporary override, no "just for
+   this test".
 6. Work that matters runs on Anthropic or genuinely local models. Hosted
    third-party models are for medium-stakes and hobby work. Ollama `:cloud`
    models are hosted, not local, and fall under that limit.
@@ -188,7 +192,7 @@ foothold. This is not a preference to weigh against convenience.
 ## Workflow to propagate a change
 
 1. Add/edit a skill under `skills/<name>/`.
-2. Commit + push (`develop`), then fast-forward `main`.
+2. Commit + push (`develop`), then a pull request `develop` to `main` (the repo-device-sync route).
 3. On each machine: `git pull && bash ~/.agents/sync-skills.sh`.
 
 ## `markdown-kg` scope

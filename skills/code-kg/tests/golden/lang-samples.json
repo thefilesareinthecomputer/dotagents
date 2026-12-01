@@ -236,12 +236,12 @@
  },
  "neighbors <REPO> cmd/svc/main.go --depth 2 --json": {
   "err": "",
-  "out": "[\n  {\n    \"depth\": 1,\n    \"file\": \"internal/queue/queue.go\"\n  }\n]\n",
+  "out": "[\n  {\n    \"depth\": 1,\n    \"edge\": \"import\",\n    \"file\": \"internal/queue/queue.go\",\n    \"via\": \"cmd/svc/main.go\"\n  }\n]\n",
   "rc": 0
  },
  "neighbors <REPO> dotnet/App/App.csproj --depth 2 --json": {
   "err": "",
-  "out": "[\n  {\n    \"depth\": 1,\n    \"file\": \"dotnet/Core/Core.csproj\"\n  }\n]\n",
+  "out": "[\n  {\n    \"depth\": 1,\n    \"edge\": \"module\",\n    \"file\": \"dotnet/Core/Core.csproj\",\n    \"via\": \"dotnet/App/App.csproj\"\n  }\n]\n",
   "rc": 0
  },
  "neighbors <REPO> dotnet/App/Program.cs --depth 2 --json": {
@@ -251,7 +251,7 @@
  },
  "neighbors <REPO> dotnet/Core/Core.csproj --depth 2 --json": {
   "err": "",
-  "out": "[\n  {\n    \"depth\": 1,\n    \"file\": \"dotnet/App/App.csproj\"\n  }\n]\n",
+  "out": "[\n  {\n    \"depth\": 1,\n    \"edge\": \"module\",\n    \"file\": \"dotnet/App/App.csproj\",\n    \"via\": \"dotnet/Core/Core.csproj\"\n  }\n]\n",
   "rc": 0
  },
  "neighbors <REPO> dotnet/Core/Runner.cs --depth 2 --json": {
@@ -261,27 +261,27 @@
  },
  "neighbors <REPO> internal/queue/queue.go --depth 2 --json": {
   "err": "",
-  "out": "[\n  {\n    \"depth\": 1,\n    \"file\": \"cmd/svc/main.go\"\n  }\n]\n",
+  "out": "[\n  {\n    \"depth\": 1,\n    \"edge\": \"import\",\n    \"file\": \"cmd/svc/main.go\",\n    \"via\": \"internal/queue/queue.go\"\n  }\n]\n",
   "rc": 0
  },
  "neighbors <REPO> javasrc/com/example/agent/Router.java --depth 2 --json": {
   "err": "",
-  "out": "[\n  {\n    \"depth\": 1,\n    \"file\": \"javasrc/com/example/agent/Tool.java\"\n  }\n]\n",
+  "out": "[\n  {\n    \"depth\": 1,\n    \"edge\": \"import\",\n    \"file\": \"javasrc/com/example/agent/Tool.java\",\n    \"via\": \"javasrc/com/example/agent/Router.java\"\n  }\n]\n",
   "rc": 0
  },
  "neighbors <REPO> javasrc/com/example/agent/Tool.java --depth 2 --json": {
   "err": "",
-  "out": "[\n  {\n    \"depth\": 1,\n    \"file\": \"javasrc/com/example/agent/Router.java\"\n  }\n]\n",
+  "out": "[\n  {\n    \"depth\": 1,\n    \"edge\": \"import\",\n    \"file\": \"javasrc/com/example/agent/Router.java\",\n    \"via\": \"javasrc/com/example/agent/Tool.java\"\n  }\n]\n",
   "rc": 0
  },
  "neighbors <REPO> native/miniz.c --depth 2 --json": {
   "err": "",
-  "out": "[\n  {\n    \"depth\": 1,\n    \"file\": \"native/miniz.h\"\n  }\n]\n",
+  "out": "[\n  {\n    \"depth\": 1,\n    \"edge\": \"include\",\n    \"file\": \"native/miniz.h\",\n    \"via\": \"native/miniz.c\"\n  }\n]\n",
   "rc": 0
  },
  "neighbors <REPO> native/miniz.h --depth 2 --json": {
   "err": "",
-  "out": "[\n  {\n    \"depth\": 1,\n    \"file\": \"native/miniz.c\"\n  }\n]\n",
+  "out": "[\n  {\n    \"depth\": 1,\n    \"edge\": \"include\",\n    \"file\": \"native/miniz.c\",\n    \"via\": \"native/miniz.h\"\n  }\n]\n",
   "rc": 0
  },
  "path <REPO> cmd/svc/main.go site/style.css --json": {
@@ -326,7 +326,7 @@
  },
  "search <REPO> invoice --json": {
   "err": "",
-  "out": "{\n  \"question\": \"invoice\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\"\n}\n",
+  "out": "{\n  \"ingested_at\": \"<UTC>\",\n  \"question\": \"invoice\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\",\n  \"total\": 0\n}\n",
   "rc": 0
  },
  "search <REPO> load config": {
@@ -336,7 +336,7 @@
  },
  "search <REPO> load config --json": {
   "err": "",
-  "out": "{\n  \"question\": \"load config\",\n  \"results\": [\n    {\n      \"file\": \"cmd/svc/main.go\",\n      \"git\": \"none\",\n      \"kind\": \"struct\",\n      \"lines\": \"9-12\",\n      \"qualname\": \"Config\",\n      \"score\": -2.845,\n      \"symbol\": \"cmd/svc/main.go::Config\"\n    },\n    {\n      \"file\": \"ps/helpers.ps1\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"1-3\",\n      \"qualname\": \"Get-Config\",\n      \"score\": -2.784,\n      \"symbol\": \"ps/helpers.ps1::Get-Config\"\n    },\n    {\n      \"file\": \"ps/deploy.ps1\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"4-9\",\n      \"qualname\": \"Invoke-Deploy\",\n      \"score\": -2.701,\n      \"symbol\": \"ps/deploy.ps1::Invoke-Deploy\"\n    }\n  ],\n  \"rung\": \"any-term\",\n  \"scope\": \"symbols\",\n  \"status\": \"COMPLETE\"\n}\n",
+  "out": "{\n  \"ingested_at\": \"<UTC>\",\n  \"question\": \"load config\",\n  \"results\": [\n    {\n      \"file\": \"cmd/svc/main.go\",\n      \"git\": \"none\",\n      \"kind\": \"struct\",\n      \"lines\": \"9-12\",\n      \"qualname\": \"Config\",\n      \"score\": -2.845,\n      \"symbol\": \"cmd/svc/main.go::Config\"\n    },\n    {\n      \"file\": \"ps/helpers.ps1\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"1-3\",\n      \"qualname\": \"Get-Config\",\n      \"score\": -2.784,\n      \"symbol\": \"ps/helpers.ps1::Get-Config\"\n    },\n    {\n      \"file\": \"ps/deploy.ps1\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"4-9\",\n      \"qualname\": \"Invoke-Deploy\",\n      \"score\": -2.701,\n      \"symbol\": \"ps/deploy.ps1::Invoke-Deploy\"\n    }\n  ],\n  \"rung\": \"any-term\",\n  \"scope\": \"symbols\",\n  \"status\": \"COMPLETE\",\n  \"total\": 3\n}\n",
   "rc": 0
  },
  "search <REPO> main": {
@@ -346,7 +346,7 @@
  },
  "search <REPO> main --json": {
   "err": "",
-  "out": "{\n  \"question\": \"main\",\n  \"results\": [\n    {\n      \"file\": \"rustproj/src/main.rs\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"5-8\",\n      \"qualname\": \"main\",\n      \"score\": -2.077,\n      \"symbol\": \"rustproj/src/main.rs::main\"\n    },\n    {\n      \"file\": \"native/miniz.c\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"12-12\",\n      \"qualname\": \"main\",\n      \"score\": -2.037,\n      \"symbol\": \"native/miniz.c::main\"\n    },\n    {\n      \"file\": \"cmd/svc/main.go\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"13-17\",\n      \"qualname\": \"main\",\n      \"score\": -1.989,\n      \"symbol\": \"cmd/svc/main.go::main\"\n    },\n    {\n      \"file\": \"cmd/svc/main.go\",\n      \"git\": \"none\",\n      \"kind\": \"struct\",\n      \"lines\": \"9-12\",\n      \"qualname\": \"Config\",\n      \"score\": -1.542,\n      \"symbol\": \"cmd/svc/main.go::Config\"\n    },\n    {\n      \"file\": \"javasrc/com/example/agent/Router.java\",\n      \"git\": \"none\",\n      \"kind\": \"class\",\n      \"lines\": \"6-16\",\n      \"qualname\": \"Router\",\n      \"score\": -0.859,\n      \"symbol\": \"javasrc/com/example/agent/Router.java::Router\"\n    }\n  ],\n  \"rung\": \"all-terms\",\n  \"scope\": \"symbols\",\n  \"status\": \"COMPLETE\"\n}\n",
+  "out": "{\n  \"ingested_at\": \"<UTC>\",\n  \"question\": \"main\",\n  \"results\": [\n    {\n      \"file\": \"rustproj/src/main.rs\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"5-8\",\n      \"qualname\": \"main\",\n      \"score\": -2.077,\n      \"symbol\": \"rustproj/src/main.rs::main\"\n    },\n    {\n      \"file\": \"native/miniz.c\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"12-12\",\n      \"qualname\": \"main\",\n      \"score\": -2.037,\n      \"symbol\": \"native/miniz.c::main\"\n    },\n    {\n      \"file\": \"cmd/svc/main.go\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"13-17\",\n      \"qualname\": \"main\",\n      \"score\": -1.989,\n      \"symbol\": \"cmd/svc/main.go::main\"\n    },\n    {\n      \"file\": \"cmd/svc/main.go\",\n      \"git\": \"none\",\n      \"kind\": \"struct\",\n      \"lines\": \"9-12\",\n      \"qualname\": \"Config\",\n      \"score\": -1.542,\n      \"symbol\": \"cmd/svc/main.go::Config\"\n    },\n    {\n      \"file\": \"javasrc/com/example/agent/Router.java\",\n      \"git\": \"none\",\n      \"kind\": \"class\",\n      \"lines\": \"6-16\",\n      \"qualname\": \"Router\",\n      \"score\": -0.859,\n      \"symbol\": \"javasrc/com/example/agent/Router.java::Router\"\n    }\n  ],\n  \"rung\": \"all-terms\",\n  \"scope\": \"symbols\",\n  \"status\": \"COMPLETE\",\n  \"total\": 5\n}\n",
   "rc": 0
  },
  "search <REPO> render": {
@@ -356,7 +356,7 @@
  },
  "search <REPO> render --json": {
   "err": "",
-  "out": "{\n  \"question\": \"render\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\"\n}\n",
+  "out": "{\n  \"ingested_at\": \"<UTC>\",\n  \"question\": \"render\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\",\n  \"total\": 0\n}\n",
   "rc": 0
  },
  "search <REPO> token": {
@@ -366,7 +366,7 @@
  },
  "search <REPO> token --json": {
   "err": "",
-  "out": "{\n  \"question\": \"token\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\"\n}\n",
+  "out": "{\n  \"ingested_at\": \"<UTC>\",\n  \"question\": \"token\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\",\n  \"total\": 0\n}\n",
   "rc": 0
  },
  "stats <REPO>": {

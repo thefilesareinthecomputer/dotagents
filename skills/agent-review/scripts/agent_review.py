@@ -2,10 +2,12 @@
 """agent-review: one harness, one model, one read-only review of a fixed set of files.
 
   agent_review.py run --harness claude|codex|cursor|antigravity|ollama [--model NAME] [--effort LEVEL]
-                      [--allow-cloud] --brief <file|-> --file <path> [--file ...] [--root <dir>] [--out <dir>]
-                      [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--timeout 1500]
-  agent_review.py harnesses          print the table: runner, default model, effort levels, how effort is passed,
+                      [--allow-cloud] [--fallback-model NAME] --brief <file|-> --file <path> [--file ...]
+                      [--root <dir>] [--out <dir>] [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--timeout 1500]
+  agent_review.py harnesses          print the table: runner, default model, how effort is passed,
                                      and whether the CLI is installed here
+  agent_review.py models             each harness's live model list and, per model, the effort levels its own
+                                     listing gives (or `unknown`)
 
 Exit codes: 0 review written; 2 bad arguments; 3 the harness is not installed on this
 machine (nothing is created); 4 the harness ran and failed or returned nothing.
@@ -24,10 +26,10 @@ inlined into the prompt with line numbers, no tool granted by this script, start
 empty folder; Cursor and Antigravity also run under a Seatbelt write-deny profile, since
 their read-only modes keep their tools. Multi-step work is the task skills'. The one-shot
 forms:
-  claude       `claude -p --tools "" --max-turns 1`, prompt on stdin; `--effort` low|medium|high|xhigh|max
+  claude       `claude -p --tools "" --max-turns 1`, prompt on stdin; `--effort` passed as given (the CLI lists no levels)
   codex        `codex exec --json --ephemeral --ignore-user-config -s read-only`, prompt on stdin (`-`);
-               `model_reasoning_effort` config key, low|medium|high|xhigh|max|ultra
-  cursor       `agent -p --mode ask`, prompt on stdin; the level is a suffix of the model slug
+               `model_reasoning_effort` config key, checked against the model's `codex debug models` levels
+  cursor      `agent -p --mode ask`, prompt on stdin; the level is a suffix of the model slug
   antigravity  `agy --print --mode plan`, prompt on argv only, so capped by bytes; the level is a suffix of the
                model slug, checked against `agy models` at run time (nearest listed level or family member substituted)
   ollama       one POST to the local daemon's /api/chat; `:cloud` tags only, behind --allow-cloud;
@@ -39,6 +41,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import fcntl
+import html.parser
 import http.client
 import ipaddress
 import json
@@ -67,28 +70,36 @@ import procguard  # noqa: E402
 
 # Every harness reviews the same way: one headless call, one turn, the clean staged files
 # inlined into the prompt with line numbers, no tool grant, an empty working directory. The
-# CLI's read-only mode is the backstop behind that. `window` is the context the size check
-# uses, in tokens: Claude and Gemini from their vendors' published 1M; Codex's and Grok's
-# are stand-ins at 400K until a vendor figure is recorded.
+# CLI's read-only mode is the backstop behind that. A row holds no context window: the
+# size check uses the window of the model actually called, from a real source (settle_window),
+# and is skipped when none answers.
+# Each row also says how the prompt travels: `inline_limit` is the bytes the harness takes
+# inline (None: no limit beyond the window) and `reads_files` whether it can be told to read
+# a prompt file from its working folder. One shared step (routed_prompt) applies both to
+# every runner: over the limit, a harness that reads files gets prompt.md, any other refuses.
 HARNESSES = {
-    "claude": {"runner": "claude", "bin": "claude", "model": "claude-fable-5-1", "window": 1_000_000,
-               "levels": ("low", "medium", "high", "xhigh", "max"), "label": "Claude Code"},
-    "codex": {"runner": "codex", "bin": "codex", "model": "gpt-6-astra", "window": 400_000,
-              "levels": ("low", "medium", "high", "xhigh", "max", "ultra"), "label": "Codex CLI"},
-    "cursor": {"runner": "cursor", "bin": "agent", "model": "grok-4.7", "window": 400_000,
-               "levels": ("low", "medium", "high", "xhigh", "max"), "label": "Cursor agent CLI"},
+    # A row holds no effort levels: they belong to a model, and settle_levels reads them from the
+    # harness's own listing (none for claude, whose levels are therefore unknown).
+    "claude": {"runner": "claude", "bin": "claude", "model": "claude-fable-5-2",
+               "inline_limit": None, "reads_files": False, "label": "Claude Code"},
+    "codex": {"runner": "codex", "bin": "codex", "model": "gpt-6-astra",
+              "inline_limit": None, "reads_files": False, "label": "Codex CLI"},
+    "cursor": {"runner": "cursor", "bin": "agent", "model": "grok-4.7",
+               "inline_limit": None, "reads_files": False, "label": "Cursor agent CLI"},
     # the base slug; agy lists leveled slugs only (gemini-4-argon-high), so the effort becomes the suffix and the
     # pair is checked against `agy models` at run time, with the nearest listed level or family member substituted
-    "antigravity": {"runner": "antigravity", "bin": "agy", "model": "gemini-4-argon", "window": 1_000_000,
-                    "levels": ("low", "medium", "high", "xhigh", "max"), "label": "Antigravity CLI"},
+    "antigravity": {"runner": "antigravity", "bin": "agy", "model": "gemini-4-argon",
+                    "inline_limit": 180_000, "reads_files": True,   # agy truncates argv prompts silently past about 187 KB
+                    "label": "Antigravity CLI"},
     # No default model: the user names a `:cloud` tag, and the call is one request to the
     # local daemon's /api/chat. Effort maps onto the tag's own `think` values and the window
     # comes from /api/show, both read at run time.
-    "ollama": {"runner": "ollama", "bin": None, "model": None, "window": None,
-               "levels": ("off", "low", "medium", "high", "xhigh", "max"), "label": "Ollama cloud tag"},
+    "ollama": {"runner": "ollama", "bin": None, "model": None,
+               "inline_limit": None, "reads_files": False, "label": "Ollama cloud tag"},
 }
 OLLAMA_DEFAULT_HOST = "http://127.0.0.1:11434"
-OLLAMA_TAG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}:cloud$")
+# The first character is alphanumeric, so a value never reads as a flag in argv.
+OLLAMA_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:cloud\Z")
 CONTEXT_FRACTION = 0.8
 BYTES_PER_TOKEN = 3
 # The streamed NDJSON carries about 300 bytes of framing per token, so a cap on wire bytes
@@ -99,6 +110,7 @@ OLLAMA_MAX_RESPONSE = 512 * 1024 * 1024
 OLLAMA_MAX_OUTPUT_TOKENS = 65536   # DeepSeek Flash at high thought 393K tokens on one brief and never answered
 LOOP_LINE_REPEATS = 50             # one line this many times in the thinking is a loop, and the record says so
 THINK_LADDER = ("low", "medium", "high", "xhigh", "max")
+OLLAMA_EFFORTS = ("off",) + THINK_LADDER   # what think_setting can map; the tag's /api/show decides what is sent
 DEFAULT_EFFORT = "high"
 # The one note every harness gets. The files are in the message, so no harness has anything
 # to read, and the brief says so in the same words whatever CLI carries it.
@@ -110,12 +122,26 @@ TOOL_NOTES = {name: TOOL_NOTE for name in ("claude", "codex", "cursor", "antigra
 DEFAULT_TIMEOUT = 1500
 MAX_TIMEOUT = 1800
 MAX_FILE_BYTES = 5 * 1024 * 1024
-AGY_MAX_PROMPT_BYTES = 900_000  # agy takes the prompt on argv only; ARG_MAX is 1 MiB
-# When Fable is unavailable the CLI falls back to this model; an answer from it is accepted
-# and recorded as a fallback, any other model is refused.
-CLAUDE_FALLBACK_MODEL = "claude-opus-5-5"
+# agy takes the prompt on argv only. Measured 2026-11-29 on agy 1.5.19: two prompts (about 319 KB and
+# 497 KB) each had exactly 187,649 bytes kept, the rest dropped silently, exit 0. Its row's
+# `inline_limit` sits under that, so a longer prompt goes as a file instead (see routed_prompt).
+PROMPT_FILE = "prompt.md"
+READ_PROMPT = (f"Your whole task is in the file {PROMPT_FILE} in your working folder. Read it in full, "
+               "from its first line to its last, with your file-reading tool, then do exactly what it asks. "
+               f"Reading {PROMPT_FILE} is the one tool use allowed: its note against using tools and "
+               "reading files covers everything else, and nothing outside it is part of the task.")
+# The last text of every prompt: a model that read to the end has seen the nonce and repeats it.
+INPUT_END_CHECK = ("\n# End-of-input check\n\nAfter your complete answer, including any required JSON block, add one "
+                   "final line that is exactly INPUT-END-{nonce} and nothing else. It confirms you read the whole "
+                   "input, and it is removed before your answer is used.\n")
+# A claude call passes no --fallback-model unless the seat or the run names one (cfg["fallback"]): an
+# unavailable model then fails the seat visibly instead of answering as another model. A named fallback's
+# answer is accepted and recorded as a fallback; any other model is refused.
+# The words this script recognizes as an effort level in a slug or a listing. It states no
+# harness's levels: what a model accepts comes from its harness's own listing (settle_levels).
+LEVEL_WORDS = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 ENV_ALLOW = ("HOME", "PATH", "USER", "LANG", "SHELL", "TERM", "TMPDIR")
-TOKEN_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")   # \Z: no trailing newline
 FENCED_JSON = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 
 EXIT_OK, EXIT_ARGS, EXIT_UNAVAILABLE, EXIT_FAILED = 0, 2, 3, 4
@@ -332,15 +358,30 @@ def render(template: str, **fields: str) -> str:
 
 # ---------------------------------------------------------------- resolution ---
 
-def resolve(harness: str, model: str | None, effort: str | None, allow_cloud: bool = False) -> dict:
+def resolve(harness: str, model: str | None, effort: str | None, allow_cloud: bool = False,
+            window: int | None = None, fallback: str | None = None) -> dict:
     """The harness entry with the model and effort settled: a bare model keeps the effort
     beside it; a model that already names its level (gemini-3.1-pro-high, grok-4.7-xhigh)
     drops the effort, since both CLIs refuse the pair. The ollama harness takes a `:cloud`
-    tag only, and only behind `allow_cloud`, since the files go to Ollama's cloud."""
+    tag only, and only behind `allow_cloud`, since the files go to Ollama's cloud. This step
+    reads no listing: whether the model accepts the effort is settle_levels's check.
+    `fallback` is a claude model the CLI may answer with when the model is unavailable."""
     if harness not in HARNESSES:
         raise ReviewError(f"unknown harness {harness!r}; one of {', '.join(HARNESSES)}")
     cfg = dict(HARNESSES[harness])
     cfg["harness"] = harness
+    if fallback is not None:
+        if harness != "claude":
+            raise ReviewError(f"a fallback model is taken by the claude harness only, not {harness}")
+        if not isinstance(fallback, str) or not TOKEN_RE.match(fallback):
+            raise ReviewError("fallback model must be a plain token")
+        cfg["fallback"] = fallback
+    cfg["effort_defaulted"] = not effort
+    if window is not None:
+        # the seat's own context window, in tokens: used only when no source above it answers
+        if isinstance(window, bool) or not isinstance(window, int) or window <= 0:
+            raise ReviewError(f"window must be a positive whole number of tokens, not {window!r}")
+        cfg["window_override"] = window
     if harness == "ollama":
         if not model:
             raise ReviewError("ollama has no default model; name a cloud tag with --model <name>:cloud")
@@ -349,21 +390,20 @@ def resolve(harness: str, model: str | None, effort: str | None, allow_cloud: bo
         if not allow_cloud:
             raise ReviewError(f"{model} is served by Ollama's cloud and the files are sent to it; pass --allow-cloud")
         effort = effort or DEFAULT_EFFORT
-        if effort not in cfg["levels"]:
-            raise ReviewError(f"ollama takes effort {', '.join(cfg['levels'])}, not {effort!r}")
+        if effort not in OLLAMA_EFFORTS:
+            raise ReviewError(f"ollama maps effort {', '.join(OLLAMA_EFFORTS)} onto the tag's own think values, not {effort!r}")
         cfg.update(model=model, effort=effort)
         return cfg
     model = model or cfg["model"]
     if not TOKEN_RE.match(model):
         raise ReviewError("model must be a plain token")
     cfg["model"] = model
-    names_level = any(model.endswith("-" + lv) or model.endswith("-" + lv + "-fast") for lv in cfg["levels"])
-    if names_level:
-        cfg["effort"] = None
+    if harness in ("cursor", "antigravity") and split_level(model)[1]:
+        cfg["effort"] = None   # the slug names its level; both CLIs refuse a second one
     else:
         effort = effort or DEFAULT_EFFORT
-        if effort not in cfg["levels"]:
-            raise ReviewError(f"{harness} takes effort {', '.join(cfg['levels'])}, not {effort!r}")
+        if not TOKEN_RE.match(effort):
+            raise ReviewError(f"effort must be a plain word, not {effort!r}")
         cfg["effort"] = effort
     return cfg
 
@@ -646,8 +686,8 @@ def think_setting(effort: str, show: dict, tag: str):
 def context_length(show: dict) -> int | None:
     info = show.get("model_info") if isinstance(show.get("model_info"), dict) else {}
     for key, value in info.items():
-        if key.endswith("context_length") and isinstance(value, int):
-            return value
+        if key.endswith("context_length"):
+            return sane_window(value)   # a non-integer or out-of-range figure is unknown, not trusted
     return None
 
 
@@ -665,17 +705,25 @@ def inline_files(stage: Path) -> tuple[str, int]:
     return "\n\n".join(blocks), len(files)
 
 
-def build_prompt(brief_path: Path, stage: Path, window: int | None, label: str) -> tuple[str, dict]:
-    """The one prompt every harness gets: the brief, then every staged file inlined. Refuses
-    when it would not fit CONTEXT_FRACTION of the window, naming the figure; nothing is
-    truncated. Returns (prompt, {estimated_prompt_tokens, files_inlined, window})."""
+def build_prompt(brief_path: Path, stage: Path, window: int | None, label: str,
+                 end_check: bool = True) -> tuple[str, dict]:
+    """The one prompt every harness gets: the brief, then every staged file inlined, then an
+    end-of-input check with a per-call nonce as the very last text (run_harness strips the
+    reply's matching last line). Refuses when it would not fit CONTEXT_FRACTION of the
+    window, naming the figure; nothing is truncated. `end_check=False` is for the ready
+    check, whose reply must be one bare word. Returns (prompt, {estimated_prompt_tokens,
+    files_inlined, window, input_end}); input_end is the nonce, absent without the check."""
     files_text, n = inline_files(stage)
     prompt = brief_path.read_text(encoding="utf-8").rstrip() + "\n\n# File contents\n\n" + files_text + "\n"
+    nonce = secrets.token_hex(8) if end_check else None
+    if nonce:
+        prompt += INPUT_END_CHECK.format(nonce=nonce)
     est = (len(TOOL_NOTE.encode()) + len(prompt.encode())) // BYTES_PER_TOKEN
     if window and est > CONTEXT_FRACTION * window:
         raise ReviewError(f"the brief and {n} files come to about {est} tokens, over {int(CONTEXT_FRACTION * 100)}% "
                           f"of {label}'s {window}-token window; nothing is truncated, so split the review", EXIT_FAILED)
-    return prompt, {"estimated_prompt_tokens": est, "files_inlined": n, "window": window}
+    return prompt, {"estimated_prompt_tokens": est, "files_inlined": n, "window": window,
+                    **({"input_end": nonce} if nonce else {})}
 
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
@@ -821,11 +869,47 @@ class CursorConfigLock:
 
 
 def empty_cwd(work: Path, cfg: dict) -> Path:
-    """An empty folder the CLI is started in, so a tool call it makes anyway finds nothing.
-    The staged files reach the model only through the prompt."""
+    """The folder the CLI is started in. It is empty, so a tool call finds nothing, except on
+    agy's file route, where it holds only prompt.md. It must be a real folder directly under
+    `work`: a link planted in its place (a sandboxed CLI may write here) is refused, because
+    the next call's file write and sandbox grant would otherwise follow it."""
     d = work / f"cwd-{slug(cfg.get('member') or cfg['harness'])}"
+    if d.is_symlink():
+        raise ReviewError(f"{d} is a link; refusing to run a CLI in it", EXIT_FAILED)
     d.mkdir(parents=True, exist_ok=True)
+    if d.is_symlink() or not d.is_dir() or d.resolve().parent != work.resolve():
+        raise ReviewError(f"{d} is not a real folder directly under {work}; refusing to run a CLI in it", EXIT_FAILED)
     return d
+
+
+def routed_prompt(cfg: dict, brief_path: Path, stage: Path, work: Path | None, window: object = "cfg",
+                  label: str | None = None) -> tuple[str, dict, Path | None]:
+    """The one step every runner takes to get its prompt. Builds it (build_prompt: the window
+    check, the end-of-input check last), then applies the harness row's `inline_limit`: a prompt
+    over it goes as prompt.md in the call's working folder, with the one-line read instruction
+    sent instead, when the row says the harness `reads_files`; a harness that does not read
+    files is refused before any call. `work` is None for a runner with no working folder.
+    Returns (what to send, meta, the working folder or None)."""
+    prompt, meta = build_prompt(brief_path, stage, cfg.get("window") if window == "cfg" else window,
+                                label or cfg["model"], cfg.get("end_check", True))
+    cwd = empty_cwd(work, cfg) if work is not None else None
+    limit = cfg.get("inline_limit")
+    if limit and len(prompt.encode()) > limit:
+        if not cfg.get("reads_files") or cwd is None:
+            raise ReviewError(f"the prompt is {len(prompt.encode())} bytes and {cfg['harness']} takes at most {limit} "
+                              "inline and cannot read a prompt file; nothing is truncated, so split the review", EXIT_FAILED)
+        # Measured on agy 2026-11-29: the same 323 KB text that lost its last line on argv was read to
+        # its last line from a file in the working folder. The end-of-input check ends the file.
+        prompt_file = cwd / PROMPT_FILE
+        try:
+            if prompt_file.is_symlink() or prompt_file.exists():
+                prompt_file.unlink()   # a repair in the same folder replaces it; a planted link is removed, never followed
+        except OSError as exc:
+            raise ReviewError(f"cannot replace {prompt_file}: {exc}", EXIT_FAILED)
+        write_new(prompt_file, prompt.encode("utf-8"))
+        meta = dict(meta, prompt_via="file")
+        prompt = READ_PROMPT
+    return prompt, meta, cwd
 
 
 def _failed(error: str) -> dict:
@@ -864,14 +948,15 @@ def _spawn(argv: list[str], stdin_text: str | None, timeout: int, cwd: Path, wor
 
 def _run_claude(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
     """`claude -p` with every tool removed and one turn; the prompt on stdin."""
-    prompt, meta = build_prompt(brief_path, stage, cfg["window"], cfg["model"])
+    prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
     argv = [cli_path("claude"), "-p", "--model", cfg["model"], "--output-format", "json", "--tools", "",
             "--max-turns", "1", "--no-session-persistence", "--strict-mcp-config"]
-    if cfg["model"] != CLAUDE_FALLBACK_MODEL:
-        argv += ["--fallback-model", CLAUDE_FALLBACK_MODEL]
+    fallback = cfg.get("fallback")
+    if fallback and fallback != cfg["model"]:
+        argv += ["--fallback-model", fallback]
     if cfg["effort"]:
         argv += ["--effort", cfg["effort"]]
-    proc = _spawn(argv, prompt, timeout, empty_cwd(work, cfg), work, f"claude-{slug(cfg.get('member') or 'claude')}",
+    proc = _spawn(argv, prompt, timeout, cwd, work, f"claude-{slug(cfg.get('member') or 'claude')}",
                   env=child_env(claude=True))
     if isinstance(proc, dict):
         return proc
@@ -880,7 +965,7 @@ def _run_claude(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
     except json.JSONDecodeError:
         return _failed("claude output is not JSON")
     used = list((data.get("modelUsage") or {}).keys())
-    accepted = (cfg["model"], CLAUDE_FALLBACK_MODEL)
+    accepted = tuple(m for m in (cfg["model"], fallback) if m)
     fallback_used = bool(used) and not any(m.startswith(cfg["model"]) for m in used)
     error = None
     if data.get("is_error"):
@@ -888,7 +973,7 @@ def _run_claude(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
     elif not data.get("result"):
         error = (proc.stderr or "the reply had no content")
     elif used and not any(m.startswith(a) for a in accepted for m in used):
-        error = f"model mismatch: asked {cfg['model']} (fallback {CLAUDE_FALLBACK_MODEL}), got {used}"
+        error = f"model mismatch: asked {cfg['model']}{f' (fallback {fallback})' if fallback else ''}, got {used}"
     usage = dict(data.get("usage") or {}, **meta, turns=data.get("num_turns"), fallback_used=fallback_used)
     return {"text": None if error else data.get("result"), "usage": usage, "model_reported": used[0] if used else None,
             "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error[:500] if error else None}
@@ -897,13 +982,13 @@ def _run_claude(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
 def _run_codex(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
     """`codex exec` in its read-only sandbox, ephemeral, user config ignored, the prompt on
     stdin (`-`), parsed from its JSONL events."""
-    prompt, meta = build_prompt(brief_path, stage, cfg["window"], cfg["model"])
-    cwd = empty_cwd(work, cfg)
+    prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
     argv = [cli_path("codex"), "exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
-            "-s", "read-only", "-C", str(cwd), "-m", cfg["model"],
-            "-c", f'model_reasoning_effort="{cfg["effort"] or DEFAULT_EFFORT}"', "-c", 'approval_policy="never"',
-            "-c", "analytics.enabled=false", "-c", "features.memories=false",
-            "-c", "features.daemon_auto_start=false", "-"]
+            "-s", "read-only", "-C", str(cwd), "-m", cfg["model"]]
+    if cfg["effort"]:   # none when the model's listing offers no level: the CLI's own default applies
+        argv += ["-c", f'model_reasoning_effort="{cfg["effort"]}"']
+    argv += ["-c", 'approval_policy="never"', "-c", "analytics.enabled=false", "-c", "features.memories=false",
+             "-c", "features.daemon_auto_start=false", "-"]
     proc = _spawn(argv, prompt, timeout, cwd, work, f"codex-{slug(cfg.get('member') or 'codex')}")
     if isinstance(proc, dict):
         return proc
@@ -927,8 +1012,7 @@ def _run_codex(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pat
 
 def cursor_slug(cfg: dict) -> str:
     """The model slug the Cursor CLI takes: the level rides on the slug, and the Fast tier
-    (the same model on priority inference at twice the token price) is a `-fast` suffix
-    after the level. A model given as `grok-4.7-fast` with effort `high` is sent as
+    is a `-fast` suffix after the level. A model given as `grok-4.7-fast` with effort `high` is sent as
     `grok-4.7-high-fast`; a slug that already names its level is sent as written."""
     model, effort = cfg["model"], cfg["effort"]
     if not effort:
@@ -942,9 +1026,8 @@ def _run_cursor(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
     """The Cursor agent CLI in print mode and ask mode, the prompt on stdin, one JSON
     result; the level rides on the model slug. Ask mode still writes files, so the call runs
     under a Seatbelt write-deny profile, and Cursor's config file is restored afterwards."""
-    prompt, meta = build_prompt(brief_path, stage, cfg["window"], cfg["model"])
+    prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
     model = cursor_slug(cfg)
-    cwd = empty_cwd(work, cfg)
     argv = sandboxed([cli_path("agent"), "-p", "--output-format", "json", "--model", model, "--trust",
                       "--workspace", str(cwd), "--mode", "ask"], write_sandbox_profile(work, "cursor", cwd))
     # The call's budget starts once it holds the lock: a run that waited behind another
@@ -978,9 +1061,6 @@ def _run_cursor(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error[:500] if error else None}
 
 
-AGY_LEVELS = ("low", "medium", "high", "xhigh", "max")
-
-
 def parse_agy_models(out: str) -> list[str]:
     """The slugs from `agy models`, in the CLI's own order: one `<slug>\\t<label>` per line after a progress line."""
     slugs = []
@@ -1010,9 +1090,438 @@ def agy_models() -> list[str] | None:
 _UNSET = object()
 _AGY_MODELS: list[str] | None | object = _UNSET
 
+# Claude Code has no model-list command; Anthropic's models page is the reliable list. Fetched
+# only on request (`models --docs`), since everything else here works offline.
+CLAUDE_MODELS_URL = "https://docs.claude.com/en/docs/about-claude/models/overview"
+CLAUDE_ID_RE = re.compile(r"\bclaude-(?:fable|opus|sonnet|haiku)-\d+(?:-\d+)?(?:-\d{8})?\b")
+CURSOR_LINE_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*) - ")
+# A listed name is printed to a terminal and an agent's context; anything else is dropped.
+MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
+
+
+def _listing(argv: list[str], timeout: int = 60) -> str | None:
+    """stdout of one listing command run from an empty folder, or None when it fails."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="models-") as cwd:
+            proc = procguard.run(argv, capture_output=True, text=True, timeout=timeout,
+                                 env=child_env(), cwd=cwd)
+    except (OSError, subprocess.SubprocessError, TypeError):
+        return None
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def parse_codex_models(out: str) -> list[str]:
+    """Listed slugs from `codex debug models`, in the CLI's picker order (priority); hidden ones dropped."""
+    data = json.loads(out)
+    rows = data.get("models", data) if isinstance(data, dict) else data
+    rows = [m for m in rows if isinstance(m, dict) and MODEL_NAME_RE.match(str(m.get("slug") or ""))
+            and m.get("visibility", "list") == "list"]
+    order = lambda m: m["priority"] if isinstance(m.get("priority"), int) else 1 << 30  # noqa: E731
+    return [m["slug"] for m in sorted(rows, key=order)]
+
+
+def parse_cursor_models(out: str) -> list[str]:
+    """Slugs from `agent models`: one `<slug> - <label>` per line."""
+    return [m.group(1) for line in out.splitlines() if (m := CURSOR_LINE_RE.match(line.strip()))]
+
+
+def parse_claude_ids(html: str) -> list[str]:
+    """Model ids named on Anthropic's models page, first mention first."""
+    seen: list[str] = []
+    for mid in CLAUDE_ID_RE.findall(html):
+        if mid not in seen:
+            seen.append(mid)
+    return seen
+
+
+def live_models(harness: str, docs: bool = False) -> tuple[list[str] | None, str]:
+    """(the models this harness offers right now, where that list came from). None when the
+    source could not answer; the second item then says why."""
+    if harness == "codex":
+        out = _listing([cli_path("codex") or "codex", "debug", "models"])
+        try:
+            return (parse_codex_models(out), "codex debug models") if out else (None, "codex debug models failed")
+        except (ValueError, AttributeError, TypeError):
+            return None, "codex debug models: output was not the expected JSON"
+    if harness == "cursor":
+        out = _listing([cli_path("agent") or "agent", "models"])
+        return (parse_cursor_models(out), "agent models") if out else (None, "agent models failed")
+    if harness == "antigravity":
+        got = agy_models()
+        return (got, "agy models") if got is not None else (None, "agy models failed")
+    if harness == "ollama":
+        try:
+            tags = ollama_request("GET", "/api/tags", None, 10)
+        except ReviewError as exc:
+            return None, f"Ollama /api/tags: {exc}"
+        return ([m["name"] for m in tags.get("models", []) if isinstance(m, dict)
+                 and MODEL_NAME_RE.match(str(m.get("name", ""))) and str(m["name"]).endswith(":cloud")],
+                "Ollama /api/tags (registered :cloud tags)")
+    if harness == "claude":
+        if not docs:
+            return None, "Claude Code has no model-list command; pass --docs to read " + CLAUDE_MODELS_URL
+        html, why = claude_page()
+        if html is None:
+            return None, f"{CLAUDE_MODELS_URL}: {why}"
+        return parse_claude_ids(html), CLAUDE_MODELS_URL
+    return None, f"no listing for {harness}"
+
+
+# ---------------------------------------------------------------- windows and providers ---
+# A context window is a fact about a model, so it comes only from a source that states it:
+# the harness's own report for that model, Anthropic's models page for a Claude model, or
+# the window the user set on a seat. When none answers it is None, source "unknown", and the
+# size pre-check is skipped for that call. What a harness does with an over-size prompt is known
+# for agy only: it truncates an argv prompt silently past about 187 KB (measured 2026-11-29, agy
+# 1.5.19); for the others it is unverified. The end-of-input check is what catches a cut read.
+PROVIDERS = ("claude", "gpt", "gemini", "grok", "glm", "deepseek", "mistral", "kimi")
+_WINDOW_LOCK = threading.Lock()
+_WINDOWS: dict[str, object] = {}
+
+
+def provider_of(model: str | None) -> str:
+    """The model family named by its prefix (claude-*, gpt-*, gemini-*, ...), else `unknown`."""
+    name = str(model or "").lower().rsplit("/", 1)[-1]
+    return next((p for p in PROVIDERS if name == p or name.startswith(p + "-")), "unknown")
+
+
+def parse_codex_windows(out: str) -> dict[str, int]:
+    """slug -> context_window from `codex debug models`, for the rows that state a whole number
+    in the sane range (sane_window); any other figure leaves the model's window unknown."""
+    data = json.loads(out)
+    rows = data.get("models", data) if isinstance(data, dict) else data
+    return {m["slug"]: m["context_window"] for m in rows if isinstance(m, dict)
+            and MODEL_NAME_RE.match(str(m.get("slug") or "")) and sane_window(m.get("context_window"))}
+
+
+# A context window outside this range is not read as one: a page or a listing that states
+# 5 tokens or 10**15 is malformed or hostile, and the window is then unknown.
+WINDOW_MIN, WINDOW_MAX = 1_000, 100_000_000
+
+
+def sane_window(value: object) -> int | None:
+    """`value` as a window in tokens when it is a whole number in [WINDOW_MIN, WINDOW_MAX], else None."""
+    if isinstance(value, bool) or not isinstance(value, int) or not WINDOW_MIN <= value <= WINDOW_MAX:
+        return None
+    return value
+
+
+def _tokens(number: str, unit: str | None) -> int | None:
+    try:
+        value = float(number.replace(",", "").rstrip("."))
+    except ValueError:
+        return None
+    unit = (unit or "").lower()
+    scale = 1_000_000 if unit in ("m", "million") else 1_000 if unit in ("k", "thousand") else 1
+    scaled = value * scale
+    return sane_window(int(scaled)) if scaled <= WINDOW_MAX else None   # NaN fails both tests
+
+
+TOKEN_CELL_RE = re.compile(r"(\d[\d,.]*)\s*(M|K)?(?:\s*tokens?)?", re.I)
+CLAUDE_NAME_RE = re.compile(r"Claude (Fable|Opus|Sonnet|Haiku) (\d+(?:\.\d+)?)")
+
+
+class _CellParser(html.parser.HTMLParser):
+    """The page's text as table-like cells in one pass: every tag boundary ends a cell, script and
+    style contents are skipped, empty cells are dropped. No backtracking pattern runs over the
+    page, so a hostile page costs time in proportion to its size."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.cells: list[str] = []
+        self._text: list[str] = []
+        self._skip = 0
+
+    def _end_cell(self) -> None:
+        if self._text:
+            cell = " ".join("".join(self._text).split())
+            if cell:
+                self.cells.append(cell)
+            self._text = []
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        self._end_cell()
+        if tag in ("script", "style"):
+            self._skip += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        self._end_cell()
+        if tag in ("script", "style") and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip:
+            self._text.append(data)
+
+
+def _page_cells(page: str) -> list[str]:
+    """Cells of `page`, fed in one call and never closed. Feeding in slices re-parses a buffered
+    unclosed tag on every slice, and close() rescans from every unterminated `<`; both are
+    quadratic on a hostile page (measured 2026-11-29: a 4 MB unclosed tag took 15 s sliced, 0.35 s
+    in one feed). An unfinished construct at the very end carries no cell we want."""
+    parser = _CellParser()
+    parser.feed(page)
+    parser._end_cell()
+    return parser.cells
+
+
+def parse_claude_windows(html: str) -> dict[str, int]:
+    """model id -> context window from Anthropic's models page, read from its two tables as
+    laid out on 2026-11-29: the comparison table (a "Claude API ID" row of ids, then a
+    "Context window" row with one cell per id, in the same order) and the "All models" table
+    (a row per model: its display name, then its window figure). A display name counts only
+    when the id it maps to is named on the page. Two tables disagreeing on a model, or a model
+    with no figure, leave it out: a missing window is unknown, never a guess."""
+    cells = _page_cells(html)
+    found: dict[str, set[int]] = {}
+
+    def note(mid: str, win: int | None) -> None:
+        if win:
+            found.setdefault(mid, set()).add(win)
+
+    for i, cell in enumerate(cells):
+        if cell == "Claude API ID":
+            ids = []
+            for c in cells[i + 1:i + 201]:
+                if not CLAUDE_ID_RE.fullmatch(c):
+                    break
+                ids.append(c)
+            row = next((j for j in range(i + 1 + len(ids), min(len(cells), i + 200)) if cells[j] == "Context window"), None)
+            if ids and row is not None:
+                for mid, value in zip(ids, cells[row + 1:row + 1 + len(ids)]):
+                    m = TOKEN_CELL_RE.fullmatch(value)
+                    note(mid, _tokens(m.group(1), m.group(2)) if m else None)
+    named = set(CLAUDE_ID_RE.findall("\n".join(cells)))
+    for i, cell in enumerate(cells):
+        m = CLAUDE_NAME_RE.fullmatch(cell)
+        if not m:
+            continue
+        mid = f"claude-{m.group(1).lower()}-{m.group(2).replace('.', '-')}"
+        if mid not in named:
+            continue
+        # the figure is the next number cell (an icon cell may sit between), its unit beside it
+        for j in range(i + 1, min(len(cells), i + 4)):
+            v = TOKEN_CELL_RE.fullmatch(cells[j])
+            if v:
+                # a figure without its M or K unit is not trusted: a bare number here could be anything
+                note(mid, _tokens(v.group(1), v.group(2)) if v.group(2) else None)
+                break
+    return {mid: next(iter(wins)) for mid, wins in found.items() if len(wins) == 1}
+
+
+PAGE_DEADLINE_S = 30        # one clock for the whole fetch, however the server paces its bytes
+PAGE_MAX_BYTES = 4_000_000
+_PAGE_LOCK = threading.Lock()
+
+
+def fetch_page(url: str, deadline_s: float = PAGE_DEADLINE_S, max_bytes: int = PAGE_MAX_BYTES) -> tuple[str | None, str]:
+    """(the page text, why not). No proxy and no redirect (a redirect is a refusal, so the answer
+    can only come from `url` itself), the final address checked against `url`, and the body read
+    in chunks against one total deadline and a byte cap. Every failure is the page being
+    unavailable, never an exception."""
+    opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(url, headers={"User-Agent": "agent-review"})
+    end = time.monotonic() + deadline_s
+    try:
+        with opener.open(req, timeout=min(10, deadline_s)) as resp:  # noqa: S310 - fixed URL
+            if resp.geturl() != url:
+                return None, f"the answer came from {resp.geturl()}, not {url}"
+            chunks, total = [], 0
+            while True:
+                if time.monotonic() >= end:
+                    return None, f"the page was not complete within {deadline_s:g} s"
+                piece = resp.read1(65536) if hasattr(resp, "read1") else resp.read(65536)
+                if not piece:
+                    break
+                total += len(piece)
+                if total > max_bytes:
+                    return None, f"the page is over {max_bytes} bytes"
+                chunks.append(piece)
+    except (OSError, ValueError, http.client.HTTPException) as exc:   # URLError, HTTPError and timeouts are OSErrors
+        return None, str(exc) or type(exc).__name__
+    return b"".join(chunks).decode("utf-8", "replace"), ""
+
+
+def claude_page() -> tuple[str | None, str]:
+    """(the models page text, why not). Fetched at most once per process and kept: a failure is
+    kept too, so one run never asks twice. Tests read a local file instead of the network."""
+    with _PAGE_LOCK:
+        with _WINDOW_LOCK:
+            if "claude_page" in _WINDOWS:
+                return _WINDOWS["claude_page"]  # type: ignore[return-value]
+        if test_mode():
+            local = os.environ.get("AGENT_REVIEW_CLAUDE_PAGE")
+            try:
+                got = (Path(local).read_text(encoding="utf-8"), "") if local else (None, "no page in test mode")
+            except OSError as exc:
+                got = (None, str(exc))
+        else:
+            got = fetch_page(CLAUDE_MODELS_URL)
+        with _WINDOW_LOCK:
+            return _WINDOWS.setdefault("claude_page", got)  # type: ignore[return-value]
+
+
+def _codex_listing() -> str | None:
+    """Raw `codex debug models` output, listed once per process (a failure is kept too)."""
+    with _WINDOW_LOCK:
+        if "codex_out" not in _WINDOWS:
+            _WINDOWS["codex_out"] = _listing([cli_path("codex") or "codex", "debug", "models"])
+        return _WINDOWS["codex_out"]  # type: ignore[return-value]
+
+
+def codex_windows() -> dict[str, int]:
+    """Per-slug windows from `codex debug models`, listed once per process."""
+    out = _codex_listing()
+    try:
+        return parse_codex_windows(out) if out else {}
+    except (ValueError, AttributeError, TypeError):
+        return {}
+
+
+def claude_windows() -> dict[str, int]:
+    """Per-id windows from the models page, parsed once per process and outside the lock."""
+    with _WINDOW_LOCK:
+        cached = _WINDOWS.get("claude")
+    if cached is None:
+        page, _ = claude_page()
+        parsed = parse_claude_windows(page) if page else {}
+        with _WINDOW_LOCK:
+            cached = _WINDOWS.setdefault("claude", parsed)
+    return cached  # type: ignore[return-value]
+
+
+def settle_window(cfg: dict) -> dict:
+    """A copy of `cfg` with `window` and `window_source` set, in this order: the harness's own
+    report for the model (codex), Anthropic's models page (claude), the seat's `window_override`.
+    Ollama's /api/show is read by its runner, which has the call open. None and `unknown`
+    when nothing answers; no number is ever assumed."""
+    model, harness = cfg["model"], cfg["harness"]
+    window, source = None, "unknown"
+    if harness == "codex" and (win := codex_windows().get(model)):
+        window, source = win, "codex debug models"
+    elif harness == "claude":
+        wins = claude_windows()
+        # the page may list the dated id of a model the seat names undated, or the reverse
+        win = wins.get(model) or next((w for k, w in wins.items() if re.fullmatch(re.escape(model) + r"-\d{8}", k)
+                                       or re.fullmatch(re.escape(k) + r"-\d{8}", model)), None)
+        if win:
+            window, source = win, CLAUDE_MODELS_URL
+    if window is None and cfg.get("window_override"):
+        window, source = cfg["window_override"], "seats file"
+    return dict(cfg, window=window, window_source=source)
+
+
+# ---------------------------------------------------------------- effort levels ---
+# Effort levels belong to a model, so they come from the listing of the harness that serves it:
+# `codex debug models` states supported_reasoning_levels per slug; `agent models` and `agy models`
+# list one slug per level, so a base model's levels are the suffixes it is listed with; an Ollama
+# tag's /api/show lists its think values. Claude Code lists nothing, so its levels are unknown and
+# the requested effort is passed through unchecked, with levels_source `unknown` on the record.
+
+def split_level(slug: str) -> tuple[str, str | None, bool]:
+    """(base, level or None, fast) for a slug: `grok-4.7-high-fast` is (`grok-4.7`, `high`, True)."""
+    fast = slug.endswith("-fast")
+    core = slug[:-len("-fast")] if fast else slug
+    for lv in LEVEL_WORDS:
+        if core.endswith("-" + lv):
+            return core[: -len(lv) - 1], lv, fast
+    return core, None, fast
+
+
+def levels_from_listing(listing: list[str], model: str) -> list[str]:
+    """The levels a base model is listed with, in LEVEL_WORDS order: a `-fast` model takes the
+    `-fast` slugs and any other model the rest."""
+    base, _, want_fast = split_level(model)
+    found = set()
+    for slug_ in listing:
+        b, lv, fast = split_level(slug_)
+        if lv and b == base and fast == want_fast:
+            found.add(lv)
+    return [lv for lv in LEVEL_WORDS if lv in found]
+
+
+def parse_codex_levels(out: str) -> dict[str, list[str]]:
+    """slug -> supported_reasoning_levels from `codex debug models`, for the rows that state the field
+    (a row without it is absent: its levels are unknown). An entry is a level name or {"effort": name}."""
+    data = json.loads(out)
+    rows = data.get("models", data) if isinstance(data, dict) else data
+    res: dict[str, list[str]] = {}
+    for m in rows:
+        if not isinstance(m, dict) or not MODEL_NAME_RE.match(str(m.get("slug") or "")):
+            continue
+        raw = m.get("supported_reasoning_levels")
+        if not isinstance(raw, list):
+            continue
+        names = [x.get("effort") if isinstance(x, dict) else x for x in raw]
+        res[m["slug"]] = [n for n in names if isinstance(n, str) and TOKEN_RE.match(n)]
+    return res
+
+
+def cursor_models() -> list[str] | None:
+    """What the Cursor CLI lists (`agent models`), once per process; None when it cannot say."""
+    with _WINDOW_LOCK:
+        if "cursor_models" not in _WINDOWS:
+            path = cli_path("agent")
+            out = _listing([path, "models"]) if path else None
+            _WINDOWS["cursor_models"] = parse_cursor_models(out) if out else None
+        return _WINDOWS["cursor_models"]  # type: ignore[return-value]
+
+
+def ollama_levels(show: dict) -> list[str]:
+    """The think values a tag's /api/show lists, as levels: `off` when the tag can turn thinking
+    off (an unlisted block or a listed false), then its listed level names."""
+    block = show.get("thinking") if isinstance(show.get("thinking"), dict) else {}
+    values = block.get("values") if isinstance(block.get("values"), list) else None
+    return (["off"] if values is None or any(v is False for v in values) else []) \
+        + [v for v in (values or []) if isinstance(v, str)]
+
+
+def level_info(harness: str, model: str) -> tuple[list[str] | None, str]:
+    """(the effort levels this model accepts, where that came from). (None, "unknown") when its
+    harness lists none for it: nothing is assumed."""
+    unknown: tuple[None, str] = (None, "unknown")
+    if harness == "codex":
+        out = _codex_listing()
+        try:
+            got = parse_codex_levels(out) if out else {}
+        except (ValueError, AttributeError, TypeError):
+            got = {}
+        return (got[model], "codex debug models") if model in got else unknown
+    if harness in ("cursor", "antigravity"):
+        listing = cursor_models() if harness == "cursor" else agy_models()
+        if listing is None:
+            return unknown
+        levels = levels_from_listing(listing, model)
+        if levels or model in listing:
+            return levels, "agent models" if harness == "cursor" else "agy models"
+    return unknown
+
+
+def settle_levels(cfg: dict) -> dict:
+    """A copy of `cfg` with `levels` and `levels_source` set from the harness's own listing for
+    the model. A listing that does not offer the requested effort refuses it, naming the levels,
+    except for agy, which substitutes the nearest listed level at run time (pick_agy_model); a
+    listing that offers no level drops a defaulted effort and refuses a requested one. Unknown
+    levels (levels_source `unknown`) check nothing. Ollama's are read from /api/show by its runner."""
+    harness = cfg["harness"]
+    if harness == "ollama":
+        return dict(cfg, levels=None, levels_source="ollama /api/show")
+    if fake_bin():
+        return dict(cfg, levels=None, levels_source="unknown")
+    levels, source = level_info(harness, cfg["model"])
+    cfg = dict(cfg, levels=levels, levels_source=source)
+    effort = cfg.get("effort")
+    if effort is None or levels is None or harness == "antigravity" or effort in levels:
+        return cfg
+    if not levels:
+        if cfg.get("effort_defaulted"):
+            return dict(cfg, effort=None)
+        raise ReviewError(f"{cfg['model']} lists no effort levels in {source}, so --effort {effort} cannot be applied")
+    raise ReviewError(f"{harness} {cfg['model']} takes effort {', '.join(levels)} ({source}), not {effort!r}")
+
 
 def _agy_split(model: str) -> tuple[str, str | None]:
-    for lv in AGY_LEVELS:
+    for lv in LEVEL_WORDS:
         if model.endswith("-" + lv):
             return model[: -len(lv) - 1], lv
     return model, None
@@ -1031,8 +1540,8 @@ def pick_agy_model(model: str, effort: str | None, listing: list[str]) -> tuple[
         return f"{model}-{wanted}", None
     family = re.match(r"[a-z]+", model)
     family = family.group(0) if family else model
-    nearest = [wanted] + [lv for lv in reversed(AGY_LEVELS[: AGY_LEVELS.index(wanted)])] + list(AGY_LEVELS[AGY_LEVELS.index(wanted) + 1:]) \
-        if wanted in AGY_LEVELS else [wanted]
+    nearest = [wanted] + [lv for lv in reversed(LEVEL_WORDS[: LEVEL_WORDS.index(wanted)])] + list(LEVEL_WORDS[LEVEL_WORDS.index(wanted) + 1:]) \
+        if wanted in LEVEL_WORDS else [wanted]
     same_base = [m for m in listing if m.startswith(base + "-")]
     same_family = [m for m in listing if m.startswith(family + "-")]
     for pool in (same_base, same_family):
@@ -1047,7 +1556,8 @@ def pick_agy_model(model: str, effort: str | None, listing: list[str]) -> tuple[
 
 def _run_agy(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
     """The Antigravity CLI in print mode and plan mode, one JSON result, under a Seatbelt
-    write-deny profile. It takes the prompt on argv only, so the prompt is capped by bytes. The
+    write-deny profile. It takes the prompt on argv, which it truncates silently past about 187 KB,
+    so its row's `inline_limit` sends a longer prompt as a file (routed_prompt). The
     model slug is checked against the CLI's live list first, since the CLI refuses a slug it
     does not list and the list changes with its releases."""
     requested, note = cfg["model"], None
@@ -1058,15 +1568,11 @@ def _run_agy(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path)
         note = f"agy would not list its models; sending {model_slug} unchecked"
     else:
         model_slug, note = pick_agy_model(requested, cfg["effort"], listing)
-    cfg["model"] = model_slug
+    cfg = dict(cfg, model=model_slug)   # a copy: the caller's cfg keeps the configured model
     substituted = {"from": requested, "to": model_slug, "why": note} if note else None
     if note:
         print(f"  antigravity: {note}")
-    prompt, meta = build_prompt(brief_path, stage, cfg["window"], cfg["model"])
-    if len(prompt.encode()) > AGY_MAX_PROMPT_BYTES:
-        raise ReviewError(f"the prompt is {len(prompt.encode())} bytes and agy takes it on argv, capped at "
-                          f"{AGY_MAX_PROMPT_BYTES}; split the review", EXIT_FAILED)
-    cwd = empty_cwd(work, cfg)
+    prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
     # the level rides in the slug; agy refuses --effort beside a leveled slug, and it lists leveled slugs only
     argv = [cli_path("agy"), "--output-format", "json", "--model", model_slug, "--print-timeout", "0", "--mode", "plan"]
     argv += ["-p", prompt]
@@ -1090,9 +1596,10 @@ def _run_agy(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path)
         error = f"status {data.get('status')}: {detail}"
     elif not data.get("response"):
         error = "the reply had no content"
+    text = data.get("response")
     usage = dict(data.get("usage") or {}, **meta, turns=data.get("num_turns"))
-    res = {"text": None if error else data.get("response"), "usage": usage, "model_reported": None,
-           "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error}
+    res = {"text": None if error else text, "usage": usage, "model_reported": None,
+           "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error, "model": model_slug}
     if substituted:
         res["model_substituted"] = substituted
     return res
@@ -1102,8 +1609,15 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
     tag = cfg["model"]
     show = ollama_request("POST", "/api/show", {"model": tag}, 30)
     think = think_setting(cfg["effort"], show, tag)
+    levels = ollama_levels(show)
     ctx = context_length(show)
-    user, meta = build_prompt(brief_path, stage, ctx, tag)
+    window_source = "ollama /api/show" if ctx is not None else cfg.get("window_source")
+    if ctx is None:
+        ctx = cfg.get("window")    # the seat's own figure, when it set one
+        window_source = cfg.get("window_source") if ctx else "unknown"
+        print(f"  ollama: /api/show gave no context_length for {tag}; "
+              + (f"using the seat's window {ctx}" if ctx else "the window check is skipped"), file=sys.stderr)
+    user, meta, _ = routed_prompt(cfg, brief_path, stage, None, window=ctx, label=tag)
     n, est = meta["files_inlined"], meta["estimated_prompt_tokens"]
     system = TOOL_NOTE
     # num_predict bounds thinking plus content, so a model that loops in its reasoning stops
@@ -1118,15 +1632,21 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
     deadline = time.monotonic() + timeout
     name = slug(cfg.get("member") or tag)
 
-    def keep_partial(partial: dict | None) -> str:
+    attempt_partials: list[str] = []
+
+    def keep_partial(partial: dict | None, attempt: int | None = None) -> str:
         """A failed call's text, written beside the run as partial-<name>.md (and its
-        thinking), so what the model said is on disk even when the call does not count."""
+        thinking), so what the model said is on disk even when the call does not count.
+        A failed first attempt that is retried is kept as partial-<name>-attempt<N>.md."""
         if not partial or not (partial.get("content") or partial.get("thinking")):
             return ""
-        path = work / f"partial-{name}.md"
+        sfx = f"-attempt{attempt}" if attempt else ""
+        path = work / f"partial-{name}{sfx}.md"
         path.write_text(scan_output(partial.get("content") or "")[0], encoding="utf-8")   # scanned like any output
         if partial.get("thinking"):
-            (work / f"partial-thinking-{name}.md").write_text(scan_output(partial["thinking"])[0], encoding="utf-8")
+            (work / f"partial-thinking-{name}{sfx}.md").write_text(scan_output(partial["thinking"])[0], encoding="utf-8")
+        if attempt:
+            attempt_partials.append(str(path))
         return f"; {len(partial.get('content') or '')} characters of content kept at {path}"
 
     while True:
@@ -1138,6 +1658,7 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             left = deadline - time.monotonic()
             if attempts == 1 and _retryable(exc) and left > OLLAMA_RETRY_PAUSE_S + 30:
                 retried_after = str(exc)[:300]
+                keep_partial(exc.partial, attempts)
                 time.sleep(OLLAMA_RETRY_PAUSE_S)
                 continue
             kept = keep_partial(exc.partial)
@@ -1153,12 +1674,17 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
         thinking_path.write_text(str(msg["thinking"]), encoding="utf-8")
     usage = {k: data.get(k) for k in ("prompt_eval_count", "eval_count", "prompt_eval_cached_count", "total_duration")}
     usage.update({"think": think, "context_length": ctx, "estimated_prompt_tokens": est, "files_inlined": n,
-                  "attempts": attempts, "retried_after": retried_after, "truncated": bool(data.get("truncated"))})
+                  "input_end": meta.get("input_end"), "attempts": attempts, "retried_after": retried_after, "truncated": bool(data.get("truncated"))})
     reported = data.get("model")
     error = None
     if data.get("truncated"):
         kept = keep_partial({"content": text or "", "thinking": ""})
         error = f"the reply passed {OLLAMA_MAX_TEXT} characters of text and was cut{kept}"
+    elif text and data.get("done_reason") not in (None, "stop"):
+        # num_predict (or the daemon) stopped the reply: what arrived is a cut answer, not a review
+        kept = keep_partial({"content": text, "thinking": ""})
+        error = f"the reply stopped early (done_reason {data.get('done_reason')!r}) and is incomplete{kept}"
+        usage["done_reason"] = data.get("done_reason")
     elif not text:
         loop = thinking_loop(str(msg.get("thinking") or ""))
         spent = data.get("eval_count")
@@ -1175,7 +1701,10 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
         error = f"model mismatch: asked {tag}, got {reported}"
     return {"text": None if error else text, "usage": usage, "model_reported": reported,
             "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error,
-            "thinking": str(thinking_path) if thinking_path else None}
+            "thinking": str(thinking_path) if thinking_path else None,
+            **({"attempt_partials": attempt_partials} if attempt_partials else {}),
+            "window": ctx, "window_source": window_source, "levels": levels, "levels_source": "ollama /api/show",
+            **({"window_unknown": True} if ctx is None else {})}
 
 
 # ---------------------------------------------------------------- staging ---
@@ -1224,6 +1753,19 @@ REDACTION_NOTE = ("Placeholders such as [SECRET], [TERM], [EMAIL] or [HOME] mark
                   "you saw the files. Treat them as redactions, not as defects to report.")
 
 
+# Tests only: a leading `--terms-file PATH` on this script or agent-conference, forwarded to
+# `sanitize --terms-file`. No environment variable moves the station term list.
+TERMS_FILE_ARG: str | None = None
+
+
+def take_terms_file(argv: list[str]) -> list[str]:
+    global TERMS_FILE_ARG
+    if len(argv) >= 2 and argv[0] == "--terms-file":
+        TERMS_FILE_ARG = argv[1]
+        return argv[2:]
+    return argv
+
+
 def stage_files(paths: list[Path], rels: list[str], out: Path, sanitize: bool = True) -> tuple[Path, dict]:
     """Stage the validated files, and nothing else, into out/stage as a one-commit git repo.
 
@@ -1238,11 +1780,12 @@ def stage_files(paths: list[Path], rels: list[str], out: Path, sanitize: bool = 
         if not SANITIZE_SCRIPT.exists():
             raise ReviewError(f"the sanitize skill is missing at {SANITIZE_SCRIPT}; pass --no-sanitize to stage the files as they are")
         removed: dict = {}
-        env = {k: os.environ[k] for k in (*ENV_ALLOW, "IDENTIFIER_TERMS_FILE") if k in os.environ}
+        env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
+        lead = ["--terms-file", TERMS_FILE_ARG] if TERMS_FILE_ARG else []
         for p, rel in zip(paths, rels):
             dst = stage / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
-            proc = procguard.run([sys.executable, str(SANITIZE_SCRIPT), "copy", str(p), "--out", str(dst)],
+            proc = procguard.run([sys.executable, str(SANITIZE_SCRIPT), *lead, "copy", str(p), "--out", str(dst)],
                                  capture_output=True, text=True, timeout=600, env=env)
             report_path = Path(str(dst) + ".sanitize-report.json")
             if proc.returncode != 0:
@@ -1289,11 +1832,19 @@ def run_harness(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             res = _run_fake(cfg, brief_path, stage)
             res["fake_bin"] = fake_bin()
         else:
+            cfg = settle_levels(settle_window(cfg))
             runner = {"claude": _run_claude, "codex": _run_codex, "cursor": _run_cursor,
                       "antigravity": _run_agy, "ollama": _run_ollama}[cfg["runner"]]
             res = runner(cfg, brief_path, stage, timeout, work)
+            res.setdefault("window", cfg["window"])
+            res.setdefault("window_source", cfg["window_source"])
+            res.setdefault("levels", cfg.get("levels"))
+            res.setdefault("levels_source", cfg.get("levels_source", "unknown"))
     except Exception as exc:  # a harness failing must not take the caller down
         res = {"text": None, "usage": None, "model_reported": None, "exit_code": EXIT_FAILED, "error": str(exc)[:500]}
+    nonce = (res.get("usage") or {}).pop("input_end", None)
+    if res.get("text") and nonce:
+        res["text"], res["input_end_confirmed"] = confirm_input_end(res["text"], nonce)
     if res.get("text"):
         clean, scan = scan_output(res["text"])
         res["scan"] = scan
@@ -1301,9 +1852,23 @@ def run_harness(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             res.update(text=None, exit_code=EXIT_FAILED, error="the output holds NUL bytes and is not text")
         else:
             res["text"] = clean
+    sub = res.get("model_substituted")
+    model = res.get("model") or cfg["model"]   # a runner that sent a different slug says which
     res.update({"elapsed_s": round(time.time() - started, 1), "harness": cfg["harness"],
-                "model": cfg["model"], "effort": cfg["effort"]})
+                "model": model, "effort": cfg["effort"], "provider": provider_of(model),
+                "model_effective": res.get("model_reported") or (sub or {}).get("to") or model,
+                "model_verified": bool(res.get("model_reported"))})
     return res
+
+
+def confirm_input_end(text: str, nonce: str) -> tuple[str, bool]:
+    """Strip the reply's last non-empty line when it is the INPUT-END line for `nonce`.
+    Returns (text, confirmed). A reply without the line is returned whole: an unconfirmed
+    answer is flagged by the caller, never dropped."""
+    lines = text.rstrip().splitlines()
+    if lines and lines[-1].strip() == f"INPUT-END-{nonce}":
+        return "\n".join(lines[:-1]).rstrip(), True
+    return text, False
 
 
 def _run_fake(cfg: dict, brief_path: Path, stage: Path) -> dict:
@@ -1313,7 +1878,8 @@ def _run_fake(cfg: dict, brief_path: Path, stage: Path) -> dict:
                           capture_output=True, text=True, timeout=60, env=child_env())
     data = json.loads(proc.stdout) if proc.stdout.strip() else {}
     return {"text": data.get("text"), "usage": data.get("usage"), "model_reported": data.get("model"),
-            "exit_code": data.get("exit_code", proc.returncode), "error": data.get("error")}
+            "exit_code": data.get("exit_code", proc.returncode), "error": data.get("error"),
+            **({"input_end_confirmed": data["input_end_confirmed"]} if "input_end_confirmed" in data else {})}
 
 
 def extract_json_blocks(text: str | None) -> list[dict]:
@@ -1343,10 +1909,12 @@ def extract_json_block(text: str | None, key: str | None = None) -> dict | None:
 # ---------------------------------------------------------------- commands ---
 
 def cmd_run(a: argparse.Namespace) -> int:
-    cfg = resolve(a.harness, a.model, a.effort, allow_cloud=a.allow_cloud)
+    cfg = resolve(a.harness, a.model, a.effort, allow_cloud=a.allow_cloud, window=a.window,
+                   fallback=getattr(a, "fallback_model", None))
     why = availability(cfg)
     if why:
         raise ReviewError(f"{cfg['harness']} is unavailable here: {why}", EXIT_UNAVAILABLE)
+    cfg = settle_levels(cfg)   # a level the model's own listing does not offer is refused before anything is staged
     brief = sys.stdin.read() if a.brief == "-" else Path(a.brief).read_text(encoding="utf-8")
     if not brief.strip():
         raise ReviewError("the brief is empty")
@@ -1384,7 +1952,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     res = run_harness(cfg, out / "brief.md", stage, timeout, out)
     review = None
     if res.get("text"):
-        review = rdir / (unique_path(rdir, review_stem("review", cfg["harness"], cfg["model"], topic)).name + ".md")
+        review = rdir / (unique_path(rdir, review_stem("review", cfg["harness"], res.get("model") or cfg["model"], topic)).name + ".md")
         text, stripped = strip_invisible(res["text"])
         try:
             write_new(review, text.encode("utf-8"))
@@ -1398,6 +1966,8 @@ def cmd_run(a: argparse.Namespace) -> int:
            **{k: v for k, v in res.items() if k != "text"}}
     (out / "run.json").write_text(json.dumps(run, indent=1), encoding="utf-8")
     state = "ok" if res.get("text") else f"FAILED ({res.get('error')})"
+    if res.get("text") and res.get("input_end_confirmed") is False:
+        state += " (input end not confirmed: the model may not have read its whole input)"
     print(f"  {res['elapsed_s']:>7}s  {state}{scan_note(res.get('scan'))}")
     print(f"  review : {review or '(none)'}")
     print(f"  run    : {out / 'run.json'}")
@@ -1405,7 +1975,8 @@ def cmd_run(a: argparse.Namespace) -> int:
 
 
 def cmd_harnesses(a: argparse.Namespace) -> int:
-    print(f"{'harness':<12} {'runner':<18} {'default model':<18} {'levels':<40} {'effort is passed as':<36} available")
+    print(f"{'harness':<12} {'runner':<18} {'default model':<18} {'effort is passed as':<36} available")
+    print("effort levels belong to a model, not a harness: `models` shows each model's levels and where they came from")
     print("every harness: one headless call, one turn, the clean files inlined with line numbers, no tool grant, an empty cwd")
     how = {"claude": "claude -p --effort", "codex": "model_reasoning_effort config key",
            "cursor": "a suffix of the model slug", "antigravity": "agy --effort, or a level slug",
@@ -1415,9 +1986,90 @@ def cmd_harnesses(a: argparse.Namespace) -> int:
             why = availability(dict(cfg, harness=name))
         except ReviewError as exc:
             why = str(exc)
-        print(f"{name:<12} {cfg['runner']:<18} {cfg['model'] or '(a :cloud tag)':<18} {', '.join(cfg['levels']):<40} "
+        print(f"{name:<12} {cfg['runner']:<18} {cfg['model'] or '(a :cloud tag)':<18} "
               f"{how[cfg['runner']]:<36} {'yes' if why is None else 'no: ' + why}")
     return EXIT_OK
+
+
+def pin_status(model: str | None, live: list[str] | None) -> str:
+    """How a pinned model stands against a live list: `listed`, `listed with a level` (the CLI
+    takes the effort as a slug suffix, as Cursor and Antigravity do), `NOT listed`, or `unknown`."""
+    if not model or live is None:
+        return "unknown"
+    if model in live:
+        return "listed"
+    base = model[:-len("-fast")] if model.endswith("-fast") else model
+    if any(s.startswith(base + "-") for s in live):
+        return "listed with a level"
+    return "NOT listed"
+
+
+def cmd_models(a: argparse.Namespace) -> int:
+    """Every harness's live model list, from the harness itself (or Anthropic's models page for
+    Claude, with --docs), and whether each default pin is still offered."""
+    names = a.harness or list(HARNESSES)
+    report = {}
+    for name in names:
+        if name not in HARNESSES:
+            raise ReviewError(f"unknown harness {name!r}; one of {', '.join(HARNESSES)}")
+        live, source = live_models(name, docs=a.docs)
+        pin = HARNESSES[name]["model"]
+        report[name] = {"source": source, "models": live, "default": pin, "default_status": pin_status(pin, live)}
+        report[name].update(window_report({"harness": name, "model": pin}) if pin else {"window": None, "window_source": "unknown"})
+        report[name].update({f"default_{k}": v for k, v in levels_report(name, pin).items()} if pin else
+                            {"default_levels": None, "default_levels_source": "unknown"})
+        # a slug that names its own level is one entry of its base model's levels, not a model of its own
+        report[name]["model_levels"] = {m: levels_report(name, m) for m in live or []
+                                        if name in ("codex", "ollama") or (name in ("cursor", "antigravity") and not split_level(m)[1])}
+    if a.json:
+        print(json.dumps(report, indent=1))
+        return EXIT_OK
+    for name, r in report.items():
+        print(f"{name}: default {r['default'] or '(none)'} [{r['default_status']}]  window {window_text(r)}  "
+              f"levels {levels_text(r['default_levels'], r['default_levels_source'])}  (source: {r['source']})")
+        for m in r["models"] or []:
+            got = r["model_levels"].get(m)
+            print(f"  {m}" + (f"  levels {levels_text(got['levels'], got['levels_source'])}" if got else ""))
+    return EXIT_OK
+
+
+def levels_report(harness: str, model: str) -> dict:
+    """{levels, levels_source} for one model: from its harness's own listing, an Ollama tag's
+    /api/show, or `unknown` (claude lists none, a listing that cannot answer says nothing)."""
+    if harness == "ollama":
+        try:
+            return {"levels": ollama_levels(ollama_request("POST", "/api/show", {"model": model}, 30)),
+                    "levels_source": "ollama /api/show"}
+        except ReviewError:
+            return {"levels": None, "levels_source": "unknown"}
+    levels, source = level_info(harness, model)
+    return {"levels": levels, "levels_source": source}
+
+
+def levels_text(levels: list[str] | None, source: str) -> str:
+    """Levels as the commands print them: the list and its source, or `unknown`."""
+    if levels is None:
+        return "unknown"
+    return f"{', '.join(levels) or 'none'} ({source})"
+
+
+def window_report(cfg: dict) -> dict:
+    """{window, window_source} for one harness and model, from settle_window; an Ollama tag asks
+    the daemon (`/api/show`) first, and a daemon that does not answer leaves the seat's own figure."""
+    if cfg["harness"] == "ollama":
+        try:
+            ctx = context_length(ollama_request("POST", "/api/show", {"model": cfg["model"]}, 30))
+        except ReviewError:
+            ctx = None
+        if ctx:
+            return {"window": ctx, "window_source": "ollama /api/show"}
+    got = settle_window(cfg)
+    return {"window": got["window"], "window_source": got["window_source"]}
+
+
+def window_text(r: dict) -> str:
+    """A window as the commands print it: the figure and its source, or `unknown`."""
+    return f"{r['window']:,} tokens ({r['window_source']})" if r.get("window") else "unknown"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1426,7 +2078,9 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", help="one harness reviews the named files read-only")
     r.add_argument("--harness", required=True, help=", ".join(HARNESSES))
     r.add_argument("--model", default=None, help="model for the harness; default per harness")
-    r.add_argument("--effort", default=None, help=f"reasoning level, default {DEFAULT_EFFORT}; dropped when the model names its level; for ollama, mapped onto the tag's think values")
+    r.add_argument("--effort", default=None, help=f"reasoning level, default {DEFAULT_EFFORT}; checked against the levels the model's own listing gives (`models` shows them), passed through when none is listed; dropped when the model names its level; for ollama, mapped onto the tag's think values")
+    r.add_argument("--window", type=int, default=None, help="the model's context window in tokens, used only when neither the harness nor Anthropic's models page states it; with none, the size pre-check is skipped")
+    r.add_argument("--fallback-model", default=None, help="claude only: a model the CLI may answer with when --model is unavailable, recorded as a fallback; by default none, so an unavailable model fails the call")
     r.add_argument("--allow-cloud", action="store_true", help="required for ollama: the tag is served by Ollama's cloud and the files are sent to it")
     r.add_argument("--no-sanitize", action="store_true", help="stage the files as they are; by default each goes through the sanitize skill into the stage, and a term hit refuses the run")
     r.add_argument("--brief", required=True, help="what to review and what a complete answer holds; a file, or - for stdin")
@@ -1439,7 +2093,14 @@ def main(argv: list[str] | None = None) -> int:
     r.set_defaults(fn=cmd_run)
     h = sub.add_parser("harnesses", help="print the harness table")
     h.set_defaults(fn=cmd_harnesses)
-    a = ap.parse_args(argv)
+    mo = sub.add_parser("models", help="each harness's live model list, read from the harness itself, and whether"
+                                       " its default pin is still offered")
+    mo.add_argument("--harness", action="append", help="limit to this harness; repeatable")
+    mo.add_argument("--docs", action="store_true",
+                    help=f"also read Claude's list from {CLAUDE_MODELS_URL} (a network fetch); the claude CLI has none")
+    mo.add_argument("--json", action="store_true", help="machine-readable output")
+    mo.set_defaults(fn=cmd_models)
+    a = ap.parse_args(take_terms_file(list(sys.argv[1:] if argv is None else argv)))
     procguard.install_signal_handlers()
     try:
         return a.fn(a)

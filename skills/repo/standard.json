@@ -1,0 +1,71 @@
+{
+  "last_updated": "2026-11-30",
+  "about": "The house repo standard as values. scripts/repo.py checks a repo against it by rule id, and references/standard.md gives the reason for each rule. Edit a value here, never in a skill that cites it, and set last_updated to that day.",
+  "kinds": {
+    "working": "a repo where work happens, public or private",
+    "publish-copy": "a public copy of a private working repo; it takes publishes, never work"
+  },
+  "branches": {
+    "working": {
+      "default": "develop",
+      "integration": "develop",
+      "stable": "main",
+      "main_requires_pr": true,
+      "required_approvals": 0,
+      "enforce_admins": true,
+      "allow_force_push": false,
+      "allow_deletion": false,
+      "allow_merge_commit": true,
+      "delete_branch_on_merge": false
+    },
+    "publish-copy": {
+      "default": "main",
+      "stable": "main",
+      "main_requires_pr": true,
+      "allow_force_push": false,
+      "allow_deletion": false,
+      "allow_squash_merge": true
+    }
+  },
+  "security": {
+    "working": {
+      "dependabot_alerts": true,
+      "dependabot_security_updates": true,
+      "secret_scanning_when_public": true,
+      "codeql_pr_gate_when_public": true
+    },
+    "publish-copy": {
+      "dependabot_alerts": true,
+      "dependabot_security_updates": false,
+      "secret_scanning_when_public": true,
+      "codeql_pr_gate_when_public": true
+    }
+  },
+  "dependabot": {
+    "applies_to": "working",
+    "interval": "weekly",
+    "cooldown_days": 7,
+    "group_minor_and_patch": true,
+    "group_security_updates": true,
+    "group_github_actions": true,
+    "skip_path_segments": ["tests", "test", "fixtures", "fixture", "examples", "node_modules", "_archive", "__archive", "skills-archive"],
+    "skip_segment_prefixes": ["fixture-", "fixture_"]
+  },
+  "layout": {
+    "root_files": ["README.md", "AGENTS.md", "CLAUDE.md", "CHANGELOG.md"],
+    "claude_md_pointer": "@AGENTS.md",
+    "folders": {
+      "docs/": "lasting docs: SPEC.md, ARCHITECTURE.md, adr/, designs/, guides/, research/",
+      "tasks/": "the agent's working notes: plan.md, todo.md, SPEC-<NAME>.md, backlog/, completed/, research/",
+      "kb/": "the project's knowledge vault, seeded by project-knowledge-vault"
+    },
+    "required_folders": ["docs/", "tasks/"],
+    "retired_names": {"docs/kb/": "kb/", "SPEC.md": "docs/SPEC.md"}
+  },
+  "gitignore": {
+    "about": "Paths `git check-ignore` must report as ignored. The template .gitignore holds patterns that ignore them.",
+    "always": [".env", ".env.local", ".claude/inbox/m.md", ".claude/settings.local.json", ".kg/x.db",
+               "__pycache__/x.pyc", ".DS_Store", "x.pem", "x.key"],
+    "when_public": ["tasks/plan.md", "_archive/x", "__archive/x"]
+  }
+}

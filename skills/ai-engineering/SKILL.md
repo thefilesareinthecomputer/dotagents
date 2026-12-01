@@ -1,6 +1,6 @@
 ---
 name: ai-engineering
-description: Authoritative source of truth on AI tooling - read, write, and build modes in one skill. MUST be used for ANY question about AI/agent tooling or LLM system design, however phrased - choosing or comparing frameworks, harnesses, memory, RAG, ingestion, serving or eval components, what a license obliges, whether a project is maintained, or reviewing a proposed AI architecture - answered from the bundled dated corpus, never training memory. MUST be used for ANY request to build or scaffold an agent/AI/RAG system or add an AI feature to existing software, or picking a committed system's stack. Fires when using a catalogued tool teaches something ("note that X broke") and for corpus upkeep (fold in new tools, verify staleness). MCP servers go to build-mcp-server; web research to deep-research.
+description: Authoritative source of truth on AI tooling - read, write, and build modes in one skill, with house doctrine for agent memory systems and agent harness engineering. MUST be used for ANY question about AI/agent tooling or LLM system design, however phrased - designing agent memory or a harness, choosing or comparing frameworks, harnesses, memory, RAG, ingestion, serving or eval components, what a license obliges, whether a project is maintained, or reviewing a proposed AI architecture - answered from the bundled dated corpus, never training memory. MUST be used for ANY request to build or scaffold an agent/AI/RAG system or add an AI feature to existing software, or picking a committed system's stack. Fires when using a catalogued tool teaches something ("note that X broke") and for corpus upkeep (fold in new tools, verify staleness). MCP servers go to build-mcp-server; web research to deep-research.
 ---
 
 # AI Engineering
@@ -28,6 +28,8 @@ more current than the model reading them.
 ## Scope - and what this skill is NOT
 
 **This skill owns:**
+- **Agent memory systems** - how to design memory that works: its layers, what each is for, one identity across them, time, retrieval, the write path and evaluation. Doctrine in `resources/memory-systems.md`.
+- **Agent harness engineering** - how to build the harness around a model: loop, context, permissions, settings, hooks, compaction, long-running work and local-model reliability. Doctrine in `resources/harness-engineering.md`.
 - **Stack selection** - picking framework / harness / memory / retrieval / ingestion / serving / frontend components, with the tradeoff that decides each.
 - **Component judgment** - what a tool is for, what it costs to adopt, where it breaks, what its license obliges.
 - **Tooling currency** - being right about what's GA, abandoned, source-available-with-conditions, or newly relevant.
@@ -58,7 +60,9 @@ and route to the right `agent-skills` skill rather than absorbing it here.
 
 Read these before answering - they are the source of truth, not your training memory:
 
-- **`resources/agent-stack-map.md`** - opinionated comparison tables (frameworks, harnesses, memory, retrieval, skills, ingestion, tuning/RL, self-improvement, the NVIDIA NeMo stack in Section J, local speech and podcast pipelines in Section L, knowledge graphs, graph databases and markdown knowledge bases as agent grounding in Section M, and open-weight local models, decision models and runner behavior in Section N), a layer-by-layer index of the local agent stack, per-harness permission, telemetry and headless mechanics in B.2, recommended architectures by use case, current shortlist, and licensing/security cautions. *Start here for "what should I use for X".*
+- **`resources/memory-systems.md`** - the house doctrine for agent memory: why it is layers over one source of truth rather than links or embeddings, twelve principles (one record with rebuildable indexes, raw kept under extraction, stable identity, bitemporal facts, authored structure first, deterministic fusion with agent escalation, scope in every answer, project scoping, load by cost, a gated write path with source roles, purge as the only deletion, your own evals), memory types (working, episodic, semantic, procedural) and the layers that hold them, a technique map (SQL and NoSQL stores, keyword search, chunking, links, taxonomies, embeddings, reranking, NER and entity resolution, ontologies, knowledge graphs, time, LLM wikis, session memory and summaries, auto-memory, code graphs, documents) with when to adopt each, a reference local design with where memory lives, an eval-first build order, anti-patterns, checked projects and the evidence grades. *Read for any question about designing, choosing or reviewing agent memory.*
+- **`resources/harness-engineering.md`** - the house doctrine for agent harnesses: the de facto conventions to follow (settings, permission rules, hooks, AGENTS.md, skills), context and compaction, limits and sensors, long-running work, what changes with local models, a component table and the evidence grades. *Read for any question about building, extending or reviewing an agent harness.*
+- **`resources/agent-stack-map.md`** - opinionated comparison tables (frameworks, harnesses, memory, retrieval, skills, ingestion, local model creation and fine-tuning in Section G (with the Apple silicon pipeline in G.0), RL, self-improvement, the NVIDIA NeMo stack in Section J, local speech and podcast pipelines in Section L, knowledge graphs, graph databases and markdown knowledge bases as agent grounding in Section M, and open-weight local models, decision models and runner behavior in Section N), a layer-by-layer index of the local agent stack, per-harness permission, telemetry and headless mechanics in B.2, recommended architectures by use case, current shortlist, and licensing/security cautions. *Start here for "what should I use for X".*
 - **`resources/advisories.md`** - the security record per tool (generated): every published GitHub advisory plus vetted supply-chain incidents, with the tools that meet the repeat-pattern rule marked. *Read before recommending a tool for anything that touches credentials, the network or production.*
 - **`resources/reference-catalog.md`** - every tool/repo/doc sorted by category, with confident one-liners and a to-triage bucket. *Start here for "is there a tool for Y / where are the docs".*
 - **`resources/link-ledger.md`** - the alphabetized, deduplicated record of **every URL** already folded in. **Always grep this before adding a new link** - if it's here, it's already covered. Prevents re-discovering the same resource.
@@ -71,6 +75,11 @@ Read these before answering - they are the source of truth, not your training me
 > cite the date - never present a stale field as current.
 
 ## How to use it
+
+### Designing memory or a harness
+1. Read the doctrine first: `memory-systems.md` for memory, `harness-engineering.md` for the harness. They state the house position and grade their evidence.
+2. Then the component tables in `agent-stack-map.md` (Section C for memory frameworks, Section B for harnesses, Sections D and M for retrieval and graphs) for what to build with.
+3. Answer with the design, then the components; say where the doctrine's evidence is thin, and do not present a vendor benchmark as a ranking.
 
 ### Advising on a stack
 1. Read `agent-stack-map.md`; identify the layers the use case needs (orchestration / memory / context / ingestion / serving / frontend).

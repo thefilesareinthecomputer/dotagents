@@ -73,6 +73,21 @@ Big aggregators worth re-scanning each pass - high signal, low noise:
 - [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills)
 - **Claude superpowers / Claude Code skill collections** (e.g. [affaan-m/ECC](https://github.com/affaan-m/ECC), formerly `everything-claude-code`; awesome-claude-code-toolkit) - match the owner, since same-name copies are common
 - [Sumanth077/ai-engineering-toolkit](https://github.com/Sumanth077/ai-engineering-toolkit)
+- [rafska/awesome-local-llm](https://github.com/rafska/awesome-local-llm) - local runners, tools and practice for running models on your own hardware
+
+Knowledge-graph and code-intelligence watch list (added 2026-11-28). The category
+moves weekly and its comparison blogs are vendor-written and disagree, so start
+from primary sources:
+
+- The releases pages of the Section I.1 repos (`gh api repos/<owner>/<repo>/releases`),
+  which carry the version, date and change notes the blogs paraphrase.
+- Each repo's LICENSE file, read whole: two entrants changed or carry restrictive
+  terms in 2026 (Serena to GPL-3.0-or-later, GitNexus PolyForm Noncommercial).
+- The two benchmarks with a method section: [arXiv 2603.27277](https://arxiv.org/abs/2603.27277)
+  (graph index vs file exploration) and [arXiv 2607.24882](https://arxiv.org/abs/2607.24882)
+  (repo map vs embeddings, and their fusion). Search arXiv for papers citing them.
+- [aider's repo map](https://aider.chat/docs/repomap.html), the reference design for
+  ranked, token-budgeted maps.
 
 For anything moving (versions, GA/maintenance, license), use `WebSearch` or the
 `deep-research` skill and cite the date. Never assert currency from memory.

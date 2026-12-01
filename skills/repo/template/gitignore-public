@@ -1,0 +1,18 @@
+# secrets and local settings
+.env
+.env.*
+!.env.example
+*.local.*
+.claude/settings.local.json
+*.pem
+*.key
+# agent mail and generated graphs
+.claude/inbox/
+.kg/
+# caches
+__pycache__/
+.DS_Store
+# working notes stay local in a public repo
+tasks/
+_archive/
+__archive/

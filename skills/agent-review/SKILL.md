@@ -15,14 +15,14 @@ in the message and hands text back; the script writes the review into the repo's
 `tasks/reviews/` under a dated name. Nothing the harness produces is applied
 anywhere. Every harness works the same way; multi-step agent work belongs to the
 task skills.
-Where `docs/`, `tasks/` and `kb/` each fit is in the `project-knowledge-vault` skill's `references/lanes.md`.
+Where `docs/`, `tasks/` and `kb/` each fit is in the `repo` skill's `references/layout.md`.
 
 ## The procedure
 
 1. **Shape the ask.** Turn what the user says into a brief: the question or review
    target in one or two sentences, what a complete answer covers, what is out of
    scope. Write it to a scratch file. For a code review, fill in
-   `references/code-review-brief.md`, which sets four fixed questions (correctness, security
+   `references/code-review-brief.md`, which sets five fixed questions (fit to purpose, correctness, security
    and safety, simplification, tests) and a severity per finding, so every
    harness answers the same form and two reviews compare line by line.
 2. **Propose the file list.** Name every file the review needs and nothing more,
@@ -37,7 +37,7 @@ Where `docs/`, `tasks/` and `kb/` each fit is in the `project-knowledge-vault` s
 
 ```
 python3 ~/.agents/skills/agent-review/scripts/agent_review.py run \
-    --harness claude|codex|cursor|antigravity|ollama [--model NAME] [--effort LEVEL] [--allow-cloud] \
+    --harness claude|codex|cursor|antigravity|ollama [--model NAME] [--effort LEVEL] [--allow-cloud] [--fallback-model NAME] \
     --brief <file|-> --file <path> [--file <path>...] [--root <dir>] [--out <dir>] \
     [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--timeout 1500]
 python3 ~/.agents/skills/agent-review/scripts/agent_review.py harnesses
@@ -48,18 +48,24 @@ took one to four minutes per harness on 2026-10-11 (Codex and the Ollama tags
 about a minute, Cursor and Antigravity about four); keep the Mac awake
 (`caffeinate -i`) for a long one.
 
-- `--harness` picks the CLI. Default models: `claude-fable-5-1`, `gpt-6-astra`,
+- `--harness` picks the CLI. Default models: `claude-fable-5-2`, `gpt-6-astra`,
   `grok-4.7`, `gemini-4-argon`. `--model` overrides with any model the harness
-  offers (`agent --list-models`, `agy models`). For `antigravity` the slug is
+  offers. `agent_review.py models` prints every harness's live list, read from
+  the harness itself (`codex debug models`, `agent models`, `agy models`,
+  Ollama's registered `:cloud` tags; Claude Code has none, so `--docs` reads
+  Anthropic's models page), and whether each default pin is still offered.
+  For `antigravity` the slug is
   checked against `agy models` before the call: a slug the CLI lists runs as
   given; one it does not list is moved to the nearest listed level of the same
   base, then of the same family, in the CLI's order, and the substitution is
   printed and recorded in `run.json` under `model_substituted`. A family the CLI
   does not offer at all fails with the list, before anything is spent, so a
   substitution never moves a member to another vendor's model.
-- `claude` asks for `claude-fable-5-1` with `claude-opus-5-5` as the CLI's fallback
-  when Fable is unavailable; an answer from the fallback is accepted and recorded
-  (`fallback_used` and `model_reported` in `run.json`), any other model is refused.
+- `claude` asks for `claude-fable-5-2` and passes no fallback model, so an
+  unavailable model fails the call visibly. `--fallback-model NAME` (claude only; a
+  conference seat's `fallback` key) passes the CLI's `--fallback-model`: an answer
+  from it is accepted and recorded (`fallback_used`, `model_reported` and
+  `model_effective` in `run.json`), and any other model is refused.
 - `--harness ollama` is not a CLI: the script sends one request to the local Ollama
   daemon's `/api/chat` on loopback with the staged files inlined, each in a fenced
   block headed by its path with line numbers, so the model sees exactly those
@@ -71,6 +77,10 @@ about a minute, Cursor and Antigravity about four); keep the Mac awake
   go to the other four vendors. `OLLAMA_HOST` is honored only when it is a
   loopback http address. The brief, the files and the reply must fit 80% of the
   tag's context window or the run refuses, naming the figure; nothing is truncated.
+  A tag whose `/api/show` gives no context length still runs, with a stderr warning
+  and `window_unknown: true` in `run.json`. A reply whose final chunk has a
+  `done_reason` other than `stop` (such as `length`) is a cut answer: it is kept as
+  `partial-<name>.md`, the member fails, and it is never written as the review.
   The call streams, so a long answer keeps bytes flowing. The script's own
   deadline is `--timeout` for the whole call, and a 5xx or a dropped connection
   gets one retry inside that deadline; `run.json` records `attempts` and what the
@@ -78,12 +88,19 @@ about a minute, Cursor and Antigravity about four); keep the Mac awake
   stream or the deadline itself is final.
 - `--effort` defaults to `high`. Each harness takes it in its own form, each
   probed on macOS on 2026-10-10: `claude -p --effort`; Codex's
-  `model_reasoning_effort` config key (`low` to `ultra`, model-dependent); a
+  `model_reasoning_effort` config key; a
   suffix on Cursor's model slug (`grok-4.7-xhigh`); and a suffix on the
   Antigravity slug (`gemini-4-argon-high`), since `agy` lists leveled slugs
-  only. A model that already names its level (`gemini-4-argon-high`,
+  only. Levels belong to a model, not a harness, and come from the harness's own
+  listing: `codex debug models` (`supported_reasoning_levels` per slug), the level
+  suffixes `agent models` and `agy models` list a base model with, and an Ollama
+  tag's `/api/show`. Claude Code lists none, so its levels are unknown: the effort
+  is passed through unchecked and `run.json` records `levels_source: unknown`.
+  Where a listing exists, Codex and Cursor refuse a level it does not offer,
+  naming the levels; Cursor and Codex drop a defaulted effort for a model that
+  lists no level. `models` prints each model's levels and their source. A model that already names its level (`gemini-4-argon-high`,
   `grok-4.7-xhigh`) drops the effort, because both CLIs refuse the pair. A level
-  the CLI does not list for that model falls to the nearest listed one, lower
+  the Antigravity CLI does not list for that model falls to the nearest listed one, lower
   first, and is recorded. For
   `ollama` the effort maps onto the tag's own `think` values from `/api/show`
   (`off`, `low`, `medium`, `high`, `xhigh`, `max`): a level the tag lists is sent as
@@ -177,11 +194,31 @@ the tag's rate times those counts.
   single review, the tag), the error names the path and the count, and the
   call still does not count as an answer. The 8 MB text cap applies to the characters of
   content and thinking, not to the streamed framing, which runs about 300 bytes per token.
-- **Size.** The prompt must fit. Each harness has a context window in the table (Claude
-  and Gemini 1M from their vendors, Codex and Grok 400K stand-ins until a vendor
-  figure is recorded, Ollama's from `/api/show`), and a run refuses above 80% of
-  it, naming the figure. Antigravity takes the prompt on argv, so it is also
-  capped at 900 KB. Nothing is truncated; split the review instead.
+- **Size.** The prompt must fit. A model's context window comes from a real source only,
+  in this order: the harness's own report (Ollama `/api/show`, Codex `codex debug models`
+  `context_window`, per model), Anthropic's models page for a Claude model (fetched once
+  per run, cached; a failed fetch is not an error), then the window the user sets
+  (`--window N`, or `window` on a conference seat). No number is assumed: with none the
+  window is `null`, source `unknown` and the 80% pre-check is skipped. What a harness
+  does with an over-size prompt is known for agy only: it truncates an argv prompt
+  silently past about 187 KB (measured 2026-11-29, agy 1.5.19); for the others it is
+  unverified. The end-of-input check is what catches a cut read. A window outside
+  1,000 to 100,000,000 tokens is read as unknown. The Anthropic page is fetched without
+  proxy or redirect, within 30 s and 4 MB. A run refuses above 80% of a known window, naming the
+  figure; `run.json` records `window`, `window_source` and `provider` (the model
+  family from its name, or `unknown`). `models` prints each default pin's window.
+- **Prompt route.** Each harness row has `inline_limit` (bytes taken inline, `None` for
+  no limit) and `reads_files`. One shared step applies them to every runner: over the
+  limit, a harness that reads files gets the prompt as `prompt.md` in its empty working
+  folder with a one-line read instruction, and any other refuses before the call. Only
+  Antigravity has a limit (180 KB, since the agy CLI silently truncates argv past about
+  187 KB) and reads files.
+- **End-of-input check.** Every prompt (except the conference's ready check) ends with a
+  line asking the model to finish its reply with `INPUT-END-<nonce>`, a fresh nonce per
+  call. The same code path for every harness removes that last line and sets
+  `input_end_confirmed` in the result: `true` when it was there, `false` when it was not.
+  A reply without it is kept, never failed; `false` means the model may not have read
+  all of its input.
 
 ## Verification
 

@@ -39,6 +39,7 @@ TOOL_CLASSES: dict[str, dict[str, list[str]]] = {
         "mcp": ["mcp__.*"],
         "dialog": ["AskUserQuestion", "ExitPlanMode"],
         "web": ["WebFetch"],
+        "web-search": ["WebSearch"],
     },
     # Captured 2026-10-13 (tests/fixtures/codex.json). Codex has no read or
     # search tool: reads go through the shell, so a read guard cannot see them.
@@ -49,7 +50,7 @@ TOOL_CLASSES: dict[str, dict[str, list[str]]] = {
     },
 }
 
-CLASSES = ("shell", "file-write", "file-read", "search", "agent", "mcp", "dialog", "web")
+CLASSES = ("shell", "file-write", "file-read", "search", "agent", "mcp", "dialog", "web", "web-search")
 
 # Events a binding may name per harness. Claude Code's list is its documented
 # set (the home harness), plus PostToolUseFailure and PostToolBatch, captured on

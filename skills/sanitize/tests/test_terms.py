@@ -2,7 +2,7 @@
 """Tests for the term-list and secret passes in skills/sanitize/scripts/sanitize.py.
 
 Stdlib unittest. Every term here is invented; the station term list is never read,
-because IDENTIFIER_TERMS_FILE points at a fixture written by the test.
+because the engine's test override points at a fixture written by the test.
 Run: python3 -m unittest discover -s skills/sanitize/tests -v
 """
 
@@ -26,13 +26,13 @@ spec.loader.exec_module(sz)
 
 
 class TermFixture(unittest.TestCase):
-    """A temp term list with invented words, wired through the env var the engine reads."""
+    """A temp term list with invented words, wired through the engine's test override."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.terms_path = Path(self.tmp.name) / "terms.txt"
         self.terms_path.write_text("# a comment line\nzorbulate\nQuintaxia\n#tagword\n\n", encoding="utf-8")
-        self.env = mock.patch.dict(os.environ, {"IDENTIFIER_TERMS_FILE": str(self.terms_path)})
+        self.env = mock.patch.object(sz.detect, "TERMS_OVERRIDE", self.terms_path)
         self.env.start()
 
     def tearDown(self):
@@ -45,7 +45,13 @@ class TestTermList(TermFixture):
         self.assertEqual(sz.station_terms(), {"zorbulate", "Quintaxia", "#tagword"})
 
     def test_missing_list_refuses(self):
-        os.environ["IDENTIFIER_TERMS_FILE"] = str(Path(self.tmp.name) / "nowhere.txt")
+        sz.detect.TERMS_OVERRIDE = Path(self.tmp.name) / "nowhere.txt"
+        with self.assertRaises(sz.SanitizeError) as cm:
+            sz.station_terms()
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_a_list_that_is_not_utf8_refuses_instead_of_crashing(self):
+        self.terms_path.write_bytes(b"zorbulate\n\xff\xfe\n")
         with self.assertRaises(sz.SanitizeError) as cm:
             sz.station_terms()
         self.assertEqual(cm.exception.code, 2)
@@ -225,7 +231,7 @@ class TestFilterMode(TermFixture):
         self.assertEqual(out, "token [SECRET]\n")
 
     def test_missing_station_list_exits_2(self):
-        os.environ["IDENTIFIER_TERMS_FILE"] = str(Path(self.tmp.name) / "nowhere.txt")
+        sz.detect.TERMS_OVERRIDE = Path(self.tmp.name) / "nowhere.txt"
         code, _, err = self.run_cli(["filter"], "hello\n")
         self.assertEqual(code, 2)
         self.assertIn("term list", err)
@@ -248,7 +254,7 @@ class TestFilterMode(TermFixture):
         self.assertIn("config", err)
 
     def test_no_station_terms_flag_runs_without_the_list(self):
-        os.environ["IDENTIFIER_TERMS_FILE"] = str(Path(self.tmp.name) / "nowhere.txt")
+        sz.detect.TERMS_OVERRIDE = Path(self.tmp.name) / "nowhere.txt"
         code, out, _ = self.run_cli(["filter", "--no-station-terms"], "hello\n")
         self.assertEqual(code, 0)
         self.assertEqual(out, "hello\n")

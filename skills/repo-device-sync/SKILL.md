@@ -97,21 +97,51 @@ why this needs saying out loud.
 
 ## Phase 4 - Outbound
 
-**A bookkeeping-only commit waits for real work.** When the commits to push
-change only working notes (`tasks/` ticks, a station line in a handoff), commit
-locally and push them with the next real work from this station. Standalone
-pushes of notes are what create merge commits on the handoff file when both
-stations edit it. Push one alone only when the other station would otherwise
-redo the work, such as a re-seed or a setup step.
+**Bookkeeping rides with the sync.** Working-note edits that record sync state
+(`tasks/` ticks, a station or mirror line in a handoff) are committed and pushed
+in the same pass as the pull, seed or publish that produced them. Never leave
+them uncommitted, stashed, or for the user to track. A stash made to get a pull
+through is popped, resolved, and dropped once its content is in the tree. Report
+the outcome, not the accounting.
 
 0. **Changelog.** When the repo keeps a root `CHANGELOG.md`, add what this push
    changes to its newest dated section and commit it with the push, following any
    path-scoped rule the repo has for that file.
+0b. **Security review.** When the range to push touches hooks, scripts,
+   settings or skill code (`git diff --name-only origin/<branch>..HEAD`),
+   run the `my-security-reviewer` subagent over that range first, on every
+   push, including the third quick fix in a row. Fix what it finds before
+   pushing. Prose-only ranges skip this.
 1. **Re-fetch immediately before pushing.** Phase 1's fetch is stale. If origin
    moved, loop back to Phase 2 or 3.
 2. Push, then verify: `git fetch origin && git status -sb` shows in-sync.
-3. **Branch parity.** Where a repo keeps `develop == main`, new commits go to `develop` and `main` only fast-forwards from it.
-   Advance `main` **by refspec, never by checkout**:
+3. **Branch parity.** New commits go to `develop`; `main` moves only from it. Which route
+   depends on whether `main` requires a pull request; check before choosing:
+
+   ```bash
+   gh api repos/{owner}/{repo}/branches/main/protection --jq '.required_pull_request_reviews != null'
+   ```
+
+   **`true` (the house default; protected `main`):** `main` advances by a pull request from
+   `develop`, merged with a merge commit, and `develop` then fast-forwards to it.
+
+   ```bash
+   gh pr create --base main --head develop --title "<what changed>" --body "<the CHANGELOG lines>"
+   gh pr checks <n> --watch                    # only when the repo has required checks
+   gh pr merge <n> --merge                     # never --squash or --rebase: develop keeps its commits
+   git fetch origin && git merge --ff-only origin/main && git push origin develop
+   git fetch origin main:main
+   ```
+
+   - The title says what changed. It carries a version number only when the repo has a
+     release rule of its own (a version file or tag scheme it documents) **and** the user
+     asked for a release; an ordinary push is never a new version.
+   - The merge is part of the push the user directed; a merge the checks block is reported,
+     never forced, and `--admin` is never used.
+   - Never delete `develop` on merge; protection blocks it, and the repo setting stays off.
+
+   **`false` or no protection (`develop == main` by fast-forward):** advance `main`
+   **by refspec, never by checkout**:
 
    ```bash
    git log --oneline origin/main..main         # MUST be empty

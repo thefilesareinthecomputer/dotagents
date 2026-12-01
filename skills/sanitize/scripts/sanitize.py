@@ -20,8 +20,9 @@ Exit codes: 0 clean or sanitized, 1 check found hits, 2 bad arguments or a missi
 station term list, 3 filter withheld its output, 4 check left a part uninspected,
 5 the verifier refused a copy.
 
-Stdlib only. The station term list is read from IDENTIFIER_TERMS_FILE or its default
-location and is never copied anywhere; the examples in this file and its tests are
+Stdlib only. The station term list is read from its fixed location under the account's
+home folder (no environment variable moves it; a leading `--terms-file PATH` exists for
+the tests only) and is never copied anywhere; the examples in this file and its tests are
 invented words.
 """
 
@@ -89,6 +90,9 @@ def station_terms() -> set[str]:
         terms = read_term_file(path)
     except OSError as exc:
         raise SanitizeError(f"station term list not readable at {path}: {exc.strerror or exc}; "
+                            "pass --no-station-terms to run without it on purpose", 2)
+    except UnicodeDecodeError:
+        raise SanitizeError(f"station term list at {path} is not UTF-8 text; "
                             "pass --no-station-terms to run without it on purpose", 2)
     if not terms:
         # comments and blank lines only: the backstop would be silently off
@@ -174,6 +178,82 @@ def scrub_text(text: str, terms: set[str], counts: dict | None = None, *,
     text = _term_pass(text, set(extra_terms or ()), counts, "ban")
     for pat in extra_patterns or ():
         text = _sub_counting(re.compile(pat), text, "[PATTERN]", counts, "pattern")
+    return text
+
+
+# ---------------------------------------------------------------- secrets only, for a harness
+
+KNOWN = "[SECRET:env]"
+_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----")
+_KEY_END = "-----END "
+# Values a document writes where a password goes: an upper-case shell or template variable,
+# a lower-case named slot, or a format directive. Only those shapes: a real password may
+# start with `$` or sit in brackets, so anything with mixed case or digits is masked.
+_SLOT = re.compile(r"\$\{[A-Z_][A-Z0-9_]*\}|\$[A-Z_][A-Z0-9_]*|<[a-z][a-z _-]*>|\{[a-z_]+\}|%[sd]")
+# Vendors' published documentation keys, exact, joined so this file holds neither shape.
+_DOC_VALUES = frozenset({"AK" + "IAIOSFODNN7" + "EXAMPLE",
+                         "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCY" + "EXAMPLEKEY"})
+KNOWN_MIN_CHARS = 8
+
+
+def _kept_secret(value: str) -> bool:
+    """True for a matched value that is a stand-in rather than a credential."""
+    return (bool(detect.SECRET_PLACEHOLDER.fullmatch(value)) or value.lower() in detect.SECRET_STANDINS
+            or bool(_SLOT.fullmatch(value)) or value in _DOC_VALUES)
+
+
+def _mask_private_keys(text: str, counts: dict) -> str:
+    """Mask each private-key block from BEGIN to its END line, or to the end of the text
+    when the END line is missing, as in truncated output. A plain find, so the cost is
+    linear however many BEGIN lines repeat."""
+    out, pos = [], 0
+    while (m := _KEY_BEGIN.search(text, pos)) is not None:
+        end = text.find(_KEY_END, m.end())
+        if end == -1:
+            stop = len(text)
+        else:
+            line_end = text.find("-----", end + len(_KEY_END))
+            stop = len(text) if line_end == -1 else line_end + 5
+        out += [text[pos:m.start()], SECRET]
+        counts["secret"] = counts.get("secret", 0) + 1
+        pos = stop
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def known_value_pattern(values) -> re.Pattern | None:
+    """One alternation over the known values, longest first, so a value that contains
+    another is masked whole. Values under KNOWN_MIN_CHARS are dropped, since a short value
+    such as `1` would mask ordinary text. None when no value is left."""
+    vals = sorted({v for v in values if v and len(v) >= KNOWN_MIN_CHARS}, key=len, reverse=True)
+    return re.compile("|".join(map(re.escape, vals))) if vals else None
+
+
+def mask_secrets(text: str, known: re.Pattern | None = None, counts: dict | None = None) -> str:
+    """Mask credentials in text a harness is about to hand to a model, and nothing else.
+
+    Covers private-key blocks, the secret shapes in detect.SECRET_PATTERNS, and the exact
+    known values compiled by known_value_pattern (for example the values of an agent's
+    credential-named environment variables). Unlike scrub_text it leaves email addresses,
+    phone numbers, home paths and station terms alone, because a coding agent reads those
+    as ordinary work. Stand-ins are kept: placeholders, vendors' exact documentation keys,
+    and template slots such as `${PASSWORD}`. It guards against accidental exposure only:
+    a model steered into printing a secret in an encoded form gets past any text mask."""
+    if not isinstance(text, str) or not text:
+        return text
+    counts = counts if counts is not None else {}
+    if known is not None:
+        text = _sub_counting(known, text, KNOWN, counts, "known")
+    text = _mask_private_keys(text, counts)
+    for regex in SECRET_PATTERNS[1:]:   # [0] is the private-key block, handled above
+        def repl(m, regex=regex):
+            span = (m.start(1), m.end(1)) if m.lastindex else (m.start(0), m.end(0))
+            value = m.string[span[0]:span[1]]
+            if _kept_secret(value):
+                return m.group(0)
+            counts["secret"] = counts.get("secret", 0) + 1
+            return m.group(0)[:span[0] - m.start(0)] + SECRET + m.group(0)[span[1] - m.start(0):]
+        text = regex.sub(repl, text)
     return text
 
 
@@ -597,7 +677,7 @@ LEGACY_MODES = {"tree": ["check"], "answer": ["filter"], "verify": ["check", "--
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
+    argv = detect.take_terms_file(list(sys.argv[1:] if argv is None else argv))
     if argv[:1] and argv[0] in LEGACY_MODES:
         new = LEGACY_MODES[argv[0]]
         print(f'sanitize: "{argv[0]}" is now "{" ".join(new)}"', file=sys.stderr)

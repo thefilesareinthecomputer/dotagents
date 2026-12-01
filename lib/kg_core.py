@@ -47,7 +47,9 @@ KG_FOLDER_FILES = {
         "# The knowledge-graph databases, their checkpoints and SQLite sidecars"
         " are local and rebuildable.\n"
         "# The configs and docs in this folder are committed.\n"
-        "*.db*\n"),
+        "*.db*\n"
+        "# Workspace settings that name private folders or people stay local.\n"
+        "kg.local.json\n"),
     "README.md": (
         "# .kg\n\n"
         "This folder holds the knowledge graphs that the code-kg and"
@@ -92,10 +94,16 @@ KG_FOLDER_FILES = {
         " files by name.\n"),
     "CLAUDE.md": "@AGENTS.md\n",
 }
-# What .gitignore held before the configs were committed; a folder still
-# holding it gets the current one.
+# What .gitignore held before; a folder still holding one of these word for
+# word gets the current one. The first kept the configs out of git, the
+# second predates kg.local.json.
 OLD_GITIGNORE_SEED = ("# Local and rebuildable: knowledge-graph databases,"
                       " their checkpoints and configs.\n*\n")
+PREV_GITIGNORE_SEED = (
+    "# The knowledge-graph databases, their checkpoints and SQLite sidecars"
+    " are local and rebuildable.\n"
+    "# The configs and docs in this folder are committed.\n"
+    "*.db*\n")
 
 
 def linked_store(root: Path, folder: Path, db: Path) -> str | None:
@@ -131,7 +139,8 @@ def seed_folder(folder: Path) -> None:
     names = KG_FOLDER_FILES if folder.name == KG_DIR else (".gitignore",)
     for name in names:
         path = folder / name
-        if name == ".gitignore" and holds(path, OLD_GITIGNORE_SEED):
+        if name == ".gitignore" and (holds(path, OLD_GITIGNORE_SEED)
+                                     or holds(path, PREV_GITIGNORE_SEED)):
             path.unlink(missing_ok=True)
         # The pointer imports only the AGENTS.md the engines write, never
         # one a cloned repo planted.
@@ -160,6 +169,74 @@ def config_json_text(cfg_file: Path) -> str:
             sys.exit(f"error: {cfg_file} has no ```json block")
         return m.group(1)
     return text
+
+
+# ---------- workspace config: kg.json and kg.local.json ----------
+# One config for a workspace, in its root's .kg/: kg.json is committed and
+# holds structure; kg.local.json is gitignored and holds what names private
+# folders or people. Local wins key by key; a list replaces, never appends.
+WS_CONFIG = "kg.json"
+WS_LOCAL = "kg.local.json"
+# Section -> keys it may hold; a key outside these is reported, not read.
+WS_SCHEMA = {
+    "lanes": {"extra": list, "exclude": list},
+    "search": {"test_patterns": list},
+    "links": {"linkcheck_ignore": list},
+}
+RESERVED_LANES = ("code", "root")
+
+
+def ws_config_files(root: Path) -> list[Path]:
+    """The workspace config files present at `root`, committed one first."""
+    return [p for p in (root / KG_DIR / WS_CONFIG, root / KG_DIR / WS_LOCAL)
+            if p.is_file() and not p.is_symlink()]
+
+
+def has_ws_config(folder: Path) -> bool:
+    return bool(ws_config_files(folder))
+
+
+def load_ws_config(root: Path) -> dict:
+    """{"config": merged settings, "sources": "section.key" -> file name,
+    "problems": [text]}. A file that does not parse, or a key of the wrong
+    type, is a problem and contributes nothing; the rest still loads."""
+    merged: dict = {}
+    sources: dict = {}
+    problems: list = []
+    for path in ws_config_files(root):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            problems.append(f"{path.name}: not valid JSON ({exc})")
+            continue
+        if not isinstance(data, dict):
+            problems.append(f"{path.name}: expected a JSON object")
+            continue
+        for section, body in data.items():
+            if section not in WS_SCHEMA:
+                problems.append(f"{path.name}: unknown section {section!r}")
+                continue
+            if not isinstance(body, dict):
+                problems.append(f"{path.name}: {section} must be an object")
+                continue
+            for key, value in body.items():
+                want = WS_SCHEMA[section].get(key)
+                if want is None:
+                    problems.append(f"{path.name}: unknown key"
+                                    f" {section}.{key!r}")
+                elif not isinstance(value, want) or (
+                        want is list and not all(isinstance(v, str)
+                                                 for v in value)):
+                    problems.append(f"{path.name}: {section}.{key} must be"
+                                    f" a {'list of strings' if want is list else 'object'}")
+                else:
+                    merged.setdefault(section, {})[key] = value
+                    sources[f"{section}.{key}"] = path.name
+    return {"config": merged, "sources": sources, "problems": problems}
+
+
+def ws_value(cfg: dict, section: str, key: str, default=None):
+    return (cfg.get("config", {}).get(section) or {}).get(key, default)
 
 
 class Store:
@@ -199,6 +276,23 @@ class Store:
 
     def db_path(self, root: Path) -> Path:
         return self._file(root, self.db)
+
+    def recorded_sessions(self, root: Path, limit: int = 10) -> list[str]:
+        """The newest session ids in this graph's read ledger; empty when the
+        graph or the ledger does not exist yet, or the database is a link."""
+        db = self.db_path(root)
+        if db.is_symlink() or not db.is_file():
+            return []
+        try:
+            con = ro_connect(str(db))
+            try:
+                return [r[0] for r in con.execute(
+                    "SELECT session_id FROM session_reads GROUP BY session_id"
+                    " ORDER BY MAX(rowid) DESC LIMIT ?", (limit,))]
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return []
 
     @contextlib.contextmanager
     def rebuild_lock(self, root: Path):
@@ -462,6 +556,37 @@ def render_migrate(p: dict) -> int:
     return 0
 
 
+def file_stamp(path: Path, root: Path | None = None, name: str = "") -> str:
+    """`<name>|<size>|<mtime_ns>`, the name defaulting to the path relative
+    to `root`."""
+    st = path.stat()
+    return (f"{name or path.relative_to(root).as_posix()}|{st.st_size}|"
+            f"{int(st.st_mtime_ns)}")
+
+
+def manifest_digest(root: Path, files, cfg_file: Path, extra: list[str],
+                    index_rev) -> str:
+    """The drift fingerprint both engines compare before a read: each walked
+    file's path, size and mtime, then the config file's, then the engine's
+    `extra` parts, then the index revision, hashed and sealed. The part
+    order is part of the stored value: changing it re-ingests every store
+    once."""
+    parts = [file_stamp(p, root) for p in files]
+    if cfg_file.exists():
+        parts.append(file_stamp(cfg_file, name="__config__"))
+    parts += extra
+    parts.append(f"__index__|{index_rev}")
+    digest = hashlib.sha256("\n".join(parts).encode()).hexdigest()
+    # Sealed, so a database that arrives with its folder re-ingests once.
+    return seal(digest) or digest
+
+
+def print_checkpoint(checkpoint: str | None) -> None:
+    """`ingest --keep-previous`'s first line, the same in both engines."""
+    print(f"checkpoint: {checkpoint}" if checkpoint
+          else "checkpoint: none written (no previous db to keep)")
+
+
 def write_checkpoint(live: Path, prev: Path) -> None:
     """`live` copied to `prev` through a temp file this call creates and an
     atomic rename. A planted symlink or hardlink at either name is replaced,
@@ -552,6 +677,17 @@ def term_safe(text: str) -> str:
     see cannot ride along. Newline and tab stay. The corpus and the database
     keep the text as written; this touches only what is printed."""
     return UNSAFE_RE.sub(_visible, text)
+
+
+def missing_session_error(cmd: str, sessions: list[str]) -> str:
+    """The error for a read-ledger report run without --session: where an id
+    comes from, and the ids this graph has recorded."""
+    head = (f"error: {cmd} needs --session ID (or --forget ID), the id a"
+            " search or read was run with as --session")
+    if not sessions:
+        return head + "; this graph has recorded none yet"
+    return head + "; recorded here: " + ", ".join(
+        term_safe(s) for s in sessions)
 
 
 def emit(args, payload, render) -> int:
@@ -885,6 +1021,12 @@ def fts_escape(term: str) -> str:
     return '"' + term.replace('"', '""') + '"'
 
 
+# A query made only of stopwords searches nothing. Both engines answer it the
+# same way: zero results, exit 0, and this status - never a search that ran
+# and found nothing, and never an error.
+NO_TERMS = "NO_TERMS"
+
+
 def search_rungs(phrases: list[str], terms: list[str]) -> list[tuple[str, str]]:
     """The ladder: exact phrase, then all-terms AND, then OR. The first rung
     that returns hits wins - a lower rung never dilutes a higher one."""
@@ -1154,8 +1296,70 @@ def changed_keys(new: dict, old: dict) -> dict:
 # ---------- the other engine ----------
 # Each engine reaches the other as a sibling skill folder and through its
 # command line only: `--json` out, never its database file, so a schema
-# change on one side cannot break a read on the other.
+# change on one side cannot break a read on the other. The one exception is
+# the read-only `meta` keys, which both engines write under the same names and
+# this module already reads for both (`Store.recorded_manifest`).
 SIBLING_TIMEOUT = 120
+RRF_K = 60      # reciprocal rank fusion: a hit scores 1 / (RRF_K + its rank)
+# Media and document files neither engine reads, but both link to: code-kg
+# from a literal path in code, markdown-kg from an embed or a link in a note.
+MEDIA_EXTS = frozenset({
+    "png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "avif",
+    "pdf", "mp3", "wav", "m4a", "ogg", "flac", "mp4", "mov", "mkv", "webm"})
+CODE_KG_DBS = (".kg/code-kg.db", ".code-kg/code-kg.db")
+
+
+def find_code_db(start: Path) -> Path | None:
+    """The code-kg database nearest at or above `start`, looking no higher
+    than the repo `start` is in (the first folder that holds `.git`) and never
+    as high as the home folder. A symlinked engine folder or database is
+    passed over: that engine's refresh would write wherever the link points."""
+    home = Path.home()
+    for d in (start, *start.parents):
+        if d == home:
+            break
+        dbs = [d / db for db in CODE_KG_DBS]
+        if any(db.is_file() for db in dbs) and not any(
+                db.is_symlink() or db.parent.is_symlink() for db in dbs):
+            return next(db for db in dbs if db.is_file())
+        if os.path.lexists(d / ".git"):
+            break
+    return None
+
+
+def find_code_repo(start: Path) -> Path | None:
+    """The folder whose code-kg database `find_code_db` finds."""
+    db = find_code_db(start)
+    return db.parent.parent if db else None
+
+
+def dir_arg(arg: str, kind: str) -> Path:
+    """A command's folder argument, resolved; exits naming `kind` (repo,
+    vault) when it is not a folder."""
+    path = Path(arg).expanduser().resolve()
+    if not path.is_dir():
+        sys.exit(f"error: {kind} directory not found: {arg}")
+    return path
+
+
+def meta_value(con: sqlite3.Connection, key: str) -> str | None:
+    """One value from a graph's `meta` table, which both engines keep under
+    the same keys; None when the key is absent."""
+    row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def stored_ingested_at(db: Path) -> str | None:
+    """`meta.ingested_at` of the graph database at `db`, read without
+    writing; None when there is no database or no value."""
+    try:
+        con = ro_connect(str(db))
+        try:
+            return meta_value(con, "ingested_at")
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
 
 
 def run_sibling(cli: Path, name: str, argv: tuple,
@@ -1175,6 +1379,8 @@ def run_sibling(cli: Path, name: str, argv: tuple,
         if r.returncode == 0:
             return json.loads(r.stdout), ""
         why = (r.stderr.strip().splitlines() or ["no output"])[-1][:300]
+        # the caller prints its own `error:`; one is enough
+        why = why[len("error: "):] if why.startswith("error: ") else why
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         why = type(e).__name__
     return None, f"{name} {argv[0]}: {why}"
@@ -1236,7 +1442,136 @@ def relation_ruling(args, open_db) -> int | None:
                                     f" {p['resolution']}") or 0)
 
 
+# Each engine anchors a judgment on its own unit: code-kg on a file or symbol
+# (`unit_id`, `unit_hash`), markdown-kg on a section (`section_id`,
+# `section_hash`). Both column pairs are engine constants, never user input.
+EXTRACTION_ANCHORS = {("unit_id", "unit_hash"),
+                      ("section_id", "section_hash")}
+
+
+def _anchor_cols(anchor_col: str, hash_col: str) -> None:
+    if (anchor_col, hash_col) not in EXTRACTION_ANCHORS:
+        raise ValueError(f"unknown extraction anchor {anchor_col!r}")
+
+
+def record_relation(con: sqlite3.Connection, anchor_col: str, hash_col: str,
+                    row: dict) -> dict:
+    """Write one checked relation into `extractions` and raise a conflict
+    against each hot relation with the same subject and predicate but another
+    object. `row` holds the insert columns; it must carry the anchor column,
+    `subject`, `predicate`, `object` and `quote`. A hot duplicate on the same
+    anchor is returned as `existing` and nothing is written. Commits."""
+    _anchor_cols(anchor_col, hash_col)
+    subject, predicate, obj = row["subject"], row["predicate"], row["object"]
+    dup = con.execute(
+        f"SELECT id FROM extractions WHERE kind='relation' AND {anchor_col}=?"
+        " AND subject=? AND predicate=? AND object=? AND status='hot'",
+        (row[anchor_col], subject, predicate, obj)).fetchone()
+    if dup:
+        return {"id": dup[0], "existing": True, "subject": subject,
+                "predicate": predicate, "object": obj, "conflicts": []}
+    others = [r[0] for r in con.execute(
+        "SELECT id FROM extractions WHERE kind='relation' AND subject=?"
+        " AND predicate=? AND object != ? AND status='hot' ORDER BY id",
+        (subject, predicate, obj))]
+    cols = {**row, "kind": "relation", "observed_at": now_utc(),
+            "status": "hot"}
+    for col in cols:
+        if not re.fullmatch(r"[a-z_]+", col):
+            raise ValueError(f"bad extraction column {col!r}")
+    new_id = con.execute(
+        f"INSERT INTO extractions({', '.join(cols)})"
+        f" VALUES ({', '.join('?' * len(cols))})",
+        tuple(cols.values())).lastrowid
+    seqs = [con.execute(
+        "INSERT INTO conflicts(detected_at, key, kind, a_extraction,"
+        " b_extraction, state) VALUES (?,?,'relation',?,?,'hot')",
+        (now_utc(), f"{subject}|{predicate}", other, new_id)).lastrowid
+        for other in others]
+    con.commit()
+    return {"id": new_id, "existing": False, "subject": subject,
+            "predicate": predicate, "object": obj, "conflicts": seqs}
+
+
+def reconcile_extractions(con: sqlite3.Connection, anchor_col: str,
+                          hash_col: str, current_hash) -> None:
+    """Judgments survive a rebuild. `current_hash(anchor)` gives the anchor's
+    hash now, or None when it is gone. A judgment whose anchor changed or is
+    gone goes cold with its evidence intact; one whose anchor came back
+    unchanged goes hot again; `retired` is sticky, because it records a
+    ruling that the row was wrong. Conflicts on a judgment that is not hot
+    close. Nothing is deleted."""
+    _anchor_cols(anchor_col, hash_col)
+    for eid, anchor, digest in con.execute(
+            f"SELECT id, {anchor_col}, {hash_col} FROM extractions"
+            " WHERE status != 'retired'").fetchall():
+        now = current_hash(anchor)
+        status = "hot" if now is not None and now == digest else "cold"
+        con.execute("UPDATE extractions SET status=? WHERE id=?",
+                    (status, eid))
+    con.execute("UPDATE conflicts SET state='cold' WHERE a_extraction IN"
+                " (SELECT id FROM extractions WHERE status != 'hot')"
+                " OR b_extraction IN"
+                " (SELECT id FROM extractions WHERE status != 'hot')")
+
+
+def relation_conflicts(con: sqlite3.Connection) -> list[dict]:
+    """The conflict worklist, oldest first."""
+    return [{"seq": s, "key": k, "a": a, "b": b, "state": st,
+             "resolution": res} for s, k, a, b, st, res in con.execute(
+                "SELECT seq, key, a_extraction, b_extraction, state,"
+                " resolution FROM conflicts WHERE kind='relation'"
+                " ORDER BY seq")]
+
+
+def render_relate(p: dict) -> int:
+    verb = "already recorded" if p["existing"] else "recorded"
+    print(f"{verb} #{p['id']}: {p['subject']}"
+          f" -[{p['predicate']}]-> {p['object']}")
+    for seq in p["conflicts"]:
+        print(f"conflict #{seq}: same subject and predicate already"
+              " points elsewhere - see `relations --conflicts`")
+    return 0
+
+
+def render_relations(p: dict, where, noun: str) -> int:
+    """`where(row)` says where a relation's evidence sits; `noun` names
+    what the engine calls its relations."""
+    for r in p["relations"]:
+        mark = f"  [{r['status']}]" if r["status"] != "hot" else ""
+        print(f"#{r['id']}  {r['subject']} -[{r['predicate']}]->"
+              f" {r['object']}{mark}  ({where(r)})")
+    print(f"{len(p['relations'])} {noun} relation(s)")
+    for c in p.get("conflicts", []):
+        res = f"  resolution: {c['resolution']}" if c["resolution"] else ""
+        print(f"conflict #{c['seq']} [{c['state']}]  {c['key']}"
+              f"  #{c['a']} vs #{c['b']}{res}")
+    return 0
+
+
 # ---------- graph ----------
+def bfs_levels(adj: dict, start: str, depth: int,
+               stop: frozenset | set = frozenset()) -> list[dict]:
+    """Breadth-first out to `depth` hops from `start` over `adj`
+    ({node: [(other, edge label)]}). Each node is listed once, at its
+    shallowest depth, with the node it was reached from (`via`) and that
+    edge's label. Neighbors are visited in sorted order. A node in `stop` is
+    listed but never expanded: an index note is a neighbor, not a bridge."""
+    out, seen, frontier = [], {start}, [start]
+    for d in range(1, depth + 1):
+        nxt = []
+        for node in frontier:
+            for other, label in sorted(adj.get(node, ())):
+                if other not in seen:
+                    seen.add(other)
+                    if other not in stop:
+                        nxt.append(other)
+                    out.append({"id": other, "depth": d, "via": node,
+                                "edge": label})
+        frontier = nxt
+    return out
+
+
 def bfs_path(adj: dict, a: str, b: str) -> list[str] | None:
     """The shortest path from `a` to `b` over `adj` ({node: neighbor ids}),
     or None when `b` is out of reach. Neighbors are visited in sorted order,
@@ -1388,6 +1723,56 @@ def greedy_modularity(adj: dict, deg: dict, m: float) -> dict[str, int]:
             queue((-gain(keep, other), keep, other))
     owner = {n: cid for cid, group in members.items() for n in group}
     return {n: owner[n] for n in sorted(adj)}
+
+
+def weighted_graph(pairs) -> dict[str, dict[str, float]]:
+    """An undirected weighted graph from (a, b) rows: each row adds 1 to the
+    pair in both directions, so two units joined several times weigh more.
+    Rows with an empty end or a self-loop are skipped."""
+    graph: dict[str, dict[str, float]] = {}
+    for a, b in pairs:
+        if not a or not b or a == b:
+            continue
+        for x, y in ((a, b), (b, a)):
+            graph.setdefault(x, {})
+            graph[x][y] = graph[x].get(y, 0.0) + 1.0
+    return graph
+
+
+def partition(adj: dict[str, dict[str, float]], label) -> dict:
+    """Communities of a weighted graph and the modularity of the split.
+    Groups of one are left out, and the rest are ordered by size, then by
+    `label(members)`, then by members, so two runs over one graph agree.
+    Each group is (sorted members, internal weight, external weight).
+    `placed` holds every node in a group; modularity counts each unplaced
+    node of `adj` as a group of its own."""
+    deg = {n: sum(w.values()) for n, w in adj.items()}
+    m = sum(deg.values()) / 2.0
+    groups: dict[int, list[str]] = {}
+    for node, cid in greedy_modularity(adj, deg, m).items():
+        groups.setdefault(cid, []).append(node)
+    kept = sorted((sorted(g) for g in groups.values() if len(g) > 1),
+                  key=lambda g: (-len(g), label(g), g))
+    placed = {n for g in kept for n in g}
+
+    def inside_weight(members: list[str]) -> float:
+        inside = set(members)
+        return sum(w for a in members for b, w in adj[a].items()
+                   if b in inside) / 2.0
+
+    out = []
+    for g in kept:
+        inside = set(g)
+        external = sum(w for a in g for b, w in adj[a].items()
+                       if b not in inside)
+        out.append((g, int(inside_weight(g)), int(external)))
+    q = 0.0
+    if m > 0:
+        for g in kept + [[n] for n in sorted(adj) if n not in placed]:
+            q += (inside_weight(g) / m
+                  - (sum(deg[a] for a in g) / (2.0 * m)) ** 2)
+    return {"groups": out, "modularity": round(q, 4), "placed": placed,
+            "edge_weight": int(m)}
 
 
 # ---------- tree ----------

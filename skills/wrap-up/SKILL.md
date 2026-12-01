@@ -52,10 +52,12 @@ python3 "<skill-dir>/scripts/affected_tests.py"            # --list to see the p
 Run the resource check beside it.
 - The spawn lint covers the session's files. A finding is fixed like a FAIL.
 - The reaper reports heavy processes left running with no owner. A finding goes in the report and to the user; nothing is stopped without their yes.
+- The Ollama exposure check is silent when Ollama is loopback-only, nothing forwards its port, `OLLAMA_HOST` is unset or loopback, and the firewall is on. Any output is a finding for the report and the user; nothing is changed without their yes.
 
 ```bash
 python3 "<skill-dir>/../skill-authoring/scripts/check_spawns.py" <files>   # exit 1 on a finding
 timeout 30 python3 ~/.claude/hooks/reaper.py --report                       # skip if the hook is not installed
+timeout 30 python3 ~/.claude/hooks/ollama_exposure_check.py --report        # silent when clean; skip if not installed
 ```
 
 Spawn `my-security-reviewer` with the file list and the sweep's FAIL and WARN lines in the prompt, each with what you already ruled on it; it reads the diff from git itself. Pass `model: sonnet` unless the list holds executable surface (scripts, hooks, settings, a new skill) or a claim about the outside world (a package, endpoint, version). Skip the review only when the list is under ten prose files, none under `skills/`, `specs/`, `agents/`, `commands/` or `app/`, and the sweep is clean.
@@ -70,7 +72,7 @@ Only when the session-start notice reported unprocessed mail, or the user asks: 
 
 ## 4. Notes and the reflect slate
 
-Run `notes`. Then run `reflect` through its slate (steps 1 to 3) without stopping: hold the slate for step 6. A stale in-repo claim reflect finds is fixed now, before the commit. Hold any graduation `notes` proposes (a shipped spec's or a verified learning's durable facts into `docs/`, per the `project-knowledge-vault` skill's `references/lanes.md`) for step 6 as well.
+Run `notes`. Then run `reflect` through its slate (steps 1 to 3) without stopping: hold the slate for step 6. A stale in-repo claim reflect finds is fixed now, before the commit. Hold any graduation `notes` proposes (a shipped spec's or a verified learning's durable facts into `docs/`, per the `repo` skill's `references/layout.md`) for step 6 as well.
 
 ## 5. Join and fix
 

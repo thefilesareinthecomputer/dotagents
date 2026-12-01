@@ -88,6 +88,25 @@ class SeedFolderTests(TempCase):
                          kg_core.KG_FOLDER_FILES[".gitignore"])
         self.assertEqual((kg / "README.md").read_text(), "ours\n")
 
+    def test_the_previous_seed_gains_the_local_config_line(self):
+        kg = self.tmp / ".kg"
+        kg.mkdir()
+        (kg / ".gitignore").write_text(kg_core.PREV_GITIGNORE_SEED)
+        kg_core.seed_folder(kg)
+        self.assertIn("kg.local.json", (kg / ".gitignore").read_text().split())
+
+    def test_workspace_config_merges_local_over_committed_and_reports_problems(self):
+        kg = self.tmp / ".kg"
+        kg.mkdir()
+        (kg / "kg.json").write_text('{"lanes": {"extra": ["a"], "exclude": ["b"]}, "search": {"test_patterns": 3}}')
+        (kg / "kg.local.json").write_text('{"lanes": {"exclude": ["c"]}}')
+        got = kg_core.load_ws_config(self.tmp)
+        self.assertEqual(got["config"]["lanes"], {"extra": ["a"], "exclude": ["c"]})
+        self.assertEqual(got["sources"]["lanes.exclude"], "kg.local.json")
+        self.assertIn("search.test_patterns must be a list of strings", " ".join(got["problems"]))
+        (kg / "kg.json").write_text("{not json")
+        self.assertIn("not valid JSON", kg_core.load_ws_config(self.tmp)["problems"][0])
+
     def test_an_existing_gitignore_is_never_rewritten(self):
         kg = self.tmp / ".kg"
         kg.mkdir()
@@ -142,6 +161,53 @@ class StoreTests(TempCase):
             "SELECT name FROM sqlite_master WHERE type='table'")]
         con.close()
         self.assertEqual(tables, ["keep"])
+
+
+class SessionLedgerTests(TempCase):
+    def _store_with(self, ids):
+        root = self.tmp / "repo"
+        (root / ".kg").mkdir(parents=True)
+        store = kg_core.Store("code-kg", "repo", legacy={})
+        con = sqlite3.connect(store.db_path(root))
+        con.execute("CREATE TABLE session_reads (session_id TEXT, x TEXT)")
+        con.executemany("INSERT INTO session_reads VALUES (?, 'a')",
+                        [(i,) for i in ids])
+        con.commit()
+        con.close()
+        return store, root
+
+    def test_recorded_sessions_newest_first_and_distinct(self):
+        store, root = self._store_with(["run-1", "run-2", "run-1", "run-3"])
+        self.assertEqual(store.recorded_sessions(root),
+                         ["run-3", "run-1", "run-2"])
+
+    def test_recorded_sessions_without_a_graph_or_ledger(self):
+        store = kg_core.Store("code-kg", "repo", legacy={})
+        self.assertEqual(store.recorded_sessions(self.tmp / "none"), [])
+        root = self.tmp / "bare"
+        (root / ".kg").mkdir(parents=True)
+        sqlite3.connect(store.db_path(root)).close()
+        self.assertEqual(store.recorded_sessions(root), [])
+
+    @needs_symlinks
+    def test_recorded_sessions_ignores_a_linked_database(self):
+        store, root = self._store_with(["run-1"])
+        db = store.db_path(root)
+        moved = self.tmp / "elsewhere.db"
+        db.rename(moved)
+        os.symlink(moved, db)
+        self.assertEqual(store.recorded_sessions(root), [])
+
+    def test_missing_session_error_names_the_source_and_the_ids(self):
+        none = kg_core.missing_session_error("reads", [])
+        self.assertIn("reads needs --session ID", none)
+        self.assertIn("recorded none yet", none)
+        some = kg_core.missing_session_error("coverage", ["run-2", "run-1"])
+        self.assertTrue(some.endswith("recorded here: run-2, run-1"))
+
+    def test_missing_session_error_escapes_invisible_text(self):
+        msg = kg_core.missing_session_error("reads", ["a\x1b[2Jb"])
+        self.assertNotIn("\x1b", msg)
 
 
 class GlobTests(unittest.TestCase):
@@ -427,6 +493,238 @@ class ClusteringTests(unittest.TestCase):
 
     def test_empty_graph(self):
         self.assertEqual(kg_core.greedy_modularity({}, {}, 0.0), {})
+
+
+class CodeStoreLookupTests(TempCase):
+    """find_code_db / find_code_repo: the code graph nearest a path, which
+    markdown-kg and the kg front door both locate without calling code-kg."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.tmp / "repo"
+        self.sub = self.repo / "docs" / "notes"
+        self.sub.mkdir(parents=True)
+        (self.repo / ".git").mkdir()
+
+    def store(self, folder: str) -> Path:
+        (self.repo / folder).mkdir()
+        db = self.repo / folder / "code-kg.db"
+        db.write_bytes(b"")
+        return db
+
+    def test_finds_the_store_above_the_start(self):
+        db = self.store(".kg")
+        self.assertEqual(kg_core.find_code_db(self.sub), db)
+        self.assertEqual(kg_core.find_code_repo(self.sub), self.repo)
+
+    def test_the_current_folder_wins_over_the_legacy_one(self):
+        db = self.store(".kg")
+        self.store(".code-kg")
+        self.assertEqual(kg_core.find_code_db(self.repo), db)
+
+    def test_a_legacy_store_is_found(self):
+        db = self.store(".code-kg")
+        self.assertEqual(kg_core.find_code_db(self.sub), db)
+        self.assertEqual(kg_core.find_code_repo(self.sub), self.repo)
+
+    def test_the_walk_stops_at_the_repo(self):
+        (self.tmp / ".kg").mkdir()
+        (self.tmp / ".kg" / "code-kg.db").write_bytes(b"")
+        self.assertIsNone(kg_core.find_code_db(self.sub))
+        self.assertIsNone(kg_core.find_code_repo(self.sub))
+
+    @needs_symlinks
+    def test_a_symlinked_store_is_passed_over(self):
+        real = self.tmp / "elsewhere"
+        real.mkdir()
+        (real / "code-kg.db").write_bytes(b"")
+        (self.repo / ".kg").symlink_to(real)
+        self.assertIsNone(kg_core.find_code_db(self.sub))
+
+
+class StoredIngestedAtTests(TempCase):
+    def test_reads_the_meta_value_without_writing(self):
+        db = self.tmp / "g.db"
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
+        con.execute("INSERT INTO meta VALUES ('ingested_at', '2026-11-28T00:00:00Z')")
+        con.commit()
+        con.close()
+        before = db.stat().st_mtime_ns
+        self.assertEqual(kg_core.stored_ingested_at(db), "2026-11-28T00:00:00Z")
+        self.assertEqual(db.stat().st_mtime_ns, before)
+
+    def test_a_missing_or_empty_database_has_none(self):
+        self.assertIsNone(kg_core.stored_ingested_at(self.tmp / "absent.db"))
+        empty = self.tmp / "empty.db"
+        empty.write_bytes(b"")
+        self.assertIsNone(kg_core.stored_ingested_at(empty))
+        self.assertFalse((self.tmp / "absent.db").exists())
+
+
+class SharedArgAndMetaTests(TempCase):
+    def test_dir_arg_resolves_a_folder_and_names_the_kind_when_missing(self):
+        self.assertEqual(kg_core.dir_arg(str(self.tmp), "repo"), self.tmp.resolve())
+        with self.assertRaises(SystemExit) as cm:
+            kg_core.dir_arg(str(self.tmp / "nope"), "vault")
+        self.assertIn("vault directory not found", str(cm.exception.code))
+
+    def test_meta_value_reads_one_key_or_none(self):
+        con = sqlite3.connect(":memory:")
+        con.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
+        con.execute("INSERT INTO meta VALUES ('ingested_at', 'x')")
+        self.assertEqual(kg_core.meta_value(con, "ingested_at"), "x")
+        self.assertIsNone(kg_core.meta_value(con, "absent"))
+
+
+class FusionConstantTests(unittest.TestCase):
+    def test_one_constant_for_every_fusion(self):
+        self.assertEqual(kg_core.RRF_K, 60)
+
+
+class ManifestDigestTests(TempCase):
+    def test_parts_in_order_files_config_extra_index(self):
+        import hashlib
+        root = Path(self.tmp)
+        (root / "a.md").write_text("x", encoding="utf-8")
+        cfg = root / "cfg.json"
+        cfg.write_text("{}", encoding="utf-8")
+        got = kg_core.manifest_digest(root, [root / "a.md"], cfg,
+                                      ["__extra__"], 7)
+        a, c = (root / "a.md").stat(), cfg.stat()
+        text = "\n".join([f"a.md|{a.st_size}|{a.st_mtime_ns}",
+                          f"__config__|{c.st_size}|{c.st_mtime_ns}",
+                          "__extra__", "__index__|7"])
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        self.assertEqual(got, kg_core.seal(digest) or digest)
+        self.assertNotEqual(got, kg_core.manifest_digest(
+            root, [root / "a.md"], cfg, [], 7))
+
+
+class BfsLevelsTests(unittest.TestCase):
+    ADJ = {"a": [("b", "x"), ("hub", "x")], "b": [("a", "x"), ("c", "y")],
+           "c": [("b", "y")], "hub": [("a", "x"), ("d", "x")],
+           "d": [("hub", "x")]}
+
+    def test_levels_carry_via_and_edge(self):
+        self.assertEqual(kg_core.bfs_levels(self.ADJ, "a", 2), [
+            {"id": "b", "depth": 1, "via": "a", "edge": "x"},
+            {"id": "hub", "depth": 1, "via": "a", "edge": "x"},
+            {"id": "c", "depth": 2, "via": "b", "edge": "y"},
+            {"id": "d", "depth": 2, "via": "hub", "edge": "x"}])
+
+    def test_a_stop_node_is_listed_but_not_expanded(self):
+        ids = [r["id"] for r in kg_core.bfs_levels(self.ADJ, "a", 3,
+                                                   stop={"hub"})]
+        self.assertEqual(ids, ["b", "hub", "c"])
+
+
+class WeightedPartitionTests(unittest.TestCase):
+    def test_weighted_graph_counts_each_row_both_ways(self):
+        g = kg_core.weighted_graph([("a", "b"), ("b", "a"), ("a", "a"),
+                                    ("a", None), ("b", "c")])
+        self.assertEqual(g, {"a": {"b": 2.0}, "b": {"a": 2.0, "c": 1.0},
+                             "c": {"b": 1.0}})
+
+    def test_partition_two_cliques_and_a_loner(self):
+        rows = [(x, y) for grp in ("abc", "xyz") for x in grp for y in grp
+                if x < y] + [("c", "x")]
+        split = kg_core.partition(kg_core.weighted_graph(rows), min)
+        self.assertEqual(split["groups"], [(["a", "b", "c"], 3, 1),
+                                           (["x", "y", "z"], 3, 1)])
+        self.assertEqual(split["placed"], set("abcxyz"))
+        self.assertEqual(split["edge_weight"], 7)
+        self.assertGreater(split["modularity"], 0.3)
+
+    def test_partition_of_an_empty_graph(self):
+        self.assertEqual(kg_core.partition({}, min),
+                         {"groups": [], "modularity": 0.0, "placed": set(),
+                          "edge_weight": 0})
+
+
+class RecordedRelationTests(unittest.TestCase):
+    """The shared write, reconcile and conflict rules, on a section-anchored
+    table like markdown-kg's."""
+
+    def setUp(self):
+        self.con = sqlite3.connect(":memory:")
+        self.con.execute(
+            "CREATE TABLE extractions(id INTEGER PRIMARY KEY, section_id TEXT,"
+            " section_hash TEXT, kind TEXT, subject TEXT, predicate TEXT,"
+            " object TEXT, quote TEXT, observed_at TEXT, status TEXT)")
+        self.con.execute(
+            "CREATE TABLE conflicts(seq INTEGER PRIMARY KEY, detected_at TEXT,"
+            " key TEXT, kind TEXT, a_extraction INT, b_extraction INT,"
+            " state TEXT, resolution TEXT)")
+
+    def record(self, obj, anchor="s1", digest="h1"):
+        return kg_core.record_relation(
+            self.con, "section_id", "section_hash",
+            {"section_id": anchor, "section_hash": digest, "subject": "a",
+             "predicate": "uses", "object": obj, "quote": "q"})
+
+    def status(self, rid):
+        return self.con.execute("SELECT status FROM extractions WHERE id=?",
+                                (rid,)).fetchone()[0]
+
+    def test_duplicate_returns_existing_and_writes_nothing(self):
+        first = self.record("b")
+        again = self.record("b")
+        self.assertEqual((again["id"], again["existing"]), (first["id"], True))
+        self.assertEqual(self.con.execute(
+            "SELECT COUNT(*) FROM extractions").fetchone()[0], 1)
+
+    def test_other_object_raises_a_conflict(self):
+        first = self.record("b")
+        second = self.record("c")
+        self.assertEqual(len(second["conflicts"]), 1)
+        [c] = kg_core.relation_conflicts(self.con)
+        self.assertEqual((c["key"], c["a"], c["b"], c["state"]),
+                         ("a|uses", first["id"], second["id"], "hot"))
+
+    def test_reconcile_cools_changed_and_gone_and_rewarms(self):
+        rid = self.record("b")["id"]
+        self.record("c")
+        kg_core.reconcile_extractions(self.con, "section_id", "section_hash",
+                                      {"s1": "h2"}.get)
+        self.assertEqual(self.status(rid), "cold")
+        self.assertEqual(kg_core.relation_conflicts(self.con)[0]["state"],
+                         "cold")
+        kg_core.reconcile_extractions(self.con, "section_id", "section_hash",
+                                      {"s1": "h1"}.get)
+        self.assertEqual(self.status(rid), "hot")
+
+    def test_a_gone_anchor_is_cold_even_when_the_stored_hash_is_null(self):
+        rid = self.record("b", digest=None)["id"]
+        kg_core.reconcile_extractions(self.con, "section_id", "section_hash",
+                                      {}.get)
+        self.assertEqual(self.status(rid), "cold")
+
+    def test_retired_stays_retired(self):
+        rid = self.record("b")["id"]
+        kg_core.retire_relation(self.con, rid)
+        kg_core.reconcile_extractions(self.con, "section_id", "section_hash",
+                                      {"s1": "h1"}.get)
+        self.assertEqual(self.status(rid), "retired")
+
+    def test_unknown_anchor_columns_are_refused(self):
+        with self.assertRaises(ValueError):
+            kg_core.reconcile_extractions(self.con, "id; DROP", "x", {}.get)
+        with self.assertRaises(ValueError):
+            kg_core.record_relation(self.con, "section_id", "section_hash", {
+                "section_id": "s", "subject": "a", "predicate": "p",
+                "object": "b", "quote": "q", "bad col": 1})
+
+    def test_renderers_keep_each_engine_wording(self):
+        p = {"relations": [{"id": 1, "subject": "a", "predicate": "p",
+                            "object": "b", "status": "cold", "line": 4}],
+             "conflicts": []}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            kg_core.render_relations(p, lambda r: f"line {r['line']}",
+                                     "recorded")
+        self.assertEqual(out.getvalue(), "#1  a -[p]-> b  [cold]  (line 4)\n"
+                                         "1 recorded relation(s)\n")
 
 
 if __name__ == "__main__":

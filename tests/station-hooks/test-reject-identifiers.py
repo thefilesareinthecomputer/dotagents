@@ -9,6 +9,7 @@ Run: python3 tests/station-hooks/test-reject-identifiers.py
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,10 +29,10 @@ class TestGuardedPaths(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_hook(self, path, text, **env):
+    def run_hook(self, path, text, hook=None, **env):
         payload = {"tool_name": "Write", "tool_input": {"file_path": path, "content": text}}
-        r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), capture_output=True,
-                           text=True, env=dict(os.environ, IDENTIFIER_TERMS_FILE=str(self.terms), **env))
+        r = subprocess.run([sys.executable, str(hook or HOOK), "--terms-file", str(self.terms)],
+                           input=json.dumps(payload), capture_output=True, text=True, env=dict(os.environ, **env))
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
@@ -53,9 +54,18 @@ class TestGuardedPaths(unittest.TestCase):
         self.assertNotIn("583920", out)
 
     def test_missing_engine_stays_silent(self):
+        lone = Path(self.tmp.name) / "lone"
+        lone.mkdir()
+        shutil.copy(HOOK, lone / HOOK.name)            # a copy with no sanitize skill beside it
+        self.assertEqual(self.run_hook("/x/.agents/skills/s/SKILL.md", f"about {TERM}", hook=lone / HOOK.name), "")
+
+    def test_no_environment_variable_redirects_the_hook(self):
+        stub = Path(self.tmp.name) / "stub"
+        stub.mkdir()
+        (stub / "detect.py").write_text("raise SystemExit('stub loaded')\n")
         out = self.run_hook("/x/.agents/skills/s/SKILL.md", f"about {TERM}",
-                            SANITIZE_SCRIPTS="/nonexistent/sanitize/scripts")
-        self.assertEqual(out, "")
+                            SANITIZE_SCRIPTS=str(stub), IDENTIFIER_TERMS_FILE=str(stub / "none.txt"))
+        self.assertIn("a project alias", out)
 
 
 if __name__ == "__main__":

@@ -14,13 +14,12 @@ spaces, variation selectors, interlinear annotation marks, private use.
 Exit 2 blocks the tool call and feeds stderr back to the model.
 
 The codepoint table is the sanitize skill's (skills/sanitize/scripts/detect.py, the one
-rule source), found beside this hook's folder (SANITIZE_SCRIPTS overrides, for tests).
+rule source), found beside this hook's folder; no environment variable moves it.
 This hook blocks every row of it, a BOM at offset 0 included. When the table cannot
 load, the write proceeds and the model is told the check did not run.
 """
 import importlib.util
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -28,9 +27,7 @@ from pathlib import Path
 def load_detect():
     """The engine by exact file path: a missing folder must not import some other
     module that happens to be named `detect`."""
-    base = Path(os.environ.get("SANITIZE_SCRIPTS") or
-                Path(__file__).resolve().parent.parent / "skills" / "sanitize" / "scripts")
-    path = base / "detect.py"
+    path = Path(__file__).resolve().parent.parent / "skills" / "sanitize" / "scripts" / "detect.py"
     if not path.is_file():
         raise FileNotFoundError("detect.py")
     spec = importlib.util.spec_from_file_location("detect", path)

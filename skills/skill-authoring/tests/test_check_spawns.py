@@ -28,6 +28,49 @@ def rules(src: str, path: Path = PROD) -> list[str]:
     return [rule for _, rule, _ in cs.scan_python(path, textwrap.dedent(src))]
 
 
+class ScanCost(unittest.TestCase):
+    def test_a_large_file_scans_in_linear_time(self):
+        # Every call node used to re-split the whole file to read its first
+        # argument, so the scan grew with lines times calls.
+        body = "".join(f"x{i} = len(str({i}))\n" for i in range(20000))
+        src = "import subprocess\n" + body + "subprocess.run(['git'], timeout=5)\n"
+        import time
+        started = time.monotonic()
+        self.assertEqual(rules(src), ["ok:short"])
+        self.assertLess(time.monotonic() - started, 3.0)
+
+    def test_details_match_the_source_text_exactly(self):
+        src = ("import subprocess\n"
+               "subprocess.run(['echo', 'café — ok'],\n"
+               "               timeout=5)\r\n"
+               "subprocess.Popen([\n    'a',\n    'b'])\n")
+        got = [d for _, _, d in cs.scan_python(PROD, src)]
+        self.assertEqual(got, ["subprocess.run(['echo', 'café — ok'])",
+                               "subprocess.Popen([\n    'a',\n    'b'])"])
+
+
+class FailsLoud(unittest.TestCase):
+    """A file the lint cannot read is a finding, never an empty result: an
+    empty result reads as "no spawns here"."""
+
+    def scan(self, data: bytes, name: str = "tool.py") -> list[str]:
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / name
+            p.write_bytes(data)
+            return [rule for _, rule, _ in cs.scan(p)]
+
+    def test_a_bom_prefixed_file_is_still_linted(self):
+        bom = b"\xef\xbb\xbf"
+        self.assertEqual(self.scan(bom + b"import subprocess\nsubprocess.Popen(['x'])\n"),
+                         ["raw-popen"])
+
+    def test_a_file_that_does_not_parse_is_a_finding(self):
+        self.assertEqual(self.scan(b"def broken(:\n    pass\n"), ["parse-error"])
+
+    def test_a_file_that_is_not_utf8_is_a_finding(self):
+        self.assertEqual(self.scan(b"x = '\xff\xfe'\n"), ["unreadable"])
+
+
 class PythonRules(unittest.TestCase):
     def test_short_call_with_timeout_passes(self):
         self.assertEqual(rules("import subprocess\nsubprocess.run(['git', 'status'], timeout=30)\n"),
@@ -72,8 +115,10 @@ class PythonRules(unittest.TestCase):
         src = "subprocess.Popen(argv)\nsubprocess.run(argv)\nsubprocess.run(['claude', '-p'], timeout=5)\n"
         self.assertEqual(rules(src, TEST), ["ok:guard-internal", "ok:test-no-timeout", "ok:short"])
 
-    def test_syntax_error_yields_nothing(self):
-        self.assertEqual(rules("def broken(:\n"), [])
+    def test_syntax_error_is_reported_not_skipped(self):
+        # An unparsed file is unlinted; it used to return no sites, which
+        # read as "no spawns here".
+        self.assertEqual(rules("def broken(:\n"), ["parse-error"])
 
 
 class ShellRules(unittest.TestCase):

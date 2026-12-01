@@ -571,6 +571,18 @@ class TestSymbolLiveness(FixtureCase):
         self.assertNotIn(f"{hub}::Walker.visit_Name",
                          dead["no_resolved_use"])
 
+    def test_a_property_read_as_an_attribute_is_a_name_match(self):
+        meter = "src/tidelog/meter.py"
+        (self.repo / meter).write_text(
+            "class Meter:\n    @property\n    def level(self):\n"
+            "        return 1\n\n    @property\n    def unread(self):\n"
+            "        return 2\n\n\ndef show(m):\n    return m.level\n\n\n"
+            "SHOWN = show\n", encoding="utf-8")
+        dead = self.json("dead", "--symbols")
+        self.assertIn(f"{meter}::Meter.level", dead["name_matched_only"])
+        self.assertNotIn(f"{meter}::Meter.level", dead["no_resolved_use"])
+        self.assertIn(f"{meter}::Meter.unread", dead["no_resolved_use"])
+
     def test_a_builtin_base_hides_no_dead_method(self):
         odd = "src/tidelog/odd.py"
         (self.repo / odd).write_text(

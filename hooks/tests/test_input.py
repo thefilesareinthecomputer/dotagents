@@ -67,7 +67,7 @@ class Tables(unittest.TestCase):
     def test_tool_class_patterns(self):
         cases = {"MultiEdit": "file-write", "NotebookEdit": "file-write", "Grep": "search", "Glob": "search",
                  "Agent": "agent", "Workflow": "agent", "mcp__playwright__browser_click": "mcp",
-                 "WebSearch": "other", "": "other"}
+                 "WebSearch": "web-search", "WebFetch": "web", "": "other"}
         for name, cls in cases.items():
             self.assertEqual(hi.tool_class("claude-code", name), cls, name)
 

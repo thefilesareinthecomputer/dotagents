@@ -3,9 +3,12 @@
 Behavior tests run against a temporary copy of tests/fixture-repo so the
 committed fixture never grows a .kg folder.
 """
+import contextlib
+import io
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -829,6 +832,171 @@ class TestGoPackageCohesion(unittest.TestCase):
         self.assertEqual(report["tiers"]["unreachable"], [])
 
 
+class TestScriptSiblingImports(unittest.TestCase):
+    """A script in a folder that is no package imports a sibling by bare
+    name, as Python allows; the sibling is reached, not unreachable. A
+    package module keeps the root-only rule."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmpdir = tempfile.mkdtemp()
+        cls.repo = Path(cls.tmpdir) / "repo"
+        files = {
+            "tools/run.py": "import helper\n\nif __name__ == '__main__':\n"
+                            "    helper.go()\n",
+            "tools/helper.py": "def go():\n    return 1\n",
+            "pkg/__init__.py": "",
+            "pkg/mod.py": "import sib\n",
+            "pkg/sib.py": "X = 1\n",
+        }
+        for rel, text in files.items():
+            (cls.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (cls.repo / rel).write_text(text, encoding="utf-8")
+        code_kg.ingest(cls.repo)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmpdir, ignore_errors=True)
+
+    def edge(self, src: str, target: str) -> tuple:
+        con = sqlite3.connect(code_kg.STORE.db_path(self.repo))
+        row = con.execute("SELECT dst, status FROM edges WHERE src=? AND"
+                          " target=?", (src, target)).fetchone()
+        con.close()
+        return row
+
+    def test_a_script_finds_its_sibling_and_the_sibling_is_live(self):
+        self.assertEqual(self.edge("tools/run.py", "helper"),
+                         ("tools/helper.py", "resolved"))
+        tiers = code_kg.dead_report(self.repo)["tiers"]
+        self.assertNotIn("tools/helper.py", tiers["unreachable"])
+
+    def test_a_package_module_does_not_import_a_sibling_by_bare_name(self):
+        self.assertNotEqual(self.edge("pkg/mod.py", "sib")[1], "resolved")
+
+
+class TestSysPathImports(unittest.TestCase):
+    """A script that puts a folder on sys.path from __file__, or loads a file
+    by path, before importing: the import reaches the file. Forms that cannot
+    be read statically stay unresolved."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmpdir = tempfile.mkdtemp()
+        cls.repo = Path(cls.tmpdir) / "repo"
+        files = {
+            "app/cli/main.py": (
+                "import sys\nfrom pathlib import Path\n"
+                "LIB = str(Path(__file__).resolve().parents[2] / 'shared')\n"
+                "sys.path.insert(0, LIB)\nimport common\nfrom util import Z\n"),
+            "app/cli/other.py": (
+                "import os, sys\n"
+                "sys.path.append(os.path.join(os.path.dirname(os.path.dirname(__file__)), 'extras'))\n"
+                "import thing\n"),
+            "app/cli/loader.py": (
+                "import importlib.util\nfrom pathlib import Path\n"
+                "spec = importlib.util.spec_from_file_location('plug', Path(__file__).parent / 'plug.py')\n"),
+            "app/cli/plug.py": "X = 1\n",
+            "app/cli/dynamic.py": "import sys\nsys.path.insert(0, sys.argv[1])\nimport nowhere\n",
+            "app/cli/escape.py": "import sys\nfrom pathlib import Path\n"
+                                 "sys.path.insert(0, str(Path(__file__).parents[9]))\nimport outside\n",
+            "app/extras/thing.py": "Y = 2\n",
+            "shared/common.py": "def f():\n    return 1\n",
+            "shared/util.py": "Z = 3\n",
+        }
+        for rel, text in files.items():
+            (cls.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (cls.repo / rel).write_text(text, encoding="utf-8")
+        code_kg.ingest(cls.repo)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmpdir, ignore_errors=True)
+
+    def edges(self, src: str) -> dict:
+        con = sqlite3.connect(code_kg.STORE.db_path(self.repo))
+        rows = con.execute("SELECT target, dst, status FROM edges WHERE src=?", (src,)).fetchall()
+        con.close()
+        return {t: (d, s) for t, d, s in rows}
+
+    def test_a_folder_put_on_sys_path_from_file_resolves_imports(self):
+        got = self.edges("app/cli/main.py")
+        self.assertEqual(got["common"], ("shared/common.py", "resolved"))
+        self.assertEqual(got["util"], ("shared/util.py", "resolved"))
+
+    def test_os_path_join_and_dirname_chains_resolve(self):
+        self.assertEqual(self.edges("app/cli/other.py")["thing"], ("app/extras/thing.py", "resolved"))
+
+    def test_spec_from_file_location_links_the_loaded_file(self):
+        self.assertIn("app/cli/plug.py", {d for d, _ in self.edges("app/cli/loader.py").values()})
+
+    def test_a_runtime_or_out_of_repo_path_stays_unresolved(self):
+        self.assertNotEqual(self.edges("app/cli/dynamic.py")["nowhere"][1], "resolved")
+        self.assertNotEqual(self.edges("app/cli/escape.py")["outside"][1], "resolved")
+
+
+class TestPerFileCutIsReported(unittest.TestCase):
+    def test_search_names_the_hits_per_file_dropped(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / "pumps.py").write_text(
+            "".join(f"def prime_pump_{i}():\n    return {i}\n\n\n"
+                    for i in range(4)), encoding="utf-8")
+        code_kg.ingest(tmp)
+        got = code_kg.search(tmp, "prime pump", limit=10, per_file=1)
+        self.assertEqual(len(got["results"]), 1)
+        self.assertGreater(got["per_file_dropped"], 0)
+        self.assertNotIn("per_file_dropped",
+                         code_kg.search(tmp, "prime pump", limit=10))
+
+
+class TestMediaReferences(unittest.TestCase):
+    """A literal path in code to a media file in the repo links to it, so
+    `importers <asset>` answers where an image or recording is used."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmpdir = tempfile.mkdtemp()
+        cls.repo = Path(cls.tmpdir) / "repo"
+        (cls.repo / "assets").mkdir(parents=True)
+        (cls.repo / "assets" / "logo.png").write_bytes(b"\x89PNG\r\n")
+        (cls.repo / "assets" / "intro.mp3").write_bytes(b"ID3")
+        (cls.repo / "app.py").write_text(
+            'LOGO = "assets/logo.png"\n'
+            'MISSING = "assets/gone.png"\n'
+            "def intro():\n"
+            '    return open("assets/intro.mp3", "rb")\n', encoding="utf-8")
+        (cls.repo / "page.html").write_text(
+            '<img src="assets/logo.png">\n', encoding="utf-8")
+        code_kg.ingest(cls.repo)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmpdir, ignore_errors=True)
+
+    def importers(self, asset: str) -> list:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code_kg.main(["importers", str(self.repo), asset, "--json"])
+        return sorted((r["src"], r["kind"]) for r in json.loads(out.getvalue()))
+
+    def test_code_that_names_an_asset_links_to_it(self):
+        self.assertEqual(self.importers("assets/logo.png"),
+                         [("app.py", "path-ref"), ("page.html", "link")])
+        self.assertEqual(self.importers("intro.mp3"), [("app.py", "path-ref")])
+
+    def test_a_path_to_no_file_makes_no_edge(self):
+        con = sqlite3.connect(code_kg.STORE.db_path(self.repo))
+        rows = con.execute("SELECT count(*) FROM edges"
+                           " WHERE target='assets/gone.png'").fetchone()[0]
+        con.close()
+        self.assertEqual(rows, 0)
+
+    def test_an_asset_is_still_not_a_parsed_file(self):
+        with self.assertRaises(SystemExit):
+            code_kg.main(["read", str(self.repo), "assets/logo.png"])
+
+
 class TestSearchRelaxation(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -857,6 +1025,16 @@ class TestSearchRelaxation(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.tmpdir, ignore_errors=True)
+
+    def test_payload_carries_ingest_time_and_candidate_total(self):
+        r = code_kg.search(self.repo, "omega sigma shared", limit=1)
+        self.assertEqual(len(r["results"]), 1)
+        self.assertGreaterEqual(r["total"], 3)
+        con = sqlite3.connect(code_kg.STORE.db_path(self.repo))
+        stored = con.execute("SELECT value FROM meta"
+                             " WHERE key='ingested_at'").fetchone()[0]
+        con.close()
+        self.assertEqual(r["ingested_at"], stored)
 
     def test_thin_rung_relaxes_and_labels(self):
         r = code_kg.search(self.repo, "alpha beta gamma delta")
@@ -1810,6 +1988,28 @@ class TestCli(unittest.TestCase):
         out = self.run_cli("coverage", str(self.repo), "run")
         self.assertEqual(out.returncode, 1)
         self.assertIn("--yes", out.stderr)
+
+    def test_read_json_carries_the_target_range_and_text(self):
+        self.run_cli("ingest", str(self.repo))
+        out = self.run_cli("read", str(self.repo), "--json",
+                           "app/helpers.py::clamp_flow")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        got = json.loads(out.stdout)
+        self.assertEqual(got["target"], "app/helpers.py::clamp_flow")
+        self.assertEqual(got["file"], "app/helpers.py")
+        self.assertIn("def clamp_flow", got["text"])
+        a, b = map(int, got["lines"].split("-"))
+        self.assertEqual(b - a + 1, len(got["text"].splitlines()))
+        # A range past the end is clamped to the file.
+        out = self.run_cli("read", str(self.repo), "--json",
+                           "app/helpers.py:1-99999")
+        got = json.loads(out.stdout)
+        self.assertEqual(got["target"], "app/helpers.py:1-99999")
+        self.assertEqual(int(got["lines"].split("-")[1]),
+                         len(got["text"].splitlines()))
+        # Plain text keeps its header form.
+        out = self.run_cli("read", str(self.repo), "app/helpers.py:1-2")
+        self.assertTrue(out.stdout.startswith("# app/helpers.py:1-2\n"))
 
     def test_index_idempotent(self):
         self.run_cli("ingest", str(self.repo))
