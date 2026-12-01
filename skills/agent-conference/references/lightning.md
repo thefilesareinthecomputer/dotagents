@@ -1,6 +1,6 @@
 # Lightning round
 
-The conference is over. You sat on its panel: in each topic below you answered the question on your own, then ranked every answer blind, and a chair wrote a synthesis. This brief holds everything the panel produced. Each topic has every answer under the chair's neutral label (P1, P2, and so on), a grid of how every reviewer ranked every answer, and the chair's synthesis. The labels are a fresh random order in each topic, so the brief tells you which label is yours in each one.
+The conference is over. You sat on its panel: in each topic below the members answered the question on their own, then ranked every answer blind, and a chair wrote a synthesis. This brief holds everything the panel produced. Each topic has every answer under the chair's neutral label (P1, P2, and so on), a grid of how every reviewer ranked every answer, and the chair's synthesis. The labels are a fresh random order in each topic, so the brief tells you which label is yours in each one.
 
 This is a short brainstorming round. It changes no answer, ranking or ruling, and it asks two questions.
 

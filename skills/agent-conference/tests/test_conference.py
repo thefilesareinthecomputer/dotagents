@@ -2063,7 +2063,9 @@ class TestLightning(Base):
         self.assertNotIn("lightning", r.stdout)
 
     def test_opted_in_at_the_start_a_headless_chair_runs_the_round_after_its_synthesis(self):
-        r = self.run_conference(extra=["--lightning"])
+        responses = {m: {"stage2": ALL} for m in MEMBERS}
+        responses["claude"]["chair"] = "Synthesis ruling R1: keep P1 and P2."   # a chair names P-labels only
+        r = self.run_conference(responses, extra=["--lightning"])
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         calls = self.round_calls()
         seats = [c for c in calls if not c["brief"].endswith("chair-brief.md")]
@@ -2091,6 +2093,7 @@ class TestLightning(Base):
         self.assertEqual(state["status"], "done")
         self.assertEqual(sorted(state["labels"].values()), sorted(MEMBERS))
         chair_brief = (self.out / "lightning" / "chair-brief.md").read_text()
+        self.assertIn("## Topic: q\n\nSynthesis ruling R1", chair_brief)   # so it can name an undercut ruling
         for m in MEMBERS:
             self.assertNotIn(m, chair_brief)
         folder, rdir = self.published()
@@ -2163,6 +2166,16 @@ class TestLightning(Base):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("chair record does not match", r.stderr)
         self.assertFalse([c for c in self.round_calls() if c["brief"].endswith("chair-brief.md")])
+
+    def test_a_round_that_stops_under_finalize_folds_in_as_partial_and_the_run_stands(self):
+        self.assertEqual(self.run_conference(extra=["--chair", "session", "--lightning"]).returncode, 0)
+        (self.out / "synthesis.md").write_text("Synthesis naming " + ", ".join(self.plabel(m) for m in MEMBERS) + ".\n")
+        (self.out / "lightning").mkdir()
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({m: {"stage2": ALL} for m in MEMBERS}))
+        fz = subprocess.run([*RUN, "finalize", "--run", str(self.out)], env=env, text=True, capture_output=True, timeout=120)
+        self.assertEqual(fz.returncode, 3, fz.stderr + fz.stdout)
+        self.assertIn("remove it to run the round again", fz.stdout)
+        self.assertEqual(json.loads((self.out / "run.json").read_text())["status"], "done")
 
     def test_a_seat_that_fails_the_round_leaves_it_partial(self):
         responses = {m: {"stage2": ALL} for m in MEMBERS}

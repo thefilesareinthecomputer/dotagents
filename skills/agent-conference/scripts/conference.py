@@ -1406,15 +1406,16 @@ def cmd_run(a: argparse.Namespace) -> int:
 
 def with_lightning(code: int, out: Path) -> int:
     """The conference's exit code, folded with the lightning round's when the run opted in and
-    this call closed its last topic. A round that fails is reported and never undoes the run."""
+    this call closed its last topic. A round that stops with an error is reported and folds in
+    as partial (3): the conference itself stands, so its own codes keep their meaning."""
     try:
         lc = lightning_after(out)
     except ConferenceError as exc:
         print(f"  lightning: {exc}", flush=True)
-        lc = exc.code if exc.code != EXIT_ARGS else EXIT_FAILED
+        lc = EXIT_PARTIAL
     except Exception as exc:  # noqa: BLE001 - the optional round must not hide the conference's own result
         print(f"  lightning: failed: {type(exc).__name__}: {exc}", flush=True)
-        lc = EXIT_FAILED
+        lc = EXIT_PARTIAL
     return code if lc is None else next(c for c in WORST if c in (code, lc))
 
 
@@ -2009,12 +2010,14 @@ def lightning_compiled(results: dict, labels: dict, seated: int) -> str:
     return compiled_markdown({m: results[m] for m in by_label.values()}, lambda m: to_label[m], seated)
 
 
-def lightning_chair_brief(topics: list[str], results: dict, labels: dict, compiled: str) -> str:
-    """The chair's input: the replies by S-label in label order, and the code-compiled list."""
+def lightning_chair_brief(syntheses: dict[str, str], results: dict, labels: dict, compiled: str) -> str:
+    """The chair's input: each topic's synthesis, the code-compiled list, and the replies by
+    S-label in label order. The syntheses let it drop what the conference already covered and
+    name a ruling a seat's second thoughts undercut."""
     by_label = {lab: labels[lab] for lab in sorted(labels, key=lambda x: int(x[1:]))}
     replies = "\n\n".join(f"## Reply from {lab}{scan_banner(results[m])}\n\n{results[m]['text']}" for lab, m in by_label.items())
-    return ar.render(read_template("lightning-chair.md"), TOPICS="\n".join(f"- {t}" for t in topics),
-                     COMPILED=compiled, REPLIES=replies)
+    topics = "\n\n".join(f"## Topic: {t}\n\n{text}" for t, text in syntheses.items())
+    return ar.render(read_template("lightning-chair.md"), TOPICS=topics, COMPILED=compiled, REPLIES=replies)
 
 
 def rebuilt_chair(chair: str | None, stored: dict | None, cfgs: dict) -> dict | None:
@@ -2039,7 +2042,8 @@ def lightning_after(out: Path) -> int | None:
     _, _, still_open = lightning_material(root)
     if still_open:
         print(f"  lightning: opted in; it starts once {', '.join(still_open)} "
-              f"{'is' if len(still_open) == 1 else 'are'} finalized", flush=True)
+              f"{'has' if len(still_open) == 1 else 'have'} a synthesis (finalize, or resume for the user's text)",
+              flush=True)
         return None
     return lightning_round(root)
 
@@ -2161,7 +2165,8 @@ def lightning_round(root: Path) -> int:
     # by S-label, so a session chair that opens it still writes before it sees the seats
     compiled = lightning_compiled(results, state["labels"], len(seats))
     (lroot / "compiled.md").write_text(compiled, encoding="utf-8")
-    (lroot / "chair-brief.md").write_text(lightning_chair_brief(state["topics"], results, state["labels"], compiled),
+    syntheses = {t: mat["synthesis"] for t, mat in included.items()}
+    (lroot / "chair-brief.md").write_text(lightning_chair_brief(syntheses, results, state["labels"], compiled),
                                           encoding="utf-8")
     state["status"] = "awaiting_synthesis"
     state_path.write_text(json.dumps(state, indent=1), encoding="utf-8")
