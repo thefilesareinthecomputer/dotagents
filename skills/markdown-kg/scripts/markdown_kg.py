@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import collections
 import contextlib
 import fnmatch
 import hashlib
@@ -95,14 +96,22 @@ if LIB_DIR not in sys.path:
     sys.path.insert(0, LIB_DIR)
 try:
     from kg_core import (
-        GIT_STATES, KG_DIR, RELATED_DAMPING, TREE_LIMIT, WORD_RE, ParseCache,
-        Store, bfs_path, changed_keys, config_json_text, doc_rank, emit,
-        engine_fingerprint, est_tokens, git_ls_files, git_status, glob_match,
-        greedy_modularity, line_starts, linked_store,
-        now_utc, other_file_rows, path_filter, print_capped, rank_from,
-        relation_ruling, render_migrate, ro_connect, run_cli, run_sibling,
-        seal, search_rungs, tokenize, tree_command, unit_diff, walk_tree,
-        write_checkpoint)
+        GIT_STATES, KG_DIR, MEDIA_EXTS, NO_TERMS, RELATED_DAMPING, RRF_K,
+        TREE_LIMIT, dir_arg, meta_value, has_ws_config, load_ws_config,
+        ws_value,
+        WORD_RE, ParseCache, Store, bfs_levels, bfs_path, changed_keys,
+        config_json_text,
+        doc_rank, emit, engine_fingerprint, est_tokens, find_code_repo,
+        git_ls_files, git_status, glob_match, line_starts,
+        linked_store, missing_session_error, now_utc, other_file_rows,
+        partition, path_filter,
+        print_capped,
+        rank_from, record_relation, relation_conflicts, relation_ruling,
+        render_migrate, render_relate, render_relations, ro_connect, run_cli,
+        run_sibling, seal, search_rungs, stored_ingested_at, tokenize,
+        tree_command, unit_diff, walk_tree, weighted_graph, write_checkpoint,
+        print_checkpoint, manifest_digest)
+    from kg_core import reconcile_extractions as shared_reconcile
 except ModuleNotFoundError as e:
     if e.name != "kg_core":
         raise
@@ -132,9 +141,7 @@ SKIP_FOLDERS = {".git", ".obsidian", ".trash", ".smart-env", "node_modules",
                 ".venv", "venv", "__pycache__", ".pytest_cache"}
 
 # Wikilink targets pointing at binary/asset embeds - never note edges.
-ASSET_EXTS = {"png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "pdf",
-              "mp3", "wav", "m4a", "ogg", "flac", "mp4", "mov", "mkv", "webm",
-              "zip", "csv", "json", "canvas", "excalidraw"}
+ASSET_EXTS = MEDIA_EXTS | {"zip", "csv", "json", "canvas", "excalidraw"}
 
 # Chunking limits, in words. The ceiling only ever splits structureless prose;
 # a declared profile unit is never cut (see split_oversize).
@@ -145,7 +152,7 @@ HEADING_MAX = 120
 # Bump when a parser or schema change must re-index a vault whose files have
 # not changed. The manifest folds it in, so the next read command re-ingests
 # once instead of serving sections the old parser cut.
-INDEX_REV = 7
+INDEX_REV = 8   # 8: edge_sections
 
 PROFILES = {"log-dated", "reference", "dimension", "list", "generated", "hub",
             "freeform"}
@@ -303,6 +310,15 @@ CREATE TABLE IF NOT EXISTS edges(
   status     TEXT NOT NULL,           -- resolved|unresolved|ambiguous|ignored
   section_id TEXT NOT NULL DEFAULT '',-- section the link was written in
   PRIMARY KEY (src, syntax, kind, target)
+);
+CREATE TABLE IF NOT EXISTS edge_sections(  -- every section that writes an edge
+  src        TEXT NOT NULL,
+  syntax     TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  target     TEXT NOT NULL,
+  section_id TEXT NOT NULL,
+  count      INTEGER NOT NULL,         -- times this section writes it
+  PRIMARY KEY (src, syntax, kind, target, section_id)
 );
 CREATE TABLE IF NOT EXISTS sections(
   id           TEXT PRIMARY KEY,      -- deterministic: note + heading path + ord
@@ -499,7 +515,6 @@ MD_REF_USE_RE = re.compile(
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 ATX_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 SETEXT_RE = re.compile(r"^(=+|-+)\s*$")
-THEMATIC_BREAK_RE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)\s*$")
 # A line that opens a list item (an empty one too), and a line inside a
 # blockquote or a table. The heading parser keeps a setext underline away from
@@ -512,10 +527,7 @@ THEMATIC_BREAK_RE = re.compile(r"^\s{0,3}(?:\*\s*){3,}$|^\s{0,3}(?:-\s*){3,}$"
 
 
 def vault_dir(arg: str) -> Path:
-    vault = Path(arg).expanduser().resolve()
-    if not vault.is_dir():
-        sys.exit(f"error: vault directory not found: {arg}")
-    return vault
+    return dir_arg(arg, "vault")
 
 
 # Columns a table gained after databases were already built; an older
@@ -625,7 +637,7 @@ def _check_extensions(cfg: dict, cfg_file: Path) -> None:
             sys.exit(f"error: {cfg_file}: '{key}' must be a list")
     # `holdback`: gitignore-style globs, relative to the repo root, for
     # files the repo tracks but never publishes; the link check treats them
-    # as not committed (the project-knowledge-vault skill's lanes reference).
+    # as not committed (this skill's references/graphs.md).
     hold = cfg.setdefault("holdback", [])
     if not isinstance(hold, list) or not all(
             isinstance(g, str) and g.strip() for g in hold):
@@ -1059,6 +1071,21 @@ def scan_md_links(text: str) -> list[tuple[str, str, str, int]]:
                 out.append((defs[label][0], defs[label][1], "reference",
                             m.start()))
         out.sort(key=lambda r: r[3])
+    return out
+
+
+MD_IMAGE_RE = re.compile(r"!\[[^\]\n]*\]\(([^)\n]*)\)")
+
+
+def scan_md_images(text: str) -> list[tuple[str, int]]:
+    """(target, char_offset) of each `![alt](target)` image in fence-stripped
+    text, local files only. An image is a link to a file, like `![[x.png]]`,
+    so both forms land in `file_links`."""
+    out = []
+    for m in MD_IMAGE_RE.finditer(strip_code(text)):
+        parts = _split_md_target(m.group(1))
+        if parts and parts[0]:
+            out.append((parts[0], m.start()))
     return out
 
 
@@ -2045,24 +2072,13 @@ def manifest(vault: Path, walked: tuple | None = None) -> str:
     """Cheap fingerprint of the vault's file set: path, size, mtime. Read
     commands compare it to detect drift and re-ingest without being asked.
     `walked` is a scan with `every` the caller already made."""
-    parts = []
-    # Every file, not only notes: `tree` counts attachments too.
-    for p in (walked or scan_vault(vault, every=True))[0]:
-        st = p.stat()
-        parts.append(f"{p.relative_to(vault).as_posix()}|{st.st_size}|"
-                     f"{int(st.st_mtime_ns)}")
-    cfg = config_path(vault)
-    if cfg.exists():
-        parts.append(f"__config__|{cfg.stat().st_size}|"
-                     f"{int(cfg.stat().st_mtime_ns)}")
-    if (vault / ".obsidian").is_dir():
-        # Opening a folder in Obsidian changes how its markdown links
-        # resolve (link_mode), so it has to count as drift.
-        parts.append("__obsidian__")
-    parts.append(f"__index__|{INDEX_REV}")
-    digest = hashlib.sha256("\n".join(parts).encode()).hexdigest()
-    # Sealed, so a database that arrives with the vault re-ingests here once.
-    return seal(digest) or digest
+    # Every file, not only notes: `tree` counts attachments too. Opening a
+    # folder in Obsidian changes how its markdown links resolve (link_mode),
+    # so it counts as drift.
+    return manifest_digest(
+        vault, (walked or scan_vault(vault, every=True))[0],
+        config_path(vault),
+        ["__obsidian__"] if (vault / ".obsidian").is_dir() else [], INDEX_REV)
 
 
 # ---------- ingest (idempotent full rebuild) ----------
@@ -2209,18 +2225,19 @@ def ingest(vault: Path, keep_previous: bool = False,
     # Sealed to this machine: a database built elsewhere is rebuilt in full.
     basis = seal(json.dumps([engine, cfg, link_mode(vault, cfg)],
                             sort_keys=True, default=str)) or ""
-    prev = con.execute("SELECT value FROM meta WHERE key = 'ingest_basis'").fetchone()
-    counts = con.execute("SELECT value FROM meta WHERE key = 'per_note_counts'").fetchone()
+    prev = meta_value(con, "ingest_basis")
+    counts = meta_value(con, "per_note_counts")
     old = dict(con.execute("SELECT id, content_hash FROM notes"))
     # The last ingest's row counts must still hold: a table something else dropped,
     # recreated or edited since then cannot pass as up to date.
-    incremental = (bool(basis) and prev is not None and prev[0] == basis
+    incremental = (bool(basis) and prev == basis
                    and prior_columns == _table_columns(con)
-                   and counts is not None and counts[0] == _row_counts(con))
+                   and counts is not None and counts == _row_counts(con))
     dirty = ({nid for nid in ids if old.get(nid) != parsed[nid]["hash"]} | (set(old) - set(ids))
              if incremental else set(ids) | set(old))
     per_note = PER_NOTE_TABLES
-    for table in ("edges", "entities", "entity_aliases", "mentions", "ignored",
+    for table in ("edges", "edge_sections", "entities", "entity_aliases",
+                  "mentions", "ignored",
                   "annotation_candidates", "meta", "anchors", "link_fields",
                   "entity_skips", "file_links", "other_files"):
         con.execute(f"DELETE FROM {table}")
@@ -2502,6 +2519,12 @@ def ingest(vault: Path, keep_previous: bool = False,
                 anchor_rows.append(anchor_row(
                     nid, sec, dst, written, urllib.parse.unquote(anchor),
                     "md", status))
+        for target, off in memo.get("scan_md_images", [h],
+                                    lambda: list(scan_md_images(text))):
+            written = urllib.parse.unquote(target)
+            file_rows.append(file_row(nid, section_of(off), written,
+                                      file_link_path(written, doc["rel"]),
+                                      "md"))
         for row_ in rows:
             cur = con.execute(
                 "INSERT OR IGNORE INTO edges(src, dst, target, syntax, kind,"
@@ -2510,6 +2533,14 @@ def ingest(vault: Path, keep_previous: bool = False,
                 key = ("ignored_links" if row_[5] == "ignored" else row_[5])
                 if key in report:
                     report[key] += 1
+        # `edges` keeps one row per link; this keeps each section that
+        # writes it, with how often, for `links`/`backlinks --sections`.
+        per_section = collections.Counter(
+            (r[0], r[3], r[4], r[2], r[6]) for r in rows)
+        con.executemany(
+            "INSERT INTO edge_sections(src, syntax, kind, target, section_id,"
+            " count) VALUES (?,?,?,?,?,?)",
+            [(*k, n) for k, n in sorted(per_section.items())])
         con.executemany(
             "INSERT OR IGNORE INTO anchors(src, section_id, dst, target,"
             " anchor, dst_section, dst_line, syntax, status)"
@@ -2618,22 +2649,11 @@ def _section_on_line(sections: list[dict], line: int) -> str:
 
 
 def reconcile_extractions(con: sqlite3.Connection) -> None:
-    """Judgment tables survive a rebuild. An extraction whose section no longer
-    exists goes cold with its provenance intact; one whose section came back
-    with the same hash goes hot again. Nothing is deleted."""
+    """Judgments survive a rebuild; kg_core.reconcile_extractions has the
+    rules. A section's hash is the one this ingest stored."""
     live = {r[0]: r[1] for r in con.execute(
         "SELECT id, section_hash FROM sections")}
-    # 'retired' is sticky: it records a human/agent judgment that the row was
-    # wrong, and a section coming back must not resurrect it.
-    for eid, sid, shash in con.execute(
-            "SELECT id, section_id, section_hash FROM extractions"
-            " WHERE status != 'retired'").fetchall():
-        status = "hot" if live.get(sid) == shash else "cold"
-        con.execute("UPDATE extractions SET status=? WHERE id=?", (status, eid))
-    con.execute("UPDATE conflicts SET state='cold' WHERE a_extraction IN"
-                " (SELECT id FROM extractions WHERE status='cold')"
-                " OR b_extraction IN"
-                " (SELECT id FROM extractions WHERE status='cold')")
+    shared_reconcile(con, "section_id", "section_hash", live.get)
 
 
 # ---------- registry ----------
@@ -2858,21 +2878,29 @@ def open_fresh(vault: Path) -> sqlite3.Connection:
 
 
 # ---------- note / section access ----------
-def resolve_note_arg(con: sqlite3.Connection, name: str) -> str:
-    """Resolve a CLI note argument to a note id: exact id/path, then
-    case-insensitive path suffix or basename, then frontmatter alias."""
+def note_candidates(con: sqlite3.Connection, name: str) -> list[str]:
+    """The note ids a CLI note argument could mean: the exact id or path,
+    else a case-insensitive path suffix or basename, else a frontmatter
+    alias."""
     n = name.strip().strip("/")
     if n.lower().endswith(".md"):
         n = n[: -len(".md")]
     ids = [r[0] for r in con.execute("SELECT id FROM notes ORDER BY id")]
     if n in ids:
-        return n
+        return [n]
     nl = n.lower()
     cands = sorted(i for i in ids
                    if i.lower() == nl or i.lower().endswith("/" + nl))
     if not cands:
         cands = sorted(r[0] for r in con.execute(
             "SELECT note_id FROM aliases WHERE lower(alias) = ?", (nl,)))
+    return cands
+
+
+def resolve_note_arg(con: sqlite3.Connection, name: str) -> str:
+    """Resolve a CLI note argument to one note id, or exit naming the
+    candidates."""
+    cands = note_candidates(con, name)
     if len(cands) == 1:
         return cands[0]
     con.close()
@@ -2898,6 +2926,12 @@ def record_session_reads(vault: Path, session: str | None,
         [(session, cmd, at, sid) for sid in section_ids])
     con.commit()
     con.close()
+
+
+def head(rows: list, limit: int) -> list:
+    """The first `limit` rows; a negative limit means all of them. Zero
+    keeps the meaning each command gave it."""
+    return rows if limit < 0 else rows[:limit]
 
 
 def _top_segment(heading_path: str) -> str:
@@ -2968,7 +3002,7 @@ def coverage(vault: Path, session: str, scope: str | None = None,
     untouched.sort(key=lambda u: (-u["words"], u["note_id"],
                                   u.get("heading", "")))
     total_untouched = len(untouched)
-    if limit:
+    if limit > 0:
         untouched = untouched[:limit]
     return {
         "session": session, "scope": scope,
@@ -3070,9 +3104,6 @@ def pack_hit(con: sqlite3.Connection, hit: dict, budget: int, spent: int,
     return spent
 
 
-RRF_K = 60      # reciprocal rank fusion constant for `search --all`
-
-
 def search_graphs(vault: Path, graphs: list[tuple[str, str]], question: str,
                   limit: int = 10, per_note: int = 3,
                   budget: int | None = None, recency_k: float | None = None,
@@ -3087,7 +3118,9 @@ def search_graphs(vault: Path, graphs: list[tuple[str, str]], question: str,
         res = search(Path(gpath), question, limit, per_note, None, None,
                      recency_k, path, git, readonly=Path(gpath) != vault)
         runs.append({"graph": label, "path": gpath, "rung": res["rung"],
-                     "capped": res["capped"], "total": res["total"]})
+                     "capped": res["capped"], "total": res["total"],
+                     "dropped": res.get("per_note_dropped", 0),
+                     "ingested_at": graph_ingested_at(Path(gpath))})
         for rank, hit in enumerate(res["results"], 1):
             hit.update(graph=label, fused=round(1.0 / (RRF_K + rank), 6),
                        _order=(order, rank))
@@ -3097,10 +3130,12 @@ def search_graphs(vault: Path, graphs: list[tuple[str, str]], question: str,
     for h in hits:
         h.pop("_order")
     total = len(hits)
-    out = hits[:limit] if limit else hits
+    out = hits[:limit] if limit > 0 else hits
     result = {"query": question, "rung": "fused", "capped":
               any(r["capped"] for r in runs), "total": total,
-              "graphs": [{k: r[k] for k in ("graph", "rung", "total")}
+              "per_note_dropped": sum(r["dropped"] for r in runs),
+              "graphs": [{k: r[k] for k in ("graph", "path", "rung", "total",
+                                            "ingested_at")}
                          for r in runs]}
     if budget:
         packed, spent = [], 0
@@ -3114,10 +3149,13 @@ def search_graphs(vault: Path, graphs: list[tuple[str, str]], question: str,
         finally:
             for c in cons.values():
                 c.close()
-        out = packed[:limit] if limit else packed
+        out = packed[:limit] if limit > 0 else packed
         result.update(budget=budget, spent=spent)
     result["results"] = out
-    result["status"] = ("COMPLETE" if len(out) == total
+    # Every graph reads the question with the same stopwords, so one says
+    # NO_TERMS exactly when all do.
+    result["status"] = (NO_TERMS if res["status"] == NO_TERMS
+                        else "COMPLETE" if len(out) == total
                         else f"TRUNCATED {len(out)} of {total}")
     return result
 
@@ -3148,7 +3186,7 @@ def search(vault: Path, question: str, limit: int = 10,
     if not phrases and not terms:
         con.close()
         return {"query": question, "rung": None, "capped": False,
-                "status": "COMPLETE", "total": 0, "results": []}
+                "status": NO_TERMS, "total": 0, "results": []}
     deg = _degree(con, skip_hubs=True)
     max_deg = max(deg.values()) if deg else 1
     rows: list[sqlite3.Row] = []
@@ -3251,6 +3289,7 @@ def search(vault: Path, question: str, limit: int = 10,
         per[hit["note_id"]] = per.get(hit["note_id"], 0) + 1
         kept.append(hit)
     total = len(kept)
+    dropped = len(scored) - total
     capped = len(rows) >= SEARCH_ROW_CAP
 
     if budget:
@@ -3258,19 +3297,19 @@ def search(vault: Path, question: str, limit: int = 10,
         for hit in kept:
             spent = pack_hit(con, hit, budget, spent, packed)
         result = {"query": question, "rung": used_rung, "capped": capped,
-                  "budget": budget, "spent": spent,
-                  "total": total, "results": packed[:limit] if limit else packed}
+                  "budget": budget, "spent": spent, "per_note_dropped": dropped,
+                  "total": total, "results": packed[:limit] if limit > 0 else packed}
         result["status"] = ("COMPLETE" if len(result["results"]) == total
                             else f"TRUNCATED {len(result['results'])} of {total}")
         con.close()
         return result
 
     con.close()
-    out = kept[:limit]
+    out = head(kept, limit)
     return {"query": question, "rung": used_rung, "capped": capped, "total": total,
             "status": ("COMPLETE" if len(out) == total
                        else f"TRUNCATED {len(out)} of {total}"),
-            "results": out}
+            "per_note_dropped": dropped, "results": out}
 
 
 def trajectory(vault: Path, term: str, slot: str | None = None,
@@ -3331,7 +3370,7 @@ def trajectory(vault: Path, term: str, slot: str | None = None,
                 - date.fromisoformat(dates[0]["doc_date"])).days
     except ValueError:
         pass
-    shown = dates[:limit] if limit else dates
+    shown = dates[:limit] if limit > 0 else dates
     return {"term": term, "rung": used_rung, "slot": slot,
             "earliest": dates[0]["doc_date"], "peak": peak["doc_date"],
             "latest": dates[-1]["doc_date"], "distinct_dates": len(dates),
@@ -3503,7 +3542,7 @@ def annotations_list(vault: Path, marker: str | None = None,
     out = {"total": total,
            "status": ("COMPLETE" if total <= limit
                       else f"TRUNCATED {limit} of {total}"),
-           "annotations": matched[:limit]}
+           "annotations": head(matched, limit)}
     if older is not None or newer is not None:
         out["unparsed"] = unparsed
     return out
@@ -3607,7 +3646,7 @@ def themes(vault: Path, frm: str | None, to: str | None, slot: str | None,
     out.sort(key=lambda r: (-r["log_likelihood"], r["term"]))
     return {"from": frm or "", "to": to or "", "slot": slot,
             "sections": len(win), "words": win_total,
-            "terms": out[:limit], "status": "COMPLETE"}
+            "terms": head(out, limit), "status": "COMPLETE"}
 
 
 def bucket_of(iso: str, by: str) -> str:
@@ -3659,7 +3698,7 @@ def trends(vault: Path, by: str, slot: str | None, limit: int = 8) -> dict:
         # changes with the hash seed, and equal scores are the common case.
         moves.sort(key=lambda r: (-r["log_likelihood"], r["term"]))
         out.append({"window": cur, "previous": prev,
-                    "rose": moves[:limit],
+                    "rose": head(moves, limit),
                     "fell": list(reversed(moves[-limit:]))})
     return {"by": by, "slot": slot, "windows": out, "status": "COMPLETE"}
 
@@ -3700,7 +3739,8 @@ def entity(vault: Path, name: str, limit: int = 20) -> dict:
             "aliases": aliases, "mention_count": len(rows),
             "mentions": [{"section_id": r[0], "note_id": r[1], "doc_date": r[2],
                           "count": r[3], "heading_path": r[4] or "(top)",
-                          "lines": f"{r[5]}-{r[6]}"} for r in rows[:limit]]}
+                          "lines": f"{r[5]}-{r[6]}"}
+                         for r in head(rows, limit)]}
 
 
 def timeline(vault: Path, name: str, limit: int = 50) -> dict:
@@ -3722,7 +3762,7 @@ def timeline(vault: Path, name: str, limit: int = 50) -> dict:
                     "heading_path": r[3] or "(top)",
                     "lines": f"{r[4]}-{r[5]}", "state": state})
     return {"canonical": canonical, "time": etime, "count": len(out),
-            "undated": len(rows) - len(dated), "mentions": out[:limit]}
+            "undated": len(rows) - len(dated), "mentions": head(out, limit)}
 
 
 def during(vault: Path, name: str, limit: int = 50) -> dict:
@@ -3742,7 +3782,8 @@ def during(vault: Path, name: str, limit: int = 50) -> dict:
     return {"event": canonical, "from": t0, "to": t1, "count": len(rows),
             "sections": [{"section_id": r[0], "note_id": r[1], "doc_date": r[2],
                           "heading_path": r[3] or "(top)",
-                          "lines": f"{r[4]}-{r[5]}"} for r in rows[:limit]]}
+                          "lines": f"{r[4]}-{r[5]}"}
+                         for r in head(rows, limit)]}
 
 
 # ---------- detection ----------
@@ -3784,6 +3825,27 @@ def detect(vault: Path) -> dict:
 
 
 # ---------- index generation ----------
+def orphan_notes(con: sqlite3.Connection, vault: Path) -> list[str]:
+    """Notes with no resolved link either way. A backticked path that names
+    a note exactly - vault-relative, or repo-relative through this vault's
+    folder - is a weak link and keeps both notes off the list: docs that
+    cite each other as `docs/adr/0001.md` are not orphans."""
+    linked = {r[0] for r in con.execute(
+        "SELECT src FROM edges WHERE status='resolved' UNION"
+        " SELECT dst FROM edges WHERE status='resolved' AND dst IS NOT NULL")}
+    by_path = {p: nid for nid, p in con.execute("SELECT id, path FROM notes")}
+    prefix = os.path.relpath(vault, workspace_root(vault)).replace(os.sep, "/")
+    prefix = "" if prefix == "." else prefix + "/"
+    for src, text in con.execute(
+            "SELECT note_id, text FROM code_spans WHERE text LIKE '%.md'"):
+        t = text.strip().removeprefix("./")
+        dst = by_path.get(t) or (by_path.get(t[len(prefix):])
+                                 if prefix and t.startswith(prefix) else None)
+        if dst and dst != src:
+            linked.update((src, dst))
+    return sorted(nid for nid in by_path.values() if nid not in linked)
+
+
 def render_index(vault: Path) -> str:
     con = open_fresh(vault)
     notes = con.execute(
@@ -3794,11 +3856,7 @@ def render_index(vault: Path) -> str:
     words = dict(con.execute(
         "SELECT note_id, SUM(words) FROM sections WHERE is_unit=1"
         " GROUP BY note_id"))
-    orphans = [r[0] for r in con.execute(
-        "SELECT id FROM notes WHERE id NOT IN"
-        " (SELECT src FROM edges WHERE status='resolved') AND id NOT IN"
-        " (SELECT dst FROM edges WHERE status='resolved' AND dst IS NOT NULL)"
-        " ORDER BY id")]
+    orphans = orphan_notes(con, vault)
     broken = con.execute(
         "SELECT src, target, status FROM edges"
         " WHERE status IN ('unresolved','ambiguous') ORDER BY src, target"
@@ -3841,25 +3899,54 @@ def render_index(vault: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+def linkcheck_filter(vault: Path, con, rows: list) -> tuple[list, int]:
+    """`rows` without the links written in notes that the workspace
+    config's `links.linkcheck_ignore` globs match (paths from the vault):
+    those notes stay indexed and searchable, but their broken links leave
+    the worklist. Returns (kept rows, dropped count)."""
+    globs = ws_value(load_ws_config(workspace_root(vault)), "links",
+                     "linkcheck_ignore", [])
+    if not globs or not rows:
+        return rows, 0
+    paths = dict(con.execute("SELECT id, path FROM notes").fetchall())
+    kept = [r for r in rows
+            if not any(glob_match(paths.get(r["src"], ""), g) for g in globs)]
+    return kept, len(rows) - len(kept)
+
+
 # ---------- commands ----------
 def cmd_ingest(args: argparse.Namespace) -> int:
     vault = vault_dir(args.vault)
     with STORE.rebuild_lock(vault):
         r = ingest(vault, keep_previous=args.keep_previous)
-    if args.json:
-        print(json.dumps(r, indent=2, sort_keys=True))
+    # Broken links to files (images, attachments) count beside note links,
+    # so a vault broken only by a missing image still gets the pointer.
+    # The JSON report's keys are frozen, so this count is text-only.
+    con = connect(vault, must_exist=True)
+    try:
+        missing = [x for x in file_link_rows(con, LinkState(vault), None)
+                   if x["status"] == "unresolved"]
+        broken_files = len(linkcheck_filter(vault, con, missing)[0])
+    finally:
+        con.close()
+
+    def render(r):
+        if args.keep_previous:
+            print_checkpoint(r["checkpoint"])
+        print(f"ingest: {r['notes']} notes, {r['sections']} sections; edges:"
+              f" {r['resolved']} resolved, {r['unresolved']} unresolved,"
+              f" {r['ambiguous']} ambiguous; {r['ignored_files']} files"
+              f" ignored; {r['skipped_assets']} non-note targets skipped;"
+              f" {r['entities']} entities, {r['mentions']} mentions")
+        if broken_files:
+            print(f"  {broken_files} link(s) to files resolve to no file")
+        for bad in r["bad_profiles"]:
+            print(f"  warning: unknown profile, indexed as reference - {bad}")
+        if r["unresolved"] or r["ambiguous"] or broken_files:
+            print("  `links --unresolved` lists the links that resolve to no"
+                  " note or to more than one")
         return 0
-    if args.keep_previous:
-        print(f"checkpoint: {r['checkpoint']}" if r["checkpoint"]
-              else "checkpoint: none written (no previous db to keep)")
-    print(f"ingest: {r['notes']} notes, {r['sections']} sections; edges: "
-          f"{r['resolved']} resolved, {r['unresolved']} unresolved, "
-          f"{r['ambiguous']} ambiguous; {r['ignored_files']} files ignored; "
-          f"{r['skipped_assets']} non-note targets skipped; "
-          f"{r['entities']} entities, {r['mentions']} mentions")
-    for bad in r["bad_profiles"]:
-        print(f"  warning: unknown profile, indexed as reference - {bad}")
-    return 0
+    return emit(args, r, render)
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -3993,6 +4080,10 @@ def cmd_search(args: argparse.Namespace) -> int:
                          "search")
 
     def render(res):
+        if res["status"] == NO_TERMS:
+            print(f"no searchable terms in {res['query']!r}: every word is a"
+                  " stopword")
+            return 0
         if not res["results"]:
             print(f"no matches for {res['query']!r}")
             print(widen_line(args))
@@ -4012,6 +4103,9 @@ def cmd_search(args: argparse.Namespace) -> int:
                 print("---")
             else:
                 print(f"    {h['snippet']}")
+        if res.get("per_note_dropped"):
+            print(f"{res['per_note_dropped']} more hit(s) from notes already"
+                  f" shown, past --per-note {args.per_note}")
         if res.get("budget"):
             print(f"budget {res['spent']}/{res['budget']} tokens")
         return 0
@@ -4148,6 +4242,50 @@ def cmd_note(args: argparse.Namespace) -> int:
     return emit(args, payload, render)
 
 
+def note_outline(vault: Path, name: str, max_level: int = 0) -> dict:
+    """Every heading of one note in document order, by the parser ingest
+    uses: its level, its nesting depth (a skipped level does not add one),
+    its line, its heading path, and the section that holds it, which `read`
+    opens. A short subsection folded into its parent is listed here even
+    though it is no section of its own. `max_level` keeps H1 to H<n>."""
+    con = open_fresh(vault)
+    nid = resolve_note_arg(con, name)
+    npath = con.execute("SELECT path FROM notes WHERE id=?",
+                        (nid,)).fetchone()[0]
+    secs = con.execute("SELECT id, line_start, line_end FROM sections"
+                       " WHERE note_id=?", (nid,)).fetchall()
+    con.close()
+    text = (vault / npath).read_text(encoding="utf-8", errors="replace")
+    rows, stack = [], []
+    for n in parse_headings(text):
+        while stack and stack[-1].level >= n.level:
+            stack.pop()
+        stack.append(n)
+        if max_level and n.level > max_level:
+            continue
+        holder = min((s for s in secs if s[1] <= n.line <= s[2]),
+                     key=lambda s: (s[2] - s[1], -s[1]), default=None)
+        rows.append({"level": n.level, "depth": len(stack) - 1,
+                     "heading": n.heading, "line": n.line,
+                     "heading_path": " > ".join(x.heading for x in stack),
+                     "section_id": holder[0] if holder else None,
+                     "lines": f"{holder[1]}-{holder[2]}" if holder else None})
+    return {"note": nid, "path": npath, "headings": rows}
+
+
+def cmd_outline(args: argparse.Namespace) -> int:
+    payload = note_outline(vault_dir(args.vault), args.note, args.level)
+
+    def render(p):
+        for h in p["headings"]:
+            print(f"{h['line']:>6}  {'  ' * h['depth']}{'#' * h['level']}"
+                  f" {h['heading']}  {h['section_id'] or ''}".rstrip())
+        if not p["headings"]:
+            print("(no headings)")
+        return 0
+    return emit(args, payload, render)
+
+
 def cmd_sections(args: argparse.Namespace) -> int:
     vault = vault_dir(args.vault)
     con = open_fresh(vault)
@@ -4178,6 +4316,37 @@ def cmd_sections(args: argparse.Namespace) -> int:
     return emit(args, payload, render)
 
 
+def read_whole_note(con: sqlite3.Connection, graph: Path,
+                    name: str) -> tuple[dict, list[str]]:
+    """`read` given a note instead of a section id: the whole note, as the
+    file holds it, and the ids of its sections. Exits when `name` is
+    neither a section id nor exactly one note."""
+    cands = [] if "#" in name else note_candidates(con, name)
+    if len(cands) != 1:
+        con.close()
+        more = (" - notes it could mean: " + ", ".join(cands)) if cands \
+            else ""
+        sys.exit(f"error: unknown note or section {name!r} (`index` lists"
+                 f" notes, `sections` a note's sections){more}")
+    nid = cands[0]
+    npath = con.execute("SELECT path FROM notes WHERE id=?",
+                        (nid,)).fetchone()[0]
+    rows = con.execute(
+        "SELECT id, body, doc_date, words FROM sections WHERE note_id=?"
+        " ORDER BY line_start", (nid,)).fetchall()
+    try:
+        text = (graph / npath).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = "\n\n".join(r[1] for r in rows)
+    return ({"section_id": None, "note_id": nid, "path": npath,
+             "heading_path": "(whole note)",
+             "lines": f"1-{len(text.splitlines()) or 1}",
+             "doc_date": next((r[2] for r in rows if r[2]), ""),
+             "slot": None, "words": sum(r[3] or 0 for r in rows),
+             "oversize": False, "text": text},
+            [r[0] for r in rows])
+
+
 def cmd_read(args: argparse.Namespace) -> int:
     vault = vault_dir(args.vault)
     graph = resolve_graph(vault, args.graph) if args.graph else vault
@@ -4190,22 +4359,23 @@ def cmd_read(args: argparse.Namespace) -> int:
         " doc_date, slot, words, oversize FROM sections WHERE id=?",
         (args.section_id,)).fetchone()
     if row is None:
-        con.close()
-        sys.exit(f"error: unknown section {args.section_id!r} "
-                 f"(list them with `sections`)")
-    npath = con.execute("SELECT path FROM notes WHERE id=?",
-                        (row[1],)).fetchone()[0]
+        payload, read_ids = read_whole_note(con, graph, args.section_id)
+    else:
+        npath = con.execute("SELECT path FROM notes WHERE id=?",
+                            (row[1],)).fetchone()[0]
+        payload = {"section_id": row[0], "note_id": row[1], "path": npath,
+                   "heading_path": row[2] or "(top)",
+                   "lines": f"{row[3]}-{row[4]}", "doc_date": row[6],
+                   "slot": row[7], "words": row[8],
+                   "oversize": bool(row[9]), "text": row[5]}
+        read_ids = [row[0]]
     con.close()
-    body = row[5]
     offset = max(0, args.offset)
-    payload = {"section_id": row[0], "note_id": row[1], "path": npath,
-               "heading_path": row[2] or "(top)",
-               "lines": f"{row[3]}-{row[4]}", "doc_date": row[6],
-               "slot": row[7], "words": row[8], "oversize": bool(row[9]),
-               "text": body[offset:] if offset else body}
+    if offset:
+        payload["text"] = payload["text"][offset:]
     if args.graph:
         payload["graph"] = args.graph
-    record_session_reads(vault, args.session, [payload["section_id"]], "read")
+    record_session_reads(vault, args.session, read_ids, "read")
 
     def render(p):
         print(f"# {p['path']}  [{p['lines']}]  {p['heading_path']}")
@@ -4273,6 +4443,29 @@ def cmd_link_anchors(args: argparse.Namespace, con: sqlite3.Connection,
     return emit_scoped(args, vault_dir(args.vault), payload, render)
 
 
+def add_edge_sections(con: sqlite3.Connection, payload: list[dict]) -> None:
+    """`--sections`: each extracted edge row gains every section of its
+    source note that writes it, with how many times, in document order."""
+    for e in payload:
+        if e.get("provenance") == "inferred" or e.get("kind") == "file":
+            continue
+        e["sections"] = [{"section_id": sid, "count": n} for sid, n in
+                         con.execute(
+            "SELECT es.section_id, es.count FROM edge_sections es"
+            " LEFT JOIN sections s ON s.id = es.section_id"
+            " WHERE es.src=? AND es.syntax=? AND es.kind=? AND es.target=?"
+            " ORDER BY COALESCE(s.line_start, 0), es.section_id",
+            (e["src"], e["syntax"], e["kind"], e["target"]))]
+
+
+def sections_note(e: dict) -> str:
+    """The text form of `--sections`: `  (2 in A, 1 in B)`."""
+    if not e.get("sections"):
+        return ""
+    return "  (" + ", ".join(f"{s['count']} in {s['section_id']}"
+                             for s in e["sections"]) + ")"
+
+
 def cmd_links(args: argparse.Namespace) -> int:
     vault = vault_dir(args.vault)
     con = open_fresh(vault)
@@ -4307,6 +4500,8 @@ def cmd_links(args: argparse.Namespace) -> int:
                            else resolve_note_arg(con, args.note))
     payload += [r for r in files
                 if not args.unresolved or r["status"] == "unresolved"]
+    if args.unresolved:
+        payload, _ = linkcheck_filter(vault, con, payload)
     # Provenance appears only behind the flag, so the default output shape
     # stays byte-identical for every existing consumer.
     if getattr(args, "include_inferred", False):
@@ -4320,6 +4515,8 @@ def cmd_links(args: argparse.Namespace) -> int:
                                     "syntax": "inferred", "kind": p,
                                     "status": "hot", "section_id": sid,
                                     "provenance": "inferred"})
+    if getattr(args, "sections", False):
+        add_edge_sections(con, payload)
     con.close()
 
     def render(rows_):
@@ -4328,7 +4525,8 @@ def cmd_links(args: argparse.Namespace) -> int:
             print(widen_line(args))
             return 0
         for e in rows_:
-            where = f"  in {e['section_id']}" if e["section_id"] else ""
+            where = sections_note(e) or (f"  in {e['section_id']}"
+                                         if e["section_id"] else "")
             if e.get("provenance") == "inferred":
                 print(f"inferred/{e['kind']}  ->  {e['dst']}{where}")
             elif e["kind"] == "file" and e["status"] in ("resolved",
@@ -4402,6 +4600,8 @@ def cmd_backlinks(args: argparse.Namespace) -> int:
                                                  else "(top)"),
                                 "provenance": "inferred"})
     also: tuple = ()
+    if getattr(args, "sections", False):
+        add_edge_sections(con, payload)
     if args.all:
         npath = con.execute("SELECT path FROM notes WHERE id=?",
                             (nid,)).fetchone()[0]
@@ -4427,8 +4627,9 @@ def cmd_backlinks(args: argparse.Namespace) -> int:
                 print(f"{tag}inferred/{e['kind']}  <-  {e['src']}  "
                       f"in {e['heading_path']}")
             else:
+                where = sections_note(e) or f"  in {e['heading_path']}"
                 print(f"{tag}{e['syntax']}/{e['kind']}  <-  {e['src']}  "
-                      f"(as {e['target']!r})  in {e['heading_path']}")
+                      f"(as {e['target']!r}){where}")
         return 0
     return emit_scoped(args, vault, payload, render, also=also)
 
@@ -4492,37 +4693,13 @@ def relate(vault: Path, section_id: str, predicate: str, target: str,
         sys.exit("error: quote not found in the anchoring section - an"
                  " inferred relation records evidence, and the evidence must"
                  " be readable where it is cited")
-    q_start, q_end = char_start + at, char_start + at + len(quote)
-    dup = con.execute(
-        "SELECT id FROM extractions WHERE kind='relation' AND section_id=?"
-        " AND subject=? AND predicate=? AND object=? AND status='hot'",
-        (section_id, note_id, predicate, obj)).fetchone()
-    if dup:
-        con.close()
-        return {"id": dup[0], "existing": True, "subject": note_id,
-                "predicate": predicate, "object": obj, "conflicts": []}
-    conflicts = [r[0] for r in con.execute(
-        "SELECT id FROM extractions WHERE kind='relation' AND subject=?"
-        " AND predicate=? AND object != ? AND status='hot' ORDER BY id",
-        (note_id, predicate, obj))]
-    cur = con.execute(
-        "INSERT INTO extractions(section_id, section_hash, kind, subject,"
-        " predicate, object, quote, q_start, q_end, observed_at, doc_date,"
-        " status) VALUES (?,?,'relation',?,?,?,?,?,?,?,?,'hot')",
-        (section_id, section_hash, note_id, predicate, obj, quote,
-         q_start, q_end, now_utc(), doc_date))
-    new_id = cur.lastrowid
-    seqs = []
-    for other in conflicts:
-        cur = con.execute(
-            "INSERT INTO conflicts(detected_at, key, kind, a_extraction,"
-            " b_extraction, state) VALUES (?,?,?,?,?,'hot')",
-            (now_utc(), f"{note_id}|{predicate}", "relation", other, new_id))
-        seqs.append(cur.lastrowid)
-    con.commit()
+    payload = record_relation(con, "section_id", "section_hash", {
+        "section_id": section_id, "section_hash": section_hash,
+        "subject": note_id, "predicate": predicate, "object": obj,
+        "quote": quote, "q_start": char_start + at,
+        "q_end": char_start + at + len(quote), "doc_date": doc_date})
     con.close()
-    return {"id": new_id, "existing": False, "subject": note_id,
-            "predicate": predicate, "object": obj, "conflicts": seqs}
+    return payload
 
 
 def relations_list(vault: Path, note: str | None = None,
@@ -4538,13 +4715,7 @@ def relations_list(vault: Path, note: str | None = None,
             if nid is None or nid in (s, o)]
     out: dict = {"relations": rows}
     if show_conflicts:
-        out["conflicts"] = [
-            {"seq": seq, "key": key, "a": a, "b": b, "state": state,
-             "resolution": res}
-            for seq, key, a, b, state, res in con.execute(
-                "SELECT seq, key, a_extraction, b_extraction, state,"
-                " resolution FROM conflicts WHERE kind='relation'"
-                " ORDER BY seq")]
+        out["conflicts"] = relation_conflicts(con)
     con.close()
     return out
 
@@ -4555,23 +4726,11 @@ def neighbors(vault: Path, name: str, depth: int = 1,
     con = open_fresh(vault)
     nid = resolve_note_arg(con, name)
     adj = _adjacency(con, include_inferred=include_inferred)
+    # a hub is a neighbor, but never a bridge: expanding through an index
+    # note drags in the whole vault
     hubs = _hub_notes(con) - {nid}
     con.close()
-    out, seen, frontier = [], {nid}, [nid]
-    for d in range(1, depth + 1):
-        nxt = []
-        for node in frontier:
-            for other, label in sorted(adj.get(node, [])):
-                if other not in seen:
-                    seen.add(other)
-                    # a hub is a neighbor, but never a bridge: expanding
-                    # through an index note drags in the whole vault
-                    if other not in hubs:
-                        nxt.append(other)
-                    out.append({"id": other, "depth": d, "via": node,
-                                "edge": label})
-        frontier = nxt
-    return out
+    return bfs_levels(adj, nid, depth, stop=hubs)
 
 
 def path(vault: Path, a: str, b: str,
@@ -4614,39 +4773,19 @@ def cmd_path(args: argparse.Namespace) -> int:
 
 
 def cmd_relate(args: argparse.Namespace) -> int:
-    payload = relate(vault_dir(args.vault), args.section_id, args.predicate,
-                     args.target, args.quote)
-
-    def render(p):
-        verb = "already recorded" if p["existing"] else "recorded"
-        print(f"{verb} #{p['id']}: {p['subject']}"
-              f" -[{p['predicate']}]-> {p['object']}")
-        for seq in p["conflicts"]:
-            print(f"conflict #{seq}: same subject and predicate already"
-                  " points elsewhere - see `relations --conflicts`")
-        return 0
-    return emit(args, payload, render)
+    return emit(args, relate(vault_dir(args.vault), args.section_id,
+                             args.predicate, args.target, args.quote),
+                render_relate)
 
 
 def cmd_relations(args: argparse.Namespace) -> int:
     ruled = relation_ruling(args, lambda: open_fresh(vault_dir(args.vault)))
     if ruled is not None:
         return ruled
-    payload = relations_list(vault_dir(args.vault), args.note,
-                             args.include_cold, args.conflicts)
-
-    def render(p):
-        for r in p["relations"]:
-            mark = f"  [{r['status']}]" if r["status"] != "hot" else ""
-            print(f"#{r['id']}  {r['subject']} -[{r['predicate']}]->"
-                  f" {r['object']}{mark}  ({r['section_id']})")
-        print(f"{len(p['relations'])} inferred relation(s)")
-        for c in p.get("conflicts", []):
-            res = f"  resolution: {c['resolution']}" if c["resolution"] else ""
-            print(f"conflict #{c['seq']} [{c['state']}]  {c['key']}"
-                  f"  #{c['a']} vs #{c['b']}{res}")
-        return 0
-    return emit(args, payload, render)
+    return emit(args, relations_list(vault_dir(args.vault), args.note,
+                                     args.include_cold, args.conflicts),
+                lambda p: render_relations(
+                    p, lambda r: r["section_id"], "inferred"))
 
 
 # ---------- links to files, and the code-kg skill ----------
@@ -4698,35 +4837,14 @@ def cmd_refs(args: argparse.Namespace) -> int:
     return emit_scoped(args, vault, payload, render, also=also)
 
 
-# The code-kg skill, reached through its command line only. CODE_KG_DBS is
-# where it keeps the database of a repo it has indexed, current folder first;
-# the file marks the repo and is never opened from here.
+# The code-kg skill, reached through its command line only; `find_code_repo`
+# (kg_core) finds the repo it has indexed by its database file, never opened.
 SIBLING_CLI = (Path(__file__).resolve().parents[2]
                / "code-kg" / "scripts" / "code_kg.py")
-CODE_KG_DBS = (".kg/code-kg.db", ".code-kg/code-kg.db")
 
 
 def sibling_json(*argv: str) -> tuple[object, str]:
     return run_sibling(SIBLING_CLI, "code-kg", argv)
-
-
-def find_code_repo(vault: Path) -> Path | None:
-    """The nearest folder at or above the vault that code-kg has indexed,
-    looking no higher than the repo the vault is in (the first folder that
-    holds `.git`) and never as high as the home folder. A symlinked engine
-    folder or database is passed over: that skill's refresh would write
-    wherever the link points."""
-    home = Path.home()
-    for d in (vault, *vault.parents):
-        if d == home:
-            break
-        dbs = [d / db for db in CODE_KG_DBS]
-        if any(db.is_file() for db in dbs) and not any(
-                db.is_symlink() or db.parent.is_symlink() for db in dbs):
-            return d
-        if os.path.lexists(d / ".git"):
-            break
-    return None
 
 
 MENTION_CAP = 500       # distinct spans one `code --mentions` call resolves
@@ -5039,16 +5157,12 @@ def _note_graph(con: sqlite3.Connection, include_inferred: bool = False,
     ways) weigh more than a pair joined once. `keep` names one note that
     stays in even if it is a hub."""
     hubs = _hub_notes(con) - {keep}
-    graph: dict[str, dict[str, float]] = {}
-    for a, others in sorted(_adjacency(con, include_inferred).items()):
-        if a in hubs:
-            continue
-        for b, _ in sorted(others):
-            if b in hubs or b == a:
-                continue
-            graph.setdefault(a, {})
-            graph[a][b] = graph[a].get(b, 0.0) + 1.0
-    return graph
+    pairs = con.execute(
+        "SELECT src, dst FROM edges WHERE status='resolved'").fetchall()
+    if include_inferred:
+        pairs += [(r[2], r[4]) for r in _inferred_rows(con)]
+    return weighted_graph((a, b) for a, b in pairs
+                          if a not in hubs and b not in hubs)
 
 
 def related(vault: Path, name: str, limit: int = 10,
@@ -5108,40 +5222,23 @@ def communities(vault: Path, include_inferred: bool = False) -> dict:
     hubs = sorted(_hub_notes(con))
     all_notes = [r[0] for r in con.execute("SELECT id FROM notes ORDER BY id")]
     con.close()
-    deg = {n: sum(w.values()) for n, w in adj.items()}
-    m = sum(deg.values()) / 2.0
-    comm = greedy_modularity(adj, deg, m)
-    groups: dict[int, list[str]] = {}
-    for node, cid in comm.items():
-        groups.setdefault(cid, []).append(node)
-    kept = [sorted(g) for g in groups.values() if len(g) > 1]
 
     def label(notes: list[str]) -> str:
+        """The member with the most weight inside its group."""
         inside = set(notes)
         return min(notes, key=lambda n: (-sum(
             w for b, w in adj[n].items() if b in inside), n))
 
-    kept.sort(key=lambda g: (-len(g), label(g), g))
-    placed = {n for g in kept for n in g}
-    out, q = [], 0.0
-    for idx, notes in enumerate(kept):
-        inside = set(notes)
-        internal = sum(w for a in notes for b, w in adj[a].items()
-                       if b in inside) / 2.0
-        external = sum(w for a in notes for b, w in adj[a].items()
-                       if b not in inside)
-        out.append({"id": idx, "label": label(notes), "size": len(notes),
-                    "notes": notes, "internal_edges": int(internal),
-                    "external_edges": int(external)})
-    for notes in kept + [[n] for n in sorted(adj) if n not in placed]:
-        inside = set(notes)
-        in_w = sum(w for a in notes for b, w in adj[a].items()
-                   if b in inside) / 2.0
-        q += in_w / m - (sum(deg[a] for a in notes) / (2.0 * m)) ** 2
-    return {"communities": out, "modularity": round(q, 4), "hubs": hubs,
+    split = partition(adj, label)
+    out = [{"id": idx, "label": label(notes), "size": len(notes),
+            "notes": notes, "internal_edges": internal,
+            "external_edges": external}
+           for idx, (notes, internal, external) in enumerate(split["groups"])]
+    return {"communities": out, "modularity": split["modularity"],
+            "hubs": hubs,
             "unplaced": [n for n in all_notes
-                         if n not in placed and n not in hubs],
-            "edge_weight": int(m)}
+                         if n not in split["placed"] and n not in hubs],
+            "edge_weight": split["edge_weight"]}
 
 
 def cmd_communities(args: argparse.Namespace) -> int:
@@ -5566,7 +5663,7 @@ def cmd_coverage(args: argparse.Namespace) -> int:
             return 0
         return emit(args, payload, render)
     if not args.session:
-        sys.exit("error: coverage needs --session ID (or --forget ID)")
+        sys.exit(missing_session_error(args.cmd, STORE.recorded_sessions(vault)))
     payload = coverage(vault, args.session, args.scope, args.limit)
 
     def render(c):
@@ -5617,11 +5714,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
         "SELECT syntax, kind, status, COUNT(*) FROM edges"
         " GROUP BY syntax, kind, status ORDER BY syntax, kind, status"
     ).fetchall()
-    orphans = [r[0] for r in con.execute(
-        "SELECT id FROM notes WHERE id NOT IN"
-        " (SELECT src FROM edges WHERE status='resolved') AND id NOT IN"
-        " (SELECT dst FROM edges WHERE status='resolved' AND dst IS NOT NULL)"
-        " ORDER BY id")]
+    orphans = orphan_notes(con, vault)
     problems = {}
     for status in ("unresolved", "ambiguous", "ignored"):
         problems[status] = con.execute(
@@ -5764,8 +5857,8 @@ def cmd_stats(args: argparse.Namespace) -> int:
 
 # ---------- lanes: graph discovery and scope ----------
 # A repo or workspace keeps one graph per lane or project vault, at fixed
-# spots under its workspace root (the project-knowledge-vault skill's
-# references/lanes.md). Discovery finds them on every call; there is no
+# spots under its workspace root (this skill's references/graphs.md; the
+# folder layout is in the repo skill's references/layout.md). Discovery finds them on every call; there is no
 # registry. `tasks/` has no graph and is never a spot.
 LANE_SPOTS = ("docs", "kb")
 PROJECT_SPOTS = ("", "docs", "kb")      # under each PROJECTS/<NAME>/
@@ -5776,16 +5869,43 @@ FEDERATED = ("search", "backlinks", "refs")     # the commands with --all
 
 
 def workspace_root(path: Path) -> Path:
-    """The first folder at or above `path` that holds `PROJECTS/` or `.git`,
-    or the home folder, never above it. With none of them on the way up,
-    `path` itself."""
+    """The first folder at or above `path` that holds a workspace config
+    (`.kg/kg.json` or `.kg/kg.local.json`), `PROJECTS/` or `.git`, or the
+    home folder, never above it. With none of them on the way up, `path`
+    itself."""
     start = path if path.is_dir() else path.parent
     home = Path.home()
     for d in (start, *start.parents):
-        if ((d / "PROJECTS").is_dir() or os.path.lexists(d / ".git")
-                or d == home):
+        if (has_ws_config(d) or (d / "PROJECTS").is_dir()
+                or os.path.lexists(d / ".git") or d == home):
             return d
+    # No marker anywhere: a standard spot's parent is still its root, so a
+    # note gets one label whichever folder the call starts from.
+    if start.name in LANE_SPOTS:
+        return start.parent
+    if start.parent.name == "PROJECTS":
+        return start.parent.parent
     return start
+
+
+ROOT_LABEL = "root"
+NEAREST_HINT = ("not a standard spot (docs/, kb/, PROJECTS/<NAME>/); declare"
+                " it in .kg/kg.json lanes.extra, or move its notes to one")
+
+
+def lane_label(folder: Path, root: Path) -> str:
+    """A lane's label: its path from the workspace root, or `root` for the
+    root itself."""
+    rel = folder.relative_to(root).as_posix()
+    return ROOT_LABEL if rel == "." else rel
+
+
+def inside(folder: Path, root: Path) -> bool:
+    try:
+        folder.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
 
 
 def has_graph(folder: Path) -> bool:
@@ -5794,16 +5914,7 @@ def has_graph(folder: Path) -> bool:
 
 def graph_ingested_at(folder: Path) -> str | None:
     """`meta.ingested_at` of the graph at `folder`, read without writing."""
-    try:
-        con = ro_connect(str(STORE.db_path(folder)))
-        try:
-            row = con.execute("SELECT value FROM meta"
-                              " WHERE key='ingested_at'").fetchone()
-        finally:
-            con.close()
-    except sqlite3.Error:
-        return None
-    return row[0] if row else None
+    return stored_ingested_at(STORE.db_path(folder))
 
 
 def holds_notes(folder: Path) -> bool:
@@ -5821,32 +5932,79 @@ def holds_notes(folder: Path) -> bool:
 
 
 def discover_graphs(path: Path) -> dict:
-    """Every graph at a fixed spot under the workspace root of `path`, in
-    spot order, plus the spots that hold notes and have no graph."""
-    root = workspace_root(path.expanduser().resolve())
+    """Every graph around `path`, in this order: the standard spots under its
+    workspace root, the workspace config's `lanes.extra` in listed order,
+    then the nearest undeclared graph at or above `path` (legacy). Lanes in
+    `lanes.exclude` move to `excluded`, out of default search. Spots that
+    hold notes and have no graph are `not_indexed`."""
+    resolved_path = path.expanduser().resolve()
+    root = workspace_root(resolved_path)
+    cfg = load_ws_config(root)
+    problems = list(cfg["problems"])
     spots = [root / s for s in LANE_SPOTS]
     projects = root / "PROJECTS"
     if projects.is_dir():
         for p in sorted(projects.iterdir()):
             if p.is_dir() and not p.is_symlink() and not p.name.startswith("."):
                 spots += [p / s if s else p for s in PROJECT_SPOTS]
-    graphs, not_indexed = [], []
+    graphs, not_indexed, seen = [], [], set()
+
+    def add(folder: Path, legacy: bool, hint: str | None, declared: bool):
+        label = lane_label(folder, root)
+        if label in seen:
+            return
+        if label == "code" or (label == ROOT_LABEL and folder != root):
+            problems.append(f"lane folder {label!r} uses a reserved name;"
+                            " rename the folder")
+            return
+        seen.add(label)
+        graphs.append({"label": label, "path": str(folder),
+                       "ingested_at": graph_ingested_at(folder),
+                       "legacy": legacy, "hint": hint, "declared": declared})
+
     for spot in spots:
         if not spot.is_dir() or spot.is_symlink():
             continue
-        label = spot.relative_to(root).as_posix()
         if has_graph(spot):
-            graphs.append({"label": label, "path": str(spot),
-                           "ingested_at": graph_ingested_at(spot),
-                           "legacy": False, "hint": None})
+            add(spot, False, None, False)
         elif holds_notes(spot):
-            not_indexed.append({"label": label, "path": str(spot)})
+            not_indexed.append({"label": lane_label(spot, root),
+                                "path": str(spot)})
     legacy = root / LEGACY_SPOT
     if legacy.is_dir() and not legacy.is_symlink() and has_graph(legacy):
-        graphs.append({"label": LEGACY_SPOT, "path": str(legacy),
-                       "ingested_at": graph_ingested_at(legacy),
-                       "legacy": True, "hint": LEGACY_HINT})
-    return {"root": str(root), "graphs": graphs, "not_indexed": not_indexed}
+        add(legacy, True, LEGACY_HINT, False)
+    for rel in ws_value(cfg, "lanes", "extra", []):
+        folder = (root / rel).resolve() if rel not in ("", ".") else root
+        if not inside(folder, root) or folder.is_symlink():
+            problems.append(f"lanes.extra {rel!r} is outside the workspace")
+        elif not folder.is_dir():
+            problems.append(f"lanes.extra {rel!r} is not a folder")
+        elif has_graph(folder):
+            add(folder, False, None, True)
+        else:
+            not_indexed.append({"label": lane_label(folder, root),
+                                "path": str(folder)})
+    # A graph at the workspace root itself is seen from anywhere inside it,
+    # so a note's parent-lane links and ids do not depend on the start folder.
+    if has_graph(root):
+        add(root, True, NEAREST_HINT, False)
+    # Compatibility: the nearest graph at or above the path, never above the
+    # workspace root, is a lane even off the standard spots.
+    start = resolved_path if resolved_path.is_dir() else resolved_path.parent
+    for d in (start, *start.parents):
+        if not inside(d, root):
+            break
+        if has_graph(d) and not d.is_symlink():
+            add(d, True, NEAREST_HINT, False)
+            break
+        if d == root:
+            break
+    excluded_labels = set(ws_value(cfg, "lanes", "exclude", []))
+    excluded = [g for g in graphs if g["label"] in excluded_labels]
+    graphs = [g for g in graphs if g["label"] not in excluded_labels]
+    not_indexed = [n for n in not_indexed if n["label"] not in excluded_labels]
+    return {"root": str(root), "graphs": graphs, "not_indexed": not_indexed,
+            "excluded": excluded, "problems": problems}
 
 
 def graph_label(vault: Path, root: Path) -> str:
@@ -5886,6 +6044,20 @@ def sibling_graphs(vault: Path, labels: list[str] | None) -> list[tuple[str, str
               if Path(g["path"]) != vault]
     if labels is None:
         return [first, *others]
+    # A lane may be named by its folder as well as its label: the label
+    # depends on the workspace root discovery starts from, the path does not.
+    # A named folder outside this vault's default view (an excluded lane, or
+    # a graph above it) is reached by its path when it holds a graph.
+    root = Path(found["root"])
+    others += [(g["label"], g["path"]) for g in found.get("excluded", [])]
+    for lbl in labels:
+        p = Path(lbl).expanduser().resolve() if "/" in lbl else None
+        if (p is not None and str(p) not in {q for _, q in (first, *others)}
+                and has_graph(p) and inside(p, root)):
+            others.append((lane_label(p, root), str(p)))
+    by_path = {p: lbl for lbl, p in (first, *others)}
+    labels = [by_path.get(str(Path(lbl).expanduser().resolve()), lbl)
+              if "/" in lbl else lbl for lbl in labels]
     known = {lbl for lbl, _ in others} | {first[0]}
     missing = [lbl for lbl in labels if lbl not in known]
     if missing:
@@ -5941,8 +6113,16 @@ def widen_line(args: argparse.Namespace) -> str:
         steps.append(f"python3 {script} init {folder} && "
                      f"python3 {script} ingest {folder}")
     if not steps:
+        # A code graph is another engine's, never a lane this command can
+        # widen to; say it exists rather than "no other graph".
+        if find_code_repo(Path(args.vault)) is not None:
+            return (f"This covers only {labels}; no other notes graph was"
+                    " found. The code graph is not searched here; kg's"
+                    " links, backlinks and search cover both.")
         return f"This covers only {labels}; no other graph was found."
-    return f"This covers only {labels}. To widen: {'; '.join(steps)}"
+    # a label ending in "." (the vault at ".") would read as ".."
+    shown = f"'{labels}'" if labels.endswith(".") else labels
+    return f"This covers only {shown}. To widen: {'; '.join(steps)}"
 
 
 def emit_scoped(args: argparse.Namespace, vault: Path, payload, render,
@@ -6143,6 +6323,11 @@ def cmd_graphs(args: argparse.Namespace) -> int:
         if p["not_indexed"]:
             print("not indexed: "
                   + ", ".join(n["label"] for n in p["not_indexed"]))
+        if p.get("excluded"):
+            print("excluded (lanes.exclude): "
+                  + ", ".join(g["label"] for g in p["excluded"]))
+        for problem in p.get("problems") or []:
+            print(f"config: {problem}")
         return 0
     return emit(args, payload, render)
 
@@ -6151,11 +6336,17 @@ def cmd_graphs(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="markdown_kg.py",
-        description="markdown vault -> SQLite knowledge graph")
+        description="markdown vault -> SQLite knowledge graph",
+        epilog="Examples:\n  markdown_kg.py ingest docs\n"
+               "  markdown_kg.py search docs \"water pump\"\n"
+               "  markdown_kg.py outline docs SPEC --level 2",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version",
+                    version=f"markdown-kg index {INDEX_REV}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    def add(name, fn, help_):
-        p = sub.add_parser(name, help=help_)
+    def add(name, fn, help_, aliases=()):
+        p = sub.add_parser(name, help=help_, aliases=list(aliases))
         p.add_argument("vault")
         p.add_argument("--json", action="store_true",
                        help="machine-readable output")
@@ -6256,8 +6447,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("note", metavar="name-or-path")
     p.add_argument("--session", default=None, metavar="ID", help=session_help)
 
-    p = add("read", cmd_read, "one section, whole")
-    p.add_argument("section_id")
+    p = add("outline", cmd_outline, "every heading of a note, in order and"
+            " nested, with the section `read` opens for each")
+    p.add_argument("note", metavar="name-or-path")
+    p.add_argument("--level", type=int, default=0, metavar="N",
+                   help="only H1 to HN (default: every level)")
+
+    p = add("read", cmd_read, "one section, whole; a note name reads the"
+            " whole note")
+    p.add_argument("section_id", help="a section id from `sections` or"
+                   " `search`, or a note name or path for the whole note")
     p.add_argument("--offset", type=int, default=0)
     p.add_argument("--graph", default=None, metavar="LABEL",
                    help="read from another graph in the workspace, by the"
@@ -6278,6 +6477,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--anchors", action="store_true",
                    help="inbound links that name a heading or block here,"
                         " with the section each one points at")
+    sections_help = ("each link lists every section that writes it, with"
+                     " how many times (`sections`), not only the first")
+    p.add_argument("--sections", action="store_true", help=sections_help)
 
     p = add("links", cmd_links, "outbound edges")
     p.add_argument("note", nargs="?", default=None)
@@ -6293,6 +6495,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="links that name a heading or block, with the section"
                         " each resolved to; with --unresolved, the anchors"
                         " whose heading or block does not exist")
+    p.add_argument("--sections", action="store_true", help=sections_help)
 
     p = add("neighbors", cmd_neighbors, "BFS neighborhood of a note")
     p.add_argument("note")
@@ -6421,7 +6624,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="replace an existing file at that path")
 
     p = add("coverage", cmd_coverage,
-            "a session's touched vs untouched territory")
+            "a session's touched vs untouched territory; `reads` is the same"
+            " command under code-kg's name", aliases=("reads",))
     p.add_argument("--session", default=None, metavar="ID",
                    help="the coverage session to report")
     p.add_argument("--scope", default=None, metavar="GLOB",

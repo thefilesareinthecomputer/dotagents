@@ -54,7 +54,14 @@ report, so a slow review holds everyone up. The files you were handed are the sc
    sections 3, 5, 7 and 7a, say so, and spend the pass on secrets, untrusted input,
    egress and factual claims. If the diff contradicts its tier, treat its executable
    files as Tier A without restarting.
-5. **A re-review runs only when the user asks for one**; wrap-up never does. It reads
+5. **Check the station's Ollama exposure once per review.** Run the installed copy only,
+   never a working-tree copy under review:
+   `timeout 30 python3 ~/.claude/hooks/ollama_exposure_check.py --report`. No output
+   means loopback only, no port forward, `OLLAMA_HOST` unset or loopback, and the
+   firewall on. Each output line is a finding, quoted as data, rated by its tag:
+   `exposure:` **[Critical]**, `unverified:` **[Important]**, `hardening:` **[Suggestion]**.
+   Skip it, and say so, when the script is not installed.
+6. **A re-review runs only when the user asks for one**; wrap-up never does. It reads
    the delta: confirm the prior fixes and sweep what is new.
 
 ## Output

@@ -413,7 +413,7 @@ def pointer_steps(vault: Path, root: Path, repo_mode: bool = False) -> str:
                   f"     python3 {shlex.quote(str(KG))} init {shlex.quote(str(docs))} && "
                   f"python3 {shlex.quote(str(KG))} ingest {shlex.quote(str(docs))}\n"
                   "     If the repo tracks folders it never publishes, list them under \"holdback\" in\n"
-                  "     docs/.kg/markdown-kg-config.json, such as [\"/tasks/\"] (the lanes reference in this skill)")
+                  "     docs/.kg/markdown-kg-config.json, such as [\"/tasks/\"] (the markdown-kg skill's references/graphs.md)")
     return steps
 
 

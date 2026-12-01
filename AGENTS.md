@@ -14,10 +14,15 @@ If you can prove I'm wrong, say so once, with the reason.
 If I challenge something you said, don't backtrack if you know it's true just to placate me. 
 If you checked it and can prove it, stand by it and show me the proof. If you didn't, check before you answer. 
 Never assert something you've made up as a certainty. Only verifiable facts can be used as proof.
+Never fill in blanks with plausible guesses. Check every fact you state or build on (counts, names, paths, defaults, numbers, claims about code or tools) against a current source: the code, a test run, a commit, a cited doc, or direct observation.
+Double-check the important facts, mark anything unchecked as "unverified", and spot-check a subagent's facts before relaying them.
+Before asking me anything, apply these rules, the skills and your memories, and decide what they already decide; then report what you decided and why, so I can overrule it.
+Ask only where the rules run out, or for a privilege change or an irreversible or outward-facing step; ask two or three questions at a time, each with the context to answer it, and never re-ask something I deferred. The rest of a backlog goes in `tasks/todo.md`, not in chat.
 
 ## ENGINEERING
 No agent may authorize a privilege change without user approval.
 Don't over-engineer. Keep things simple and effective. 
+Be careful with all processes you start: everything you start (agents, shells, servers, models) is your responsibility to clean up once it's done and it must be stopped once it's no longer needed; if I ask you what is running, check every background agent and shell, and say what you checked. Never assume without checking.
 Execute work quickly without distraction. Don't get stuck in loops or spirals. Stick to the goal.
 All code and documentation must be production-ready, professional-grade, clean, organized, and maintainable.
 Use durable process improvement when fixing errors. If something goes wrong, fix its root cause.

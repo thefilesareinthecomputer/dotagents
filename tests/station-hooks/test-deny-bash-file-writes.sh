@@ -289,6 +289,42 @@ check deny "nested-pipe-abs-sh"    'echo "echo x > ~/f" | /bin/sh'
 check deny "nested-long-flag"      'bash --norc -c "echo x > ~/f"'
 check deny "nested-shell-var"      '$SHELL -c "echo x > ~/f"'
 check deny "nested-source-stdin"   '. /dev/stdin <<< "echo x > ~/f"'
+check deny "nested-source-after-and" 'true && . /dev/stdin <<< "echo x > ~/f"'
+check deny "nested-source-then"    'if true; then . /dev/stdin <<< "echo x > ~/f"; fi'
+check deny "nested-source-indent"  '  . /dev/stdin <<< "echo x > ~/f"'
+# Every command position bash or zsh accepts for "." (security review rows).
+P='/dev/stdin <<< "echo x > ~/f"'
+check deny "dot-if"                "if . $P; then :; fi"
+check deny "dot-while"             "while . $P; do break; done"
+check deny "dot-until"             "until . $P; do :; done"
+check deny "dot-elif"              "if false; then :; elif . $P; then :; fi"
+check deny "dot-assign-prefix"     "FOO=1 . $P"
+check deny "dot-redirect-first"    '<<< "echo x > ~/f" . /dev/stdin'
+check deny "dot-case-arm"          "case a in a) . $P;; esac"
+check deny "dot-time-p"            "time -p . $P"
+check deny "dot-command-p"         "command -p . $P"
+check deny "dot-zsh-noglob"        "noglob . $P"
+check deny "dot-zsh-nocorrect"     "nocorrect . $P"
+check deny "dot-zsh-dash"          "- . $P"
+check deny "dot-zsh-repeat"        "repeat 1 . $P"
+check deny "dot-coproc"            "coproc . $P"
+check deny "dot-single-quoted"     "'.' $P"
+check deny "dot-escaped"           "\\. $P"
+check deny "dot-ifs"               ".\${IFS}$P"
+check deny "dot-pipe-feed"         "echo 'echo x > ~/f' | . /dev/stdin"
+check deny "dot-pipe-assign"       "echo 'echo x > ~/f' | FOO=1 . /dev/stdin"
+check deny "dot-pipe-newline"      "$(printf "echo 'echo x > ~/f' |\n  . /dev/stdin")"
+check deny "dot-proc-subst"        '. <(echo "echo x > ~/f")'
+check deny "dot-zsh-eq-subst"      '. =(echo "echo x > ~/f")'
+check deny "dot-before-pipe-func"  'f(){ . /dev/stdin; }; echo "echo x > ~/f" | f'
+check deny "dot-coproc-fd"         'coproc echo "echo x > ~/f"; . /dev/fd/${COPROC[0]}'
+check deny "dot-alias"             'alias s=.; echo "echo x > ~/f" | s'
+check deny "source-quoted"         "\"source\" $P"
+check deny "eval-escaped"          '\eval "echo x > ~/f"'
+# Known cost: a bare "." argument beside a quoted ">" is re-scanned and
+# denied, so kg's documented forms omit the path (`kg.py read '<id>'`).
+check pass "kg-read-no-dot"        "python3 kg.py read 'docs:SPEC#Goal > Scope'"
+check pass "kg-read-abs-path"      "python3 kg.py read ~/repo 'docs:SPEC#Goal > Scope'"
 check deny "nested-c-heredoc"      "$(printf 'bash -c "$(cat <<%sEOF%s\necho x > ~/f\nEOF\n)"' "'" "'")"
 LT=$(mktemp -d /tmp/deny-bash-link.XXXXXX)
 ln -s "$REPO/README.md" "$LT/z"

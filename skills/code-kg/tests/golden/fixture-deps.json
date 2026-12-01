@@ -166,7 +166,7 @@
  },
  "search <REPO> invoice --json": {
   "err": "",
-  "out": "{\n  \"question\": \"invoice\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\"\n}\n",
+  "out": "{\n  \"ingested_at\": \"<UTC>\",\n  \"question\": \"invoice\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\",\n  \"total\": 0\n}\n",
   "rc": 0
  },
  "search <REPO> load config": {
@@ -176,7 +176,7 @@
  },
  "search <REPO> load config --json": {
   "err": "",
-  "out": "{\n  \"question\": \"load config\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\"\n}\n",
+  "out": "{\n  \"ingested_at\": \"<UTC>\",\n  \"question\": \"load config\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\",\n  \"total\": 0\n}\n",
   "rc": 0
  },
  "search <REPO> main": {
@@ -186,7 +186,7 @@
  },
  "search <REPO> main --json": {
   "err": "",
-  "out": "{\n  \"question\": \"main\",\n  \"results\": [\n    {\n      \"file\": \"app.py\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"7-9\",\n      \"qualname\": \"main\",\n      \"score\": -0.0,\n      \"symbol\": \"app.py::main\"\n    },\n    {\n      \"file\": \"app.py\",\n      \"git\": \"none\",\n      \"language\": \"python\",\n      \"lines\": \"1-14\",\n      \"role\": \"source\",\n      \"rung\": \"files/all-terms\",\n      \"score\": -0.0\n    }\n  ],\n  \"rung\": \"all-terms\",\n  \"scope\": \"symbols\",\n  \"status\": \"COMPLETE; +1 relaxed\"\n}\n",
+  "out": "{\n  \"ingested_at\": \"<UTC>\",\n  \"question\": \"main\",\n  \"results\": [\n    {\n      \"file\": \"app.py\",\n      \"git\": \"none\",\n      \"kind\": \"function\",\n      \"lines\": \"7-9\",\n      \"qualname\": \"main\",\n      \"score\": -0.0,\n      \"symbol\": \"app.py::main\"\n    },\n    {\n      \"file\": \"app.py\",\n      \"git\": \"none\",\n      \"language\": \"python\",\n      \"lines\": \"1-14\",\n      \"role\": \"source\",\n      \"rung\": \"files/all-terms\",\n      \"score\": -0.0\n    }\n  ],\n  \"rung\": \"all-terms\",\n  \"scope\": \"symbols\",\n  \"status\": \"COMPLETE; +1 relaxed\",\n  \"total\": 2\n}\n",
   "rc": 0
  },
  "search <REPO> render": {
@@ -196,7 +196,7 @@
  },
  "search <REPO> render --json": {
   "err": "",
-  "out": "{\n  \"question\": \"render\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\"\n}\n",
+  "out": "{\n  \"ingested_at\": \"<UTC>\",\n  \"question\": \"render\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\",\n  \"total\": 0\n}\n",
   "rc": 0
  },
  "search <REPO> token": {
@@ -206,7 +206,7 @@
  },
  "search <REPO> token --json": {
   "err": "",
-  "out": "{\n  \"question\": \"token\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\"\n}\n",
+  "out": "{\n  \"ingested_at\": \"<UTC>\",\n  \"question\": \"token\",\n  \"results\": [],\n  \"rung\": \"\",\n  \"scope\": \"\",\n  \"status\": \"COMPLETE\",\n  \"total\": 0\n}\n",
   "rc": 0
  },
  "stats <REPO>": {

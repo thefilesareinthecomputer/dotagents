@@ -37,8 +37,9 @@ class Repo:
             "GIT_CONFIG_GLOBAL": str(empty), "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "t", "GIT_COMMITTER_NAME": "t",
             "GIT_AUTHOR_EMAIL": "t" + "@" + "example.com", "GIT_COMMITTER_EMAIL": "t" + "@" + "example.com",
-            "IDENTIFIER_TERMS_FILE": str(terms) if terms else str(root.parent / "no-such-list"),
         })
+        # The term list reaches the gate only through its test flag; no environment variable moves it.
+        self.terms = str(terms) if terms else str(root.parent / "no-such-list")
         root.mkdir()
         self.git("init", "-q", "-b", "main")
 
@@ -61,7 +62,7 @@ class Repo:
         return self.git("rev-parse", "HEAD").strip()
 
     def gate(self, *args, stdin=None):
-        p = subprocess.run([sys.executable, str(SANITIZE), "gate", *args], cwd=self.root, env=self.env,
+        p = subprocess.run([sys.executable, str(SANITIZE), "--terms-file", self.terms, "gate", *args], cwd=self.root, env=self.env,
                            input=stdin, capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
 
@@ -93,14 +94,45 @@ class TestStaged(GateCase):
         self.assertNotIn(SECRET, out)
 
     def test_warn_class_passes_with_a_warning(self):
-        self.repo.write("a.md", f"contact {EMAIL}\nabout {TERM}\n")
+        self.repo.write("a.md", f"contact {EMAIL}\n")
+        self.repo.write("tasks/plan.md", f"about {TERM}\n")
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
         self.assertEqual(code, 0, out)
         self.assertIn("a.md:1  email  warn", out)
-        self.assertIn("a.md:2  term  warn", out)
+        self.assertIn("tasks/plan.md:1  term  warn", out)
         self.assertNotIn(EMAIL, out)
         self.assertNotIn(TERM + " ", out.replace("term  warn", ""))
+
+    def test_a_move_out_of_a_private_root_reads_the_whole_file(self):
+        self.repo.write("tasks/plan.md", f"about {TERM}\nmore\n")
+        self.repo.commit()
+        (self.repo.root / "docs").mkdir()
+        self.repo.git("mv", "tasks/plan.md", "docs/plan.md")
+        code, out = self.repo.gate("--staged")
+        self.assertEqual(code, 3, out)
+        self.assertIn("docs/plan.md:1  term  block", out)
+        sha = self.repo.commit()
+        code, out = self.repo.gate("--range", f"{sha}~1..{sha}")
+        self.assertEqual(code, 3, out)
+        self.assertIn("docs/plan.md:1  term  block", out)
+        # a move inside the private root stays a warning-free rename
+        self.repo.write("tasks/b.md", f"about {TERM}\n")
+        self.repo.commit()
+        self.repo.git("mv", "tasks/b.md", "tasks/c.md")
+        self.assertEqual(self.repo.gate("--staged"), (0, ""))
+
+    def test_term_blocks_outside_the_private_roots(self):
+        # a term warns only in a root tasks/ or _RESEARCH/; a nested tasks/ is published
+        self.repo.write("skills/x/SKILL.md", f"about {TERM}\n")
+        self.repo.write("skills/x/tasks/a.md", f"about {TERM}\n")
+        self.repo.write("_RESEARCH/a.md", f"about {TERM}\n")
+        self.repo.git("add", "-A")
+        code, out = self.repo.gate("--staged")
+        self.assertEqual(code, 3, out)
+        self.assertIn("skills/x/SKILL.md:1  term  block", out)
+        self.assertIn("skills/x/tasks/a.md:1  term  block", out)
+        self.assertIn("_RESEARCH/a.md:1  term  warn", out)
 
     def test_only_added_lines_count(self):
         self.repo.write("a.md", f"contact {EMAIL}\n")
@@ -190,7 +222,7 @@ class TestStaged(GateCase):
         self.assertNotIn("pic.png", out)
 
     def test_missing_term_list_is_said_once_and_secrets_still_block(self):
-        self.repo.env["IDENTIFIER_TERMS_FILE"] = str(Path(self.tmp.name) / "absent.txt")
+        self.repo.terms = str(Path(self.tmp.name) / "absent.txt")
         self.repo.write("a.md", f"{TERM}\nkey {SECRET}\n")
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
@@ -272,8 +304,8 @@ class TestMessageAndFiles(GateCase):
         self.assertEqual(self.repo.gate("--message", str(msg))[0], 3)
         msg.write_text(f"touch {TERM} notes\n")
         code, out = self.repo.gate("--message", str(msg))
-        self.assertEqual(code, 0, out)
-        self.assertIn("message:1  term  warn", out)
+        self.assertEqual(code, 3, out)
+        self.assertIn("message:1  term  block", out)
 
     def test_files_use_the_review_tier_and_its_path_rule(self):
         self.repo.write("skills/x/SKILL.md", f"about {TERM}\n")
@@ -282,6 +314,41 @@ class TestMessageAndFiles(GateCase):
         self.assertEqual(code, 3, out)
         self.assertIn("skills/x/SKILL.md:1  term  block", out)
         self.assertIn("tasks/plan.md:1  term  warn", out)
+
+    def test_publish_tier_blocks_names_and_skips_bundles(self):
+        home = "/" + "Users/" + "qwertz/x"
+        self.repo.write("a.md", f"about {TERM}\n")
+        self.repo.write("b.md", f"see {home}\n")
+        self.repo.write("c.md", f"contact {EMAIL}\nkey {SECRET}\n")   # the commit gate's classes
+        self.repo.write("lib/d.min.js", f"var {TERM}=1\n")
+        code, out = self.repo.gate("--tier", "publish", "--files", "a.md", "b.md", "c.md", "lib/d.min.js")
+        self.assertEqual(code, 3, out)
+        self.assertIn("a.md:1  term  block", out)
+        self.assertIn("b.md:1  home_path  block", out)
+        self.assertNotIn("c.md", out)
+        self.assertNotIn("d.min.js", out)
+        code, out = self.repo.gate("--tier", "publish", "--files", "c.md")
+        self.assertEqual(code, 0, out)
+
+    def test_publish_tier_reads_file_names(self):
+        self.repo.write(f"notes/{TERM}/a.md", "plain text\n")
+        code, out = self.repo.gate("--tier", "publish", "--files", f"notes/{TERM}/a.md")
+        self.assertEqual(code, 3, out)
+        self.assertIn(f"notes/{TERM}/a.md:0  term  block", out)
+
+    def test_publish_tier_blocks_on_an_internal_error(self):
+        import gate
+        self.repo.write("a.md", "plain text\n")
+        with mock.patch.object(gate.detect, "TERMS_OVERRIDE", Path(self.repo.terms)), mock.patch.object(gate.detect, "find", side_effect=RuntimeError):
+            self.assertEqual(gate.main(["--tier", "publish", "--files", str(self.repo.root / "a.md")]), 3)
+            self.assertEqual(gate.main(["--files", str(self.repo.root / "a.md")]), 0)
+
+    def test_publish_tier_refuses_without_the_term_list(self):
+        self.repo.terms = str(Path(self.tmp.name) / "absent.txt")
+        self.repo.write("a.md", "plain text\n")
+        code, out = self.repo.gate("--tier", "publish", "--files", "a.md")
+        self.assertEqual(code, 3, out)
+        self.assertIn("term list is missing", out)
 
 
 class TestPatchParsing(unittest.TestCase):

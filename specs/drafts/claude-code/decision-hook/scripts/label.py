@@ -258,7 +258,7 @@ def load_terms_or_warn() -> None:
     TERMS.update(scrub.load_terms())
     if not TERMS:
         print(f"label: no station term list at {scrub.terms_file()}; refusing to write a label set without it "
-              f"(set IDENTIFIER_TERMS_FILE or create the list)", file=sys.stderr)
+              f"(create the list)", file=sys.stderr)
         sys.exit(3)
 
 
@@ -451,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("stats")
     s.add_argument("--set", required=True, choices=SETS)
     s.set_defaults(fn=cmd_stats)
-    a = p.parse_args(argv)
+    a = p.parse_args(scrub.take_terms_file(list(sys.argv[1:] if argv is None else argv)))
     return a.fn(a)
 
 

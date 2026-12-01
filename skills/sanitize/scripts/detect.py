@@ -45,14 +45,17 @@ class Hit:
 # Vendor-prefix shapes end at "no further key character" rather than \b, because \b
 # does not fire between a key and a glued `_xxxx`, which hid the whole key.
 
+# Every repetition that a failed match can rescan is bounded or tempered, so the cost stays
+# linear on hostile input (tests/test_mask.py measures it).
 SECRET_PATTERNS = [
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?!-----BEGIN )[\s\S])*?-----END [A-Z ]*PRIVATE KEY-----"),
     re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Za-z])"),
     re.compile(r"(?:^|\s)--?(?:password|passwd|pwd|token|secret|api[-_]?key)[=\s]+[\"']?([^\s\"'`;&|]{6,})", re.I),
     # curl's -u flag with a user and a password joined by a colon; the user part is name
     # characters only, so a date format after `date -u` is not read as one
     re.compile(r"(?<!\S)-u\s+[A-Za-z0-9._@-]+:([^\s\"'`;&|]+)"),
-    # mysql's -p<password>, glued; the value must end the word, so `-points[m]` in code is not one
+    # mysql's -p<password>, glued; the value must end the word, so `-points[m]` in code is not
+    # one (a negated snake_case identifier outside a database command is cleared in allowed())
     re.compile(r"\s-p([^\s\"'`;&|\-\[\](),]{6,})(?=\s|$)"),
     re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_-]{16,}\b"),
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}(?![A-Za-z0-9])|\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
@@ -63,16 +66,16 @@ SECRET_PATTERNS = [
     re.compile(r"\bwhsec_[A-Za-z0-9]{24,}(?![A-Za-z0-9])"),
     re.compile(r"\b(?:npm|hf)_[A-Za-z0-9]{30,}(?![A-Za-z0-9])"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
-    re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@]+:([^/\s@]+)@", re.I),
+    re.compile(r"\b[a-z][a-z0-9+.-]{0,31}://[^/\s:@]+:([^/\s@]+)@", re.I),
     re.compile(r"\bbearer\s+([A-Za-z0-9._~+/=-]{16,})", re.I),
     # HTTP basic credentials are a secret whatever the decoded pair looks like
     re.compile(r"\bauthorization\s*[:=]\s*[\"']?basic\s+([A-Za-z0-9+/=_-]{8,})", re.I),
-    re.compile(r"\b(?:authorization|x-api-key|api[-_]?key)[\"']?\s*[:=]\s*[\"']?((?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{12,})(?![\w(])", re.I),
+    re.compile(r"\b(?:authorization|x-api-key|api[-_]?key)[\"']?\s*[:=]\s*[\"']?((?=[A-Za-z0-9._~+/=-]{0,64}\d)[A-Za-z0-9._~+/=-]{12,})(?![\w(])", re.I),
     # A key-like name assigned a credential-shaped value: 12 or more key characters holding at
     # least one digit, so `key = parts[0]`, `tokens = text.split()` and `TOKEN = "[SECRET]"`
     # in code are left alone while `API_TOKEN=9f3k...` is caught. The optional quote after the
     # name is the quoted-key form, `"api_key": "<value>"`.
-    re.compile(r"\b[A-Za-z0-9_]*(?:key|token|secret|password|passwd|pwd|credential)[A-Za-z0-9_]*[\"']?\s*[=:]\s*[\"']?((?=[A-Za-z0-9_\-+/=~]*\d)[A-Za-z0-9_\-+/=~]{12,})(?![\w(.\[])", re.I),
+    re.compile(r"\b[A-Za-z0-9_]{0,64}(?:key|token|secret|password|passwd|pwd|credential)[A-Za-z0-9_]{0,64}[\"']?\s*[=:]\s*[\"']?((?=[A-Za-z0-9_\-+/=~]{0,64}\d)[A-Za-z0-9_\-+/=~]{12,})(?![\w(.\[])", re.I),
 ]
 KEY_VALUE_RULE = SECRET_PATTERNS[-1]
 # A key name that makes a parsed field's value a credential candidate (sanitize's
@@ -91,14 +94,34 @@ KEY_LOOKAHEAD = 8
 # ---------------------------------------------------------------- personal shapes
 # (class, placeholder, pattern). Group 1, when present, is the part replaced.
 
+# The owner segment of a home path: login characters, ending at the first other character.
+OWNER = r"[\w.@+-]+(?![\w.@+-])"
+
 CUSTOM_CHECKS = [
     ("email", "[EMAIL]", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
     # International or national phone: optional +CC, then 3 groups separated by space, dot or dash,
     # 10 to 11 digits in all. Dotted version strings and bare ports have fewer digits and no separators.
     ("phone", "[PHONE]", re.compile(r"(?<![\w.])(?:\+\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}(?![\w.])")),
     # A macOS, Linux or Windows home directory with its user name. Built from pieces so the
-    # pattern's own source does not form the shape it matches.
-    ("home_path", "[HOME]", re.compile(r"(?<![\w/\\])((?:" + "/" + r"(?:Users|home)/|[Cc]:\\Users\\)[^/\\\s\"'`]+)(?=[/\\]|\s|$|[\"'`)])")),
+    # pattern's own source does not form the shape it matches. A `file://`, `file://localhost`
+    # or `vscode://file` link counts as a start, in any case, and so does a `host:port` URL.
+    # The owner is login characters only, so punctuation after it (`, ; : ) ] >`) ends it
+    # rather than joining it, and a template owner (`<name>`, `$USER`, `{user}`) is no match.
+    ("home_path", "[HOME]", re.compile(r"(?:(?<![\w/\\])|(?<=[Ff][Ii][Ll][Ee]://)|(?<=://localhost)|(?<=://file)"
+                                       r"|(?<=:\d\d)|(?<=:\d\d\d)|(?<=:\d\d\d\d)|(?<=:\d\d\d\d\d))"
+                                       r"((?:" + "/" + r"(?:Users|home)/|[Cc]:\\Users\\)" + OWNER + r")")),
+    # A home written as `~<login>/`.
+    ("home_path", "[HOME]", re.compile(r"(?<![\w/\\~])(~[A-Za-z][\w.-]*)(?=/)")),
+    # The same path as Claude Code encodes it in a project folder name: every `/` and `.` became `-`.
+    ("home_path", "[HOME]", re.compile(r"(?<![\w-])(-" + r"(?:Users|home)-[A-Za-z0-9_]+)(?![A-Za-z0-9_])")),
+    # The macOS per-user temp folder (`$TMPDIR`, `/var/folders/<2>/<id>`, also under `/private`):
+    # its two segments are fixed per user account, so it identifies the machine like a home path.
+    # Built from pieces for the same reason as above. Also its encoded project-folder form.
+    ("temp_path", "[TMPDIR]", re.compile(r"(?<!\w)((?:/private)?/" + r"var/folders/[A-Za-z0-9_+-]{2}/[A-Za-z0-9_+-]{8,})"
+                                         r"(?![A-Za-z0-9_+-])")),
+    # Encoding turns a `_` in the first segment into `-` as well, so that segment may hold one.
+    ("temp_path", "[TMPDIR]", re.compile(r"(?<![\w-])(-(?:private-)?" + r"var-folders-[A-Za-z0-9_+-]{2}-[A-Za-z0-9_+]{8,})"
+                                         r"(?![A-Za-z0-9_+])")),
     ("role_code", "[ROLE]", re.compile(r"\b[A-Z]{1,4}\s*\((?:DE|DA|ITL|BA|PM|QA|SA|SO)\d+\)")),
     ("catalog", "[CATALOG]", re.compile(r"\b(?:prod|uat|dev|test|stg)[-_]?(?:bronze|silver|gold|raw|landing)\b", re.I)),
 ]
@@ -197,8 +220,46 @@ def invisible_hits(text: str) -> list[Hit]:
 # ---------------------------------------------------------------- the term list
 
 
+# Set only by an entry script's `--terms-file` flag (take_terms_file), which the tests pass
+# and the installed hooks and git hooks never do. No environment variable moves the list:
+# a project's settings can set the environment of every hook and tool process.
+TERMS_OVERRIDE: Path | None = None
+
+
+def account_home() -> Path:
+    """The account's home folder from the user database, not $HOME. Where there is none
+    (Windows, or an account with no usable database entry), it is the folder Path.home()
+    reports, which reads the environment; a relative entry never resolves against the
+    working folder."""
+    getuid = getattr(os, "getuid", None)
+    try:
+        import pwd
+    except ImportError:
+        pwd = None
+    if pwd is None or getuid is None:
+        return Path.home()
+    try:
+        home = Path(pwd.getpwuid(getuid()).pw_dir)
+    except KeyError:
+        return Path.home()
+    return home if home.is_absolute() else Path.home()
+
+
 def terms_file() -> Path:
-    return Path(os.environ.get("IDENTIFIER_TERMS_FILE") or Path.home() / ".claude" / "private" / "identifier-terms.txt")
+    if TERMS_OVERRIDE is not None:
+        return Path(TERMS_OVERRIDE)
+    return account_home() / ".claude" / "private" / "identifier-terms.txt"
+
+
+def take_terms_file(argv: list[str]) -> list[str]:
+    """When argv starts with `--terms-file PATH`, point terms_file() at PATH and return the
+    rest. For tests only. Only the leading position counts, so arguments a caller passes
+    through after the mode (git's own hook arguments, say) can never set it."""
+    global TERMS_OVERRIDE
+    if len(argv) >= 2 and argv[0] == "--terms-file":
+        TERMS_OVERRIDE = Path(argv[1])
+        return argv[2:]
+    return argv
 
 
 def read_term_file(path: Path) -> set[str]:
@@ -301,10 +362,15 @@ def project_aliases(repo: Path | None) -> set[str]:
 
 RESERVED_DOMAINS = ("example.com", "example.net", "example.org", "example", "test", "invalid",
                     "localhost", "local", "noreply.github.com")
-PLACEHOLDER_OWNERS = frozenset({
+GENERIC_OWNERS = frozenset({
     "me", "you", "user", "username", "name", "someone", "example", "test",
     "alice", "bob", "foo", "bar", "runner", "your-name", "yourname", "owner",
 })
+# Plus system folders and the stock users of common container and CI images.
+PLACEHOLDER_OWNERS = GENERIC_OWNERS | {
+    "shared", "guest", "node", "ubuntu", "app", "vscode", "codespace", "circleci", "ec2-user",
+    "jovyan", "gitpod", "linuxbrew",
+}
 # A redaction marker, an all-x placeholder, or one of this engine's own placeholders.
 SECRET_PLACEHOLDER = re.compile(r"\{redacted[-_][A-Za-z0-9_-]+\}|(?:[A-Za-z]{1,12}_)*[xX*]{4,}|\[[A-Z]+\]")
 # Values no one issues as a credential: what a fixture or a compose file writes as the
@@ -328,6 +394,10 @@ def synthetic(digits: str) -> bool:
     return steps in ({1}, {-1})
 
 
+SNAKE_WORD = re.compile(r"[a-z]+(?:_[a-z]+)+")
+DB_CLIENT = re.compile(r"\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlcheck|mariadb)\b|(?<!\S)-u\S*")
+
+
 def allowed(hit: Hit, text: str) -> bool:
     value = text[hit.start:hit.end]
     if hit.cls == "email":
@@ -335,12 +405,29 @@ def allowed(hit: Hit, text: str) -> bool:
         return any(domain == d or domain.endswith("." + d) for d in RESERVED_DOMAINS)
     if hit.cls == "home_path":
         # a one-letter owner is a placeholder; two letters can be a real login
-        owner = re.split(r"[/\\]", value.rstrip("/\\"))[-1]
-        return (len(owner) == 1 or owner.lower() in PLACEHOLDER_OWNERS
-                or not re.fullmatch(r"[A-Za-z0-9._-]+", owner))
+        if value.startswith("-"):
+            # An encoded project folder name (`-Users-<owner>-...`) lost its `/` and `.`, so the
+            # owner seen is only the login's first `-` part: `app-smith` reads as `app`. Clear it
+            # only with a one-letter or generic stand-in, never a system or container user.
+            owner = value.split("-", 2)[-1]
+            return len(owner) == 1 or owner.lower() in GENERIC_OWNERS
+        owner = value[1:] if value.startswith("~") else re.split(r"[/\\]", value)[-1]
+        # a template owner (`<name>`, `$USER`) never matches the pattern; `...` is an elision
+        return len(owner) == 1 or owner.lower() in PLACEHOLDER_OWNERS or set(owner) <= {"."}
+    if hit.cls == "temp_path":
+        # a stand-in: every character of both per-user segments is an x
+        segments = (value.split("-") if value.startswith("-") else value.split("/"))[-2:]
+        return all(set(s.lower()) <= {"x"} for s in segments)
     if hit.cls == "phone":
         return bool(FICTIONAL_PHONE.search(re.sub(r"[^\d. -]", "", value).strip()))
     if hit.cls == "secret":
+        if text[max(0, hit.start - 2):hit.start] == "-p" and SNAKE_WORD.fullmatch(value):
+            # `-points_all` in prose about code is a negated identifier; the same shape on a
+            # line that runs a database client is still a glued password
+            line_start = text.rfind("\n", 0, hit.start) + 1
+            line_end = text.find("\n", hit.end)
+            if not DB_CLIENT.search(text[line_start:line_end if line_end != -1 else len(text)]):
+                return True
         return bool(SECRET_PLACEHOLDER.fullmatch(value)) or value.lower() in SECRET_STANDINS
     if hit.cls == "work_item":
         m = WORK_ITEM.fullmatch(value)
@@ -486,16 +573,24 @@ def find_message(text: str, terms=None) -> list[Hit]:
 # Paths that legitimately hold project identifiers: a project workspace, working state,
 # drafts and the archive. A term there is a warning in the review sweep, not a failure.
 PROJECT_PATHS = ("/PROJECTS/", "/_PROJECTS/", "/tasks/", "/DRAFTS/", "/__archive/")
+# Repo-root folders where the commit gate only warns on a term; everywhere else, and in
+# every commit message, a term blocks.
+PRIVATE_ROOTS = ("tasks/", "_RESEARCH/")
 
 TIERS = {
     "gate": {
-        "secret": BLOCK, "disclosure": BLOCK, "home_path": BLOCK,
-        "term": WARN, "email": WARN, "phone": WARN, "key_header": WARN,
+        "secret": BLOCK, "disclosure": BLOCK, "home_path": BLOCK, "temp_path": BLOCK,
+        "term": BLOCK, "email": WARN, "phone": WARN, "key_header": WARN,
         "work_item": WARN, "role_code": WARN, "catalog": WARN, "guid": WARN, "project_folder": WARN,
         "invisible-attack": BLOCK, "invisible-selector": WARN, "invisible-other": WARN,
     },
+    # The last check before a copy goes public: whole files, the classes that name a person,
+    # a machine or a project. Secrets are the commit gate's; their fixtures are published.
+    "publish": {
+        "term": BLOCK, "home_path": BLOCK, "temp_path": BLOCK, "invisible-attack": BLOCK,
+    },
     "review": {
-        "secret": BLOCK, "term": BLOCK, "home_path": BLOCK, "email": BLOCK,
+        "secret": BLOCK, "term": BLOCK, "home_path": BLOCK, "temp_path": BLOCK, "email": BLOCK,
         "key_header": WARN, "work_item": WARN, "role_code": WARN, "catalog": WARN,
         "invisible-attack": BLOCK, "invisible-selector": WARN,
     },
@@ -518,6 +613,10 @@ def tier_key(hit: Hit) -> str:
 def severity(consumer: str, hit: Hit, path: str | None = None) -> str | None:
     """block, warn or None (not reported) for one hit in one consumer."""
     level = TIERS[consumer].get(tier_key(hit))
+    if consumer == "gate" and hit.cls == "term" and path is not None:
+        # a repo's own working notes, which a public repo gitignores and a mirror holds back
+        if str(path).replace(os.sep, "/").startswith(PRIVATE_ROOTS):
+            return WARN
     if consumer == "review" and hit.cls == "term" and path is not None:
         normalized = "/" + str(path).replace(os.sep, "/").lstrip("/")
         if any(marker in normalized for marker in PROJECT_PATHS):

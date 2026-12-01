@@ -95,6 +95,19 @@ sanitize.py filter [--config <vault.json>] < answer.txt
   text, so a term inside an address or a path is still a hit. This is the local
   vault's gate before an answer goes to a cloud agent.
 
+### mask_secrets (library use by an agent harness)
+
+A local harness imports `scripts/sanitize.py` and calls `mask_secrets(text, known)` on each
+tool result before the model sees it. `known` comes from `known_value_pattern(values)`, built
+once from the exact values to hide, such as the values of credential-named environment
+variables.
+
+- **Masked:** secret shapes, which become `[SECRET]`, and known values, which become `[SECRET:env]`.
+- **Left alone:** emails, phone numbers, home paths and station terms, which a coding agent
+  reads as ordinary work. Stand-ins and template slots such as `${PASSWORD}` are kept too.
+- **Linear time:** every pattern runs in linear time on hostile input, measured by
+  `tests/test_mask.py`.
+
 ### doctor
 
 `doctor` prints whether the station term list is present (its count, never its contents),
@@ -104,7 +117,7 @@ when the list is missing.
 ### gate
 
 ```
-sanitize.py gate --staged | --refs [--remote R] | --range A..B | --message FILE | --files PATH... [--json]
+sanitize.py gate --staged | --refs [--remote R] | --range A..B | --message FILE | [--tier publish] --files PATH... [--json]
 ```
 
 `gate` is the commit and push check behind the station's git hooks (`hooks/git/`,
@@ -113,11 +126,13 @@ runs over each touched file's full post-image, and a finding counts when it touc
 added line. A range (and a pre-push ref list) is scanned commit by commit, reading each
 commit's diff and message, so a secret added and then removed still counts.
 The gate blocks with exit `3` on secrets, hidden-character attacks (tag, bidi, zero-width),
-a home path with a real login (a placeholder owner, such as a one-letter name, passes) and
-a commit message that describes sensitivity. The other identifier shapes (terms, emails,
-work items, GUIDs) warn and exit `0`. `--files` reads whole files at the
-review severity the wrap-up lint uses. Output is `path:line  class  tier` and never
-includes the value.
+a home path with a real login (a placeholder owner, such as a one-letter name, passes), a
+station term anywhere but under the repo-root `tasks/` and `_RESEARCH/` (where it warns),
+and a commit message that describes sensitivity or holds a term. The other identifier
+shapes (emails, work items, GUIDs) warn and exit `0`. `--files` reads whole files at the
+review severity the wrap-up lint uses; `--tier publish --files` is the check a public copy
+must pass (terms, home and temp paths, hidden-character attacks; a missing term list
+blocks). Output is `path:line  class  tier` and never includes the value.
 
 A missing term list skips the term class with one note. A git object the gate cannot
 read blocks. A bug in the gate exits `0` with a stderr line, so a gate bug never stops
@@ -140,14 +155,19 @@ terminal. `hooks/guard_git_bypass.py` refuses the same flag when an agent passes
 2. **Personal shapes:** email addresses, phone numbers, a macOS or Linux home
    directory prefix with its user name (the rest of the path stays), role-coded
    initials and environment-prefixed catalog names.
-3. **The station term list,** read from `IDENTIFIER_TERMS_FILE` or its default in the
-   harness config folder's private directory, by the identifier hook's rule: a single-case term matches any
-   case, a mixed-case term matches as typed, and no word character may touch either
+3. **The station term list,** read from a fixed path in the harness config folder's
+   private directory. The home folder comes from the user database, so `$HOME` does not
+   move it; with no usable database entry (Windows, or an account with none) Python's
+   home folder is used, which the environment can set. Matching follows the identifier
+   hook's rule: a single-case term of four or more characters matches any case, a
+   shorter or mixed-case term matches as typed, and no word character may touch either
    edge. Terms are matched on the raw text, then on a normalized view (whitespace and punctuation
    dropped, confusables and full-width letters folded, zero-width characters removed),
    then inside base64 and hex runs decoded once. The report splits these as `term`,
    `term-normalized` and `term-encoded`, so a noisy view shows up as its own number.
-   A missing list is a refusal (exit `2`); `--no-station-terms` runs without it on purpose.
+   In `copy`, `check`, `filter` and `doctor`, a list that is missing, unreadable, not
+   UTF-8 or holds no terms is a refusal (exit `2`); `--no-station-terms` runs without it
+   on purpose. `gate` has its own rule for a missing list (above).
 4. **Per-run additions:** `--ban-list <file>` (one term per line, `# ` comments),
    `--terms a,b`, `--patterns <regex>...`, or a `--config` JSON with `ban_list`, `terms`
    and `patterns` (`references/corpus.example.json`). Codenames go in as terms.

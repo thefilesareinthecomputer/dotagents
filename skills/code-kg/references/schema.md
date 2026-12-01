@@ -50,7 +50,9 @@ Edge kinds, strongest first:
   submodule` resolved to the submodule file; `pkg-init` records that
   importing `pkg.mod` executes every ancestor `__init__.py`.
 - **Weak** (`path-ref`, `link`, `copy`) - a string literal naming a repo
-  path, a markdown/html link, or a Docker COPY / compose mount. Evidence of
+  path, a markdown/html link, or a Docker COPY / compose mount. A path to a
+  media file the walk listed but never reads (images, audio, video, PDF)
+  resolves too, so `importers <asset>` shows where it is used. Evidence of
   presence or reference, not of execution - dead code ships in images all
   the time. Directory COPYs/mounts are expanded to the files under them
   (capped at 200), each edge carrying the expanded path as its target.

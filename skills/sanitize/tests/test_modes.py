@@ -46,7 +46,7 @@ class Fixture(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.terms_path = self.root / "terms.txt"
         self.terms_path.write_text("zorbulate\nQuintaxia\n", encoding="utf-8")
-        self.env = mock.patch.dict(os.environ, {"IDENTIFIER_TERMS_FILE": str(self.terms_path)})
+        self.env = mock.patch.object(sz.detect, "TERMS_OVERRIDE", self.terms_path)
         self.env.start()
         self.src = self.root / "staging"
         (self.src / "proj-a" / "deep").mkdir(parents=True)
@@ -505,7 +505,7 @@ class TestDoctor(Fixture):
         self.assertIn("no terms", out)
 
     def test_doctor_exits_2_without_the_list(self):
-        os.environ["IDENTIFIER_TERMS_FILE"] = str(self.root / "nowhere.txt")
+        sz.detect.TERMS_OVERRIDE = self.root / "nowhere.txt"
         code, out, _ = self.run_cli(["doctor"])
         self.assertEqual(code, 2)
         self.assertIn("station term list: missing", out)

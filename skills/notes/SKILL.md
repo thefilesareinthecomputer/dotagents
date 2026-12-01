@@ -30,7 +30,7 @@ progress.**
 ## Step 2 - Locate and measure
 
 Seven paths, relative to the repo root, and no others (where `docs/`, `tasks/` and
-`kb/` each fit is in the `project-knowledge-vault` skill's `references/lanes.md`):
+`kb/` each fit is in the `repo` skill's `references/layout.md`):
 
 | File | Role |
 |------|------|

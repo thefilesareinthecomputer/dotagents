@@ -88,6 +88,32 @@ class TestGrade(unittest.TestCase):
         self.assertEqual(g["refs_covered"], 1)
 
 
+class TestPublishedKeys(unittest.TestCase):
+    """The published goals cover this repo, so each answer key is checked against the files it
+    cites: a key that drifts from the code would fail a worker that answers correctly."""
+
+    REPO = HERE.parents[2]
+
+    def test_each_key_cites_lines_that_exist_and_files_that_hold_its_musts(self):
+        goals = [json.loads(ln) for ln in (HERE.parent / "evals" / "goals.jsonl").read_text().splitlines() if ln.strip()]
+        for g in goals:
+            key = g["key"]
+            if g["corpus"] != "~/.agents" or not key.get("answerable"):
+                continue
+            with self.subTest(goal=g["id"]):
+                text = ""
+                for ref in key.get("refs", []):
+                    rel, _, line = ref.partition(":")
+                    path = self.REPO / rel
+                    self.assertTrue(path.is_file(), ref)
+                    body = path.read_text(encoding="utf-8", errors="replace")
+                    if line:
+                        self.assertLessEqual(int(line), len(body.splitlines()), ref)
+                    text += body.lower()
+                for must in key.get("must", []):
+                    self.assertTrue(must.lower() in text, f"{must} is in none of the cited files")
+
+
 class TestMatrix(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

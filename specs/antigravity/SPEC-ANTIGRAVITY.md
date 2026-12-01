@@ -129,7 +129,10 @@ is unverified and remains an open item: the 1.3.5 binary holds no
 `usageStatisticsEnabled` string, so Gemini CLI's opt-out key may be ignored, and
 the sign-in asks for Google telemetry scope. The laptop's shared
 `~/.gemini/settings.json` has held `"privacy": {"usageStatisticsEnabled": false}`
-since 2026-11-01; whether `agy` reads it is still unverified.
+since 2026-11-01; whether `agy` reads it is still unverified. On 1.5.19
+(laptop, 2026-11-28) `agy --help` still lists no telemetry flag or subcommand,
+`~/.gemini/config/config.json` holds only `userSettings.remoteControlHostname`,
+and `agy remote-control status` reports the daemon not running.
 
 Authentication is Google Sign-In on first run, cached in the system keyring.
 The interactive session requires a TTY; print mode does not. At 1.3.3 the CLI

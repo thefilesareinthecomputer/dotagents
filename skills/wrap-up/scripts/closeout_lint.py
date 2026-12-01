@@ -240,6 +240,8 @@ def check_shell_vars(lines: list[str], path: str) -> list[Finding]:
 RULES = {
     "home_path": ("station-path", "an absolute home directory - a personal constant that does not "
                                   "survive publication or another machine; use $HOME or a neutral placeholder"),
+    "temp_path": ("station-path", "the macOS per-user temp folder (/var/folders/<2>/<id>) - fixed per "
+                                  "account, so it identifies the machine; use $TMPDIR or a placeholder"),
     "email": ("station-path", "an email address is a personal constant"),
     "secret": ("credential-shape", "a credential shape - treat it as issued until proven otherwise, and "
                                    "rotate it if it ever reached a remote"),

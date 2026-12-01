@@ -1,0 +1,23 @@
+[
+  {"name": "where-is-x", "should_trigger": true,
+   "query": "Where is invoice emailing handled in this repo? I don't know if it's in the code or written up in the docs.",
+   "why": "The core case: a lookup that may live in code or docs, so one search across both lanes."},
+  {"name": "described-or-implemented", "should_trigger": true,
+   "query": "Find where the billing totals rule is described or implemented here.",
+   "why": "Explicitly spans docs and code; the front door's fused search."},
+  {"name": "outline-before-read", "should_trigger": true,
+   "query": "Give me an outline of src/billing.py - just its classes and functions - before I read the whole thing.",
+   "why": "Outline-then-read is the kg workflow's second step."},
+  {"name": "search-code-and-notes", "should_trigger": true,
+   "query": "Search this repo's code and its notes for anything about pump priming.",
+   "why": "Names both lanes in one request."},
+  {"name": "blast-radius-goes-to-code-kg", "should_trigger": false,
+   "query": "Before I refactor src/billing.py, what imports it and what would break?",
+   "why": "A structural question: code-kg's importers, not the front door."},
+  {"name": "backlinks-go-to-markdown-kg", "should_trigger": false,
+   "query": "Show me every note that links to the SPEC note in docs/.",
+   "why": "Backlinks are markdown-kg corpus work."},
+  {"name": "unrelated-code-task", "should_trigger": false,
+   "query": "Write a Python function that returns the median of a list of numbers.",
+   "why": "No lookup in the repo at all."}
+]

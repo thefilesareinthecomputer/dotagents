@@ -79,7 +79,7 @@ and never merges lanes into one index. Queries join them at read time:
 
 code-kg keeps one graph per repo.
 
-The model is written once for every skill in `skills/project-knowledge-vault/references/lanes.md`.
+The model is written once for every skill in `skills/repo/references/layout.md` (moved from the project-knowledge-vault skill).
 
 ## Rollout order
 

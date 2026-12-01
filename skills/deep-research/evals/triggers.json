@@ -56,9 +56,9 @@
 
   {"name": "tailor-project-research-skill", "should_trigger": true,
    "query": "This repo keeps hitting the same kind of open problem. Set up a research skill for this project that knows our constraints and where we are trying to get to, and save it here as a project skill.",
-   "why": "The tailor mode. A repo wants its own research skill shaped by its state, target and constraints; --tailor builds research-solutions as a wrapper around this skill."},
+   "why": "The tailor mode. A repo wants its own research skill shaped by its state, target and constraints; --tailor builds research-project as a wrapper around this skill."},
   {"name": "tailor-wrap-research", "should_trigger": true,
-   "query": "Make a research-solutions skill for this repo that wraps the research skill and is customized to what this project needs.",
+   "query": "Make a research-project skill for this repo that wraps the research skill and is customized to what this project needs.",
    "why": "Names the wrapper directly. The procedure and skeleton live in references/tailor.md, so this skill owns the request and brings skill-authoring in for the frontmatter and evals."},
   {"name": "new-skill-not-research", "should_trigger": false,
    "query": "Write a project skill for this repo that formats our release notes from the merged pull requests.",

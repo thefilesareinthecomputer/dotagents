@@ -137,9 +137,80 @@ class DiscoveryTests(Workspace):
         rc, out, _ = run("graphs", str(self.docs / "SPEC.md"), "--json")
         self.assertEqual(rc, 0)
         data = json.loads(out)
-        self.assertEqual(sorted(data), ["graphs", "not_indexed", "root"])
+        self.assertEqual(sorted(data), ["excluded", "graphs", "not_indexed", "problems", "root"])
         self.assertEqual(data["graphs"][0]["label"], "docs")
         self.assertFalse(data["graphs"][0]["legacy"])
+
+    def ws_config(self, body: dict, local: bool = False):
+        write(self.root / ".kg" / ("kg.local.json" if local else "kg.json"), json.dumps(body))
+
+    def test_a_declared_extra_lane_follows_the_spots_and_is_not_legacy(self):
+        research = self.root / "research"
+        write(research / "r.md", "# R\n\nPumps.\n")
+        self.assertEqual(run("ingest", str(research))[0], 0)
+        self.ws_config({"lanes": {"extra": ["research"]}})
+        found = kg.discover_graphs(self.root)
+        self.assertEqual([(g["label"], g["legacy"], g["declared"]) for g in found["graphs"]],
+                         [("docs", False, False), ("research", False, True)])
+
+    def test_an_undeclared_graph_above_the_path_is_a_legacy_lane(self):
+        research = self.root / "research"
+        write(research / "r.md", "# R\n")
+        self.assertEqual(run("ingest", str(research))[0], 0)
+        self.assertNotIn("research", [g["label"] for g in kg.discover_graphs(self.root)["graphs"]])
+        found = kg.discover_graphs(research / "r.md")
+        legacy = [g for g in found["graphs"] if g["label"] == "research"]
+        self.assertTrue(legacy and legacy[0]["legacy"])
+
+    def test_a_graph_at_the_workspace_root_is_the_root_lane(self):
+        write(self.root / "top.md", "# Top\n")
+        self.assertEqual(run("ingest", str(self.root))[0], 0)
+        found = kg.discover_graphs(self.root)
+        self.assertIn(("root", str(self.root)), [(g["label"], g["path"]) for g in found["graphs"]])
+
+    def test_excluded_lanes_leave_default_discovery_and_the_local_file_wins(self):
+        self.ingest_kb()
+        self.ws_config({"lanes": {"exclude": ["docs"]}})
+        self.ws_config({"lanes": {"exclude": ["kb"]}}, local=True)
+        found = kg.discover_graphs(self.root)
+        self.assertEqual([g["label"] for g in found["graphs"]], ["docs"])
+        self.assertEqual([g["label"] for g in found["excluded"]], ["kb"])
+
+    def test_a_workspace_config_marks_the_root_outside_git(self):
+        shutil.rmtree(self.root / ".git")
+        self.ws_config({"lanes": {"extra": []}})
+        self.assertEqual(kg.workspace_root(self.kb), self.root)
+
+    def test_a_vault_broken_only_by_a_missing_image_gets_the_pointer(self):
+        write(self.docs / "pics.md", "# Pics\n\n![a](img/missing.png)\n")
+        rc, out, _ = run("ingest", str(self.docs))
+        self.assertEqual(rc, 0)
+        self.assertIn("1 link(s) to files resolve to no file", out)
+        self.assertIn("`links --unresolved`", out)
+
+    def test_linkcheck_ignore_keeps_notes_searchable_but_off_the_worklist(self):
+        write(self.docs / "imported" / "web.md", "# Web\n\nSee [x](/en/page) about water.\n")
+        write(self.docs / "pics.md", "# Pics\n\n![a](img/missing.png)\n")
+        rc, out, _ = run("ingest", str(self.docs))
+        self.assertEqual(rc, 0)
+        rc, out, _ = run("links", str(self.docs), "--unresolved", "--json")
+        self.assertIn("imported/web", {r["src"] for r in json.loads(out)})
+        self.ws_config({"links": {"linkcheck_ignore": ["imported/**"]}})
+        rc, out, _ = run("links", str(self.docs), "--unresolved", "--json")
+        srcs = {r["src"] for r in json.loads(out)}
+        self.assertNotIn("imported/web", srcs)
+        self.assertIn("pics", srcs)
+        rc, out, _ = run("search", str(self.docs), "water", "--json")
+        self.assertIn("imported/web.md", [r["path"] for r in json.loads(out)["results"]])
+
+    def test_config_problems_are_reported_not_fatal(self):
+        self.ws_config({"lanes": {"extra": "docs", "bogus": []}, "nope": {}})
+        found = kg.discover_graphs(self.root)
+        self.assertEqual([g["label"] for g in found["graphs"]], ["docs"])
+        joined = " ".join(found["problems"])
+        self.assertIn("lanes.extra must be a list", joined)
+        self.assertIn("unknown key lanes.'bogus'", joined)
+        self.assertIn("unknown section 'nope'", joined)
 
     def test_graphs_refuses_a_missing_path(self):
         rc, _, err = run("graphs", str(self.root / "nope"))
@@ -225,6 +296,25 @@ class WidenLineTests(Workspace):
         self.assertEqual(out.splitlines()[-1],
                          "This covers only docs; no other graph was found.")
 
+    def test_alone_with_a_code_graph_names_it(self):
+        shutil.rmtree(self.kb)
+        with mock.patch.object(kg, "find_code_repo",
+                               return_value=self.docs.parent):
+            rc, out, _ = run("refs", str(self.docs), "missing.png")
+        last = out.splitlines()[-1]
+        self.assertIn("no other notes graph was found", last)
+        self.assertIn("The code graph is not searched here", last)
+
+    def test_reads_without_a_session_lists_recorded_ids(self):
+        rc, _, err = run("search", str(self.docs), "water",
+                         "--session", "run-7")
+        self.assertEqual(rc, 0)
+        for cmd in ("reads", "coverage"):
+            rc, _, err = run(cmd, str(self.docs))
+            self.assertNotEqual(rc, 0)
+            self.assertIn(f"{cmd} needs --session ID", err)
+            self.assertIn("recorded here: run-7", err)
+
     def test_json_mode_prints_no_widen_line(self):
         rc, out, err = run("search", str(self.docs), "zebra", "--json")
         self.assertNotIn("To widen", out + err)
@@ -253,6 +343,26 @@ class FederationTests(Workspace):
         self.assertEqual(scope["not_searched"], [])
         rc, out, _ = run("search", str(self.docs), "water", "--all")
         self.assertTrue(any(line.startswith("[kb] ") for line in out.splitlines()))
+
+    def test_each_searched_graph_reports_its_ingest_time(self):
+        rc, out, err = run("search", str(self.docs), "water", "--all", "--json")
+        self.assertEqual(rc, 0, err)
+        rows = {g["graph"]: g["ingested_at"] for g in json.loads(out)["graphs"]}
+        self.assertEqual(rows, {"docs": kg.graph_ingested_at(self.docs),
+                                "kb": kg.graph_ingested_at(self.kb)})
+        self.assertTrue(all(rows.values()))
+
+    def test_graphs_flag_takes_lane_paths_and_rows_carry_them(self):
+        # A label depends on the root discovery starts from; a path does not.
+        rc, out, err = run("search", str(self.docs), "water", "--json",
+                           f"--graphs={self.docs},{self.kb}")
+        self.assertEqual(rc, 0, err)
+        rows = json.loads(out)["graphs"]
+        self.assertEqual([(g["graph"], g["path"]) for g in rows],
+                         [("docs", str(self.docs)), ("kb", str(self.kb))])
+        rc, _, err = run("search", str(self.docs), "water",
+                         f"--graphs={self.root / 'nope'}")
+        self.assertNotEqual(rc, 0)
 
     def test_graphs_flag_picks_labels_and_refuses_unknown_ones(self):
         rc, out, _ = run("search", str(self.docs), "pump", "--graphs", "kb",
@@ -298,6 +408,21 @@ class FederationTests(Workspace):
                          "--graph", "kb", "--session", "s")
         self.assertEqual(rc, 1)
 
+    def test_read_a_note_name_returns_the_whole_note(self):
+        rc, out, err = run("read", str(self.docs), "SPEC.md", "--json")
+        self.assertEqual(rc, 0, err)
+        p = json.loads(out)
+        self.assertEqual((p["note_id"], p["section_id"], p["heading_path"]),
+                         ("SPEC", None, "(whole note)"))
+        self.assertEqual(p["text"],
+                         (self.docs / "SPEC.md").read_text(encoding="utf-8"))
+        rc, _, err = run("read", str(self.docs), "SPEC#No such heading")
+        self.assertEqual(rc, 1)
+        self.assertIn("unknown note or section", err)
+        rc, _, err = run("read", str(self.docs), "no-such-note")
+        self.assertEqual(rc, 1)
+        self.assertIn("unknown note or section", err)
+
     def test_backlinks_all_finds_links_from_sibling_graphs(self):
         rc, out, _ = run("backlinks", str(self.docs), "SPEC", "--json")
         self.assertEqual(json.loads(out), [])
@@ -324,6 +449,102 @@ def git(cwd: Path, *argv: str) -> None:
 
 
 @unittest.skipUnless(shutil.which("git"), "needs git")
+class IngestHintTests(Workspace):
+    def test_broken_links_bring_a_hint_and_a_clean_vault_none(self):
+        rc, out, _ = run("ingest", str(self.docs))
+        self.assertNotIn("links --unresolved", out)
+        write(self.docs / "SPEC.md", "# Spec\n\nSee [[nowhere]].\n")
+        rc, out, _ = run("ingest", str(self.docs))
+        self.assertEqual(rc, 0)
+        self.assertIn("`links --unresolved` lists", out)
+
+
+GUIDE = ("---\ntitle: Guide\n---\n\n# Guide\n\nIntro.\n\n## Install\n\nRun.\n\n"
+         "### On macOS\n\nBrew.\n\n## Use\n\n```\n# not a heading\n```\n\n"
+         "Usage\n-----\n\n#### Deep skip\n")
+
+
+class OutlineTests(Workspace):
+    def outline(self, *extra: str) -> list:
+        write(self.docs / "guide.md", GUIDE)
+        rc, out, err = run("outline", str(self.docs), "guide", *extra,
+                           "--json")
+        self.assertEqual(rc, 0, err)
+        return json.loads(out)["headings"]
+
+    def test_every_heading_in_order_with_level_depth_and_holder(self):
+        got = self.outline()
+        self.assertEqual([(h["level"], h["depth"], h["heading"], h["line"])
+                          for h in got], [
+            (1, 0, "Guide", 5), (2, 1, "Install", 9), (3, 2, "On macOS", 13),
+            (2, 1, "Use", 17), (2, 1, "Usage", 23), (4, 2, "Deep skip", 26)])
+        self.assertEqual(got[2]["heading_path"], "Guide > Install > On macOS")
+        # short subsections fold into one section, and each opens through it
+        for h in got:
+            rc, _, err = run("read", str(self.docs), h["section_id"])
+            self.assertEqual(rc, 0, (h, err))
+
+    def test_level_keeps_the_top_levels_only(self):
+        self.assertEqual([h["heading"] for h in self.outline("--level", "2")],
+                         ["Guide", "Install", "Use", "Usage"])
+
+
+class EdgeSectionTests(Workspace):
+    def test_every_section_writing_a_link_is_counted(self):
+        filler = "The water system needs care and a steady hand. " * 6
+        write(self.docs / "plan.md",
+              f"# Plan\n\n{filler}See [[SPEC]] and [[SPEC]].\n\n"
+              f"## Later\n\n{filler}Back to [[SPEC]].\n")
+        self.assertEqual(run("ingest", str(self.docs))[0], 0)
+        rc, out, err = run("backlinks", str(self.docs), "SPEC", "--sections",
+                           "--json")
+        self.assertEqual(rc, 0, err)
+        [row] = json.loads(out)
+        self.assertEqual([(s["section_id"], s["count"])
+                          for s in row["sections"]],
+                         [("plan#Plan", 2), ("plan#Plan > Later", 1)])
+        # without the flag the row shape is as it was
+        rc, out, _ = run("backlinks", str(self.docs), "SPEC", "--json")
+        self.assertNotIn("sections", json.loads(out)[0])
+        rc, out, _ = run("links", str(self.docs), "plan", "--sections")
+        self.assertIn("(2 in plan#Plan, 1 in plan#Plan > Later)", out)
+
+
+class DiversityCutTests(Workspace):
+    def test_search_reports_the_hits_its_per_note_cap_dropped(self):
+        body = "".join(f"## Pump {i}\n\n" + "The water pump primes. " * 40
+                       + "\n\n" for i in range(5))
+        write(self.docs / "pumps.md", "# Pumps\n\n" + body)
+        self.assertEqual(run("ingest", str(self.docs))[0], 0)
+        rc, out, err = run("search", str(self.docs), "water pump",
+                           "--per-note", "2", "--json")
+        self.assertEqual(rc, 0, err)
+        got = json.loads(out)
+        self.assertEqual(len(got["results"]), 2)
+        self.assertGreater(got["per_note_dropped"], 0)
+        rc, out, _ = run("search", str(self.docs), "water pump",
+                         "--per-note", "2")
+        self.assertIn("past --per-note 2", out)
+
+
+class WeakLinkOrphanTests(Workspace):
+    def orphans(self) -> list:
+        rc, out, err = run("stats", str(self.docs), "--json")
+        self.assertEqual(rc, 0, err)
+        return json.loads(out)["orphans"]
+
+    def test_notes_citing_each_other_by_backticked_path_are_not_orphans(self):
+        write(self.docs / "adr" / "0001.md",
+              "# ADR 1\n\nSee `docs/adr/0002.md`.\n")
+        write(self.docs / "adr" / "0002.md", "# ADR 2\n\nFollows `adr/0001.md`.\n")
+        write(self.docs / "lonely.md", "# Lonely\n\nMentions `nope.md`.\n")
+        self.assertEqual(run("ingest", str(self.docs))[0], 0)
+        got = self.orphans()
+        self.assertNotIn("adr/0001", got)
+        self.assertNotIn("adr/0002", got)
+        self.assertIn("lonely", got)
+
+
 class LinkStatusTests(unittest.TestCase):
     """A real repo: `docs/` committed, `kb/` untracked, `tasks/` tracked
     and held back."""

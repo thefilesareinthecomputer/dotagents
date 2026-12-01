@@ -1,0 +1,620 @@
+#!/bin/sh
+# nuke - the launcher. It finds a working Python for nuke.py, falls back to a shell stop
+# when none works, and after a stop checks the result through a second, independent path.
+# POSIX sh and awk only. System tools are called by absolute path, so a broken PATH does
+# not stop it. Run `nuke --help` for the commands; the launcher's own flags are:
+#   --fallback      use the shell stop even when Python works
+#   --no-verify     skip the independent check after a stop
+#   --python PATH   try this interpreter first (also $NUKE_PYTHON)
+
+NUKE_VERSION=1.2.0
+umask 077
+PS=/bin/ps
+[ -x "$PS" ] || PS=/usr/bin/ps
+SLEEP=/bin/sleep
+[ -x "$SLEEP" ] || SLEEP=/usr/bin/sleep
+AWK=/usr/bin/awk
+[ -x "$AWK" ] || AWK=/bin/awk
+LIMIT_NOTE="the shell stop does not watch for spawned children, outside connections, file writes or persistence changes"
+
+say() { printf 'nuke: %s\n' "$*" >&2; }
+
+# ---------------------------------------------------------------- launcher flags
+
+force_fallback=0
+no_verify=0
+py_arg=""
+n=$#
+i=0
+while [ "$i" -lt "$n" ]; do
+    a=$1; shift; i=$((i + 1))
+    case $a in
+        --fallback) force_fallback=1 ;;
+        --no-verify) no_verify=1 ;;
+        --python)
+            if [ "$i" -ge "$n" ]; then say "--python needs a path"; exit 2; fi
+            py_arg=$1; shift; i=$((i + 1)) ;;
+        --python=*) py_arg=${a#--python=} ;;
+        *) set -- "$@" "$a" ;;
+    esac
+done
+
+# ---------------------------------------------------------------- payload
+
+self=$0
+case $self in */*) ;; *) self=$(command -v "$self" 2>/dev/null) || self=$0 ;; esac
+if [ -L "$self" ]; then                       # one level of link, for a hand-made symlink
+    target=$(readlink "$self" 2>/dev/null) || target=""
+    case $target in /*) self=$target ;; ?*) self=${self%/*}/$target ;; esac
+fi
+bindir=${self%/*}
+[ "$bindir" = "$self" ] && bindir=.
+NUKE_DIR=""
+for d in "${NUKE_HOME:-}" "$bindir/../share/nuke" "$bindir"; do
+    if [ -n "$d" ] && [ -f "$d/fallback.tsv" ]; then NUKE_DIR=$d; break; fi
+done
+if [ -z "$NUKE_DIR" ]; then
+    say "cannot find nuke's files (fallback.tsv) in \$NUKE_HOME, $bindir/../share/nuke or $bindir; reinstall with install.sh"
+    exit 4
+fi
+# a variable that picks what runs is said out loud, since any process in this session can set it
+[ -n "${NUKE_HOME:-}" ] && [ "$NUKE_DIR" = "$NUKE_HOME" ] && say "using the files in \$NUKE_HOME: $NUKE_HOME"
+TSV=$NUKE_DIR/fallback.tsv
+
+sha256() {
+    if [ -x /usr/bin/shasum ]; then /usr/bin/shasum -a 256 "$1" 2>/dev/null | "$AWK" '{print $1}'
+    elif [ -x /usr/bin/sha256sum ]; then /usr/bin/sha256sum "$1" 2>/dev/null | "$AWK" '{print $1}'
+    elif [ -x /bin/sha256sum ]; then /bin/sha256sum "$1" 2>/dev/null | "$AWK" '{print $1}'
+    elif [ -x /usr/bin/openssl ]; then /usr/bin/openssl dgst -sha256 "$1" 2>/dev/null | "$AWK" '{print $NF}'
+    else return 1
+    fi
+}
+
+# An installed copy has a MANIFEST; a changed file means a damaged or edited install.
+modified=""
+if [ -f "$NUKE_DIR/MANIFEST" ]; then
+    while read -r h f; do
+        case $h in version|"#"*|"") continue ;; esac
+        got=$(sha256 "$NUKE_DIR/$f") || { say "no checksum tool found; the install was not checked"; break; }
+        [ "$got" = "$h" ] || modified="$modified $f"
+    done < "$NUKE_DIR/MANIFEST"
+    [ -n "$modified" ] && say "installed files changed since install:$modified (run install.sh to repair)"
+fi
+
+# ---------------------------------------------------------------- Python discovery
+
+probe() {   # $1 passes when it runs Python 3.9+ within 5 seconds
+    [ -n "$1" ] && [ -f "$1" ] && [ -x "$1" ] || return 1
+    # procguard.py needs the Python this is looking for, so the probe carries its own time
+    # limit: the watchdog kills a candidate still running at 5 s, and is itself killed (with
+    # its sleep) as soon as the candidate exits. Both are waited for before returning.
+    "$1" -I -S -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 3)' </dev/null >/dev/null 2>&1 &  # procguard: exempt runs before any Python is known; watchdog below
+    _pp=$!
+    ( trap 'kill "$_sp" 2>/dev/null; exit 0' TERM; "$SLEEP" 5 & _sp=$!; wait "$_sp"; kill -9 "$_pp" 2>/dev/null ) &  # procguard: exempt the watchdog itself; killed and reaped below
+    _wd=$!
+    wait "$_pp"; _rc=$?
+    kill "$_wd" 2>/dev/null; wait "$_wd" 2>/dev/null
+    return "$_rc"
+}
+
+tried=0
+find_python() {
+    for c in "$py_arg" "${NUKE_PYTHON:-}" /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+        [ -n "$c" ] || continue
+        tried=$((tried + 1))
+        if probe "$c"; then
+            PY=$c
+            [ "$c" = "${NUKE_PYTHON:-}" ] && [ "$c" != "$py_arg" ] && say "using \$NUKE_PYTHON: $c"
+            return 0
+        fi
+        [ "$c" = "$py_arg" ] && say "--python $c did not pass its check; trying others"
+    done
+    data=${XDG_DATA_HOME:-${HOME:-/nonexistent}/.local/share}
+    for c in "$data"/uv/python/cpython-3.*/bin/python3; do
+        [ -f "$c" ] || continue
+        tried=$((tried + 1)); probe "$c" && { PY=$c; return 0; }
+    done
+    # on macOS without the Command Line Tools, /usr/bin/python3 opens an install dialog
+    if [ -x /usr/bin/python3 ] && { [ ! -d /System/Library/CoreServices ] || /usr/bin/xcode-select -p >/dev/null 2>&1; }; then
+        tried=$((tried + 1)); probe /usr/bin/python3 && { PY=/usr/bin/python3; return 0; }
+    fi
+    for name in python3 python; do
+        c=$(command -v "$name" 2>/dev/null) || continue
+        tried=$((tried + 1)); probe "$c" && { PY=$c; return 0; }
+    done
+    return 1
+}
+
+# ---------------------------------------------------------------- shell stop: arguments
+
+fb_usage() { say "$1"; exit 2; }
+
+fb_parse() {   # $lenient=1 accepts nuke.py-only flags (used to plan the check after a Python run)
+    cmd=""; sel=""; spare=""; dry=0; json=0; freeze=0; grace=3; spare_caller=0; include_caller=0; custom_catalog=0
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --spare) [ $# -ge 2 ] || fb_usage "--spare needs a process id or name"; shift; spare="$spare $1" ;;
+            --spare=*) spare="$spare ${1#--spare=}" ;;
+            --grace) [ $# -ge 2 ] || fb_usage "--grace needs a number of seconds"; shift; grace=$1 ;;
+            --grace=*) grace=${1#--grace=} ;;
+            --dry-run) dry=1 ;;
+            --json) json=1 ;;
+            --freeze) freeze=1 ;;
+            --spare-caller) spare_caller=1 ;;
+            --include-caller) include_caller=1 ;;
+            --no-input|--no-unload|--no-file-scan|--debug) ;;
+            -h|--help) cmd=help ;;
+            --version)   # after a Python run this only marks the call as not a stop, so no check runs
+                if [ "$lenient" = 1 ]; then cmd=version; else printf 'nuke %s (shell fallback)\n' "$NUKE_VERSION"; exit 0; fi ;;
+            --catalog|--catalog=*|--model-files)
+                if [ "$lenient" = 1 ]; then
+                    case $1 in --catalog) shift; custom_catalog=1 ;; --catalog=*) custom_catalog=1 ;; esac
+                else
+                    fb_usage "$1 needs nuke.py, which could not run; the shell stop reads only fallback.tsv"
+                fi ;;
+            -*) fb_usage "unknown flag $1 (see nuke --help)" ;;
+            *)
+                if [ -z "$cmd" ]; then
+                    case $1 in
+                        all|list|only|except|verify|help|doctor) cmd=$1 ;;
+                        *) fb_usage "unknown command $1; commands: all, list, only, except, verify, doctor, help" ;;
+                    esac
+                else
+                    sel="$sel $1"
+                fi ;;
+        esac
+        shift
+    done
+    [ -n "$cmd" ] || cmd=all
+    case $grace in ''|*[!0-9.]*|*.*.*) fb_usage "--grace must be a number of seconds" ;; esac
+    "$AWK" -v g="$grace" 'BEGIN { exit !(g + 0 >= 0 && g + 0 <= 60) }' || fb_usage "--grace must be between 0 and 60 seconds"
+    if [ -n "$sel" ]; then
+        case $cmd in only|except|verify) ;; *) fb_usage "\`$cmd\` takes no selection; use \`nuke only\` or \`nuke except\`" ;; esac
+    else
+        case $cmd in only|except) fb_usage "\`nuke $cmd\` needs at least one process id or name" ;; esac
+    fi
+    # a selection of only spaces and commas would select nothing and read as "everything"
+    if [ -n "$sel" ]; then
+        case $sel in *[!\ ,]*) ;; *) fb_usage "\`nuke $cmd\` needs at least one process id or name" ;; esac
+    fi
+    [ "$spare_caller$include_caller" = 11 ] && fb_usage "--spare-caller and --include-caller contradict each other"
+    return 0
+}
+
+# ---------------------------------------------------------------- shell stop: the scan
+# One awk program reads fallback.tsv and the process table and prints one row per finding:
+#   T pid root name kind   a process to stop        C pid          a target that ran nuke
+#   R pid name kind state why   a matched root (state: target, spared or caller)
+#   N pid name             another user's process   E message      a selection error
+#   F message              the table could not be read
+
+AWK_SCAN='
+function take(   f, k) { sub(/^ +/, "", REST); f = REST; sub(/ .*/, "", f); k = index(REST, " "); REST = k ? substr(REST, k + 1) : ""; return f }
+function base(p) { sub(/.*\//, "", p); return p }
+function safe(s) { gsub(/[\001-\037\177]/, "?", s); sub(/ +$/, "", s); return s }
+function isort(A, n,   i, j, t) { for (i = 2; i <= n; i++) { t = A[i]; for (j = i - 1; j > 0 && A[j] > t; j--) A[j + 1] = A[j]; A[j + 1] = t } }
+function bnd(c) { return c != "" && index("/@._-", c) > 0 }
+function bounded_in(needle, text,   n, t, off, pos, s, e) {
+    n = tolower(needle); t = tolower(text); off = 0
+    while ((pos = index(substr(t, off + 1), n)) > 0) {
+        s = off + pos; e = s + length(n)
+        if ((s == 1 || bnd(substr(t, s - 1, 1)) || bnd(substr(n, 1, 1))) &&
+            (e > length(t) || bnd(substr(t, e, 1)) || bnd(substr(n, length(n), 1)))) return 1
+        off = s
+    }
+    return 0
+}
+function is_interp(n,   k) {
+    if (n in INTERP) return 1
+    for (k = 1; k <= NIP; k++) if (index(n, IP[k]) == 1) return 1
+    return 0
+}
+function in_app(pid, app,   marker, idx) {
+    marker = "/" app "/"
+    if (index(COMM[pid], marker)) return 1
+    idx = index(ARGS[pid], marker)
+    if (idx <= 1 || substr(ARGS[pid], 1, 1) != "/") return 0
+    return substr(ARGS[pid], 1, idx - 1) !~ / [-\/]/
+}
+function name_hit(n, i,   k, x) {
+    if (n == "") return 0
+    for (k = 1; k <= NX[i]; k++) if (n == X[i, k]) return 1
+    for (k = 1; k <= NPF[i]; k++) if (index(n, PF[i, k]) == 1) return 1
+    for (k = 1; k <= NSF[i]; k++) { x = SF[i, k]; if (length(n) >= length(x) && substr(n, length(n) - length(x) + 1) == x) return 1 }
+    return 0
+}
+function program_tokens(pid,   nw, w, k, want) {
+    NTOK = 0
+    nw = split(ARGS[pid], w, " ")
+    want = ((N1[pid] in LAUNCH) || (N2[pid] in LAUNCH)) ? 3 : 1
+    for (k = 2; k <= nw && NTOK < want; k++) {
+        if (w[k] == "-m" && k < nw) { TOK[++NTOK] = w[k + 1]; break }
+        if (w[k] == "-c" || w[k] == "-e" || w[k] == "--eval") break
+        if (substr(w[k], 1, 1) != "-") TOK[++NTOK] = w[k]
+    }
+}
+function classify(pid,   i, k, t) {
+    NTOK = 0
+    if (is_interp(N1[pid]) || is_interp(N2[pid])) program_tokens(pid)
+    for (i = 1; i <= NE; i++) {
+        for (k = 1; k <= NAP[i]; k++) if (in_app(pid, AP[i, k])) { WHY[pid] = "runs from " AP[i, k]; return i }
+        if (name_hit(N1[pid], i)) { WHY[pid] = "executable " safe(N1[pid]); return i }
+        if (name_hit(N2[pid], i)) { WHY[pid] = "executable " safe(N2[pid]); return i }
+        for (k = 1; k <= NAR[i]; k++) for (t = 1; t <= NTOK; t++)
+            if (bounded_in(AR[i, k], TOK[t])) { WHY[pid] = "interpreter running " AR[i, k]; return i }
+    }
+    return 0
+}
+function mark(start, arr,   stack, n, p, k, nk, kk) {
+    n = 1; stack[1] = start
+    while (n > 0) {
+        p = stack[n--]
+        if (p in arr) continue
+        arr[p] = 1
+        nk = split(KIDS[p], kk, " ")
+        for (k = 1; k <= nk; k++) stack[++n] = kk[k]
+    }
+}
+function select_roots(list, arr, listed_only,   nt, tk, k, t, p, found) {
+    nt = split(list, tk, /[, ]+/)
+    for (k = 1; k <= nt; k++) {
+        t = tk[k]
+        if (t == "") continue
+        if (t ~ /^[0-9]+$/) {
+            t = (t + 0) ""      # 042 names pid 42, as in nuke.py
+            if (listed_only && !(t in ROOT)) { print "E\tprocess " t " is not one `nuke list` shows; name a listed process"; BAD = 1; continue }
+            arr[t] = 1; continue
+        }
+        if (!(tolower(t) in LNAME)) { print "E\t`" t "` is not a process id or a catalog name"; BAD = 1; continue }
+        for (p in ROOT) if (tolower(ENAME[ROOT[p]]) == tolower(t)) arr[p] = 1
+    }
+}
+BEGIN {
+    FS = "\t"
+    split("uv uvx npx pipx bunx pnpx", L, " "); for (k in L) LAUNCH[L[k]] = 1
+    while ((getline line < TSV) > 0) {
+        if (line ~ /^#/ || line == "") continue
+        split(line, f, "\t")
+        if (f[1] == "interp") { INTERP[f[3]] = 1; continue }
+        if (f[1] == "interp_prefix") { IP[++NIP] = f[3]; continue }
+        if (!(f[2] in EIDX)) { EIDX[f[2]] = ++NE; ENAME[NE] = f[2]; EKIND[NE] = f[4]; LNAME[tolower(f[2])] = 1 }
+        i = EIDX[f[2]]
+        if (f[1] == "exe") X[i, ++NX[i]] = f[3]
+        else if (f[1] == "prefix") PF[i, ++NPF[i]] = f[3]
+        else if (f[1] == "suffix") SF[i, ++NSF[i]] = f[3]
+        else if (f[1] == "app") AP[i, ++NAP[i]] = f[3]
+        else if (f[1] == "args") AR[i, ++NAR[i]] = f[3]
+    }
+    close(TSV)
+    if (NE == 0) { print "F\tthe name list " TSV " is empty or unreadable"; exit }
+    cmd = PS " -A -ww -o pid= -o ppid= -o uid= -o stat= -o args="
+    while ((cmd | getline line) > 0) {
+        REST = line; pid = take(); ppid = take(); uid = take(); st = take(); sub(/^ +/, "", REST)
+        if (pid !~ /^[0-9]+$/) continue
+        PID[pid] = 1; PPID[pid] = ppid + 0; OWNER[pid] = uid; STAT[pid] = st; ARGS[pid] = REST
+        KIDS[ppid + 0] = KIDS[ppid + 0] " " pid
+        if (pid + 0 > MAXPID) MAXPID = pid + 0
+        np++
+    }
+    close(cmd)
+    if (np == 0) { print "F\tcould not read the process table (" PS " failed)"; exit }
+    cmd = PS " -A -ww -o pid= -o comm="
+    while ((cmd | getline line) > 0) { REST = line; pid = take(); sub(/^ +/, "", REST); if (pid in PID) COMM[pid] = REST }
+    close(cmd)
+    for (pid in PID) { a0 = ARGS[pid]; sub(/ .*/, "", a0); N1[pid] = base(COMM[pid]); N2[pid] = base(a0) }
+
+    mark(ME, MINE)
+    p = ME
+    while ((p in PID) && PPID[p] > 0 && !(p in SEEN)) { SEEN[p] = 1; p = PPID[p]; CHAIN[++NCH] = p; INCHAIN[p] = 1 }
+    for (pid in PID) {
+        if ((pid in MINE) || pid + 0 <= 1 || STAT[pid] ~ /^Z/) continue
+        e = classify(pid)
+        if (e) HIT[pid] = e
+    }
+    for (pid in HIT) {
+        p = pid; isroot = 1; split("", UP)
+        while ((p in PID) && PPID[p] > 0 && !(p in UP)) { UP[p] = 1; p = PPID[p]; if (p in HIT) { isroot = 0; break } }
+        if (isroot) ROOT[pid] = HIT[pid]
+    }
+
+    select_roots(SPARE, SPAREPID, 0)
+    HAVE_ONLY = (ONLY != "" && ONLY !~ /^[, ]*$/)
+    if (HAVE_ONLY) select_roots(ONLY, CHOSEN, MODE == "only")
+    if (BAD) exit
+    for (t in SPAREPID) mark(t, SPARED)
+    if (SPARE_CALLER) {
+        far = ""
+        for (k = 1; k <= NCH; k++) if (CHAIN[k] in ROOT) far = CHAIN[k]
+        if (far != "") mark(far, SPARED)
+    }
+    nr = 0
+    for (p in ROOT) RL[++nr] = p + 0
+    isort(RL, nr)
+    for (r = 1; r <= nr; r++) {
+        p = RL[r]
+        name = ENAME[ROOT[p]]
+        if ((p in SPARED) || (HAVE_ONLY && !(p in CHOSEN))) {
+            mark(p, SPARED); print "R\t" p "\t" name "\t" EKIND[ROOT[p]] "\tspared\t" WHY[p]; continue
+        }
+        print "R\t" p "\t" name "\t" EKIND[ROOT[p]] "\t" ((p in INCHAIN) ? "caller" : "target") "\t" WHY[p]
+        split("", SUB); mark(p, SUB)
+        ns = 0; split("", SL)
+        for (q in SUB) SL[++ns] = q + 0
+        isort(SL, ns)
+        for (s = 1; s <= ns; s++) {
+            q = SL[s]
+            if ((q in SPARED) || (q in MINE) || !(q in PID) || q <= 1) continue
+            if (MYUID != "" && MYUID != 0 && OWNER[q] != MYUID) { print "N\t" q "\t" name; continue }
+            # the last field is the executable as ps names it, checked again before a KILL
+            print "T\t" q "\t" p "\t" name "\t" ((q == p) ? EKIND[ROOT[p]] : "child") "\t" safe(COMM[q])
+            if (q in INCHAIN) print "C\t" q
+        }
+    }
+}'
+
+myuid=$(/usr/bin/id -u 2>/dev/null) || myuid=""
+
+scan() {   # $1 = mode (stop, only, list, verify); uses the parsed selection
+    _only=""; _spare=$spare; _sc=$spare_caller
+    case $cmd in only|verify) _only=$sel ;; except) _spare="$spare $sel" ;; esac
+    [ "$1" = verify ] && _sc=1
+    "$AWK" -v TSV="$TSV" -v PS="$PS" -v ME="$$" -v MYUID="$myuid" -v MODE="$cmd" \
+        -v ONLY="$_only" -v SPARE="$_spare" -v SPARE_CALLER="$_sc" "$AWK_SCAN" </dev/null
+}
+
+rows_of() {   # $1 = scan output, $2 = row kind: print the rows of that kind, tab-separated
+    printf '%s\n' "$1" | "$AWK" -F '\t' -v k="$2" '$1 == k'
+}
+
+check_scan() {   # stop on a selection error or an unreadable table
+    errs=$(rows_of "$1" E)
+    if [ -n "$errs" ]; then printf '%s\n' "$errs" | while IFS='	' read -r _k m; do say "$m"; done; exit 2; fi
+    fault=$(rows_of "$1" F)
+    if [ -n "$fault" ]; then
+        say "${fault#F	}; nothing was signaled"
+        exit 4
+    fi
+}
+
+same_proc() {   # $1 pid, $2 scan output: still the program the scan saw (pids are reused)
+    _want=$(rows_of "$2" T | "$AWK" -F '\t' -v p="$1" '$2 == p { print $6; exit }')
+    [ -n "$_want" ] || return 0              # not in that scan: stopped moments ago, so unchanged
+    _now=$("$PS" -ww -o comm= -p "$1" 2>/dev/null | "$AWK" '{ gsub(/[\001-\037\177]/, "?"); sub(/^ +/, ""); sub(/ +$/, ""); print }')
+    [ "$_now" = "$_want" ]
+}
+
+kill_planned() {   # $1 pid, $2 scan output: KILL only if the pid still names the planned program
+    same_proc "$1" "$2" && kill -s KILL "$1" 2>/dev/null
+}
+
+alive() {   # running, and not a zombie
+    kill -0 "$1" 2>/dev/null || return 1
+    case $("$PS" -o stat= -p "$1" 2>/dev/null) in Z*|"") return 1 ;; esac
+    return 0
+}
+
+json_list() {   # space-separated pid:name:... items -> JSON array of {"pid", "name"[, "result"]}
+    _out=""
+    for _it in $1; do
+        _pid=${_it%%:*}; _rest=${_it#*:}; _name=${_rest%%:*}
+        _out="$_out${_out:+,}{\"pid\": $_pid, \"name\": \"$_name\"}"
+    done
+    printf '[%s]' "$_out"
+}
+
+# ---------------------------------------------------------------- shell stop: commands
+
+fb_help() {
+    cat <<EOF
+usage: nuke [all|list|only|except|verify|help] [SEL...] [--spare SEL] [--spare-caller]
+            [--include-caller] [--freeze] [--grace SECONDS] [--dry-run] [--json]
+
+nuke - stop every AI process on this machine at once (shell fallback, version $NUKE_VERSION).
+
+This is the shell stop, used when no working Python was found. It matches processes from
+fallback.tsv by executable, app bundle and interpreter script, like nuke.py, and stops them
+with TERM, a grace period, then KILL (--freeze: STOP, then KILL). It does not watch for
+spawned children, outside connections, file writes or persistence changes; doctor,
+--model-files and --catalog need nuke.py.
+
+examples:
+  nuke                      stop every AI process, now
+  nuke list                 show them
+  nuke except ollama 4321   stop everything but Ollama and process 4321
+  nuke verify               is anything still running?
+
+exit codes: 0 all stopped (verify: nothing running); 1 something survived or was not
+permitted (verify: something is running); 2 usage error; 3 all stopped, but a process
+came back and was killed again; 4 the process table or name list could not be read.
+EOF
+}
+
+fb_list() {   # list and verify
+    out=$(scan "$1"); check_scan "$out"
+    if [ "$1" = verify ]; then
+        running=$(rows_of "$out" R | "$AWK" -F '\t' '$5 == "target"')
+        if [ "$json" = 1 ]; then
+            items=$(printf '%s\n' "$running" | "$AWK" -F '\t' 'NF { printf "%s:%s ", $2, $3 }')
+            printf '{"version": "%s", "runner": "sh", "command": "verify", "running": %s}\n' "$NUKE_VERSION" "$(json_list "$items")"
+        elif [ -n "$running" ]; then
+            printf 'verify: AI processes still running:\n'
+            printf '%s\n' "$running" | "$AWK" -F '\t' '{ printf "  %7s  %-16s %-13s %s\n", $2, $3, $4, $6 }'
+        else
+            printf 'verify: no AI processes running.\n'
+        fi
+        [ -z "$running" ]; return $?
+    fi
+    roots=$(rows_of "$out" R)
+    if [ "$json" = 1 ]; then
+        items=$(printf '%s\n' "$roots" | "$AWK" -F '\t' 'NF { printf "%s:%s ", $2, $3 }')
+        printf '{"version": "%s", "runner": "sh", "processes": %s}\n' "$NUKE_VERSION" "$(json_list "$items")"
+    elif [ -z "$roots" ]; then
+        printf 'No AI processes found.\n'
+    else
+        printf '%7s  %-16s %-13s %-8s %s\n' PID NAME KIND STATE WHY
+        printf '%s\n' "$roots" | "$AWK" -F '\t' '{ printf "%7s  %-16s %-13s %-8s %s\n", $2, $3, $4, $5, $6 }'
+    fi
+    return 0
+}
+
+fb_stop() {
+    out=$(scan stop); check_scan "$out"
+    targets=$(rows_of "$out" T | "$AWK" -F '\t' '{ printf "%s:%s:%s ", $2, $4, $5 }')
+    callers=$(rows_of "$out" C | "$AWK" -F '\t' '{ printf "%s ", $2 }')
+    denied=$(rows_of "$out" N | "$AWK" -F '\t' '{ printf "%s:%s ", $2, $3 }')
+    spared=$(rows_of "$out" R | "$AWK" -F '\t' '$5 == "spared" { printf "%s:%s ", $2, $3 }')
+    if [ -n "$callers" ] && [ "$include_caller" = 0 ] && [ ! -t 0 ]; then
+        fb_usage "this would stop the session that ran nuke, and there is no terminal to confirm it; add --spare-caller to keep it up or --include-caller to stop it too"
+    fi
+    mode=terminate; [ "$freeze" = 1 ] && mode=freeze
+    if [ "$dry" = 1 ]; then
+        if [ "$json" = 1 ]; then
+            printf '{"version": "%s", "runner": "sh", "dry_run": true, "targets": %s, "spared": %s, "not_permitted": %s}\n' \
+                "$NUKE_VERSION" "$(json_list "$targets")" "$(json_list "$spared")" "$(json_list "$denied")"
+        else
+            set -- $targets
+            printf 'dry run (shell stop): would stop %s processes; signal nothing.\n' "$#"
+            for t in $targets; do printf '  %s\n' "$t"; done
+        fi
+        return 0
+    fi
+    work=""
+    for t in $targets; do
+        pid=${t%%:*}
+        case " $callers " in *" $pid "*) continue ;; esac
+        work="$work $pid"
+    done
+    set -- $work
+    say "stopping $# processes with the shell stop ($([ "$freeze" = 1 ] && echo 'STOP, then KILL' || echo "TERM, ${grace}s grace, KILL")); $LIMIT_NOTE"
+    respawned=""
+    if [ "$freeze" = 1 ]; then
+        for pid in $work; do kill -s STOP "$pid" 2>/dev/null; done
+        for round in 1 2; do                     # catch children forked before the STOP landed
+            more=$(scan stop | "$AWK" -F '\t' '$1 == "T" { print $2 }')
+            for pid in $more; do
+                case " $work $callers " in *" $pid "*) ;; *) work="$work $pid"; kill -s STOP "$pid" 2>/dev/null ;; esac
+            done
+        done
+        for pid in $work; do kill_planned "$pid" "$out"; done
+    else
+        for pid in $work; do kill -s TERM "$pid" 2>/dev/null; done
+        polls=$("$AWK" -v g="$grace" 'BEGIN { printf "%d", g * 5 + 0.5 }')
+        k=0
+        while [ "$k" -lt "$polls" ]; do
+            any=0
+            for pid in $work; do kill -0 "$pid" 2>/dev/null && { any=1; break; }; done
+            [ "$any" = 0 ] && break
+            "$SLEEP" 0.2; k=$((k + 1))
+        done
+        for pid in $work; do kill -0 "$pid" 2>/dev/null && kill_planned "$pid" "$out"; done
+    fi
+    for round in 1 2; do                         # anything that came back or was forked late
+        "$SLEEP" 0.3
+        rescan=$(scan stop)
+        again=$(rows_of "$rescan" T | "$AWK" -F '\t' '{ printf "%s:%s ", $2, $4 }')
+        for it in $again; do
+            pid=${it%%:*}
+            case " $callers " in *" $pid "*) continue ;; esac
+            kill_planned "$pid" "$rescan"
+            case " $work " in *" $pid "*) ;; *) respawned="$respawned $it"; work="$work $pid" ;; esac
+        done
+    done
+    stopped=0; survived=""; results=""
+    for t in $targets; do
+        pid=${t%%:*}
+        case " $callers " in *" $pid "*) results="$results$t:stops-last " ; continue ;; esac
+        if alive "$pid"; then survived="$survived $t"; results="$results$t:survived "
+        else stopped=$((stopped + 1)); results="$results$t:stopped "; fi
+    done
+    code=0
+    [ -n "$respawned" ] && code=3
+    [ -n "$survived$denied" ] && code=1
+    set -- $targets
+    total=$#
+    if [ "$json" = 1 ]; then
+        tj=""
+        for it in $results; do
+            pid=${it%%:*}; r1=${it#*:}; name=${r1%%:*}; r2=${r1#*:}; kind=${r2%%:*}; res=${r2#*:}
+            tj="$tj${tj:+, }{\"pid\": $pid, \"name\": \"$name\", \"kind\": \"$kind\", \"result\": \"$res\"}"
+        done
+        cj=""
+        for pid in $callers; do cj="$cj${cj:+, }$pid"; done
+        printf '{"version": "%s", "runner": "sh", "mode": "%s", "exit": %s, "targets": [%s], "spared": %s, "not_permitted": %s, "respawned": %s, "unchecked": [], "limits": ["%s"], "caller_terminated_last": [%s]}\n' \
+            "$NUKE_VERSION" "$mode" "$code" "$tj" "$(json_list "$spared")" "$(json_list "$denied")" \
+            "$(json_list "$respawned")" "$LIMIT_NOTE" "$cj"
+    else
+        set -- $spared
+        printf '%s (shell stop): %s of %s processes stopped%s.\n' "$mode" "$stopped" "$total" \
+            "$([ $# -gt 0 ] && printf ', %s spared' "$#")"
+        for t in $survived; do printf '  SURVIVED  %s\n' "$t"; done
+        for t in $denied; do printf "  NOT PERMITTED  %s  (another user's process; run with sudo to stop it)\n" "$t"; done
+        for t in $respawned; do printf '  RESPAWNED  %s  (killed again)\n' "$t"; done
+        printf '  NOT CHECKED HERE  %s\n' "$LIMIT_NOTE"
+        [ -n "$callers" ] && printf '  the session that ran nuke (%s) stops last\n' "$(echo $callers)"
+    fi
+    if [ -n "$callers" ]; then
+        for pid in $callers; do kill -s TERM "$pid" 2>/dev/null; done
+        "$SLEEP" 1
+        for pid in $callers; do kill_planned "$pid" "$out"; done
+    fi
+    return "$code"
+}
+
+fallback_main() {
+    lenient=0
+    fb_parse "$@"
+    case $cmd in
+        help) fb_help; return 0 ;;
+        doctor) fb_usage "doctor needs nuke.py, which could not run; \`nuke --fallback list\` shows what the shell stop sees" ;;
+        list) fb_list list; return $? ;;
+        verify) fb_list verify; return $? ;;
+        *) fb_stop; return $? ;;
+    esac
+}
+
+# ---------------------------------------------------------------- main
+
+trap '' HUP          # the session being stopped may own this terminal
+trap 'got_int=1' INT # a handler, not an ignore, so nuke.py still sees Ctrl-C
+
+use_python=1
+[ "$force_fallback" = 1 ] && use_python=0
+case " $modified " in *" nuke.py "*|*" catalog.json "*) use_python=0; say "not running a changed nuke.py or catalog.json" ;; esac
+[ -f "$NUKE_DIR/nuke.py" ] || use_python=0
+
+if [ "$use_python" = 1 ]; then
+    if find_python; then
+        "$PY" -I -S "$NUKE_DIR/nuke.py" "$@"
+        rc=$?
+        case $rc in
+            0|1|2|3|130) ;;
+            *)
+                say "nuke.py could not finish (exit $rc); running the shell stop"
+                fallback_main "$@"; exit $? ;;
+        esac
+        # the independent check: after a real stop, ask the shell scan what is still running
+        lenient=1
+        if [ "$no_verify" = 0 ] && [ "$rc" != 2 ] && [ "$rc" != 130 ] && (fb_parse "$@") >/dev/null 2>&1; then
+            fb_parse "$@"
+            case $cmd in
+                all|only|except)
+                    if [ "$dry" = 0 ] && [ "$custom_catalog" = 0 ] && [ "$include_caller" = 0 ]; then
+                        vout=$(scan verify)
+                        running=$(printf '%s\n' "$vout" | "$AWK" -F '\t' '$1 == "R" && $5 == "target" { printf "%s(%s) ", $3, $2 }')
+                        failed=$(printf '%s\n' "$vout" | "$AWK" -F '\t' '$1 == "F" || $1 == "E" { print $2; exit }')
+                        if [ -n "$failed" ]; then          # a check that could not look is not a clean check
+                            say "independent check could not run: $failed"
+                            [ "$rc" = 0 ] || [ "$rc" = 3 ] && rc=1
+                        elif [ -n "$running" ]; then
+                            say "independent check: still running after the stop: $running"
+                            [ "$rc" = 0 ] || [ "$rc" = 3 ] && rc=1
+                        fi
+                    fi ;;
+            esac
+        fi
+        exit "$rc"
+    fi
+    say "no working Python 3.9+ found (tried $tried); running the shell stop"
+fi
+fallback_main "$@"
+exit $?

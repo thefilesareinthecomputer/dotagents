@@ -184,14 +184,14 @@ class TestCommands(unittest.TestCase):
             (self.projects / name).write_bytes((FIXTURES / name).read_bytes())
         self.terms = Path(self.tmp.name) / "terms.txt"
         self.terms.write_text("# canary list\nZebrafish\nqx9corp\n")
-        self.env = {**os.environ, "DECISION_HOOK_STATE": str(self.state), "DECISION_HOOK_PROJECTS": str(self.projects.parent),
-                    "IDENTIFIER_TERMS_FILE": str(self.terms)}
+        self.env = {**os.environ, "DECISION_HOOK_STATE": str(self.state), "DECISION_HOOK_PROJECTS": str(self.projects.parent)}
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def run_cmd(self, *args, stdin=""):
-        p = subprocess.run([sys.executable, str(SCRIPT), *args], input=stdin, capture_output=True, text=True, env=self.env, timeout=60)
+        p = subprocess.run([sys.executable, str(SCRIPT), "--terms-file", str(self.terms), *args], input=stdin,
+                           capture_output=True, text=True, env=self.env, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         for canary in ("Zebrafish", "qx9corp", "AKIA"):
             self.assertNotIn(canary, p.stdout + p.stderr, "a scrubbed value reached the terminal")
@@ -215,9 +215,10 @@ class TestCommands(unittest.TestCase):
         self.assertEqual(len(self.labels("risk")), 7, "a second harvest adds nothing")
 
     def test_harvest_without_a_term_list_refuses_and_writes_nothing(self):
-        self.env["IDENTIFIER_TERMS_FILE"] = str(self.terms) + ".missing"
+        missing = str(self.terms) + ".missing"
         for args in (["harvest", "--since", "2026-09-01"], ["add", "--set", "risk", "--file", str(self.terms), "--stratum", "x"]):
-            p = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=self.env, timeout=60)
+            p = subprocess.run([sys.executable, str(SCRIPT), "--terms-file", missing, *args], capture_output=True, text=True,
+                               env=self.env, timeout=60)
             self.assertEqual(p.returncode, 3, args)
             self.assertIn("refusing to write a label set", p.stderr)
             self.assertIn(".missing", p.stderr, "the refusal names the path it looked at")

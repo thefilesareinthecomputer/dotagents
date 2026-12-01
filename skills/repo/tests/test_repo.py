@@ -1,0 +1,304 @@
+"""repo skill tests. Every repo here is a temporary one; GitHub is replaced by canned replies."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SKILL / "scripts"))
+import repo as rp  # noqa: E402
+
+STD = rp.load_standard()
+
+
+def git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, timeout=30)
+
+
+class TempRepo(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "repo"
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "develop")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, rel: str, text: str = "x\n") -> None:
+        p = self.root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def track(self) -> None:
+        git(self.root, "add", "-A")
+
+    def results(self, kind="working", public=None):
+        repo = rp.open_repo(self.root, kind, offline=True)
+        repo.public = public
+        return {r.rule: r for r in rp.check_local(repo, STD)}
+
+
+class TestTemplateAgreesWithStandard(unittest.TestCase):
+    def test_template_holds_every_root_file_and_the_pointer(self):
+        for f in STD["layout"]["root_files"]:
+            self.assertTrue((rp.TEMPLATE / f).is_file(), f)
+        self.assertEqual((rp.TEMPLATE / "CLAUDE.md").read_text().strip(), STD["layout"]["claude_md_pointer"])
+
+    def test_template_gitignores_ignore_every_probe(self):
+        for variant, probes in (("gitignore-private", STD["gitignore"]["always"]),
+                                ("gitignore-public", STD["gitignore"]["always"] + STD["gitignore"]["when_public"])):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                git(root, "init", "-q")
+                (root / ".gitignore").write_text((rp.TEMPLATE / variant).read_text())
+                out = subprocess.run(["git", "-C", d, "check-ignore", "--no-index", "--stdin"], input="\n".join(probes),
+                                     capture_output=True, text=True, timeout=30).stdout.split()
+                self.assertEqual(sorted(out), sorted(probes), variant)
+
+
+class TestLocalRules(TempRepo):
+    def test_a_scaffolded_repo_passes_every_local_rule(self):
+        rp.scaffold(self.root, public=False, dry=False)
+        self.write("app/pyproject.toml")
+        self.write("app/uv.lock")
+        self.track()
+        rp.plan_fix("dependabot.config", rp.open_repo(self.root, "working", True), STD)[1]()
+        got = self.results()
+        self.assertEqual({k: v.status for k, v in got.items() if v.status != rp.PASS}, {})
+
+    def test_drift_is_reported_per_rule(self):
+        self.write("CLAUDE.md", "rules\nmore rules\neven more\nand more\n")
+        self.write("SPEC.md")
+        got = self.results()
+        self.assertEqual(got["layout.root_files"].status, rp.DRIFT)
+        self.assertEqual(got["layout.claude_md_pointer"].status, rp.DRIFT)
+        self.assertEqual(got["layout.folders"].status, rp.DRIFT)
+        self.assertEqual(got["layout.retired_names"].status, rp.WARN)
+        self.assertEqual(got["gitignore.baseline"].status, rp.DRIFT)
+        self.assertEqual(got["dependabot.config"].status, rp.DRIFT)
+
+    def test_a_public_repo_must_ignore_tasks_too(self):
+        rp.scaffold(self.root, public=False, dry=False)
+        self.assertEqual(self.results(public=False)["gitignore.baseline"].status, rp.PASS)
+        self.assertIn("tasks/plan.md", self.results(public=True)["gitignore.baseline"].detail)
+
+    def test_a_publish_copy_holds_no_tasks_and_no_update_config(self):
+        self.write("tasks/plan.md")
+        got = self.results(kind="publish-copy")
+        self.assertEqual(got["layout.folders"].status, rp.DRIFT)
+        self.assertEqual(got["dependabot.config"].status, rp.SKIP)
+
+    def test_manifests_leave_out_fixtures_and_prefer_uv(self):
+        for rel in ("app/pyproject.toml", "app/uv.lock", "tools/requirements.txt", "web/package.json",
+                    "skills/x/tests/fixture-repo/package.json", "a/fixture/pyproject.toml",
+                    "examples/demo/requirements.txt", ".github/workflows/ci.yml"):
+            self.write(rel)
+        self.track()
+        self.assertEqual(rp.manifests(self.root, STD),
+                         {"github-actions": ["/"], "npm": ["/web"], "pip": ["/tools"], "uv": ["/app"]})
+
+    def test_generated_dependabot_config_passes_its_own_check(self):
+        self.write("app/pyproject.toml")
+        self.write(".github/workflows/ci.yml")
+        self.track()
+        text = rp.render_dependabot(self.root, STD)
+        self.assertIn('interval: "weekly"', text)
+        self.assertEqual(text.count("default-days: 7"), 2)
+        self.write(".github/dependabot.yml", text)
+        self.assertEqual(self.results()["dependabot.config"].status, rp.PASS)
+
+    def test_a_config_missing_an_ecosystem_or_the_cooldown_drifts(self):
+        self.write("web/package.json")
+        self.track()
+        self.write(".github/dependabot.yml", 'version: 2\nupdates:\n  - package-ecosystem: "pip"\n'
+                                             '    directory: "/"\n    schedule:\n      interval: "daily"\n')
+        detail = self.results()["dependabot.config"].detail
+        self.assertIn("no entry for npm", detail)
+        self.assertIn("not weekly", detail)
+        self.assertIn("cooldown", detail)
+
+
+class TestScaffoldAndApply(TempRepo):
+    def test_scaffold_never_overwrites(self):
+        self.write("README.md", "mine\n")
+        lines = rp.scaffold(self.root, public=True, dry=False)
+        self.assertEqual((self.root / "README.md").read_text(), "mine\n")
+        self.assertIn("kept   README.md (exists)", lines)
+        self.assertIn("tasks/", (self.root / ".gitignore").read_text())
+
+    def test_scaffold_dry_run_writes_nothing(self):
+        rp.scaffold(self.root, public=False, dry=True)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), [".git"])
+
+    def test_apply_gitignore_only_appends_what_is_missing(self):
+        self.write(".gitignore", ".env\nnode_modules/\n")
+        repo = rp.open_repo(self.root, "working", True)
+        rp.plan_fix("gitignore.baseline", repo, STD)[1]()
+        text = (self.root / ".gitignore").read_text()
+        self.assertTrue(text.startswith(".env\nnode_modules/\n"))
+        self.assertEqual(text.count("\n.env\n"), 0)
+        self.assertEqual(self.results()["gitignore.baseline"].status, rp.PASS)
+
+    def test_baseline_without_a_terminal_fixes_one_named_rule_with_yes(self):
+        args = ["baseline", str(self.root), "--offline"]
+        self.assertEqual(rp.main(args), rp.EXIT_USAGE)                       # no rule named
+        self.assertEqual(rp.main(args + ["--rule", "layout.folders"]), rp.EXIT_USAGE)   # no yes
+        self.assertEqual(rp.main(args + ["--yes"]), rp.EXIT_USAGE)           # yes needs one rule
+        self.assertFalse((self.root / "tasks").exists())
+        self.assertEqual(rp.main(args + ["--rule", "layout.folders", "--yes"]), 0)
+        self.assertTrue((self.root / "tasks/plan.md").is_file())
+
+    def test_baseline_on_a_folder_that_is_not_a_repo_lays_it_out(self):
+        new = Path(self.tmp.name) / "new"
+        self.assertEqual(rp.main(["baseline", str(new), "--public"]), 0)
+        self.assertTrue((new / "AGENTS.md").is_file())
+        self.assertIn("tasks/", (new / ".gitignore").read_text())
+        self.assertEqual(rp.main(["baseline", str(new), "--rule", "layout.folders", "--yes"]), rp.EXIT_USAGE)
+
+    def test_writes_never_follow_a_link(self):
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        os.symlink(outside / "planted.md", self.root / "AGENTS.md")          # dangling link
+        os.symlink(outside / "rc", self.root / ".gitignore")
+        (outside / "rc").write_text("keep\n")
+        os.symlink(outside, self.root / "tasks")
+        with self.assertRaises(rp.UsageError):
+            rp.write_new(self.root, "AGENTS.md", "x")
+        with self.assertRaises(rp.UsageError):
+            rp.write_new(self.root, "tasks/plan.md", "x")
+        repo = rp.open_repo(self.root, "working", offline=True)
+        with self.assertRaises(rp.UsageError):
+            rp.plan_fix("gitignore.baseline", repo, STD)[1]()
+        self.assertFalse((outside / "planted.md").exists())
+        self.assertFalse((outside / "plan.md").exists())
+        self.assertEqual((outside / "rc").read_text(), "keep\n")
+
+    def test_an_unreadable_rule_is_never_changed(self):
+        code = rp.main(["baseline", str(self.root), "--offline", "--rule", "github.default_branch", "--yes"])
+        self.assertEqual(code, rp.EXIT_UNCHECKED)
+
+    def test_a_rule_that_does_not_apply_says_so(self):
+        code = rp.main(["baseline", str(self.root), "--offline", "--kind", "publish-copy",
+                        "--rule", "github.protect_develop", "--yes"])
+        self.assertEqual(code, 0)
+
+    def test_a_blocked_file_with_a_space_in_its_name_is_counted(self):
+        rp.scaffold(self.root, public=False, dry=False)
+        self.write("kb/My Note.md", "token sk_live_" + "Ab3dEf6hIj9kLm2nOp5q\n")
+        self.track()
+        got = {x.rule: x for x in rp.check_content(rp.open_repo(self.root, "working", offline=True), STD)}
+        self.assertEqual(got["content.sanitize"].status, rp.WARN)
+        self.assertIn("secret block", got["content.sanitize"].detail)
+
+    def test_audit_reports_contents_and_marks_github_unchecked_offline(self):
+        rp.scaffold(self.root, public=False, dry=False)
+        self.write("src/settings.py", "KEY = 'sk_live_" + "Ab3dEf6hIj9kLm2nOp5q'\n")
+        self.track()
+        repo = rp.open_repo(self.root, "working", offline=True)
+        got = {x.rule: x for x in rp.check_content(repo, STD)}
+        self.assertEqual(got["content.dependabot_open"].status, rp.UNCHECKED)
+        self.assertEqual(got["content.sanitize"].status, rp.WARN)
+        self.assertIn("secret", got["content.sanitize"].detail)
+
+
+class TestGitHubRules(TempRepo):
+    """GitHub replies are canned in the repo's cache, so no network call is made."""
+
+    def repo(self, kind, meta, extra):
+        r = rp.Repo(self.root, kind, "o/r", public=not meta.get("private"), gh_ok=True)
+        r.cache[f"repos/o/r"] = (200, meta)
+        r.cache.update(extra)
+        return r
+
+    def test_a_compliant_working_repo_passes(self):
+        meta = {"private": True, "default_branch": "develop", "allow_merge_commit": True,
+                "delete_branch_on_merge": False}
+        classic = {"required_pull_request_reviews": {}, "enforce_admins": {"enabled": True},
+                   "allow_force_pushes": {"enabled": False}, "allow_deletions": {"enabled": False}}
+        dev = dict(classic, required_pull_request_reviews=None)
+        r = self.repo("working", meta, {
+            "repos/o/r/branches/main/protection": (200, classic), "repos/o/r/rules/branches/main": (200, []),
+            "repos/o/r/branches/develop/protection": (200, dev), "repos/o/r/rules/branches/develop": (200, []),
+            "repos/o/r/vulnerability-alerts": (204, None),
+            "repos/o/r/automated-security-fixes": (200, {"enabled": True})})
+        got = {x.rule: x.status for x in rp.check_github(r, STD)}
+        self.assertEqual({k for k, v in got.items() if v not in (rp.PASS, rp.SKIP)}, set())
+
+    def test_an_unprotected_repo_on_main_drifts(self):
+        meta = {"private": True, "default_branch": "main", "allow_merge_commit": False, "delete_branch_on_merge": True}
+        r = self.repo("working", meta, {
+            "repos/o/r/branches/main/protection": (404, None), "repos/o/r/rules/branches/main": (200, []),
+            "repos/o/r/branches/develop/protection": (404, None), "repos/o/r/rules/branches/develop": (200, []),
+            "repos/o/r/vulnerability-alerts": (404, None),
+            "repos/o/r/automated-security-fixes": (200, {"enabled": False})})
+        got = {x.rule: x.status for x in rp.check_github(r, STD)}
+        for rule in ("github.default_branch", "github.protect_main", "github.protect_develop",
+                     "github.merge_settings", "github.dependabot_alerts", "github.security_updates"):
+            self.assertEqual(got[rule], rp.DRIFT, rule)
+
+    def test_a_public_copy_needs_the_codeql_gate(self):
+        meta = {"private": False, "default_branch": "main", "allow_squash_merge": True,
+                "security_and_analysis": {"secret_scanning": {"status": "enabled"},
+                                          "secret_scanning_push_protection": {"status": "enabled"}}}
+        rules = [{"type": "pull_request"}, {"type": "non_fast_forward"}, {"type": "deletion"}]
+        r = self.repo("publish-copy", meta, {
+            "repos/o/r/branches/main/protection": (404, None), "repos/o/r/rules/branches/main": (200, rules),
+            "repos/o/r/vulnerability-alerts": (204, None),
+            "repos/o/r/automated-security-fixes": (200, {"enabled": False}),
+            "repos/o/r/code-scanning/default-setup": (200, {"state": "configured"})})
+        got = {x.rule: x for x in rp.check_github(r, STD)}
+        self.assertEqual(got["github.protect_main"].status, rp.PASS)
+        self.assertEqual(got["github.codeql"].status, rp.DRIFT)
+        self.assertIn("does NOT gate", got["github.codeql"].detail)
+
+    def test_unreadable_security_settings_are_unchecked_not_passed(self):
+        meta = {"private": False, "default_branch": "main", "allow_squash_merge": True}
+        r = self.repo("publish-copy", meta, {
+            "repos/o/r/branches/main/protection": (404, None), "repos/o/r/rules/branches/main": (200, []),
+            "repos/o/r/vulnerability-alerts": (403, None),
+            "repos/o/r/automated-security-fixes": (403, {"message": "Forbidden"}),
+            "repos/o/r/code-scanning/default-setup": (403, None)})
+        got = {x.rule: x.status for x in rp.check_github(r, STD)}
+        self.assertEqual(got["github.security_updates"], rp.UNCHECKED)
+        self.assertEqual(got["github.dependabot_alerts"], rp.UNCHECKED)
+
+    def test_protection_keeps_required_checks_and_refuses_what_it_cannot_carry(self):
+        r = self.repo("working", {"private": True}, {"repos/o/r/branches/main/protection": (200, {
+            "required_status_checks": {"strict": True, "contexts": ["CodeQL"]},
+            "required_linear_history": {"enabled": True}, "enforce_admins": {"enabled": False}})})
+        body = rp.protection_body(r, "main", True, STD["branches"]["working"])
+        self.assertEqual(body["required_status_checks"], {"strict": True, "contexts": ["CodeQL"]})
+        self.assertTrue(body["required_linear_history"])
+        self.assertIsNotNone(body["required_pull_request_reviews"])
+        r.cache["repos/o/r/branches/develop/protection"] = (200, {"restrictions": {"users": [{"login": "x"}]}})
+        with self.assertRaises(rp.UsageError):
+            rp.protection_body(r, "develop", False, STD["branches"]["working"])
+        r.cache["repos/o/r/branches/develop/protection"] = (500, None)
+        with self.assertRaises(rp.UsageError):
+            rp.protection_body(r, "develop", False, STD["branches"]["working"])
+
+    def test_a_ruleset_with_a_bypass_does_not_count_as_admins_included(self):
+        meta = {"private": True, "default_branch": "develop", "allow_merge_commit": True, "delete_branch_on_merge": False}
+        rules = [{"type": "pull_request", "ruleset_id": 7}, {"type": "non_fast_forward", "ruleset_id": 7},
+                 {"type": "deletion", "ruleset_id": 7}]
+        r = self.repo("working", meta, {
+            "repos/o/r/branches/main/protection": (404, None), "repos/o/r/rules/branches/main": (200, rules),
+            "repos/o/r/rulesets/7": (200, {"enforcement": "active", "bypass_actors": [{"actor_type": "RepositoryRole"}]})})
+        got = {x.rule: x for x in rp.check_github(r, STD)}
+        self.assertEqual(got["github.protect_main"].status, rp.DRIFT)
+        self.assertIn("admins", got["github.protect_main"].detail)
+
+    def test_without_github_every_rule_is_unchecked(self):
+        r = rp.Repo(self.root, "working", None, gh_note="--offline")
+        self.assertTrue(all(x.status == rp.UNCHECKED for x in rp.check_github(r, STD)))
+
+
+if __name__ == "__main__":
+    unittest.main()

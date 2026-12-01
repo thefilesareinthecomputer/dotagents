@@ -5,6 +5,9 @@ Run: python3 tests/station-hooks/test-git-dispatch.py
 Every repo here sets core.hooksPath in its own config and runs with git's global and
 system config switched off, so the station's real settings are never read or changed.
 Detector-shaped values are joined at runtime, so this file's source holds none of them.
+The gate behind these hooks reads the station term list from its fixed path, since git
+hooks take no test flag and no environment variable moves the list; nothing here uses a
+listed term, and the term rules themselves are tested in skills/sanitize/tests.
 """
 
 import os
@@ -30,7 +33,6 @@ class Station:
             "GIT_CONFIG_GLOBAL": str(self.gitconfig), "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(base),
             "GIT_AUTHOR_NAME": "t", "GIT_COMMITTER_NAME": "t",
             "GIT_AUTHOR_EMAIL": "t" + "@" + "example.com", "GIT_COMMITTER_EMAIL": "t" + "@" + "example.com",
-            "IDENTIFIER_TERMS_FILE": str(base / "no-list"),
         })
         self.repo = base / "repo"
         self.run("git", "init", "-q", "-b", "main", str(self.repo), cwd=base)

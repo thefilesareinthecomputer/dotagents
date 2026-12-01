@@ -65,13 +65,39 @@ def _owner_and_name(func: ast.AST) -> tuple[str, str]:
     return "", ""
 
 
+SPAWN_OWNERS = {"procguard", "subprocess", "os", "asyncio"}
+
+
+def _segmenter(text: str):
+    """A node's source text, as `ast.get_source_segment` returns it, from
+    lines split once. `get_source_segment` re-splits the whole file on every
+    call, which made a scan quadratic in file size. Offsets are UTF-8 byte
+    columns; lines end at \\r\\n, \\r or \\n, as the tokenizer counts them."""
+    lines = [ln.encode() for ln in re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$",
+                                              text)]
+
+    def segment(node) -> str:
+        end = getattr(node, "end_lineno", None)
+        if end is None or node.lineno > len(lines) or end > len(lines):
+            return ""
+        lo, hi = node.lineno - 1, end - 1
+        if lo == hi:
+            return lines[lo][node.col_offset:node.end_col_offset].decode()
+        return (lines[lo][node.col_offset:]
+                + b"".join(lines[lo + 1:hi])
+                + lines[hi][:node.end_col_offset]).decode()
+    return segment
+
+
 def scan_python(path: Path, text: str) -> list[tuple[int, str, str]]:
     """(line, rule or 'ok:<kind>', detail) for every spawn site in one file."""
     try:
         tree = ast.parse(text)
-    except SyntaxError:
-        return []
+    except (SyntaxError, ValueError) as e:
+        # Unparsed is unlinted: report it rather than return no sites.
+        return [(getattr(e, "lineno", None) or 1, "parse-error", str(e)[:80])]
     lines = text.splitlines()
+    segment = _segmenter(text)
     test = is_test(path)
     guard = path.name == "procguard.py"
     sites = []
@@ -79,9 +105,10 @@ def scan_python(path: Path, text: str) -> list[tuple[int, str, str]]:
         if not isinstance(node, ast.Call):
             continue
         owner, name = _owner_and_name(node.func)
+        if owner not in SPAWN_OWNERS:
+            continue
         kws = {k.arg for k in node.keywords}
-        argsrc = ast.get_source_segment(text, node.args[0]) if node.args else ""
-        argsrc = argsrc or ""
+        argsrc = segment(node.args[0]) if node.args else ""
         line = node.lineno
         if owner == "procguard" and name in {"run", "popen", "wrap"}:
             sites.append((line, "ok:procguard", f"procguard.{name}"))
@@ -103,7 +130,7 @@ def scan_python(path: Path, text: str) -> list[tuple[int, str, str]]:
         elif owner == "os" and name in OS_FUNCS:
             sites.append((line, "os-spawn", f"os.{name}"))
         elif owner == "asyncio" and name in {"create_subprocess_exec", "create_subprocess_shell"}:
-            whole = ast.get_source_segment(text, node) or ""
+            whole = segment(node)
             rule = "ok:procguard" if "wrap(" in whole and "start_new_session" in kws else "async-raw"
             sites.append((line, rule, f"asyncio.{name}"))
     out = []
@@ -142,7 +169,7 @@ def tracked(root: Path) -> list[Path]:
 
 
 def changed(root: Path, rng: str) -> list[Path]:
-    out = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--diff-filter=AM", rng],
+    out = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--diff-filter=AMR", rng],
                          capture_output=True, text=True, timeout=60, check=True).stdout.split("\n")
     return [root / p for p in out if p]
 
@@ -167,10 +194,12 @@ def _shebang(p: Path) -> str:
 
 
 def scan(path: Path) -> list[tuple[int, str, str]]:
+    # A file this lint cannot read is reported, never skipped: an empty
+    # result would read as "no spawns here". utf-8-sig drops a leading BOM.
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return []
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as e:
+        return [(1, "unreadable", type(e).__name__)]
     head = _shebang(path)
     if path.suffix == ".py" or "python" in head:
         return scan_python(path, text)

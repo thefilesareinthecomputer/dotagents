@@ -54,9 +54,11 @@ ALLOWED_BASENAMES = {"AGENTS.md", "CLAUDE.md", ".sources", ".published-copy"}
 
 # Station-specific fragments. A directory published by a tool that leaves no
 # marker has nothing generic to match on, and the path that identifies it is a
-# local constant - so it lives in a sidecar this file merely reads.
-PATHS_FILE = Path(os.environ.get("PUBLISHED_COPY_PATHS_FILE")
-                  or Path(__file__).resolve().with_name("published-copy-paths.txt"))
+# local constant - so it lives in a sidecar this file merely reads. No environment
+# variable moves it; a leading `--paths-file PATH` exists for the tests only.
+PATHS_FILE = Path(__file__).resolve().with_name("published-copy-paths.txt")
+if len(sys.argv) >= 3 and sys.argv[1] == "--paths-file":
+    PATHS_FILE = Path(sys.argv[2])
 
 EDIT_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit", "Update", "Create"}
 

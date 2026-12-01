@@ -197,8 +197,9 @@ A markdown link is resolved relative to the source file's folder, or to the
 vault root when it starts with `/`, and nothing is checked on disk: a link to a
 file that is gone still has its row. A wikilink names a file by the end of its
 path, as Obsidian resolves it, so its `path` is the target as written, and
-`refs` matches it against the end of the requested path. A markdown image (`![alt](file.png)`) is
-not a link and has no row.
+`refs` matches it against the end of the requested path. A markdown image (`![alt](file.png)`)
+gets a row like any markdown link to a file (`syntax` `md`), so both image forms are recorded
+alike and a missing image is on the `links --unresolved` worklist.
 
 ## code_spans
 

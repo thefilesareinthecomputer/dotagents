@@ -13,8 +13,10 @@ codepoints so this file itself stays clean under the very rule it tests.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or Path(__file__).resolve().parents[2] / "hooks" / "reject_invisibles.py")
@@ -82,9 +84,11 @@ def main() -> int:
         print(f"{'PASS' if ok else 'FAIL'}  {name}: exit {code} (want {want})")
     # The table lives in the sanitize skill; when it cannot load, the write proceeds and the
     # model is told the check did not run.
-    p = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True,
-                       input=json.dumps({"tool_name": "Write", "tool_input": {"content": "a" + ZWSP}}),
-                       env=dict(os.environ, SANITIZE_SCRIPTS="/nonexistent/sanitize/scripts"))
+    with tempfile.TemporaryDirectory() as lone:    # a copy with no sanitize skill beside it
+        copy = Path(lone) / HOOK.name
+        shutil.copy(HOOK, copy)
+        p = subprocess.run([sys.executable, str(copy)], capture_output=True, text=True,
+                           input=json.dumps({"tool_name": "Write", "tool_input": {"content": "a" + ZWSP}}))
     ok = p.returncode == 0 and "did not load" in p.stdout
     fails += 0 if ok else 1
     print(f"{'PASS' if ok else 'FAIL'}  missing table fails open with a note: exit {p.returncode} (want 0)")

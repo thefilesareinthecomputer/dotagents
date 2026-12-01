@@ -3055,6 +3055,34 @@ class CoverageLedgerTests(VaultCase):
         self.quiet(["read", str(self.vault), q_rows[0][0], "--session", "r"])
         self.assertEqual([r[2] for r in self.ledger("r")], ["read"])
 
+    def test_a_negative_limit_lists_everything(self):
+        whole = markdown_kg.coverage(self.vault, "never-used", limit=0)
+        for limit in (-1, -5):
+            got = markdown_kg.coverage(self.vault, "never-used", limit=limit)
+            self.assertEqual(got["untouched"], whole["untouched"])
+            self.assertEqual(got["status"], "COMPLETE")
+
+    def test_reads_is_coverage_under_code_kgs_name(self):
+        a = self.quiet(["coverage", str(self.vault), "--session", "x",
+                        "--json"])
+        b = self.quiet(["reads", str(self.vault), "--session", "x",
+                        "--json"])
+        self.assertEqual(a, b)
+
+    def test_head_keeps_zero_and_reads_negative_as_all(self):
+        self.assertEqual(markdown_kg.head([1, 2, 3], -1), [1, 2, 3])
+        self.assertEqual(markdown_kg.head([1, 2, 3], 2), [1, 2])
+        self.assertEqual(markdown_kg.head([1, 2, 3], 0), [])
+
+    def test_reading_a_whole_note_records_each_of_its_sections(self):
+        self.quiet(["read", str(self.vault), "Garden Plan", "--session", "w"])
+        sections = {r[0] for r in self.rows(
+            "SELECT id FROM sections WHERE note_id='plans/Garden Plan'")}
+        rows = self.ledger("w")
+        self.assertEqual({r[0] for r in rows}, sections)
+        self.assertTrue(all(r[1] == "plans/Garden Plan" and r[2] == "read"
+                            for r in rows))
+
     def test_unknown_or_empty_session_reports_zero_with_full_inventory(self):
         rc, _ = self.quiet(["coverage", str(self.vault),
                             "--session", "never-used"])

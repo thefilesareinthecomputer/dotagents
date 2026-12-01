@@ -62,7 +62,7 @@ after them corroborates and dates; when a later source disagrees with git, git w
    or legacy root `PLAN.md` / `HANDOFF.md`), plus `AGENTS.md` / `CLAUDE.md` for repo-specific
    rules, and the pointer line naming the repo's project vault (`kb/`). These describe the
    *active* state; crack open the cold files only if you need history. Where `docs/`,
-   `tasks/` and `kb/` each fit is in the `project-knowledge-vault` skill's `references/lanes.md`.
+   `tasks/` and `kb/` each fit is in the `repo` skill's `references/layout.md`.
 4. **Memory - file-based.** If `MEMORY.md` was **not** already auto-injected into context
    this session, read this workspace's index at
    `~/.claude/projects/<slug>/memory/MEMORY.md` - where `<slug>` is the workspace's

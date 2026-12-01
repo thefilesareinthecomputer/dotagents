@@ -8,7 +8,7 @@ evidence entry for the head, and checks:
 - the head is an ancestor of the board commit, and every commit between them
   touches only the board file;
 - the story's criteria, VALIDATION and Definition of Done text equals the text at
-  the assignment commit, so the lines the user agreed to are the lines checked;
+  the assignment commit, so the lines the lead assigned are the lines checked;
 - every criterion, VALIDATION and Definition of Done line has exactly one evidence
   item, and every item parses and is in range;
 - the evidence base is an ancestor of the head, and the security token is not blocked;
@@ -232,7 +232,7 @@ def check(repo, board, story_id, head, board_at, assigned_at, feature_review=Fal
     if story is None:
         return problems + [problem(None, "unknown-story", f"{story_id} is not one story on {board}")]
 
-    # The criteria the user agreed to are the ones at assignment; a change since voids
+    # The criteria the lead assigned are the ones at assignment; a change since voids
     # the delivery, and the lead runs VALIDATION lines from the assignment commit.
     agreed = story_at(repo, board_path, assigned_sha, story_id)
     if agreed is None:

@@ -1,12 +1,12 @@
 # Tailoring: a project research skill that wraps deep-research
 
-`--tailor` builds a project skill named `research-solutions` in the repo you are working in.
+`--tailor` builds a project skill named `research-project` in the repo you are working in.
 The new skill holds what this project needs from research and hands the fact-finding to `deep-research`.
 It adds one step `deep-research` does not have: checking each finding against the project's constraints.
 
 Everything in this file applies to `--tailor` only. A normal research run uses none of it: no questions to the user, no interview, no cold read.
 
-Run this from the repo that will own the skill. It writes only inside that repo's `.claude/skills/research-solutions/`.
+Run this from the repo that will own the skill. It writes only inside that repo's `.claude/skills/research-project/`.
 
 ## Contents
 
@@ -61,11 +61,11 @@ Never fill a gap with a guess. A wrong constraint silently filters out the right
 Use the `skill-authoring` skill for the frontmatter rules, the description, the evals and its completion gate.
 If it is not installed, the rules that matter most are: `name` equals the folder name; the description is third person, at most 1000 characters, has no `: ` in a plain scalar, and names the situations that should fire it; the body stays under 500 lines.
 
-Write `.claude/skills/research-solutions/SKILL.md` from this skeleton. Replace every `<...>`, and delete a section that has nothing in it.
+Write `.claude/skills/research-project/SKILL.md` from this skeleton. Replace every `<...>`, and delete a section that has nothing in it.
 
 ```markdown
 ---
-name: research-solutions
+name: research-project
 description: >-
   Researches solutions to this project's open problems and checks each one against the
   project's constraints. Wraps deep-research with the project's state, target, constraints
@@ -75,7 +75,7 @@ description: >-
   deep-research.
 ---
 
-# research-solutions
+# research-project
 
 Research for <project, one line>. The facts come from `deep-research`; this skill supplies
 the project's side of the question and checks what comes back against the constraints.
@@ -162,3 +162,4 @@ A skill added to a project folder is usually picked up by new sessions in that r
 
 Rerun `--tailor` when the target state changes, when a hard constraint is added or lifted, or when a ruled-out option is back in play.
 A rerun edits the existing file in place and keeps the dated entries that still hold. Show the user the entries a rerun would drop before removing them.
+A skill built before 2026-11-28 is named `research-solutions`. A rerun in that repo moves its folder to `.claude/skills/research-project/` and sets `name: research-project`, keeping the content, so the repo never carries both.

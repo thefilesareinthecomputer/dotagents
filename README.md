@@ -36,6 +36,7 @@ bash ~/.agents/sync-skills.sh
 
 The script adds one symlink in `~/.claude/skills`, `agents` and `commands` for each entry in this repo.
 It leaves any entry already in `~/.claude` alone and removes links whose source was deleted.
+It also installs the `nuke` command as a real copy in `~/.local/bin` when the committed scripts differ from the installed copy.
 It is safe to re-run; run it after any pull that adds or removes an entry.
 Skills hot-reload; a new subagent or command registers after a session restart.
 
@@ -89,6 +90,7 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 | `reflect` | End-of-session memory reconciliation, applied only after the user approves it. |
 | `wrap-up` | Closes a session: file review, docs and handoff, commit and push, then memory. |
 | `repo-device-sync` | Multi-device git ritual: fetch and diff before work, re-fetch before every push. |
+| `repo` | The house repo standard and its checker: folder layout, gitignore baseline, the develop-to-main branch model and its protection, Dependabot alerts and weekly updates, secret scanning and CodeQL on public repos. `/repo baseline` lays out a new repo or brings one to the standard a fix at a time; `/repo audit` reports setup and contents (open dependency alerts, the offline OSV check, a sanitize sweep) read-only. |
 
 **Orchestration and delegation**
 
@@ -107,10 +109,11 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 
 | Skill | What it does |
 |---|---|
+| `kg` | One front door over `code-kg` and `markdown-kg`: one search over a repo's code and docs with lane-labeled, fused hits and their scope, a file outline, one file's links and backlinks across both engines, and any hit opened by id. |
 | `markdown-kg` | Offline section-level knowledge graph over any markdown corpus. |
 | `code-kg` | Offline symbol-level knowledge graph over a codebase and its infra: imports, calls and references across code, shell, Dockerfiles, compose, CI workflows, package scripts and Terraform, one environment-variable node across them, liveness, subsystems, coupling hotspots, a file inventory by folder, and diffs against a checkpoint. |
 | `obsidian` | Obsidian markdown standard plus a per-vault authoring workflow. |
-| `project-knowledge-vault` | Seeds, finds and lints a flat project vault (in a repo's `kb/`, or a workspace vault with its deliverables folder): the contract, a scaffolder, a linter, the BRD, solution design, ADR and knowledge-base entry templates, and `references/lanes.md`, the shared model of `docs/`, `tasks/` and `kb/`. |
+| `project-knowledge-vault` | Seeds, finds and lints a flat project vault (in a repo's `kb/`, or a workspace vault with its deliverables folder): the contract, a scaffolder, a linter, the BRD, solution design, ADR and knowledge-base entry templates, and `references/vault-in-a-repo.md`, how the skills that write `kb/` notes and a multi-project workspace use the vault. |
 | `gather-learnings` | Sweeps a vault's dated notes and the running session into its learnings file, and keeps its question register current. |
 | `compact-notes` | Rewrites one meeting-note section into a fixed summary format, with a backup and a verify. |
 | `get-ready` | Claims audit before a meeting or a piece of work, written into the vault's run sheet. |
@@ -140,6 +143,7 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 | `agent-cc-configs-sync` | Seeds or reconciles a machine's harness configs and hooks against `specs/`. |
 | `update` | `/update [plugins\|global\|system\|repos]` inspects pending updates read-only: what each incoming version changes, its new setting defaults against the station seed, and a cutover plan with rollback. The `plugins` scope is built. |
 | `agent-mail` | File-based messages between agents working separate repos on the same machine. |
+| `nuke` | `nuke` stops every AI process on the machine at once, with `list`, `only`, `except`, `verify`, `--freeze` and `doctor`; it kills anything spawned or connecting out during shutdown and reports writes and persistence changes. It is a standalone command installed as a real copy, with a shell fallback when Python is broken and an independent check after each stop. `/nuke` runs it from a session and keeps that session up. |
 
 ### Subagents (`agents/*.md`)
 

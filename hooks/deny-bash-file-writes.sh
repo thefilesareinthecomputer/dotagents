@@ -197,6 +197,11 @@ fi
 if printf '%s' "$raw" | grep -qE "\|[[:space:]]*${SH}([[:space:]]|\$)|(^|[;&|(\`[:space:]])${SH}([[:space:]]+--?[A-Za-z-]+)*[[:space:]]*<"; then
   nested_whole=1; keep_hd=1
 fi
+# The same builtins spelled so the trigger above misses them: quoted or
+# escaped ('.', \., "source"), joined to ${IFS}, or renamed by an alias.
+if printf '%s' "$raw" | grep -qE "(^|[;&|(\`[:space:]])(\\\\(\\.|eval|source)|'(\\.|eval|source)'|\"(\\.|eval|source)\")([[:space:]]|\$)|(^|[;&|(\`[:space:]])(\\.|eval|source)\\\$\\{?IFS|(^|[;&|(\`[:space:]])alias[[:space:]]"; then
+  nested_whole=1; keep_hd=1
+fi
 if printf '%s' "$raw" | grep -qE '\$\(|`'; then
   nested_subst=1
 fi

@@ -10,8 +10,8 @@ So the check is at the write, not at the exit. It never blocks: every hit is ret
 the model as PreToolUse `additionalContext` and the write proceeds, so the model (or the
 user, in place) decides whether the value is a leak or a legitimate word. A gate that
 refuses ordinary prose because a term is also a dictionary word gets muted, and a muted
-gate is worse than none. The commit gate (`sanitize gate`) warns on the same content
-again at commit; this is the early warning.
+gate is worse than none. At commit, `sanitize gate` blocks a station term outside the
+repo-root `tasks/` and `_RESEARCH/` and warns on the other shapes; this is the early warning.
 
 GUARDED PATHS (portable or canon-bound; identifiers must never enter these):
     **/.claude/skills/**      **/.agents/skills/**    ~/.claude/hooks/**
@@ -43,9 +43,9 @@ WHAT IS SURFACED (never blocked)
     table looking for the thing the rule describes.
 
 Every pattern and the term-matching rule are the sanitize skill's (skills/sanitize/
-scripts/detect.py, the one rule source), found beside this hook's folder
-(SANITIZE_SCRIPTS overrides, for tests). This file holds only the path rule and the
-report.
+scripts/detect.py, the one rule source), found beside this hook's folder; no environment
+variable moves it or the station term list. A leading `--terms-file PATH` exists for the
+tests only. This file holds only the path rule and the report.
 
 Only NEW content is checked (Write content, Edit/MultiEdit new_string, NotebookEdit
 new_source). old_string is exempt: matching bytes already on disk requires reproducing
@@ -66,9 +66,7 @@ import sys
 def _load_detect():
     """The engine by exact file path: a missing folder must not import some other
     module that happens to be named `detect`."""
-    base = pathlib.Path(os.environ.get("SANITIZE_SCRIPTS") or
-                        pathlib.Path(__file__).resolve().parent.parent / "skills" / "sanitize" / "scripts")
-    path = base / "detect.py"
+    path = pathlib.Path(__file__).resolve().parent.parent / "skills" / "sanitize" / "scripts" / "detect.py"
     if not path.is_file():
         raise FileNotFoundError("detect.py")
     spec = importlib.util.spec_from_file_location("detect", path)
@@ -248,4 +246,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if detect:
+        detect.take_terms_file(sys.argv[1:])
     sys.exit(main())

@@ -47,7 +47,11 @@
       "Bash(*task.py*antigravity*)",
       "Bash(*task.py*tryout*run*)",
       "Bash(*harness_bench.py*run*)",
-      "Bash(*task.py*apply*)"
+      "Bash(*task.py*apply*)",
+      "Bash(git push*)",
+      "Bash(git -C * push*)",
+      "Bash(git -c * push*)",
+      "Bash(git --* push*)"
     ],
     "deny": [
       "Read(**/.env)",
@@ -193,6 +197,16 @@
         ]
       },
       {
+        "matcher": "WebFetch|WebSearch|Agent|Workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/sanitize_guard.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "Read",
         "hooks": [
           {
@@ -245,6 +259,11 @@
           {
             "type": "command",
             "command": "python3 ~/.claude/hooks/claude_mem_health.py",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/ollama_exposure_check.py",
             "timeout": 15
           },
           {

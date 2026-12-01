@@ -30,6 +30,53 @@ def run(*args):
                           text=True, capture_output=True)
 
 
+class Prerequisites(unittest.TestCase):
+    """Required station steps outside seed.json are reported, never assumed."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.which = seed.shutil.which
+        seed.shutil.which = lambda name: None   # no local-security on this fake station
+        self.addCleanup(setattr, seed.shutil, "which", self.which)
+
+    def states(self):
+        return {name: ok for name, ok, _ in seed.prerequisites(self.home, REPO)}
+
+    def test_a_bare_home_reports_every_prerequisite_missing(self):
+        self.assertEqual(set(self.states().values()), {False})
+
+    def test_each_prerequisite_in_place_reads_ok(self):
+        env = dict(os.environ, HOME=str(self.home))
+        subprocess.run(["git", "config", "--global", "core.hooksPath", str(REPO / "hooks" / "git")],
+                       env=env, check=True, timeout=30)
+        subprocess.run(["git", "config", "--global", "safe.bareRepository", "explicit"],
+                       env=env, check=True, timeout=30)
+        (self.home / ".claude-mem").mkdir()
+        (self.home / ".claude-mem" / "settings.json").write_text(
+            json.dumps({"CLAUDE_MEM_LOCAL_API_TOKEN": "x" * 8}))
+        (self.home / ".claude" / "private").mkdir(parents=True)
+        (self.home / ".claude" / "private" / "identifier-terms.txt").write_text("zorbulate\n")
+        self.assertEqual(set(self.states().values()), {True})
+
+    def test_hooks_pointing_elsewhere_are_missing(self):
+        env = dict(os.environ, HOME=str(self.home))
+        subprocess.run(["git", "config", "--global", "core.hooksPath", str(self.home)],
+                       env=env, check=True, timeout=30)
+        self.assertFalse(self.states()["station git hooks (sanitize gate on commit and push)"])
+
+    def test_implicit_bare_repositories_allowed_is_missing(self):
+        env = dict(os.environ, HOME=str(self.home))
+        subprocess.run(["git", "config", "--global", "safe.bareRepository", "all"],
+                       env=env, check=True, timeout=30)
+        self.assertFalse(self.states()["git opens a bare repository only when named (--git-dir or GIT_DIR)"])
+
+    def test_plan_prints_the_count(self):
+        out = subprocess.run([sys.executable, str(SCRIPT), "plan", "--home", str(self.home), "--repo", str(REPO)],
+                             text=True, capture_output=True, timeout=120).stdout
+        self.assertIn("prerequisites outside the seed:", out)
+
+
 class TableValidation(unittest.TestCase):
     def table(self, rows, harness="codex"):
         d = tempfile.mkdtemp()

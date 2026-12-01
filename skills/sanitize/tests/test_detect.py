@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import detect  # noqa: E402
@@ -53,6 +54,18 @@ class TestSecrets(unittest.TestCase):
     def test_glued_mysql_password_but_not_code(self):
         self.assertEqual(classes("mysql -u root -p" + "Zq8wPl2x db"), ["secret"])
         self.assertEqual(classes("order = sorted(x, key=lambda m: (-points_no_self[m], m))"), [])
+        # a negated snake_case identifier in prose is code, not a glued password
+        # (split literals keep this file itself clear of the shape)
+        self.assertEqual(classes("ties break on -p" + "oints_all (the self-vote)"), [])
+        self.assertEqual(classes("the tie-break on -p" + "oints_all\n" + "reintroduces it"), [])
+        # the same shape on a database-client line is still a glued password
+        self.assertEqual(classes("mysql -u root -p" + "my_secret_pw db"), ["secret"])
+        self.assertEqual(classes("mysqldump -uroot -p" + "correct_horse_battery > out.sql"), ["secret"])
+        self.assertEqual(classes("connect with -uadmin -p" + "change_me_now"), ["secret"])
+        # outside one, a value with a digit, a capital or a symbol still counts
+        self.assertEqual(classes("then pass -p" + "zq8w_pl2x to it"), ["secret"])
+        self.assertEqual(classes("then pass -p" + "Zqwp_lxab to it"), ["secret"])
+        self.assertEqual(classes("then pass -p" + "abc_def! to it"), ["secret"])
 
     def test_curl_user_password_but_not_a_date_format(self):
         self.assertEqual(classes("curl -u admin:" + "hunter2x9 https://h"), ["secret"])
@@ -93,6 +106,30 @@ class TestPersonalShapesAndAllowances(unittest.TestCase):
         found = classes("write to zorbulate" + AT + "example.com", {"zorbulate"})
         self.assertEqual(found, ["term"])
 
+    def test_a_macos_temp_folder_is_caught(self):
+        tmp = "/" + "var/folders/ab/c1d2e3f4g5h6i7j8k9l0m1n2p0000gn"
+        self.assertEqual(classes("wrote " + tmp + "/T/tmp.abc/file.json"), ["temp_path"])
+        self.assertEqual(classes("cd /private" + tmp + "/T"), ["temp_path"])
+        self.assertEqual(classes('"cwd": "' + tmp + '"'), ["temp_path"])
+        self.assertEqual(classes("projects/-private-" + "var-folders-ab-c1d2e3f4g5h6i7j8k9l0m1n2p0000gn-T-x"),
+                         ["temp_path"])
+        # a path that ends at the id, before punctuation, and a file:// link
+        for tail in (".", "]", ">", "?", "#", "}", "|", "&"):
+            self.assertEqual(classes("see " + tmp + tail), ["temp_path"], tail)
+        self.assertEqual(classes("file://" + tmp + "/T/x.html"), ["temp_path"])
+        self.assertEqual(classes("file:///private" + tmp + "/T"), ["temp_path"])
+
+    def test_temp_folder_stand_ins_and_mentions_pass(self):
+        self.assertEqual(classes("/" + "var/folders/xx/xxxxxxxxxx/T"), [])
+        self.assertEqual(classes("the macOS temp folder (/" + "var/folders/.../T)"), [])
+        self.assertEqual(classes("/" + "var/folders/<..>/<..>"), [])
+        self.assertEqual(classes("/" + "var/folders"), [])
+
+    def test_temp_folder_blocks_the_gate_and_review(self):
+        hit = detect.find("/" + "var/folders/ab/c1d2e3f4g5h6i7j8k9l0m1n2p0000gn/T")[0]
+        self.assertEqual(detect.severity("gate", hit), detect.BLOCK)
+        self.assertEqual(detect.severity("review", hit), detect.BLOCK)
+
     def test_placeholder_owners_clear_home_path(self):
         self.assertEqual(classes(SLASH_USERS + "me/project"), [])
         self.assertEqual(classes("/" + "home/x/.agents"), [])          # one-letter placeholder
@@ -101,6 +138,52 @@ class TestPersonalShapesAndAllowances(unittest.TestCase):
         self.assertEqual(classes(SLASH_USERS + "qwertz/project"), ["home_path"])
         self.assertEqual(classes("C:" + "\\Users\\" + "qwertz\\project"), ["home_path"])
         self.assertEqual(classes("C:" + "\\Users\\" + "me\\project"), [])
+
+    def test_a_file_url_home_path_is_caught(self):
+        self.assertEqual(classes("see file://" + SLASH_USERS + "qwertz/x.md"), ["home_path"])
+        self.assertEqual(classes("[a](file://" + SLASH_USERS + "qwertz/x.md)"), ["home_path"])
+        self.assertEqual(classes("file://" + SLASH_USERS + "me/x.md"), [])
+        for scheme in ("FILE://", "file://localhost", "vscode://file"):
+            self.assertEqual(classes(scheme + SLASH_USERS + "qwertz/x.md"), ["home_path"], scheme)
+        # a nested path is not a home folder
+        self.assertEqual(classes("/srv" + SLASH_USERS + "qwertz/x"), [])
+
+    def test_an_encoded_project_folder_name_is_caught(self):
+        encoded = "-" + "Users-"
+        self.assertEqual(classes(".claude/projects/" + encoded + "qwertz-dev-widget/memory"), ["home_path"])
+        self.assertEqual(classes(encoded + "me-dev-widget"), [])
+        self.assertEqual(classes("-" + "home-x--agents"), [])
+        self.assertEqual(classes("Power" + encoded + "qwertz-guide"), [])   # inside a word
+        # a session started in the home folder itself: the name ends at the owner
+        self.assertEqual(classes(".claude/projects/" + encoded + "qwertz/memory"), ["home_path"])
+        self.assertEqual(classes("ls " + encoded + "qwertz"), ["home_path"])
+        # the encoding drops `/` and `.`, so only generic stand-ins clear it, not container users
+        self.assertEqual(classes(encoded + "app-smith-dev-x"), ["home_path"])
+
+    def test_system_and_container_owners_are_placeholders(self):
+        for owner in ("Shared", "node", "ubuntu", "vscode", "ec2-user"):
+            self.assertEqual(classes(SLASH_USERS + owner + "/x"), [], owner)
+            self.assertEqual(classes("/" + "home/" + owner + "/x"), [], owner)
+
+    def test_every_written_form_of_a_home_path_is_caught(self):
+        # the forms a probe found passing: punctuation after the owner, a tilde home, a
+        # host:port URL, a non-ASCII owner, and the encoded temp folder with `_` in it
+        home = SLASH_USERS + "qwertz"
+        for form in (home + "/x", home, home + "/", home + ".", "in " + home + ", then",
+                     "(" + home + ")", home + ";", home + ":", home + "!", home + "?",
+                     home + "]", "<code>" + home + "</code>", home + "|x", home + "%2Fx",
+                     "'" + home + "'", '"' + home + '"', "`" + home + "`", "[a](" + home + "/x)",
+                     "PATH=/usr/bin:" + home + "/bin", "HOME=" + home,
+                     "http://localhost:8000" + home + "/x", "http://127.0.0.1:3000" + home,
+                     "/" + "home/qwertz/src", SLASH_USERS + "qwertz-smith/x", SLASH_USERS + "qwertz.smith/x",
+                     SLASH_USERS + "josé/x", "cd ~" + "qwertz/src"):
+            self.assertEqual(classes(form), ["home_path"], form)
+        for form in (SLASH_USERS + "<name>/x", SLASH_USERS + "$USER/x", SLASH_USERS + "{user}/x",
+                     SLASH_USERS + ".../x", SLASH_USERS + "me, then", "~/dev/x", "$HOME/dev/x",
+                     "cd ~" + "you/x", "a ~" + "2x/b", "~~strike~~"):
+            self.assertEqual(classes(form), [], form)
+        encoded_temp = "-private-" + "var-folders-" + "-1-c1d2e3f4g5h6i7j8k9l0m1n2p0000gn-T-x"
+        self.assertEqual(classes(encoded_temp), ["temp_path"])
 
     def test_fictional_phone_is_allowed_and_a_real_shape_is_not(self):
         self.assertEqual(classes("call 312-555-01" + "23"), [])
@@ -146,15 +229,36 @@ class TestTerms(unittest.TestCase):
         self.assertEqual(views, {"raw", "normalized"})
 
     def test_lenient_list_is_none_when_missing(self):
-        old = os.environ.get("IDENTIFIER_TERMS_FILE")
-        os.environ["IDENTIFIER_TERMS_FILE"] = "/nonexistent/terms.txt"
-        try:
+        with mock.patch.object(detect, "TERMS_OVERRIDE", Path("/nonexistent/terms.txt")):
             self.assertIsNone(detect.station_terms_lenient())
-        finally:
-            if old is None:
-                os.environ.pop("IDENTIFIER_TERMS_FILE")
-            else:
-                os.environ["IDENTIFIER_TERMS_FILE"] = old
+
+    def test_no_environment_variable_moves_the_term_list(self):
+        fixed = detect.terms_file()
+        with mock.patch.dict(os.environ, {"IDENTIFIER_TERMS_FILE": "/elsewhere/terms.txt",
+                                          "HOME": "/elsewhere"}):
+            self.assertEqual(detect.terms_file(), fixed)
+        self.assertEqual(fixed.parts[-3:], (".claude", "private", "identifier-terms.txt"))
+
+    def test_home_falls_back_where_there_is_no_user_database_entry(self):
+        import pwd
+        with mock.patch.object(pwd, "getpwuid", side_effect=KeyError):
+            self.assertEqual(detect.account_home(), Path.home())
+        with mock.patch.object(detect.os, "getuid", None, create=True):
+            self.assertEqual(detect.account_home(), Path.home())
+
+    def test_a_relative_database_home_never_resolves_against_the_working_folder(self):
+        import pwd
+        entry = mock.Mock(pw_dir="")
+        with mock.patch.object(pwd, "getpwuid", return_value=entry):
+            self.assertTrue(detect.account_home().is_absolute())
+            self.assertEqual(detect.account_home(), Path.home())
+
+    def test_only_a_leading_flag_sets_the_test_list(self):
+        with mock.patch.object(detect, "TERMS_OVERRIDE", None):
+            self.assertEqual(detect.take_terms_file(["gate", "--terms-file", "/x"]), ["gate", "--terms-file", "/x"])
+            self.assertIsNone(detect.TERMS_OVERRIDE)
+            self.assertEqual(detect.take_terms_file(["--terms-file", "/x", "gate"]), ["gate"])
+            self.assertEqual(detect.terms_file(), Path("/x"))
 
     def test_project_aliases_from_engagement_folders(self):
         with tempfile.TemporaryDirectory() as d:
@@ -222,7 +326,11 @@ class TestSeverity(unittest.TestCase):
 
     def test_gate(self):
         self.assertEqual(detect.severity("gate", self.hit("secret")), "block")
-        self.assertEqual(detect.severity("gate", self.hit("term")), "warn")
+        self.assertEqual(detect.severity("gate", self.hit("term")), "block")
+        self.assertEqual(detect.severity("gate", self.hit("term"), "skills/x/SKILL.md"), "block")
+        self.assertEqual(detect.severity("gate", self.hit("term"), "tasks/plan.md"), "warn")
+        self.assertEqual(detect.severity("gate", self.hit("term"), "_RESEARCH/a.md"), "warn")
+        self.assertEqual(detect.severity("gate", self.hit("term"), "skills/tasks/a.md"), "block")
         self.assertEqual(detect.severity("gate", self.hit("home_path")), "block")
         self.assertEqual(detect.severity("gate", self.hit("invisible", "bidi-override")), "block")
         self.assertEqual(detect.severity("gate", self.hit("invisible", "exotic-space")), "warn")

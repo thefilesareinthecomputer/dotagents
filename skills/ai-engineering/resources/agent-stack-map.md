@@ -48,7 +48,7 @@ For a local-first build, each layer and the section that covers it:
 | Tools and skills | What the agent can call | F |
 | Ingestion | Getting web pages and documents in | E |
 | Speech and multimodal | Voice in, voice out, image and audio input | L, L.1, L.2 |
-| Adaptation | Fine-tuning a helper or a decision model | G |
+| Model creation and fine-tuning | Adapting, distilling or merging a model and getting it into a local runner | G, G.0 |
 | Evaluation and self-improvement | Proving a change helped | I; H, H.1 |
 | Governance and safety | What the agent may do, and who approved it | K |
 
@@ -91,6 +91,8 @@ Orchestration + tools + prompts/workflows + usually some memory/persistence/know
 ---
 
 ## Section B - Agent harnesses (agents you operate)
+
+> How to build a harness, as opposed to which one to operate, is in `harness-engineering.md`: the conventions to follow, context and compaction, limits and sensors, and what changes with local models (2026-11-28).
 
 A **harness is a ready-to-run agent you operate** - model + tools + loop already
 wrapped into a usable app (terminal / IDE / chat). This is a different layer from an
@@ -254,6 +256,24 @@ The strictest skill parser seen is Copilot's: it rejected skills Claude Code acc
 | Pi | No permission system; run it in a container or OS sandbox. | `PI_TELEMETRY=0` | Sends its system prompt in the `developer` role, which Ollama `/v1` drops; set `compat.supportsDeveloperRole: false`. No cap on tool output size (a 258 KB file went to the model whole). |
 | Antigravity (`agy`) | A headless run that needs a permission is auto-denied. | `agy remote-control start` registers a daemon; telemetry opt-out unverified. | The installer appends PATH to every shell profile it finds; the binary self-updates. |
 
+**Keeping credentials from the model (checked 2026-11-27).**
+No harness masks tool output by default, and only Gemini CLI strips credentials from any child process by default (its MCP servers).
+Most harnesses have no built-in credential-file deny list either. Each entry below gives the default first, then the opt-in.
+
+| Harness | Child-process environment | Tool-output masking | Credential-file reads |
+|---|---|---|---|
+| Claude Code | Kept. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` strips credentials by name or value from Bash, hooks and stdio MCP servers, but leaves GitHub tokens, proxy settings and `GIT_CONFIG_*` ([env-vars](https://code.claude.com/docs/en/env-vars)). `sandbox.credentials.envVars` denies variables for sandboxed commands. | None. The sandbox `mask` mode gives a command a placeholder, and a proxy substitutes the real value for listed hosts ([sandboxing](https://code.claude.com/docs/en/sandboxing)). | No built-in list; `permissions.deny` rules. |
+| Codex CLI | Kept: `shell_environment_policy.ignore_default_excludes` defaults to `true`; set it to `false` to drop KEY, SECRET and TOKEN names ([config reference](https://learn.chatgpt.com/docs/config-file/config-reference)). `include_only` was accepted and ignored at 0.155.1 (observed). | None found. | Not gated; the sandbox bounds writes. |
+| Cursor CLI | Not documented. | None locally; Cloud Agents remove Runtime Secrets from transcripts ([docs](https://cursor.com/docs/cloud-agent/security)). | Empty deny list on first run (observed 2026-08-08). |
+| Copilot CLI | Kept for the shell (observed, 1.0.81); MCP servers get only safe system variables since 1.0.10 ([#903](https://github.com/github/copilot-cli/issues/903)). | Logs only. | No path deny. |
+| goose | Kept; extension secrets come from the keyring through `env_keys`. | None; an open proposal ([#12412](https://github.com/aaif-goose/goose/issues/12412)). | None built in; a PreToolUse hook can block. |
+| Pi | Kept, apart from its own `PI_*` variables; an extension's `spawnHook` can edit it (source). | None; left to extensions. | No permission system. |
+| opencode | Kept; a `shell.env` plugin hook can blank variables on 1.x ([#41117](https://github.com/anomalyco/opencode/issues/41117)). | None; a plugin can rewrite output. | `.env` and `.env.*` denied by default ([permissions](https://opencode.ai/docs/permissions/)). |
+| Gemini CLI | MCP: always stripped of credential-like names. Shell, hooks and tools: opt-in through `security.environmentVariableRedaction` ([configuration](https://geminicli.com/docs/reference/configuration/)). | None. | Not gated. |
+| Antigravity | Unknown. | Unknown. | File tools skip gitignored files by default ([settings](https://antigravity.google/docs/settings/)); a shell `cat` bypasses that. |
+
+Before turning on an environment scrub, check every hook and MCP server for a credential it reads from the environment rather than from its own config file.
+
 **Effort levels and model names.**
 Both differ per harness, and an unknown value fails the spawn.
 Claude Code and Antigravity take low to max; Codex's levels are per model; Copilot also accepts `none` and `minimal`; Cursor has no effort flag and encodes it in the model id (`-xhigh`, or a bracket parameter).
@@ -404,6 +424,21 @@ These come from building a harness on Inkling 2 Mini on a 64 GB Mac. The details
 - Exclude the wait for the first token from any per-turn wall-clock limit. Otherwise a cold resume at depth trips the limit before any work happens.
 - Memory consolidation that merges by embedding similarity needs a trash folder and a negation check. Near-duplicate text can state opposite facts.
 
+**Pitfalls found by a security audit of a hand-built harness (first-hand, 2026-11-27).**
+- A workspace root at the home folder, or above it, lets an unprompted file write reach shell startup files, launch agents and `.ssh`. Refuse such a root at startup, and refuse writes to startup, credential and `.git` paths inside any root.
+- Allowlisted read-only git still runs programs named in the repository's own config: `core.fsmonitor` and `filter.<driver>.clean` on `status`, `gpg.program` through `log.showSignature` on `log`, and `diff.external` and textconv drivers on `diff`. Override the fixed keys through `GIT_CONFIG_COUNT`, and ask when the config names a driver program. A plain `-c` flag cannot switch off a driver's textconv.
+- Keep one path-policy table that every tool reads, with the strictest action winning, rather than one list per tool. Match it case-folded, because the default macOS volume is case-insensitive, and check the resolved path, including hard links.
+- `rg` reads a user config file of default flags; run allowlisted searches with `--no-config`.
+
+**Keeping secrets from the model (2026-11-27).**
+Prevention comes first: path refusals and a credential-free child environment. Masking is a second layer behind them.
+- **Known-value masking.** Databricks notebooks show `[REDACTED]` for literal values read from its secret store, and GitHub Actions masks registered secrets by exact string (`::add-mask::` registers more). Both are bypassed by any transformation of the value (secondary sources).
+  - The harness equivalent is to record credential-named environment values at startup and replace exact matches in tool output. That produces no false positives.
+- **Format masking.** A short table of standard token formats, each regex linear-time and tested on hostile input: pydantic-ai's private-key redaction could take exponential time on short input (GHSA-mfx5-pc32-32m8, 2026-11-04).
+- **One choke point.** Mask where a tool result enters the conversation, before display, storage, export and compaction. OpenClaw's trajectory export skipped its credential redaction (GHSA-j4cx-jvq7-79vm), and its config redaction was bypassed through aliases (GHSA-8372-7vhw-cm6q).
+- **The write-back hazard (design, not measured).** A model that reads masked text and writes it back replaces the real secret with the marker. Refuse any write or edit that contains a marker.
+- Pi and opencode leave masking to extensions or plugins (secondary sources).
+
 **Stance.**
 For a single-user local agent, hand-build the loop, which is a few hundred lines, and spend the effort on prefix stability and measurement.
 None of the frameworks checked manages local prefix-cache reuse for the caller.
@@ -457,6 +492,8 @@ Pi's session format and Hermes Agent's file memory are the patterns worth copyin
 
 ## Section C - Memory / long-term context / entity recall
 
+> How to design memory, as opposed to which framework to pick, is in `memory-systems.md`: layers over one source of truth, bitemporal facts, deterministic fusion with agent escalation, and a reference local design (2026-11-28).
+
 | Project | License | Memory style | What it does | Cautions | Status | Repo |
 |---|---|---|---|---|---|---|
 | Letta | Apache-2.0 | Stateful agent memory | Persistent state, memory blocks, self-improvement. | Opinionated. | Include | [repo](https://github.com/letta-ai/letta) |
@@ -468,7 +505,7 @@ Pi's session format and Hermes Agent's file memory are the patterns worth copyin
 | Acontext | verify | Context platform | Self-learning context store. | Verify current OSS status. | Unverified | [repo](https://github.com/memodb-io/Acontext) |
 | Memori | verify | SQL-native memory | SQL-native agent memory engine. | Verify status. | Unverified | [repo](https://github.com/MemoriLabs/Memori) |
 | Hindsight | verify | Human-like memory | Memory concept/system. | Verify status. | Unverified | [repo](https://github.com/vectorize-io/hindsight) |
-| mempalace | verify | Memory palace | Structured long-term store. | Verify status. | Unverified | [repo](https://github.com/MemPalace/mempalace) |
+| MemPalace | MIT | Verbatim store + temporal graph | Keeps every exchange verbatim in "drawers" grouped in wings and rooms, a local SQLite temporal entity graph, and a pluggable vector backend (ChromaDB default); CLI, hooks and an MCP server; always-loaded identity and key moments, then on-demand topics and deep search. v3.12.0 (2026-11-12, GitHub API 2026-11-28). | Its README corrected early launch claims (2026-04-07): the headline LongMemEval recall comes from raw verbatim mode, the lossy compressed mode scores about 12 points lower, and the "palace boost" is metadata filtering. Self-reported benchmark. | Include | [repo](https://github.com/MemPalace/mempalace) |
 | Memoria | Apache-2.0 | **Version-controlled** memory | Snapshot / branch / merge / roll back a memory store like a git repo; hybrid vector + full-text recall, contradiction detection, audit trail per mutation. | Branching rides **MatrixOne's** copy-on-write MVCC engine - the headline feature carries a DB dependency, not a drop-in store. Quiet since 2026-06-29. | Caution | [repo](https://github.com/matrixorigin/Memoria) |
 | EverOS | Apache-2.0 | Markdown-native local memory | Local-first portable memory layer; the store underneath Raven (Section B). | Pre-1.0, moves with Raven. | Unverified | [repo](https://github.com/EverMind-AI/EverOS) |
 | TencentDB Agent Memory | MIT | Layered memory hub + LLM proxy | Four layers (raw turns, key facts, scenario summaries, user profile) plus team assets (skills, an LLM-wiki, a code graph). Local SQLite + sqlite-vec by default, Tencent Cloud VectorDB optional; BM25 + vector recall fused with RRF. v2 adds a Memory Proxy that speaks the Anthropic and OpenAI protocols and injects memory into the system prompt, with ACLs and adapters for Claude Code, Codex, OpenClaw and Hermes. TypeScript, v2.0.2 (2026-10-09; GitHub API checked 2026-10-19). | **Every benchmark is Tencent's own** (PersonaMem 47.85% to 76.10%, without vs with it); no LoCoMo or LongMemEval, and the one independent harness lists it not-run (2026-10-15). The proxy sits on the model-traffic path and sees every prompt and credential; its Claude Code path swaps Claude Code's credentials for a memory key and forwards upstream on an API key. v2.0.2 pins simple-git and drizzle-orm below their security fixes and ships no lockfile for Memory Core (field note 2026-10-19). No MCP server. 772 open issues. A static read (2026-10-19) found its Langfuse, ClickHouse and Opik sinks off by default and no built-in vendor endpoint; not runtime-verified. A managed edition is sold on Tencent Cloud's China site. | Caution | [repo](https://github.com/TencentCloud/TencentDB-Agent-Memory) |
@@ -555,7 +592,10 @@ Which other harnesses read `.agents/skills` comes only from secondary sources, a
 
 ---
 
-## Section G - Fine-tuning / adaptation / local training
+## Section G - Local model creation and fine-tuning
+
+Making a model of your own: adapting an open-weight base with LoRA or preference tuning, distilling from a teacher, merging, and getting the result into a local runner.
+G.0 is the pipeline for a single Apple silicon machine; the table lists the tools.
 
 | Project | License | Role | What it does | Repo |
 |---|---|---|---|---|
@@ -565,11 +605,48 @@ Which other harnesses read `.agents/skills` comes only from secondary sources, a
 | Axolotl | Apache-2.0 | Training stack | Popular open fine-tuning stack. | [repo](https://github.com/axolotl-ai-cloud/axolotl) |
 | mlx-lm | MIT | Fine-tuning and serving on Apple Silicon | Apple's MLX package for running models and for LoRA or full fine-tuning of quantized models on a Mac. The first tool to try for a small helper or decision model on Apple hardware (added 2026-11-27). | [repo](https://github.com/ml-explore/mlx-lm) |
 | mlx-tune | Apache-2.0 | Fine-tuning on Apple Silicon | A community package with an Unsloth-style API on MLX; not an Unsloth project. Its last push predates this pass by five months, so check `link-ledger.md` before relying on it (added 2026-11-27). | [repo](https://github.com/ARahim3/mlx-tune) |
+| mlx-lm-lora | Apache-2.0 | Preference and RL tuning on Apple Silicon | A community package on MLX: SFT, DPO, CPO, ORPO, GRPO, GSPO, DAPO, PPO and more, with LoRA, DoRA, full and QLoRA training. Its QAT flags were accepted but had no effect per its README (2026-11-29). GRPO is very slow on a Mac (about 0.02 it/s on a 0.6B model, author's figure). (added 2026-11-29) | [repo](https://github.com/Goekdeniz-Guelmez/mlx-lm-lora) |
+| mergekit | LGPL-3.0 | Model merging | Merges fine-tuned variants of one base (SLERP, TIES, DARE) on CPU, with no training step. LGPL obligations apply if you ship a modified copy of the tool itself (added 2026-11-29). | [repo](https://github.com/arcee-ai/mergekit) |
 | LlamaFactory | Apache-2.0 | Training stack | Web UI and CLI over many fine-tuning methods; runs on Apple's MPS backend with limits and has no native MLX path, per secondary sources (added 2026-11-27). | [repo](https://github.com/hiyouga/LlamaFactory) |
 | minimind | Apache-2.0 | Learning: train from scratch | Trains a 64M-parameter model from scratch in about two hours, with fine-tuning and LoRA steps and a GGUF export. It teaches the whole pipeline at toy scale; it does not fine-tune 1B to 9B models, and some of its datasets carry their own licenses (added 2026-11-27). | [repo](https://github.com/jingyaogong/minimind) |
 
 Unsloth also ships Unsloth Studio, a no-code interface for training, running and exporting models, whose interface code is AGPL-3.0. Reports that it trains natively on Apple Silicon came from secondary sources and were not confirmed on a primary page (2026-11-27).
 For a decision model specifically, the recipe and the training-free baseline to beat first are in N.3.
+
+### G.0 - Building a local model on one Apple silicon machine (researched 2026-11-29)
+
+The pipeline for a 64 GB Mac, step by step. Each step names the decision that usually goes wrong.
+
+1. **Pick a base that the training tool can load.**
+   - The deciding fact is the architecture string in the model's `config.json` (`model_type`), not the model's name or its popularity.
+   - mlx-lm trains only architectures with a file in `mlx_lm/models/`. On 2026-11-29 that included `gemma4` and the Nemotron families, but not Inkling's `inkling2_loop`.
+   - A base published only in pre-quantized form (NVFP4, MXFP8) cannot be merged back to full precision, so QLoRA on it is the only option, and only if the tool reads that format.
+   - Read the license for derivatives: Apache-2.0 is plain; a custom model license (OpenMDW, Gemma terms) needs its text read before sharing a fine-tune.
+2. **Pick the method by what the gap is.**
+   - SFT with LoRA or QLoRA teaches format and behavior.
+   - DPO and ORPO teach preference between two answers, cheaply.
+   - GRPO teaches against a verifiable reward, but is slow on a Mac.
+   - Distillation on a Mac means SFT on a teacher's outputs; no logit-level distillation tool for MLX was found.
+   - mergekit combines variants without training.
+   - Training from scratch is toy-scale only: about 41 minutes for a 10M-parameter model and 4.5 days for 162M on an M4 Max (single source).
+   - LoRA forgets less of the base than full fine-tuning, and less at lower rank, but it still forgets (Biderman et al., TMLR 2024).
+3. **Budget memory.** The only measured figures found for mlx-lm (one post, a 128 GB M5 Max, 2026-07-08) were about 14 GB for an 8B QLoRA, 22 GB for 14B and 34 GB for 24B. No figures were found for mixture-of-experts LoRA on a Mac.
+4. **Build the data with its license and loss mask.**
+   - Tool-calling sets: xLAM function-calling 60k and APIGen-MT-5k.
+   - Coding-agent trajectories: SWE-smith (MIT), Nemotron-SWE (CC BY 4.0, per-row licenses vary).
+   - Train on assistant turns only. In TRL, `assistant_only_loss` needs `{% generation %}` markers in the chat template; without them it can error or silently train on every token.
+   - Outputs of commercial models may be barred as training data by their providers' terms. Read the official terms before using any.
+5. **Export to the runner.**
+   - Ollama refuses LoRA adapters: its `server/create.go` raises "LoRA adapters are no longer supported" (checked 2026-11-29).
+   - The working route: `mlx_lm.fuse --de-quantize`, then llama.cpp `convert_hf_to_gguf.py`, then `llama-quantize`, then `ollama create` from the GGUF. Ollama does not quantize a GGUF on import.
+   - `mlx_lm.fuse --export-gguf` covers only Llama, Mistral and Mixtral.
+   - `convert_lora_to_gguf.py` was reported to skip per-expert LoRA weights on a mixture-of-experts model, so prefer merging before conversion.
+   - Ollama's newer MLX safetensors import is the alternative; which architectures it accepts was not verified.
+6. **Evaluate before and after on the same fixed bars.**
+   - Use a held-out split and repeated runs: pass^k, the chance all k tries succeed (tau-bench), exposes inconsistency that a single run hides.
+   - Add a regression check on the base model's general tasks, since forgetting is the usual cost.
+
+Sources (accessed 2026-11-29 unless dated): the mlx-lm repository (releases, `LORA.md`, `mlx_lm/models/`); Ollama's `server/create.go` and `docs/import.mdx`; the model cards for Inkling 2 Mini and Nemotron 3.5 Bolt E4B; the mlx-lm-lora README; TRL's SFT docs; arXiv 2405.09673 and 2406.12045.
 
 ### G.1 - Weight-space programming: a frontier model edits weights directly (researched 2026-11-22)
 
@@ -687,7 +764,7 @@ and a sandboxed executor before trusting a gain it reports about itself.
 | Giskard v3 (`giskard-oss`) | Agent evals + red-teaming + test generation: scenario APIs, LLM-as-judge, adversarial scanner. Apache-2.0. **v3 is a rewrite, not a rename** - v2 is unmaintained; pin deliberately. | [repo](https://github.com/Giskard-AI/giskard-oss) |
 | agent-flow | Run-level observability: interactive node graph of a Claude Code / Codex run branching into subagents and tool calls, timeline + JSONL replay. Apache-2.0. | [repo](https://github.com/patoles/agent-flow) |
 
-### I.1 - Codebase → queryable knowledge graph (verified 2026-07-27; graphify re-verified 2026-07-28)
+### I.1 - Codebase → queryable knowledge graph (verified 2026-07-27; graphify re-verified 2026-07-28; refreshed 2026-11-28: Serena and GitNexus added, versions from release pages)
 
 The layer that replaces "the agent greps until it finds it" with "the agent queries
 a structural index." All the serious entrants share one architecture: **tree-sitter
@@ -696,10 +773,13 @@ the agent over MCP (or as a skill), so retrieval is targeted instead of exhausti
 
 | Project | License | Lang | Index | Interface | Scope beyond code | Notes |
 |---|---|---|---|---|---|---|
-| [graphify](https://github.com/Graphify-Labs/graphify) | Apache-2.0 | Python | `graphify-out/graph.json` + HTML report | CLI + MCP (extra) + `/graphify` skill | docs, PDFs, SQL schemas, configs, media (**LLM pass**) | Widest scope and easiest install; Leiden community detection gives "what is this subsystem" answers. PyPI `graphifyy` 0.9.29, py>=3.10. 676 open issues; anonymous org. Its installer also edits `CLAUDE.md` and registers PreToolUse hooks - see caveat 6. |
-| [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) | MIT | C | SQLite + FTS5 | MCP, 8 agent clients | code only | Auto-syncs on file change. **Releases carry `gh attestation verify` build attestations** (2026-07 onward) - the best supply-chain story here. |
-| [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | MIT | C | embedded, static binary | MCP (15 tools) | code only | ~158 languages, LSP type resolution for ~11. Only entrant with a public write-up ([arXiv 2603.27277](https://arxiv.org/html/2603.27277v1)), which reports **83% answer quality vs 92% for plain file exploration at ~10x fewer tokens**. |
+| [graphify](https://github.com/Graphify-Labs/graphify) | Apache-2.0 | Python | `graphify-out/graph.json` + HTML report | CLI + MCP (extra) + `/graphify` skill | docs, PDFs, SQL schemas, configs, media (**LLM pass**) | Widest scope and easiest install; Leiden community detection gives "what is this subsystem" answers; ranks by most-connected "god nodes", and its query defaults to a 2,000-token budget at depth 2. PyPI `graphifyy` 0.9.29 at review; v0.9.122 released 2026-11-28 (releases page), py>=3.10. 676 open issues; anonymous org. Its installer also edits `CLAUDE.md` and registers PreToolUse hooks - see caveat 6. |
+| [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) | MIT | TypeScript (GitHub's language, 2026-11-28) | SQLite + FTS5 | MCP (default single tool `codegraph_explore`: source plus call paths in one call), 8 agent clients | code only | Auto-syncs on file change. **Releases carry `gh attestation verify` build attestations** (2026-07 onward) - the best supply-chain story here. v1.6.5 on 2026-11-28, releasing every few days. A move of its engine to Rust in v1.5.0 is reported by secondary sources only (verify). |
+| [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | MIT | C | embedded, static binary | MCP (17 tools by 2026-10) | code only | ~158 languages, LSP type resolution for ~11; v0.12.1 on 2026-10-16 (releases page), with v0.10.0 (2026-08-10) claiming ~99% fewer output tokens on large queries (vendor claim). Only entrant with a public write-up ([arXiv 2603.27277](https://arxiv.org/html/2603.27277v1)), which reports **83% answer quality vs 92% for plain file exploration at ~10x fewer tokens**. |
 | [code-review-graph](https://github.com/tirth8205/code-review-graph) | MIT | Python | SQLite | MCP + CLI | code only | Incremental change tracking aimed specifically at review and blast-radius questions. |
+| [Serena](https://github.com/oraios/serena) | **GPL-3.0-or-later** (app); MIT (SolidLSP) | Python | none - live language servers | MCP (symbol tools: find symbol, references, rename, replace body) | code only | LSP-backed symbol editing rather than a stored graph. **Relicensed from MIT in v2.0.0 (2026-10-13)**: the application is GPL-3.0-or-later, the SolidLSP component stays MIT, and a combined distribution is GPL as a whole (LICENSE file, read 2026-11-28). A CLA arrived with v2.0.0. |
+| [GitNexus](https://github.com/abhigyanpatwari/GitNexus) | **PolyForm Noncommercial 1.0.0** | - | tree-sitter into LadybugDB, Cypher queries | MCP (query, context, impact, trace, detect_changes, rename) + skills + hooks | code only | Results carry ambiguity, freshness and coverage notes, and change-to-impact queries are first-class (README, 2026-11-28). Its `analyze` installs skills, registers Claude Code hooks and writes AGENTS.md and CLAUDE.md unless `--index-only` is passed - see caveat 6. **Noncommercial license (LICENSE file, read 2026-11-28): no use in paid work.** |
+| [CodeGraphContext](https://github.com/CodeGraphContext/CodeGraphContext) | MIT | Python | tree-sitter (optional SCIP indexers) into a pluggable graph store: FalkorDB Lite by default, also Kuzu, Neo4j and others | CLI + MCP over one graph | code only (README silent on docs and media) | Indexer and store are separate, so the store is a deployment choice. An opt-in compact output format (`CGC_OUTPUT_FORMAT=gcf`) claims ~62% fewer response tokens (vendor claim); `.cgcignore` scopes the walk. Its `mcp setup` edits IDE settings files (README, 2026-11-28). |
 | [repowise](https://github.com/repowise-dev/repowise) | **AGPL-3.0** | Python | - | CLI | code health, docs, git analytics | Analytics rather than a queryable graph. AGPL. |
 | [GitVizz](https://github.com/adithya-s-k/GitVizz) | **none** | TS | - | web/CLI | repo visualization | No license file (all rights reserved) and untouched since 2026-02-12. Do not vendor. |
 | [Floorplan](https://github.com/haydenschmitty/floorplan) | MIT | JS (Node, zero deps) | `floorplan/graph.json` + self-contained `index.html`, gitignored | Claude Code and Codex skill + plugin; local `serve.mjs` Ask bar | HTTP calls matched to routes across repos; screens; a deterministic health check | **Scripts extract, the model names and groups**: the model writes `architecture.json` and per-file descriptions from script-built worksheets. Refresh keeps a content hash and a signature digest per file, moves descriptions across renames and flags only signature changes for review. The Ask bar runs `claude -p --json-schema` or `codex exec --output-schema` read-only with one answer schema. Read in code 2026-11-01. The map is model-written, so its names and groupings fail Section I.1's reproducibility test, though its edges pass. |
@@ -708,7 +788,7 @@ the agent over MCP (or as a skill), so retrieval is targeted instead of exhausti
 
 1. **Star counts are not a quality signal here.** Every tool above was created in 2026 and the whole category spiked at once, with multi-thousand-stars-per-day bursts and aggregators reporting materially different totals for the same repo. Rank on license, attestation, benchmark method and issue backlog - never on stars.
 2. **Every performance number is first-party.** The 82x, 120x, 99%, 69% and 8x figures come from vendors benchmarking themselves on self-selected repos with differing methods. They are not comparable to each other.
-3. **The honest claim is a tradeoff, not a free win.** The one measured result in the category (codebase-memory-mcp's own paper) shows a graph index buying a ~10x token reduction at a ~9-point answer-quality cost. Graphs win decisively on *structural* questions - who calls this, what breaks if I change it, where does this route go - and lose to plain file reading on questions needing the actual prose of the code.
+3. **The honest claim is a tradeoff, not a free win.** The one measured result in the category (codebase-memory-mcp's own paper) shows a graph index buying a ~10x token reduction at a ~9-point answer-quality cost. Graphs win decisively on *structural* questions - who calls this, what breaks if I change it, where does this route go - and lose to plain file reading on questions needing the actual prose of the code. A second benchmark ([Agent Retrieval Bench, arXiv 2607.24882](https://arxiv.org/abs/2607.24882), 2026-07-27; single run, no confidence intervals) found a vectorless repo map best under an 8k-token budget, embeddings best on recall, and **reciprocal-rank fusion of the two better than either alone** (MRR 0.2296 to 0.2713). Fusing a structural index with another retriever, rather than choosing one, is the measured pattern.
 4. **"Fully local" needs reading twice.** It is true of AST parsing in all of these. It is not true of graphify's doc/PDF/media pass, which calls a model - Gemini when `GEMINI_API_KEY`/`GOOGLE_API_KEY` is present, otherwise the host coding agent itself via parallel `general-purpose` subagents. The second path bills session tokens instead of an API key, so "no API key needed" does not mean "free".
 5. **All are pre-1.0** with large open-issue counts. Pin versions.
 6. **Check what the installer touches before running it.** These ship as agent integrations, so "install" can mean writing outside the project. graphify's (verified 2026-07-28) writes the skill, injects an always-on block into `CLAUDE.md`, and registers PreToolUse hooks on `Bash|Grep` and `Read|Glob` in `settings.json`, user-global unless `--project` is passed. That is a reasonable design for its purpose and a bad surprise on a curated station; install project-scoped, or vendor the skill and skip the installer.
@@ -1367,6 +1447,23 @@ The one benchmark comparing a files-only agent with graph memory (Letta, 2025-08
 The defensible claim is therefore narrow: how an agent manages its context matters at least as much as the retrieval mechanism.
 A memory index loaded every session is truncated past its limit, so keep one line per memory and move detail into the memory file.
 
+### M.7 - One front door over a code graph and a docs graph (researched 2026-11-28)
+
+A repo usually has both kinds of corpus, and an agent asked "where is X" cannot know in advance which one holds the answer.
+Patterns that hold up, from building one front door over a code graph and a section-level markdown graph:
+
+- **Fuse, do not route.** Search every graph and merge by reciprocal rank (score = 1 / (60 + rank in its own list)), never by comparing raw BM25 scores across corpora. The one measured result for fusing a structural index with another retriever is in Section I.1, caveat 3.
+- **One owner per file.** A code graph that also stores markdown files whole will duplicate the docs graph's sections. Assign each file to exactly one graph (notes inside a docs folder to the docs graph, everything else to the code graph) and drop the other's hit.
+- **Identify a graph by its path, not its label.** A label computed relative to a discovered workspace root changes with the folder discovery starts from; a path does not.
+- **Report scope with every answer.** Which graphs were searched, how fresh each was, which were skipped and why. A zero-hit answer then means "no match in these graphs as of these times", and a stopword-only query is reported as such rather than as a search that found nothing.
+- **Outline, then read.** Search returns one line per hit, an outline returns one file's symbols or headings without bodies, and a read returns one symbol or section by id. A graph that already stores symbols and sections with line ranges answers all three from its store, without re-parsing (claude-mem's smart_outline re-parses with tree-sitter on every call; its source, read 2026-11-28).
+
+Media and attachments in markdown graphs (READMEs read 2026-11-28):
+- [LightRAG](https://github.com/HKUDS/LightRAG) parses images, tables and PDFs through MinerU or Docling, analyzes images with a vision model when enabled (multimodal support merged May 2026), and offers local, global, hybrid, naive and mix query modes over a REST API and web UI; its README does not mention MCP.
+- [Basic Memory](https://github.com/basicmachines-co/basic-memory) treats each note as an entity with `[category]` observations and typed wikilink relations, and searches full text, vector or hybrid with an optional reranker; its README says nothing about attachments.
+- The Obsidian MCP servers seen in search summaries converge on BM25 plus embeddings plus backlink traversal, most with write-back (secondary, not read).
+- The deterministic alternative, which needs no model: record image embeds in both syntaxes (`![[x.png]]` and `![alt](x.png)`) as links to a file, so a missing image is a broken link, and let the code graph resolve literal asset paths in code to the inventoried media file.
+
 ---
 
 ## Section N - Open-weight models for local agents (researched 2026-11-27)
@@ -1447,7 +1544,29 @@ Measured on Ollama 0.40.18 on a 64 GB Apple Silicon Mac with Inkling 2 Mini; the
 - **MLX runner.** The MLX-backed tag is the fast path, and past roughly 64k tokens of context it crashed at random with a Metal watchdog error. An open report describes the same class of failure for the Nemotron 3.5 Lightning MLX tag ([ollama#17902](https://github.com/ollama/ollama/issues/17902)). Prefer a GGUF tag for a first test of any model above 64k, and confirm what a tag actually is with `ollama show` after pulling: a default tag can resolve to safetensors weights for the MLX runner on Apple Silicon even when the listing does not say so.
 - **llama.cpp runner.** A GGUF tag ran to 109k tokens with no crash and reused its prefix cache, with prefill 3 to 4 times slower and decode about half the MLX speed. The run was too short to prove the crash absent.
 - **The compute buffer scales with batch size times context.** With the default batch at a 131,072-token context, the runner reported a footprint near twice the machine's memory and the system hit a memory pressure warning. Sending `num_batch: 256` in the request options loaded the same model at 23.8 GB with every layer on the GPU. Set `num_batch` and `num_ctx` explicitly and record both with every measurement.
+- **An imported GGUF gets the model's full context unless the Modelfile sets one (first-hand, Ollama 0.40.19, 2026-11-27).** Four Inkling 2 Mini GGUFs imported with `ollama create` loaded at a 262,144-token context. On a 64 GB Mac that was a 72 GB footprint, 10% on CPU, and 3.8 to 4.4 tok/s. With `PARAMETER num_ctx 65536` in the Modelfile, every build ran 100% on GPU at 29.7 to 34.6 tok/s, Q8_K_XL only 7% slower than Q4_K_XL. The default batch size caused the spill, not the context: with `PARAMETER num_batch 256`, the full 262,144-token context loaded 100% on GPU at 30 GB for Q4_K_XL and 35 GB for Q8_K_XL, with unchanged decode speed on a short prompt. Set both in every Modelfile.
+- **Where the GGUF memory goes, from the llama.cpp runner's load lines (first-hand, Ollama 0.40.19, Inkling 2 Mini, 2026-11-27).** At `num_ctx` 262,144 and `num_batch` 256:
+  - Model buffer: 15,863 MiB for Q4_K_XL and 20,913 MiB for Q8_K_XL.
+  - Global KV: 8,192 MiB over **8 layers** at f16, 32 KiB per token. The looped layers keep KV per pass: 8 global plus 40 sliding-window applications.
+  - Sliding-window KV: 200 MiB.
+  - Compute buffer: 13,034 MiB.
+  - Flash attention was on (`flash_attn = auto`, "flash attention is enabled"), and the compute buffer still scaled with context × batch: about 6.6 GB at 131K and 13 GB at 262K at batch 256, and about 100 GB at batch 2048.
+  - At depth, `num_batch` is the memory lever on this architecture, not flash attention.
+  - A KV figure inferred from a model config's local-layer list undercounts a looped model. Read the `llama_kv_cache: size = … (N cells, L layers …)` line instead.
 - **`/api/ps` is not a memory reading.** Its `size` can exceed physical memory or sit far above the resident size, so read the process and the system's own counters.
+- **Open runner issues that bear on these results (GitHub API, checked 2026-11-27):**
+  - **The MLX runner ignores `num_ctx`, by design** ([ollama#18125](https://github.com/ollama/ollama/issues/18125), open since 2026-08-29; verified 2026-11-27 from source at v0.40.18 and v0.40.19). The runner's limit is the model maximum (`mlxrunner/runner.go:215`), prompt truncation is off for MLX (`server/routes.go:3319-3322`), and an options change never reloads an MLX runner (`server/sched.go:1471`). A maintainer called this intentional, and four fix PRs were closed unmerged. The GGUF path enforces `num_ctx`. On MLX, the harness has to cap the context itself.
+  - **The MLX runner prefills in fixed 2,048-token chunks** (`prefillChunkSize()` returns `2 << 10` in `mlxrunner/pipeline.go`, the same at v0.40.18 and v0.40.19, with no setting to change it). Each chunk attends over the whole context, so the GPU time per chunk grows with depth. The llama.cpp runner's chunk follows `num_batch`, which is why `num_batch` 256 is a lever on GGUF and nothing equivalent exists on MLX.
+  - **Why deep MLX prefills trip the GPU watchdog (source-read 2026-11-27):**
+    - Each 2,048-token chunk is one blocking eval (`mlxrunner/pipeline.go:242`).
+    - On macOS 26, a global-attention layer's prefill is a single kernel dispatch over every cached key (`relative_attention_prefill.go:108-151`). Its time grows with depth.
+    - That is why `MLX_MAX_OPS_PER_BUFFER` and `MLX_MAX_MB_PER_BUFFER` cannot help: they split command buffers, not a single dispatch.
+    - [mlx#3267](https://github.com/ml-explore/mlx/issues/3267) (open, labeled wontfix) reports that letting the display sleep is the reliable workaround, and that `AGX_RELAX_CDM_CTXSTORE_TIMEOUT=1` helps but is not always enough.
+    - The targeted fix is [ollama#19280](https://github.com/ollama/ollama/pull/19280) (open, last updated 2026-11-08). Past 8k tokens it shrinks the chunk so that chunk size times position stays roughly constant, with a floor of 256 tokens.
+    - Inkling 2 has no mlx-lm support yet ([mlx-lm#2086](https://github.com/ml-explore/mlx-lm/pull/2086), open). The GGUF build on the llama.cpp runner is the controllable path today.
+  - **The MLX prefix cache is evicted on memory pressure, not at a fixed depth** ([ollama#19819](https://github.com/ollama/ollama/issues/19819), open since 2026-11-21). Eviction starts when the measured prefill peak plus the saved history exceeds the runner's estimate of available memory (`retention.go:197`, `scheduler.go:299` at v0.40.19). The issue's "past about 64k" is one machine's figure. On a 64 GB Mac running 0.40.18, the server log showed cache hits at every step through 218k tokens (186,368 cached), then two full evictions at 249k in the same runner (first-hand, 2026-11-24). Open PR #19907 attributes early eviction to macOS under-reporting available memory.
+  - [ollama#19934](https://github.com/ollama/ollama/issues/19934) (opened 2026-11-27): a mid-stream llama-server error such as a Metal out-of-memory can return HTTP 200 with an empty body. Treat an empty or zero-value completion as a failure.
+  - v0.40.19 (2026-11-26) adds faster short histories for Inkling 2 (#19881) and compacts MLX Engram history buffers (#19913). Neither change names the 64k eviction or the watchdog.
 
 ### N.5 - Self-hosting a flash-class model (reported 2026-11-27, secondary sources)
 
@@ -1461,6 +1580,29 @@ The step above a 64 GB machine. Only the GLM-5.3-Flash listing was read directly
 | Kimi K3.1 Pro (2.8T total, 104B active) | Modified MIT with a revenue clause for hosted services | About 1.56 TB | Multi-node servers only |
 
 On Ollama these are cloud tags, which run on Ollama's servers and are not self-hosting. Renting a node large enough for the 4-bit GLM build works out to tens of dollars an hour from per-GPU list prices, so it only beats API pricing at high utilization. The practical path is to build routing, caching and evaluation patterns on a local model now, behind an interface a larger model can later sit behind.
+
+### N.6 - Pulling model files from the Hugging Face Hub (source-read 2026-11-27, `huggingface_hub` 2.5.0)
+
+The `hf` CLI and the [`huggingface_hub`](https://github.com/huggingface/huggingface_hub) library share one set of [environment variables](https://huggingface.co/docs/huggingface_hub/package_reference/environment_variables), read once at import.
+
+**What it sends and fetches by default:**
+
+| Behavior | Switch | What the switch costs |
+|---|---|---|
+| Library telemetry calls, plus torch version and the detected agent harness in the User-Agent | `HF_HUB_DISABLE_TELEMETRY=1`, or `DO_NOT_TRACK=1` / `DISABLE_TELEMETRY=1` | Nothing |
+| Daily PyPI version check, a local `hf-cli` skill freshness hint, a GitHub check per CLI extension | `HF_HUB_DISABLE_UPDATE_CHECK=1` | Updates become manual |
+| Sends the stored token on every request, reads included | `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` (token only on write calls) | Gated or private reads need the token passed explicitly (`token=True` in code). On the CLI, `--token` puts the token on the command line, so prefer a header fed on stdin. |
+| Fetches `/api/agent-harnesses` at most daily to detect the calling agent from its env vars | Only `HF_HUB_OFFLINE=1` | Offline also stops every download |
+| Library name, hub version and Python version in the User-Agent | None | - |
+
+**The installer writes agent context.** The 2.5.0 installer creates an `hf-cli` skill in the user-level skills folders of the shared agents path and of Claude Code. Its description claims every mention of Hugging Face and "AI and ML in general". `hf skills add` regenerates it. A station that keeps third-party instructions out of agent context removes both after install.
+
+**Download mechanics:**
+- `/resolve/main/<file>` answers 302 to a signed CDN URL on another host, valid for 1 hour. A downloader that refuses cross-host redirects needs that URL, taken from the `Location` header, in its manifest.
+- A gated repo answers 401 without a token, even after the terms are accepted in the browser. A fine-grained token with read access to public gated repos is enough. It is needed only for the `Location` lookup. The signed URL carries no account token, but it is a bearer link: anyone holding it can fetch that file until it expires, so keep manifests private.
+- The Hub's `/api/models/<repo>/tree/main` lists each file's size and `lfs.oid`, which is its SHA-256. Use it to verify a download.
+
+**Reading a repackaged model:** most builds of an open model are quants, abliterations or merges by third parties. Read the card for what the numbers are measured against. A KLD or top-1 figure is often against the publisher's own BF16 or Q8, not the original weights. The hardware it was tested on is often CUDA only.
 
 ---
 
@@ -1554,6 +1696,24 @@ routing and gating in N.3, runner settings in N.4, and the loop and cache in B.5
 - **Graph and memory store licenses** - Memgraph and SurrealDB are BSL 1.1, Neo4j Community is GPL-3.0 with clustering Enterprise-only, Basic Memory is AGPL-3.0, Arize Phoenix is Elastic License 2.0, and Langfuse is MIT except its `ee/` folders (license files read 2026-10-29).
 - **Archived or closed (GitHub API, 2026-10-29)** - Kuzu (archived 2025-10-10; LadybugDB is the main fork), Airweave, Acontext, Supertonic (moved to an archive organization), and Daytona, whose public repo is archived with no license after the project closed its production code.
 - **Avoid (verdict 2026-10-29, tagged `avoid` in the catalog).** **OpenClaw** - 263 critical or high advisories in the 24 months to 2026-10, on top of the over-privileged design noted in Section B. **LiteLLM** - a malicious PyPI release (2026-03-24) and a known-exploited CVE (CVE-2026-42208, CISA KEV 2026-05-08) alongside 12 critical or high advisories; if a gateway is required, pin an audited version, verify hashes and keep it off shared networks. **Langflow** - 30 critical or high advisories, one exploited in the wild (CVE-2026-33017, CISA KEV 2026-03-25).
+- **Avoid (verdict 2026-11-28, tagged `avoid` in the catalog; READMEs, the GitHub API and an OSV scan of pinned dependencies):**
+  - **USB-Uncensored-LLM:** archived, with no license, and a bundle of refusal-removed models.
+  - **locally-uncensored:** built around refusal-removed models, unsigned installers, and a local API bound to all interfaces.
+  - **openai-edge-tts:** sends text to Microsoft's online voice service.
+  - **Linger:**
+    - a license with added conditions;
+    - watches email, calendar and Slack and drives the desktop;
+    - 51 dependencies with known advisories.
+  - **dograh:** telemetry and a public tunnel on by default, and 51 dependencies with known advisories.
+  - **Atomic-Chat:** a license GitHub cannot classify, and 63 dependencies with known advisories.
+    - The same company publishes GGUF model files on Hugging Face as AtomicChat.
+    - Those weight files are data, not the app. They are judged per file: scanned, and hash-checked against the Hub.
+  - **Refusal-removed model weights:** AtomicChat's Inkling 2 Mini Uncensored, DavidAU's Heretic Qwen3.8-27B, and Jiunsong's supergemma4 uncensored.
+    - Tagged `avoid` for general use.
+    - Where one is kept, it is for supervised, local, defensive security work only, stored apart from the runtime's model list, and never part of routine tests or benches.
+  - **nanobot:**
+    - chat-app channels (Telegram, WhatsApp and others) are a remote-control path into the agent;
+    - eight critical or high advisories, including SSRF and a sandbox escape, fixed in 0.4.1.
 - **Caution (verdict 2026-10-29, no tag).** Each published a dense run of critical or high advisories in 24 months without a supply-chain incident: **ArcadeDB** (30), **SurrealDB** (19), **FastGPT** (13), **Omnigent** (13 between 2026-06 and 2026-10, concentrated in its sandbox, policy and authentication layers - the features it is adopted for), **LightRAG** (12), **Paperclip** (9) and **RAGFlow** (8). Pin versions, keep their servers off untrusted networks, and re-read `advisories.md` before upgrading.
 - **Open-weight model licenses (2026-11-27)** - "open weights" covers several different grants. Liquid AI's LFM3, LFM3-Omni, d1 and d1-omni use the LFM Open License v1.0, free for commercial use only under $10M annual revenue. Nemotron 3.5 is OpenMDW 1.1 per NVIDIA's catalog, while the Ollama `nemotron-3.5-lightning:30b` tag carries the NVIDIA Open Model Agreement as its license text (read from the pulled tag, 2026-11-27); the two were not reconciled. Tencent Hy4 uses its own Tencent Hy License, with a separate license above a revenue or user threshold per secondary reports. Kimi K3.1 Pro is a modified MIT with a revenue clause for hosted services. Phonon's 40M tags are CC BY-NC 4.0, and only its English 31M model is Apache 2.0. tev1 states no model license. Inkling adds an acceptable use policy to Apache 2.0. Read the card for the exact tag before shipping anything built on one.
 - **No license** - 33 catalogued repos publish no license, so they are all rights reserved however popular; `link-ledger.md` marks each as `NO-LICENSE`. Their code can be read but not copied.

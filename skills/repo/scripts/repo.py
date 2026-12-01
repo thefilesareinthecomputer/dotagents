@@ -1,0 +1,717 @@
+#!/usr/bin/env python3
+"""repo - hold a repo to the house standard.
+
+  repo.py audit [PATH] [--kind KIND] [--setup-only] [--offline] [--json]   read-only report
+  repo.py baseline [PATH] [--rule RULE] [--public] [--yes] [--dry-run]   lay out or fix
+  repo.py rules [--json]                                                 every rule id
+
+`audit` checks how the repo is set up (layout, ignore rules, branches, GitHub settings) and
+what it holds (open Dependabot alerts, the offline OSV check, the sanitize sweep). Malware is
+/scan's job, run on its own. `baseline` lays out a folder that is not a repo yet, and in an
+existing repo fixes each drift on a yes, or one `--rule` with `--yes` without a terminal.
+The values live in ../standard.json and the reasons in ../references/standard.md. Files are
+created when missing and never overwritten. GitHub is read and written with `gh`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+VERSION = "1.0.0"
+SKILL = Path(__file__).resolve().parent.parent
+STANDARD = SKILL / "standard.json"
+TEMPLATE = SKILL / "template"
+EXIT_OK, EXIT_DRIFT, EXIT_USAGE, EXIT_UNCHECKED = 0, 1, 2, 4
+TIMEOUT = 30
+SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/(?!\.\.?$)[A-Za-z0-9._-]+$")
+
+
+class UsageError(Exception):
+    pass
+
+
+def load_standard() -> dict:
+    return json.loads(STANDARD.read_text(encoding="utf-8"))
+
+
+def run(argv: list[str], cwd: Path | None = None, inp: str | None = None) -> tuple[int, str, str]:
+    try:
+        p = subprocess.run(argv, cwd=cwd, input=inp, capture_output=True, text=True, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 127, "", str(exc)
+    return p.returncode, p.stdout, p.stderr
+
+
+# ---------------------------------------------------------------- the repo
+
+@dataclass
+class Repo:
+    path: Path
+    kind: str
+    slug: str | None = None
+    public: bool | None = None
+    gh_ok: bool = False
+    gh_note: str = ""
+    cache: dict = field(default_factory=dict)
+
+    def gh(self, endpoint: str) -> tuple[int, object]:
+        """(status, parsed body). status: 200 ok, 404 absent, 0 could not ask."""
+        if endpoint in self.cache:
+            return self.cache[endpoint]
+        code, out, err = run(["gh", "api", "-i", endpoint])
+        if code == 127:
+            res = (0, None)
+        else:
+            head, _, body = out.partition("\r\n\r\n") if "\r\n\r\n" in out else out.partition("\n\n")
+            m = re.search(r"HTTP/[\d.]+ (\d{3})", head)
+            status = int(m.group(1)) if m else (200 if code == 0 else 0)
+            try:
+                parsed = json.loads(body) if body.strip() else None
+            except ValueError:
+                parsed = None
+            res = (status, parsed)
+        self.cache[endpoint] = res
+        return res
+
+
+def origin_slug(path: Path) -> str | None:
+    code, out, _ = run(["git", "-C", str(path), "remote", "get-url", "origin"])
+    if code != 0:
+        return None
+    s = re.sub(r"^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)", "", out.strip())
+    s = re.sub(r"\.git$", "", s)
+    return s if SLUG.match(s) else None
+
+
+def open_repo(path: Path, kind: str, offline: bool) -> Repo:
+    if not (path / ".git").exists():
+        raise UsageError(f"{path} is not the root of a git repository")
+    repo = Repo(path, kind, origin_slug(path))
+    if offline:
+        repo.gh_note = "--offline"
+    elif not shutil.which("gh"):
+        repo.gh_note = "gh is not installed"
+    elif not repo.slug:
+        repo.gh_note = "origin is not a GitHub repo"
+    else:
+        status, body = repo.gh(f"repos/{repo.slug}")
+        if status == 200 and isinstance(body, dict):
+            repo.gh_ok, repo.public = True, not body.get("private", True)
+        else:
+            repo.gh_note = f"could not read repos/{repo.slug} (HTTP {status or 'none'}); check `gh auth status`"
+    return repo
+
+
+# ---------------------------------------------------------------- results
+
+PASS, DRIFT, WARN, UNCHECKED, SKIP = "pass", "drift", "warn", "unchecked", "n/a"
+
+
+@dataclass
+class Result:
+    rule: str
+    status: str
+    detail: str
+
+
+def res(rule: str, ok: bool, detail: str, soft: bool = False) -> Result:
+    return Result(rule, PASS if ok else (WARN if soft else DRIFT), detail)
+
+
+# ---------------------------------------------------------------- local rules
+
+def manifests(root: Path, std: dict) -> dict[str, list[str]]:
+    """Ecosystem -> directories (`/` or `/sub`) holding its manifests, test fixtures left out."""
+    names = set(std["dependabot"]["skip_path_segments"])
+    prefixes = tuple(std["dependabot"]["skip_segment_prefixes"])
+    code, out, _ = run(["git", "-C", str(root), "ls-files", "-z"])
+    files = [f for f in out.split("\0") if f] if code == 0 else []
+    found: dict[str, set[str]] = {}
+
+    def skipped(rel: str) -> bool:
+        # a quote, backslash or control character in a folder name could break out of the YAML string
+        if re.search(r'["\\\x00-\x1f]', str(Path(rel).parent)):
+            return True
+        return any(seg in names or seg.startswith(prefixes) for seg in Path(rel).parts[:-1])
+
+    def add(eco: str, rel: str) -> None:
+        d = "/" + str(Path(rel).parent).replace("\\", "/")
+        found.setdefault(eco, set()).add("/" if d in ("/.", "/") else d)
+
+    files = [f for f in files if not skipped(f)]
+    uv_dirs = {Path(f).parent for f in files if Path(f).name == "uv.lock"}
+    for f in files:
+        name = Path(f).name
+        if name == "uv.lock":
+            add("uv", f)
+        elif name == "pyproject.toml" and Path(f).parent not in uv_dirs:   # uv covers its own pyproject
+            add("pip", f)
+        elif re.fullmatch(r"requirements[^/]*\.txt", name):
+            add("pip", f)
+        elif name == "package.json":
+            add("npm", f)
+        elif f.startswith(".github/workflows/") and f.endswith((".yml", ".yaml")):
+            found.setdefault("github-actions", set()).add("/")
+    return {k: sorted(v) for k, v in sorted(found.items())}
+
+
+def render_dependabot(root: Path, std: dict) -> str:
+    d = std["dependabot"]
+    lines = ["# Generated by the repo skill from its standard.json. Weekly updates, a 7-day cooldown,",
+             "# minor and patch grouped (majors one per package), security fixes grouped.",
+             "version: 2", "updates:"]
+    for eco, dirs in manifests(root, std).items():
+        lines += [f'  - package-ecosystem: "{eco}"']
+        if len(dirs) == 1:
+            lines += [f'    directory: "{dirs[0]}"']
+        else:
+            lines += ["    directories:"] + [f'      - "{x}"' for x in dirs]
+        lines += ["    schedule:", f'      interval: "{d["interval"]}"',
+                  "    cooldown:", f'      default-days: {d["cooldown_days"]}', "    groups:"]
+        if eco == "github-actions":
+            lines += ["      actions:", '        patterns: ["*"]']
+        else:
+            lines += ["      minor-and-patch:", '        update-types: ["minor", "patch"]',
+                      "      security:", '        applies-to: security-updates', '        patterns: ["*"]']
+    return "\n".join(lines) + "\n"
+
+
+def check_dependabot(repo: Repo, std: dict) -> Result:
+    rule = "dependabot.config"
+    if repo.kind != std["dependabot"]["applies_to"]:
+        return Result(rule, SKIP, "publish copies take alerts only; updates run in the source repo")
+    p = repo.path / ".github" / "dependabot.yml"
+    if not p.exists():
+        return Result(rule, DRIFT, ".github/dependabot.yml is missing")
+    text = p.read_text(encoding="utf-8", errors="replace")
+    ecos = set(re.findall(r'package-ecosystem:\s*"?([\w-]+)"?', text))
+    need = set(manifests(repo.path, std))
+    problems = []
+    if need - ecos:
+        problems.append("no entry for " + ", ".join(sorted(need - ecos)))
+    entries = len(re.findall(r"package-ecosystem:", text))
+    weekly = len(re.findall(r'interval:\s*"?' + re.escape(std["dependabot"]["interval"]), text))
+    cool = len(re.findall(r"default-days:\s*" + str(std["dependabot"]["cooldown_days"]) + r"\b", text))
+    if weekly < entries:
+        problems.append(f"{entries - weekly} entry not {std['dependabot']['interval']}")
+    if cool < entries:
+        problems.append(f"{entries - cool} entry without a {std['dependabot']['cooldown_days']}-day cooldown")
+    return res(rule, not problems, "; ".join(problems) or f"covers {', '.join(sorted(ecos)) or 'nothing to update'}")
+
+
+def check_local(repo: Repo, std: dict) -> list[Result]:
+    root, lay, out = repo.path, std["layout"], []
+    missing = [f for f in lay["root_files"] if not (root / f).is_file()]
+    out.append(res("layout.root_files", not missing, "missing: " + ", ".join(missing) if missing else "present"))
+    cm = root / "CLAUDE.md"
+    if cm.is_file():
+        body = [ln for ln in cm.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        ok = any(lay["claude_md_pointer"] in ln or "AGENTS.md" in ln for ln in body) and len(body) <= 3
+        out.append(res("layout.claude_md_pointer", ok,
+                       "points at AGENTS.md" if ok else "CLAUDE.md should only point at AGENTS.md (`@AGENTS.md`)"))
+    if repo.kind == "working":
+        gone = [f for f in lay["required_folders"] if not (root / f).is_dir()]
+        out.append(res("layout.folders", not gone, "missing: " + ", ".join(gone) if gone else "present"))
+    else:
+        out.append(res("layout.folders", not (root / "tasks").exists(),
+                       "a publish copy holds no tasks/" if (root / "tasks").exists() else "no working notes"))
+    old = [f"{a} (now {b})" for a, b in lay["retired_names"].items() if (root / a.rstrip("/")).exists()]
+    out.append(res("layout.retired_names", not old, "move " + ", ".join(old) if old else "none", soft=True))
+    probes = list(std["gitignore"]["always"])
+    if repo.public or repo.public is None and repo.kind == "publish-copy":
+        probes += std["gitignore"]["when_public"]
+    code, out_text, _ = run(["git", "-C", str(root), "check-ignore", "--no-index", "--stdin"], inp="\n".join(probes))
+    ignored = set(out_text.splitlines())
+    loose = [p for p in probes if p not in ignored]
+    out.append(res("gitignore.baseline", not loose, "not ignored: " + ", ".join(loose) if loose else "all ignored"))
+    out.append(check_dependabot(repo, std))
+    return out
+
+
+# ---------------------------------------------------------------- GitHub rules
+
+def protection(repo: Repo, branch: str) -> dict:
+    """What protects a branch, from classic protection and rulesets together."""
+    st, classic = repo.gh(f"repos/{repo.slug}/branches/{branch}/protection")
+    st2, rules = repo.gh(f"repos/{repo.slug}/rules/branches/{branch}")
+    if st not in (200, 404) or st2 not in (200, 404):
+        return {"unknown": True}
+    types = {r.get("type") for r in rules} if isinstance(rules, list) else set()
+    c = classic if isinstance(classic, dict) and st == 200 else {}
+    # a ruleset binds admins only when it is enforced and nobody may bypass it
+    ruleset_admins = False
+    for rid in {r.get("ruleset_id") for r in rules if r.get("type") == "pull_request"} if isinstance(rules, list) else ():
+        st3, rs = repo.gh(f"repos/{repo.slug}/rulesets/{rid}")
+        if st3 == 200 and isinstance(rs, dict) and rs.get("enforcement") == "active" and not rs.get("bypass_actors"):
+            ruleset_admins = True
+    return {
+        "exists": bool(c) or bool(types),
+        "pr": c.get("required_pull_request_reviews") is not None or "pull_request" in types,
+        "admins": (c.get("enforce_admins") or {}).get("enabled", False) or ruleset_admins,
+        "no_force": (bool(c) and not (c.get("allow_force_pushes") or {}).get("enabled", True)) or "non_fast_forward" in types,
+        "no_delete": (bool(c) and not (c.get("allow_deletions") or {}).get("enabled", True)) or "deletion" in types,
+        "code_scanning": "code_scanning" in types or any(
+            "codeql" in str(x).lower() for x in ((c.get("required_status_checks") or {}).get("contexts") or [])),
+    }
+
+
+def check_github(repo: Repo, std: dict) -> list[Result]:
+    ids = ["github.default_branch", "github.protect_main", "github.merge_settings", "github.dependabot_alerts",
+           "github.security_updates", "github.secret_scanning", "github.codeql"]
+    if repo.kind == "working":
+        ids.insert(2, "github.protect_develop")
+    if not repo.gh_ok:
+        return [Result(i, UNCHECKED, repo.gh_note) for i in ids]
+    b, sec, slug = std["branches"][repo.kind], std["security"][repo.kind], repo.slug
+    _, meta = repo.gh(f"repos/{slug}")
+    out = []
+    default = meta.get("default_branch")
+    out.append(res("github.default_branch", default == b["default"], f"{default} (standard: {b['default']})"))
+    main = protection(repo, b["stable"])
+    if main.get("unknown"):
+        out.append(Result("github.protect_main", UNCHECKED, "protection could not be read"))
+    else:
+        gaps = [k for k, want in (("pr", True), ("no_force", True), ("no_delete", True)) if main.get(k) != want]
+        if repo.kind == "working" and not main.get("admins"):
+            gaps.append("admins")
+        out.append(res("github.protect_main", not gaps, "missing: " + ", ".join(gaps) if gaps else
+                       "PR required, no force-push, no deletion"))
+    if repo.kind == "working":
+        dev = protection(repo, b["integration"])
+        if dev.get("unknown"):
+            out.append(Result("github.protect_develop", UNCHECKED, "protection could not be read"))
+        else:
+            gaps = [k for k in ("no_force", "no_delete") if not dev.get(k)]
+            out.append(res("github.protect_develop", not gaps,
+                           "missing: " + ", ".join(gaps) if gaps else "no force-push, no deletion"))
+    if repo.kind == "working":
+        ok = meta.get("allow_merge_commit") and not meta.get("delete_branch_on_merge")
+        out.append(res("github.merge_settings", bool(ok), f"merge commits {'on' if meta.get('allow_merge_commit') else 'OFF'}, "
+                       f"delete branch on merge {'ON' if meta.get('delete_branch_on_merge') else 'off'}"))
+    else:
+        out.append(res("github.merge_settings", bool(meta.get("allow_squash_merge")),
+                       f"squash merges {'on' if meta.get('allow_squash_merge') else 'OFF'}"))
+    st, _ = repo.gh(f"repos/{slug}/vulnerability-alerts")
+    if st in (200, 204, 404):                      # 404 is GitHub's "off"; anything else is unread
+        out.append(res("github.dependabot_alerts", st != 404, "on" if st != 404 else "off"))
+    else:
+        out.append(Result("github.dependabot_alerts", UNCHECKED, f"could not be read (HTTP {st or 'none'})"))
+    st, body = repo.gh(f"repos/{slug}/automated-security-fixes")
+    want = sec["dependabot_security_updates"]
+    if st == 200 and isinstance(body, dict) and "enabled" in body:
+        on = bool(body["enabled"])
+        out.append(res("github.security_updates", on == want,
+                       f"{'on' if on else 'off'} (standard: {'on' if want else 'off'})"))
+    else:
+        out.append(Result("github.security_updates", UNCHECKED, f"could not be read (HTTP {st or 'none'})"))
+    if repo.public:
+        saa = meta.get("security_and_analysis") or {}
+        on = all((saa.get(k) or {}).get("status") == "enabled"
+                 for k in ("secret_scanning", "secret_scanning_push_protection"))
+        out.append(res("github.secret_scanning", on, "scanning and push protection on" if on else "off or partial"))
+        st, ds = repo.gh(f"repos/{slug}/code-scanning/default-setup")
+        configured = isinstance(ds, dict) and ds.get("state") == "configured"
+        gate = main.get("code_scanning", False)
+        out.append(res("github.codeql", configured and gate,
+                       f"CodeQL {'configured' if configured else 'not configured'}, "
+                       f"{'gates' if gate else 'does NOT gate'} merges to {b['stable']}"))
+    else:
+        out.append(Result("github.secret_scanning", SKIP, "private repo"))
+        out.append(Result("github.codeql", SKIP, "private repo: not part of the standard"))
+    return out
+
+
+# ---------------------------------------------------------------- content
+
+SANITIZE = SKILL.parent / "sanitize" / "scripts" / "sanitize.py"
+
+
+def check_content(repo: Repo, std: dict) -> list[Result]:
+    """What the repo holds, as opposed to how it is set up. Malware is /scan's, run on its own."""
+    out = []
+    # open Dependabot alerts: GitHub reads the lockfiles, so transitive dependencies count
+    if not repo.gh_ok:
+        out.append(Result("content.dependabot_open", UNCHECKED, repo.gh_note))
+    else:
+        st, body = repo.gh(f"repos/{repo.slug}/dependabot/alerts?state=open&per_page=100")
+        if st == 200 and isinstance(body, list):
+            sev = {}
+            for a in body:
+                s = ((a.get("security_advisory") or {}).get("severity") or "unknown")
+                sev[s] = sev.get(s, 0) + 1
+            out.append(res("content.dependabot_open", not body,
+                           "none open" if not body else ", ".join(f"{n} {s}" for s, n in sorted(sev.items()))))
+        else:
+            out.append(Result("content.dependabot_open", UNCHECKED, f"alerts could not be read (HTTP {st or 'none'})"))
+    # the station's offline OSV check, through local-security's dependency lane
+    if not shutil.which("local-security"):
+        out.append(Result("content.osv_offline", UNCHECKED, "local-security is not installed"))
+    else:
+        code, text, err = run(["local-security", "scan", "deps", str(repo.path)])
+        blob = (text + err).lower()
+        if code == 127:                                              # did not start, or timed out
+            out.append(Result("content.osv_offline", UNCHECKED, "local-security did not run or timed out"))
+        elif code == 2 or "lane is off" in blob or "not under" in blob:   # exit 2: roots unset or not covering
+            out.append(Result("content.osv_offline", UNCHECKED,
+                              "local-security's dependency lane does not cover this repo: add it to [deps] roots"))
+        else:
+            out.append(res("content.osv_offline", code == 0,
+                           "no known vulnerable dependency" if code == 0 else "findings: run `local-security scan deps "
+                                                                               f"{repo.path}` to read them"))
+    # identifiers and secrets in the tracked files, by the station's own detector (review tier)
+    if not SANITIZE.is_file():
+        out.append(Result("content.sanitize", UNCHECKED, "the sanitize skill is not beside this one"))
+    else:
+        code, files, _ = run(["git", "-C", str(repo.path), "ls-files", "-z"])
+        # the commit gate's own skip list: lockfiles and minified bundles hold nobody's words
+        skip = ("*.lock", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "*.pbxproj",
+                "*.min.js", "*.min.css")
+        paths = [str(repo.path / f) for f in files.split("\0")
+                 if f and not any(Path(f).match(p) for p in skip)]
+        counts: dict[str, int] = {}
+        failed = code != 0
+        for i in range(0, len(paths), 400):
+            c, text, _ = run([sys.executable, str(SANITIZE), "gate", "--json", "--files", *paths[i:i + 400]])
+            try:
+                found = json.loads(text) if c in (0, 3) else None
+            except ValueError:
+                found = None
+            if not isinstance(found, list) or (c == 3 and not found):   # a block it cannot name is unread
+                failed = True
+                break
+            for f in found:
+                key = f"{f.get('cls')} {f.get('tier')}"
+                counts[key] = counts.get(key, 0) + 1
+        if failed:
+            out.append(Result("content.sanitize", UNCHECKED, "the sanitize gate could not run"))
+        else:
+            # a finding needs judgment (test fixtures hold secret shapes on purpose), so it warns
+            out.append(res("content.sanitize", not counts,
+                           "nothing found" if not counts else ", ".join(f"{n} {k}" for k, n in sorted(counts.items()))
+                           + f"; read them: python3 {SANITIZE} gate --files <paths>", soft=True))
+    return out
+
+
+# ---------------------------------------------------------------- apply
+
+def confirm(question: str, yes: bool) -> bool:
+    if yes:
+        return True
+    if not sys.stdin.isatty():
+        raise UsageError("no terminal to confirm on; pass --yes to apply")
+    sys.stderr.write(f"{question} [y/N] ")
+    sys.stderr.flush()
+    return input().strip().lower() in ("y", "yes")
+
+
+def gh_write(method: str, endpoint: str, body: dict | None) -> tuple[bool, str]:
+    argv = ["gh", "api", "-X", method, endpoint]
+    if body is not None:
+        argv += ["--input", "-"]
+    code, out, err = run(argv, inp=json.dumps(body) if body is not None else None)
+    return code == 0, (err or out).strip()[:300]
+
+
+def inside(root: Path, rel: str) -> Path:
+    """root/rel, refused when any part of it that exists is a link or it resolves outside root:
+    a cloned repo can ship a link that would carry a write anywhere."""
+    p = root / rel
+    probe = root
+    for part in Path(rel).parts:
+        probe = probe / part
+        if probe.is_symlink():
+            raise UsageError(f"{rel}: {probe.relative_to(root)} is a link; refusing to write through it")
+    if root.resolve() not in (p.parent.resolve(), *p.parent.resolve().parents):
+        raise UsageError(f"{rel} resolves outside the repo; refusing to write")
+    return p
+
+
+def write_new(root: Path, rel: str, text: str) -> tuple[bool, str]:
+    """Create root/rel with text. Never writes over or through anything that exists."""
+    p = inside(root, rel)
+    if p.exists() or p.is_symlink():
+        return False, f"{rel} exists; left as is"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    inside(root, rel)                                    # the folders made just now hold no link either
+    try:
+        with open(p, "x", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+    except FileExistsError:
+        return False, f"{rel} appeared meanwhile; left as is"
+    return True, f"wrote {rel}"
+
+
+def write_each(root: Path, rels: list[str]) -> tuple[bool, str]:
+    done = [write_new(root, r, (TEMPLATE / r).read_text(encoding="utf-8")) for r in rels]
+    wrote = [r for r, (ok, _) in zip(rels, done) if ok]
+    kept = [r for r, (ok, _) in zip(rels, done) if not ok]
+    return bool(wrote) or not rels, ("wrote " + ", ".join(wrote) if wrote else "wrote nothing") + \
+        (f"; left as is: {', '.join(kept)}" if kept else "")
+
+
+def protection_body(repo: Repo, branch: str, require_pr: bool, std_branch: dict) -> dict:
+    """A full classic-protection body that keeps what is already set (required checks, review
+    settings, other switches) and adds the standard's parts. Refuses what it cannot carry over."""
+    st, cur = repo.gh(f"repos/{repo.slug}/branches/{branch}/protection")
+    if st not in (200, 404):
+        raise UsageError(f"the current protection of {branch} could not be read (HTTP {st or 'none'}); nothing changed")
+    cur = cur if st == 200 and isinstance(cur, dict) else {}
+    if cur.get("restrictions"):
+        raise UsageError(f"{branch} limits who can push; set its protection by hand so that list is kept")
+    checks = cur.get("required_status_checks")
+    reviews = cur.get("required_pull_request_reviews")
+    if require_pr:
+        reviews = {"required_approving_review_count": max(std_branch.get("required_approvals", 0),
+                                                          (reviews or {}).get("required_approving_review_count", 0)),
+                   "dismiss_stale_reviews": bool((reviews or {}).get("dismiss_stale_reviews")),
+                   "require_code_owner_reviews": bool((reviews or {}).get("require_code_owner_reviews"))}
+    elif reviews:
+        reviews = {k: reviews.get(k) for k in ("required_approving_review_count", "dismiss_stale_reviews",
+                                               "require_code_owner_reviews") if k in reviews}
+    body = {"required_status_checks": {"strict": bool(checks.get("strict")), "contexts": checks.get("contexts") or []}
+            if checks else None,
+            "enforce_admins": std_branch.get("enforce_admins", True) or bool((cur.get("enforce_admins") or {}).get("enabled")),
+            "required_pull_request_reviews": reviews, "restrictions": None,
+            "allow_force_pushes": False, "allow_deletions": False}
+    for key in ("required_linear_history", "required_conversation_resolution", "block_creations", "lock_branch",
+                "allow_fork_syncing"):
+        if isinstance(cur.get(key), dict):
+            body[key] = bool(cur[key].get("enabled"))
+    return body
+
+
+def plan_fix(rule: str, repo: Repo, std: dict) -> tuple[str, callable] | None:
+    """(what will change, how) for one rule, or None when there is no fix for it here."""
+    root, slug = repo.path, repo.slug
+    b = std["branches"][repo.kind]
+
+    if rule == "dependabot.config":
+        text = render_dependabot(root, std)
+        return ".github/dependabot.yml, generated from the repo's manifests", \
+            lambda: write_new(root, ".github/dependabot.yml", text)
+    if rule == "layout.root_files":
+        missing = [f for f in std["layout"]["root_files"] if not (root / f).is_file()]
+        return "create " + (", ".join(missing) or "nothing") + " from the template", lambda: write_each(root, missing)
+    if rule == "layout.folders" and repo.kind == "working":
+        return "create docs/SPEC.md, tasks/plan.md and tasks/todo.md where missing", \
+            lambda: write_each(root, ["tasks/plan.md", "tasks/todo.md", "docs/SPEC.md"])
+    if rule == "gitignore.baseline":
+        def go():
+            gi = inside(root, ".gitignore")
+            have = gi.read_text(encoding="utf-8").splitlines() if gi.exists() else []
+            tpl = (TEMPLATE / ("gitignore-public" if repo.public else "gitignore-private")).read_text(encoding="utf-8")
+            add = [ln for ln in tpl.splitlines() if ln.strip() and not ln.startswith("#") and ln not in have]
+            if not add:
+                return False, ("every template pattern is already in .gitignore, so something later in it "
+                               "(a `!` negation) undoes one; fix that line by hand")
+            with open(gi, "a", encoding="utf-8", newline="\n") as fh:
+                fh.write(("\n" if have and have[-1].strip() else "") + "# repo standard\n" + "\n".join(add) + "\n")
+            return True, "added to .gitignore: " + ", ".join(add)
+        return "append the template's missing patterns to .gitignore", go
+    if not repo.gh_ok:
+        return None
+    if rule == "github.default_branch":
+        return f"set the default branch to {b['default']}", \
+            lambda: gh_write("PATCH", f"repos/{slug}", {"default_branch": b["default"]})
+    if rule in ("github.protect_main", "github.protect_develop"):
+        main = rule == "github.protect_main"
+        branch = b["stable"] if main else b["integration"]
+        body = protection_body(repo, branch, main, b)
+        kept = [k for k, v in (("required checks " + ", ".join(body["required_status_checks"]["contexts"]),
+                                body["required_status_checks"]),
+                               ("its review settings", not main and body["required_pull_request_reviews"])) if v]
+        return (f"protect {branch}: {'PR required, ' if main else ''}no force-push, no deletion, admins included"
+                + (f"; keeps {', '.join(kept)}" if kept else "")), \
+            lambda: gh_write("PUT", f"repos/{slug}/branches/{branch}/protection", body)
+    if rule == "github.merge_settings":
+        body = ({"allow_merge_commit": True, "delete_branch_on_merge": False} if repo.kind == "working"
+                else {"allow_squash_merge": True})
+        return f"set {body}", lambda: gh_write("PATCH", f"repos/{slug}", body)
+    if rule == "github.dependabot_alerts":
+        return "turn on Dependabot alerts", lambda: gh_write("PUT", f"repos/{slug}/vulnerability-alerts", None)
+    if rule == "github.security_updates":
+        on = std["security"][repo.kind]["dependabot_security_updates"]
+        return f"turn Dependabot security updates {'on' if on else 'off'}", \
+            lambda: gh_write("PUT" if on else "DELETE", f"repos/{slug}/automated-security-fixes", None)
+    if rule == "github.secret_scanning" and repo.public:
+        body = {"security_and_analysis": {"secret_scanning": {"status": "enabled"},
+                                          "secret_scanning_push_protection": {"status": "enabled"}}}
+        return "turn on secret scanning and push protection", lambda: gh_write("PATCH", f"repos/{slug}", body)
+    if rule == "github.codeql" and repo.public:
+        return ("configure CodeQL default setup (the merge gate is a ruleset step: see references/standard.md)",
+                lambda: gh_write("PATCH", f"repos/{slug}/code-scanning/default-setup",
+                                 {"state": "configured", "query_suite": "default"}))
+    return None
+
+
+# ---------------------------------------------------------------- scaffold
+
+def scaffold(dest: Path, public: bool, dry: bool) -> list[str]:
+    done = []
+    if not dry:
+        dest.mkdir(parents=True, exist_ok=True)
+    for src in sorted(TEMPLATE.rglob("*")):
+        if src.is_dir() or src.name.startswith("gitignore-"):
+            continue
+        rel = src.relative_to(TEMPLATE).as_posix()
+        if (dest / rel).exists() or (dest / rel).is_symlink():
+            done.append(f"kept   {rel} (exists)")
+        elif dry:
+            done.append(f"create {rel}")
+        else:
+            ok, _ = write_new(dest, rel, src.read_text(encoding="utf-8"))
+            done.append(f"{'create' if ok else 'kept  '} {rel}")
+    gi = TEMPLATE / ("gitignore-public" if public else "gitignore-private")
+    if (dest / ".gitignore").exists() or (dest / ".gitignore").is_symlink():
+        done.append("kept   .gitignore (exists; `baseline --rule gitignore.baseline` adds what is missing)")
+    elif dry:
+        done.append("create .gitignore")
+    else:
+        ok, _ = write_new(dest, ".gitignore", gi.read_text(encoding="utf-8"))
+        done.append(f"{'create' if ok else 'kept  '} .gitignore")
+    return done
+
+
+# ---------------------------------------------------------------- main
+
+RULES = {
+    "layout.root_files": "README.md, AGENTS.md, CLAUDE.md and CHANGELOG.md at the root",
+    "layout.claude_md_pointer": "CLAUDE.md only points at AGENTS.md",
+    "layout.folders": "docs/ and tasks/ in a working repo; no tasks/ in a publish copy",
+    "layout.retired_names": "no docs/kb/ or root SPEC.md (warning)",
+    "gitignore.baseline": "secrets, inboxes, graphs and caches ignored; tasks/ too when public",
+    "dependabot.config": "weekly updates with a 7-day cooldown for every ecosystem (working repos)",
+    "github.default_branch": "develop for a working repo, main for a publish copy",
+    "github.protect_main": "main takes changes only by PR; no force-push or deletion",
+    "github.protect_develop": "develop refuses force-push and deletion (working repos)",
+    "github.merge_settings": "merge commits on and branch deletion off (working); squash on (publish copy)",
+    "github.dependabot_alerts": "Dependabot alerts on",
+    "github.security_updates": "Dependabot security updates on (working) or off (publish copy)",
+    "github.secret_scanning": "secret scanning and push protection on (public repos)",
+    "github.codeql": "CodeQL configured and gating merges to main (public repos)",
+    "content.dependabot_open": "no open Dependabot alert (lockfiles, so transitive dependencies count)",
+    "content.osv_offline": "no known vulnerable dependency in local-security's offline OSV check",
+    "content.sanitize": "no identifier or secret shape in tracked files (warning: fixtures need judgment)",
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(prog="repo", description=__doc__.split("\n\n")[0],
+                                 epilog="examples:\n  repo.py audit . --json\n  repo.py baseline ~/dev/new-project --public"
+                                        "\n  repo.py baseline . --rule dependabot.config --yes",
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version", version=f"repo {VERSION}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("audit", help="report setup and contents against the standard; read-only")
+    a.add_argument("path", nargs="?", default=".")
+    a.add_argument("--setup-only", action="store_true", help="skip the content checks (sanitize, alerts, OSV)")
+    a.add_argument("--json", action="store_true", help="one JSON object on stdout")
+    b = sub.add_parser("baseline", help="lay out a new repo, or bring one to the standard item by item")
+    b.add_argument("path", nargs="?", default=".")
+    b.add_argument("--rule", choices=sorted(r for r in RULES if not r.startswith("content.")),
+                   help="fix only this rule (required, with --yes, without a terminal)")
+    b.add_argument("--public", action="store_true", help="a new repo will be public: tasks/ is gitignored")
+    b.add_argument("--yes", action="store_true", help="apply --rule without asking")
+    b.add_argument("--dry-run", action="store_true", help="say what would change; change nothing")
+    for s in (a, b):
+        s.add_argument("--kind", choices=("working", "publish-copy"), default="working")
+        s.add_argument("--offline", action="store_true", help="skip everything that reads GitHub")
+    r = sub.add_parser("rules", help="list every rule id")
+    r.add_argument("--json", action="store_true")
+    try:
+        args = ap.parse_args(argv)
+    except SystemExit as exc:
+        return EXIT_USAGE if exc.code else EXIT_OK
+    try:
+        std = load_standard()
+        if args.cmd == "rules":
+            print(json.dumps(RULES, indent=2) if args.json else "\n".join(f"{k:<26} {v}" for k, v in RULES.items()))
+            return EXIT_OK
+        path = Path(args.path).expanduser().resolve()
+        if args.cmd == "baseline" and not (path / ".git").exists():
+            if args.rule or args.yes:
+                raise UsageError(f"{path} is not a git repo yet: run `repo.py baseline {args.path}` to lay it out first")
+            for line in scaffold(path, args.public, args.dry_run):
+                print(line)
+            print("next: `git init -b develop` there, create the GitHub repo, then run `repo.py baseline` on it "
+                  "again for the GitHub settings; for a knowledge vault in kb/, run project-knowledge-vault's scaffold")
+            return EXIT_OK
+        repo = open_repo(path, args.kind, args.offline)
+        results = check_local(repo, std) + check_github(repo, std)
+        if args.cmd == "audit":
+            if not args.setup_only:
+                results += check_content(repo, std)
+            if args.json:
+                print(json.dumps({"version": VERSION, "standard_updated": std["last_updated"], "repo": repo.slug,
+                                  "kind": repo.kind, "public": repo.public, "github": repo.gh_note or "read",
+                                  "results": [r.__dict__ for r in results]}, indent=2))
+            else:
+                print(f"{repo.slug or repo.path}  kind {repo.kind}  "
+                      f"{'public' if repo.public else 'private' if repo.public is False else 'visibility unknown'}")
+                for r in results:
+                    print(f"  {r.status.upper():<9} {r.rule:<26} {r.detail}")
+                print("malware is checked by /scan on its own: python3 <skills>/scan/scripts/scan.py <path>")
+            if any(r.status == DRIFT for r in results):
+                return EXIT_DRIFT
+            return EXIT_UNCHECKED if any(r.status == UNCHECKED for r in results) else EXIT_OK
+        # baseline on an existing repo: one rule, or each drift in turn on a terminal
+        if args.rule is None and not args.dry_run and not sys.stdin.isatty():
+            raise UsageError("without a terminal, name one --rule and pass --yes")
+        if args.yes and args.rule is None:
+            raise UsageError("--yes applies one named --rule, never every rule at once")
+        todo = [x for x in results if (x.rule == args.rule if args.rule else x.status in (DRIFT, WARN))]
+        if args.rule and not todo:
+            print(f"{args.rule}: does not apply to a {repo.kind} repo")
+            return EXIT_OK
+        if args.rule and todo[0].status in (PASS, SKIP):
+            print(f"{args.rule}: already meets the standard ({todo[0].detail})")
+            return EXIT_OK
+        if args.rule and todo[0].status == UNCHECKED:      # never write what could not be read
+            print(f"{args.rule}: not changed, because its current state could not be read ({todo[0].detail})")
+            return EXIT_UNCHECKED
+        if not todo:
+            print("nothing to change: every rule passes")
+            return EXIT_OK
+        failed = False
+        for item in todo:
+            try:
+                fix = plan_fix(item.rule, repo, std)
+            except UsageError as exc:                    # a link, or protection that could not be read
+                print(f"{item.rule}: not changed: {exc}")
+                failed = True
+                continue
+            if fix is None:
+                print(f"{item.rule}: set by hand ({item.detail}); see references/standard.md")
+                continue
+            what, do = fix
+            if args.dry_run:
+                print(f"would: {item.rule}: {what}")
+                continue
+            if not confirm(f"{item.rule} ({item.detail}): {what}?", args.yes):
+                print(f"{item.rule}: left unchanged")
+                continue
+            try:
+                ok, msg = do()
+            except UsageError as exc:
+                ok, msg = False, str(exc)
+            failed = failed or not ok
+            print(f"{item.rule}: " + ("done: " if ok else "failed: ") + msg)
+        return EXIT_DRIFT if failed else EXIT_OK
+    except UsageError as exc:
+        print(f"repo: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+
+
+if __name__ == "__main__":
+    sys.exit(main())

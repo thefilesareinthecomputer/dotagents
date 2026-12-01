@@ -221,6 +221,7 @@ under Station config below:
 | `features.memories` | `false` | the ChatGPT app turns it on; `memories.disable_on_external_context = true` is seeded, and the laptop also has memories off since 2026-11-01 |
 | `history.persistence` | `--ephemeral` | `save-all`, the default, set explicitly on the laptop on 2026-11-01 to keep transcripts; 241 MB of sessions on disk on 2026-09-19 |
 | `shell_environment_policy.inherit` | `"core"` plus `include_only=[HOME,PATH,USER,LANG,SHELL,TMPDIR]`, and the skill builds the child environment itself | default; built-in filters only match `*KEY*`, `*SECRET*`, `*TOKEN*` by name. **`include_only` is accepted under `--strict-config` and then ignored at 0.155.1** - probed 2026-09-20, the whole parent environment reached the sandboxed shell, so the skill scrubs in Python and passes the key only as a second layer |
+| `shell_environment_policy.ignore_default_excludes` | default | `false`, seeded: drops variables whose names contain KEY, SECRET or TOKEN from the shell tool's environment. **docs**: the default is `true`, which keeps them. It matches names only, so PASSWORD, AUTH, CREDENTIAL and URL-embedded credentials pass, and whether MCP servers and hooks are covered is unknown. Unverified by canary on this station |
 
 Training use of prompts under ChatGPT sign-in is governed by the ChatGPT
 account's data controls, not by any Codex key. Zero data retention is an

@@ -1,6 +1,6 @@
 ---
 name: code-kg
-description: Builds and queries a SQLite+FTS5 knowledge graph over any codebase - import/dependency edges, symbols with line ranges, entry points, liveness tiers that shortlist dead code, subsystem communities, coupling hotspots, agent-tooling layer, data-store inventory. Parses 20+ languages including python, typescript, go, rust, java, c/c++, bash, sql and terraform, stdlib only; understands tsconfig aliases and Django/Next.js wiring. Use to index, map or query a repo ("what imports X", "blast radius", "what subsystems exist", "find dead code", "what databases does this use"), orient in an unfamiliar repo, trace how two files connect, or fold test coverage in to find never-executed code. Markdown corpora go to markdown-kg. Fully offline except `coverage run` and `data --inspect`, both consent-gated.
+description: Builds and queries a SQLite+FTS5 knowledge graph over any codebase - import/dependency edges, symbols with line ranges, entry points, liveness tiers that shortlist dead code, subsystem communities, coupling hotspots, agent-tooling layer, data-store inventory. Parses 20+ languages including python, typescript, go, rust, java, c/c++, bash, sql and terraform, stdlib only; understands tsconfig aliases and Django/Next.js wiring. Use to index, map or query a repo ("what imports X", "blast radius", "what subsystems exist", "find dead code", "what databases does this use"), orient in an unfamiliar repo, trace how two files connect, or fold test coverage in to find never-executed code. Markdown corpora go to markdown-kg; a lookup across code and docs together starts in kg. Fully offline except `coverage run` and `data --inspect`, both consent-gated.
 compatibility: Needs the lib/ folder of the repo it ships in (lib/kg_core.py, shared with markdown-kg) and python3 3.9 or newer.
 metadata:
   ships: repo-lib
@@ -61,7 +61,7 @@ machine-readable.
 | `symbols <repo> <path-or-name>` | outline of a file, or find a symbol by name |
 | `imports <repo> <path>` | outbound edges with kind and status |
 | `importers <repo> <path>` | inbound edges - the blast radius |
-| `neighbors <repo> <path> --depth N` | BFS over resolved edges |
+| `neighbors <repo> <path> --depth N` | BFS over resolved edges; `--json` names the file each was reached `via` and the `edge` kind |
 | `path <repo> <a> <b>` | shortest connection between two files |
 | `entrypoints <repo>` | detected roots, ranked: convention/config first, test main-guards last |
 | `dead <repo>` | liveness tiers (below) |

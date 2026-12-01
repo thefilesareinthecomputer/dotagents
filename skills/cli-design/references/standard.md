@@ -28,6 +28,7 @@ Section names, without their numbers, match the `rule` field in `cli_probe.py` r
 11. configuration
 12. secrets
 13. programs called by agents
+14. resilience
 
 ## 1. help
 
@@ -142,3 +143,20 @@ No vendor or standards body has published guidance here; these rules come from p
 - Mark failures that are worth retrying apart from those that are not, by exit code or a field in the JSON.
 - `--dry-run` output is structured, so a caller can check a plan before running it.
 - Keep safety in the program. A rule that exists only in the documentation will be skipped by a caller that did not read it.
+
+## 14. resilience
+
+These rules apply in full to a program people reach for when something is already wrong: a stop, a restore, a recovery or a health check. Other programs follow the ones that cost them little. `[house]`
+
+- Find each dependency at run time, and test it under a time limit before relying on it. An interpreter, tool or library that is present but broken counts as missing, and so does an installer stub or store alias that opens a dialog instead of running. `[house]`
+- When a dependency is missing or broken, try the next candidate. Then fall back to a smaller mode that still does the core job. Fail only when no mode can run, and name what to install. `[house]`
+- A run in a fallback mode says so on stderr and in the JSON, such as a `mode` field, and lists what it did not check. `[house]`
+- Keep optional work off the path to the core action. Slow scans, reports and lookups run after it or beside it, each with its own shorter limit. `[house]`
+- An unexpected fault exits with its own code, distinct from an ordinary failure. The message says what was done and what was not, so a wrapper can retry or fall back. The traceback goes behind `--debug`. `[house]`
+- After changing the state of the system, confirm the result by observing it, not by the return value of the call that made the change. A program whose job is safety confirms through a second, independent code path. `[house]`
+- An installed program runs from its own copy, never from a source checkout or a link into one, so an update, a branch switch or a deleted folder cannot break it. `[house]`
+- Install into a temporary folder, check it, then rename it into place, so an interrupted install leaves the old copy working. Record the version and a checksum for each file, and offer a check that reports drift from the source. `[house]`
+- Find the program's own files from its real location or from a variable it names, never from the current folder or a fixed home path. `[house]`
+- On a machine that may be under load, read state directly (a system call, `/proc`) before spawning a helper program, and keep the helper as the fallback. `[house]`
+- Call the system tools a safety path depends on by absolute path where their location is fixed, so a broken `PATH` cannot stop it. `[house]`
+- Run an interpreter in its isolated mode where it has one, such as `python3 -I`, so environment variables, user packages and the current folder cannot change what runs. `[house]`

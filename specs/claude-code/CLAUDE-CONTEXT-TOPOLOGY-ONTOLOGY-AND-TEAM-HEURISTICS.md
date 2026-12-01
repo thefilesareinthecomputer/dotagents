@@ -460,8 +460,9 @@ Then, in order:
 |---|---|---|
 | Skill | `./.claude/skills/<name>/SKILL.md` | `~/.claude/skills/<name>/SKILL.md` |
 | Subagent | `./.claude/agents/<name>.md` | `~/.claude/agents/<name>.md` |
+| Command | `./.claude/commands/<name>.md` | `~/.claude/commands/<name>.md`, planted by the same link row as skills and agents |
 | MCP servers | `./.mcp.json` | `~/.claude.json` |
-| Hooks | The `hooks` key in `./.claude/settings.json` | The `hooks` key in `~/.claude/settings.json` |
+| Hooks | The `hooks` key in `./.claude/settings.json` | The `hooks` key in `~/.claude/settings.json`, generated from the hook manifests; the scripts live in `~/.claude/hooks/` |
 | Auto memory | Not a project artifact | `~/.claude/projects/<project>/memory/` |
 
 ### Commands worth knowing
