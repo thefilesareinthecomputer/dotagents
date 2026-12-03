@@ -1,0 +1,80 @@
+[
+  {
+    "name": "hurry-up-finish",
+    "query": "hurry up and finish the refactor we planned, no more check-ins",
+    "should_trigger": true,
+    "why": "a hurry order on work already described"
+  },
+  {
+    "name": "go-faster-heads-down",
+    "query": "go faster. just get the remaining items on the list done heads down",
+    "should_trigger": true,
+    "why": "speed plus heads-down, the skill's core phrasing"
+  },
+  {
+    "name": "speed-it-up-no-chat",
+    "query": "speed it up - finish the fix and its tests without chatting",
+    "should_trigger": true,
+    "why": "speed up and no chatter on described work"
+  },
+  {
+    "name": "go-faster",
+    "query": "go faster",
+    "should_trigger": true,
+    "why": "the user's own example (2026-12-02)"
+  },
+  {
+    "name": "hurry",
+    "query": "hurry",
+    "should_trigger": true,
+    "why": "the user's own example (2026-12-02)"
+  },
+  {
+    "name": "speed-this-up",
+    "query": "speed this up",
+    "should_trigger": true,
+    "why": "the user's own example (2026-12-02)"
+  },
+  {
+    "name": "taking-so-long",
+    "query": "why is this taking so long",
+    "should_trigger": true,
+    "why": "impatience with the pace, the user's own example (2026-12-02)"
+  },
+  {
+    "name": "asking-again",
+    "query": "why are you asking me that again",
+    "should_trigger": true,
+    "why": "a question the rules or the session already settled, the user's own example (2026-12-02)"
+  },
+  {
+    "name": "talked-about-this",
+    "query": "we talked about this already",
+    "should_trigger": true,
+    "why": "re-asking something already decided, the user's own example (2026-12-02)"
+  },
+  {
+    "name": "make-code-faster",
+    "query": "make this sorting function run faster",
+    "should_trigger": false,
+    "why": "code performance, which the description excludes"
+  },
+  {
+    "name": "fast-output-mode",
+    "query": "turn on fast mode for this session",
+    "should_trigger": false,
+    "why": "Claude Code's own fast output toggle, which the description excludes"
+  },
+  {
+    "name": "quick-question",
+    "query": "quick question: what does git rebase --onto do?",
+    "should_trigger": false,
+    "why": "the word quick on a plain question"
+  },
+  {
+    "name": "too-long",
+    "query": "that answer was way too long, get to the point",
+    "should_trigger": false,
+    "why": "a verbosity complaint belongs to cmon"
+  }
+]

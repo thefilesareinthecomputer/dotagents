@@ -9,9 +9,11 @@ case. Legacy behavior without --craft stays locked by test_cli_contract.py.
 
 from __future__ import annotations
 
+import heapq
 import importlib.util
 import json
 import os
+import random
 import subprocess
 import sys
 import tempfile
@@ -589,11 +591,22 @@ class TestBoundedScanner(unittest.TestCase):
     LINE = "x" * 1_990
 
     def time_check(self, name: str, content: str) -> float:
+        """The check's CPU cost in units of a fixed dict-and-heap workload timed just before it,
+        so load on the machine (parallel suites, another build) slows both alike and cancels out."""
         with tempfile.TemporaryDirectory() as tmp:
             path = write(Path(tmp), name, content)
-            start = time.perf_counter()
+            rng, d, h = random.Random(1), {}, []
+            start = time.process_time()
+            for i in range(200_000):
+                k = rng.randrange(50_000)
+                d[k] = d.get(k, 0) + i
+                heapq.heappush(h, (d[k], k))
+                if len(h) > 1000:
+                    heapq.heappop(h)
+            unit = time.process_time() - start
+            start = time.process_time()
             slop_check.check_file(path, craft=True)
-            return time.perf_counter() - start
+            return (time.process_time() - start) / unit
 
     def test_unterminated_constructs(self) -> None:
         cases = (
@@ -608,8 +621,9 @@ class TestBoundedScanner(unittest.TestCase):
         )
         for label, name, content in cases:
             with self.subTest(case=label):
-                elapsed = self.time_check(name, content)
-                self.assertLess(elapsed, 1.0, f"{label} took {elapsed:.2f}s")
+                cost = self.time_check(name, content)
+                # The worst case measured about 3.9 units (2026-12-01); a superlinear scan costs hundreds.
+                self.assertLess(cost, 12.0, f"{label} cost {cost:.1f} units")
 
     def test_long_selector_over_many_declarations(self) -> None:
         # A rule's selector is classified once, not once per declaration.
@@ -619,8 +633,9 @@ class TestBoundedScanner(unittest.TestCase):
             content = prelude + selector + "{" + body
             with self.subTest(case=label):
                 self.assertLess(len(content.encode("utf-8")), slop_check.MAX_FILE_BYTES)
-                elapsed = self.time_check("a.css", content)
-                self.assertLess(elapsed, 2.0, f"{label} took {elapsed:.2f}s")
+                cost = self.time_check("a.css", content)
+                # About 1.4 units measured (2026-12-01); classifying the selector per declaration costs hundreds.
+                self.assertLess(cost, 4.5, f"{label} cost {cost:.1f} units")
 
 
 if __name__ == "__main__":

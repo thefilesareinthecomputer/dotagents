@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the guard_git_bypass.py PreToolUse hook.
-Target: the repo's hooks/guard_git_bypass.py by default; HOOK_UNDER_TEST points the run at a
+Target: the repo's hooks/claude-code/guard_git_bypass.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
 station copy such as ~/.claude/hooks/guard_git_bypass.py.
 Run: python3 tests/station-hooks/test-guard-git-bypass.py
 
@@ -15,7 +15,10 @@ import sys
 import unittest
 from pathlib import Path
 
-TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or Path(__file__).resolve().parents[2] / "hooks" / "guard_git_bypass.py")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("guard_git_bypass.py"))
 
 
 def run(command, tool="Bash"):
@@ -81,8 +84,17 @@ class TestRefused(unittest.TestCase):
         self.assertRefused("env --unset=XDG_CONFIG_HOME git push", what)
 
     def test_uninstalling_the_station_hooks(self):
+        self.assertRefused("sh ~/.agents/hooks/install-git-hooks.sh --uninstall", "station hooks path")
+        self.assertRefused("sh hooks/install-git-hooks.sh --force", "station hooks path")
+        # a relative call from inside hooks/ is refused too, and so is the old path
+        self.assertRefused("sh ./install-git-hooks.sh --force", "station hooks path")
+        self.assertRefused("sh install-git-hooks.sh --uninstall", "station hooks path")
         self.assertRefused("sh ~/.agents/hooks/git/install.sh --uninstall", "station hooks path")
-        self.assertRefused("sh hooks/git/install.sh --force", "station hooks path")
+        # a case variant (the file system may ignore case), a glob, a direct run and sourcing
+        for cmd in ("sh ~/.agents/hooks/Install-Git-Hooks.sh --force", "sh ~/.agents/hooks/install-git-hook?.sh --force",
+                    "bash hooks/install-git-hooks.s* --uninstall", "~/.agents/hooks/install-git-hooks.sh --force",
+                    "sh -x hooks/install-git-hooks.sh --force", ". hooks/install-git-hooks.sh --force"):
+            self.assertRefused(cmd, "station hooks path")
 
     def test_config_writes(self):
         self.assertRefused("git config --global core.hooksPath /tmp/h", "core.hooksPath change")
@@ -112,7 +124,12 @@ class TestAllowed(unittest.TestCase):
     def test_optional_value_flags_are_not_read_as_n(self):
         self.assertAllowed("git commit -uno -m x")
         self.assertAllowed("git commit -Sabcn123 -m x")
-        self.assertAllowed("sh ~/.agents/hooks/git/install.sh --check")
+        self.assertAllowed("sh ~/.agents/hooks/install-git-hooks.sh --check")
+        self.assertAllowed("sh ~/.agents/hooks/install-git-hooks.sh")   # setting it where unset is no bypass
+        # a command that only names the installer is not running it
+        for cmd in ("grep -n -- --force hooks/install-git-hooks.sh", "rg -e --uninstall install-git-hooks.sh",
+                    "git checkout --force -- hooks/install-git-hooks.sh", "cat hooks/install-git-hooks.sh"):
+            self.assertAllowed(cmd)
         self.assertAllowed("git status 2>&1")
         self.assertAllowed("git log --oneline &> /dev/null")
 

@@ -6,8 +6,11 @@ the conventions in references/standard.md.
 
 The probe runs COMMAND only with `--help`, `-h`, `--version` and one unknown
 flag, each with stdin closed and a time limit. It runs nothing else unless
-asked: `--sub NAME` adds `COMMAND NAME --help`, `--no-args` runs COMMAND exactly as given after `--`,
+asked: `--sub NAME` adds `COMMAND NAME --help` (and, once, an unknown
+subcommand followed by `--help`), `--no-args` runs COMMAND exactly as given after `--`,
 and `--json-args ARGS` runs COMMAND with ARGS and checks the output parses.
+`--doc PATH` reads a document and runs nothing more: every long flag its
+command lines pass to the program must appear in the help.
 
 Exit status: 0 no failures, 1 at least one failure (or a warning with
 --strict), 2 the probe itself was called wrongly.
@@ -28,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import procguard  # noqa: E402
 
 UNKNOWN_FLAG = "--cli-probe-unknown-flag"
+UNKNOWN_SUB = "cli-probe-unknown-command"
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 SGR = re.compile(r"\x1b\[[0-9;]*m")
 TRACE_MARKS = (
@@ -168,7 +172,98 @@ def check_help(report, run, label, flag):
     return ok
 
 
-def probe(command, timeout, subs, no_args, json_args):
+def check_unknown_sub(report, run, subs):
+    """An unknown subcommand is a usage error that names the valid ones.
+    `--help` follows it so a program that accepts any word shows help
+    instead of doing work."""
+    if run.timed_out:
+        report.add("no-hang", FAIL, "an unknown subcommand did not return with stdin closed", "robustness")
+    elif run.code == 0:
+        report.add("sub-choices", WARN,
+                   "`%s --help` exited 0; an unknown subcommand should be a usage error" % UNKNOWN_SUB,
+                   "exit-codes")
+    elif all(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(s), run.err) for s in subs):
+        report.add("sub-choices", PASS, "an unknown subcommand is refused with the valid ones listed", "errors")
+    else:
+        report.add("sub-choices", WARN,
+                   "an unknown subcommand is refused without listing the valid ones", "errors")
+
+
+def doc_name(command):
+    """The word that marks a command line in the docs: the last word of
+    COMMAND that is not a flag, without its folder, so `python3 scripts/tool.py`
+    matches `tool.py`."""
+    words = [w for w in command if not w.startswith("-")] or command
+    return os.path.basename(words[-1].replace("\\", "/"))
+
+
+FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def doc_command_lines(text, name, subs=()):
+    """Yield (line number, words after `name`, named) for each line in a fenced
+    block or inline code span that runs `name` (named is True), and for each
+    inline span that starts with one of `subs`, as in a table of subcommand
+    rows (named is False: another program in the same document may share the
+    subcommand). The words stop at a pipe, `;`, `&`, `&&`, `||`, a redirect
+    after a space, or a comment."""
+    fenced = False
+    word = re.compile(r"(?:^|[\s/\\`(])%s(?=[\s`)]|$)" % re.escape(name))
+    for number, line in enumerate(text.splitlines(), 1):
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        spans = [line] if fenced else re.findall(r"`([^`]+)`", line)
+        for span in spans:
+            m = word.search(span)
+            if m:
+                rest, named = span[m.end():], True
+            elif not fenced and span.split(" ", 1)[0] in subs:
+                rest, named = span, False
+            else:
+                continue
+            # The lookbehind starts a whitespace run only once, keeping the split linear.
+            yield number, re.split(r"(?<!\s)\s*(?:\|\|?|&&?|;)|\s\d?>>?|\s#", rest)[0], named
+
+
+def check_doc(report, doc, name, helps, subs=()):
+    """Every long flag a doc passes to the program appears in its help."""
+    try:
+        with open(doc, encoding="utf-8") as handle:
+            text = handle.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        report.add("doc-flags", FAIL, "cannot read %s: %s" % (doc, exc), "consistency")
+        return
+    known = "\n".join(helps)
+    if not known.strip():
+        report.add("doc-flags", SKIP, "no help text came back on stdout; %s not checked" % doc, "consistency")
+        return
+    if sum(1 for line in text.splitlines() if FENCE.match(line)) % 2:
+        report.add("doc-flags", WARN, "%s has a code fence that never closes; the prose after it reads "
+                   "as code, so its results may be wrong" % doc, "consistency")
+    lines = 0
+    missing = []
+    for number, rest, named in doc_command_lines(text, name, subs):
+        lines += 1
+        for flag in re.findall(r"(?<![\w-])--[A-Za-z0-9][\w-]*", rest):
+            if not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(flag), known):
+                missing.append(("%s at %s:%d" % (flag, os.path.basename(doc), number), named))
+    checked = "checked: --help%s" % (" and each --sub" if len(helps) > 1 else "")
+    if not lines:
+        report.add("doc-flags", WARN, "no command line in %s runs `%s`" % (doc, name), "consistency")
+    elif missing:
+        for item, named in missing:
+            if named:
+                report.add("doc-flags", FAIL, "%s is not in the help (%s)" % (item, checked), "consistency")
+            else:
+                report.add("doc-flags", WARN, "%s is not in the help (%s); the line does not name `%s`, "
+                           "so it may belong to another program" % (item, checked, name), "consistency")
+    else:
+        report.add("doc-flags", PASS, "%d command lines in %s use only flags the help lists" % (
+            lines, os.path.basename(doc)), "consistency")
+
+
+def probe(command, timeout, subs, no_args, json_args, docs=()):
     report = Report()
     env = dict(os.environ)
     env.pop("NO_COLOR", None)
@@ -256,10 +351,19 @@ def probe(command, timeout, subs, no_args, json_args):
         report.add("no-color", PASS, "NO_COLOR is respected on a terminal", "color")
 
     # subcommands
+    helps = [help_text] if help_returned else []
     for sub in subs:
         run = call(command + [sub, "--help"], timeout, env)
         if check_help(report, run, sub, "--help"):
             report.add("sub-help", PASS, "`%s --help` exits 0 and writes plain text to stdout" % sub, "help")
+        if not run.timed_out:
+            helps.append(run.out)
+    if subs:
+        check_unknown_sub(report, call(command + [UNKNOWN_SUB, "--help"], timeout, env), subs)
+
+    # documentation, opt-in
+    for doc in docs:
+        check_doc(report, doc, doc_name(command), helps, subs)
 
     # bare call, opt-in
     if no_args:
@@ -324,6 +428,7 @@ def build_parser():
             "  cli_probe.py -- mytool\n"
             "  cli_probe.py --sub init --sub run -- python3 mytool.py\n"
             "  cli_probe.py --json --json-args 'list --json' -- mytool\n"
+            "  cli_probe.py --sub plan --doc SKILL.md -- python3 scripts/tool.py\n"
             "\n"
             "Only --help, -h, --version and one unknown flag are run unless --sub,\n"
             "--no-args or --json-args ask for more. Exit 0: no failures. Exit 1: a\n"
@@ -337,11 +442,15 @@ def build_parser():
     parser.add_argument("--timeout", type=float, default=10.0, metavar="SECONDS",
                         help="time limit for each call of the target (default 10)")
     parser.add_argument("--sub", action="append", default=[], metavar="NAME",
-                        help="also check `COMMAND NAME --help`; repeat for more")
+                        help="also check `COMMAND NAME --help`, and once `COMMAND <unknown> --help`; "
+                             "repeat for more")
     parser.add_argument("--no-args", action="store_true",
                         help="also run COMMAND exactly as given after `--` (that call must be safe)")
     parser.add_argument("--json-args", metavar="ARGS",
                         help="also run COMMAND with ARGS and require JSON or JSON Lines on stdout")
+    parser.add_argument("--doc", action="append", default=[], metavar="PATH",
+                        help="check that every long flag the command lines in PATH pass to the program "
+                             "appears in its help (or a --sub help); repeat for more")
     parser.add_argument("command", nargs=argparse.REMAINDER, metavar="-- COMMAND [ARGS...]",
                         help="the program to probe, after `--`")
     return parser
@@ -358,6 +467,9 @@ def main(argv=None):
     if shutil.which(command[0]) is None:
         sys.stderr.write("cli_probe.py: cannot find `%s`; give a program on PATH or a path to one\n" % command[0])
         return 2
+    for doc in args.doc:
+        if not os.path.isfile(doc):
+            parser.error("--doc: no file at %s; give the path to a README or SKILL.md" % doc)
     if args.timeout <= 0:
         parser.error("--timeout must be greater than 0")
     json_args = None
@@ -368,7 +480,7 @@ def main(argv=None):
             parser.error("--json-args: %s" % exc)
     procguard.install_signal_handlers()
     try:
-        report = probe(command, args.timeout, args.sub, args.no_args, json_args)
+        report = probe(command, args.timeout, args.sub, args.no_args, json_args, args.doc)
     except SystemExit2 as exc:
         sys.stderr.write("cli_probe.py: %s\n" % exc)
         return 2

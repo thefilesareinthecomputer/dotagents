@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Table-driven tests for the ask-clipboard-reads PreToolUse hook.
-# Target: the repo's hooks/ask-clipboard-reads.sh by default; HOOK_UNDER_TEST points the
+# Target: the repo's hooks/claude-code/ask-clipboard-reads.sh, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the
 # run at a station copy such as ~/.claude/hooks/ask-clipboard-reads.sh.
 # Run: bash tests/station-hooks/test-ask-clipboard-reads.sh
 # Exit 0 = all green; nonzero = failures listed.
@@ -12,7 +12,8 @@
 set -u
 
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-HOOK="${HOOK_UNDER_TEST:-$REPO/hooks/ask-clipboard-reads.sh}"
+stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
+HOOK="${HOOK_UNDER_TEST:-$(python3 "$REPO/tests/hook_stage.py" --into "$stage" ask-clipboard-reads.sh)}"
 [ -f "$HOOK" ] || { echo "FATAL: hook not found at $HOOK"; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq required"; exit 2; }
 

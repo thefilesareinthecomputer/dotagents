@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 
-AGY_MODELS = ["gemini-4-argon-medium", "gemini-4-argon-high", "gemini-4-argon-low", "gemini-3.8-flash-high",
+AGY_MODELS = ["gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-carbon-low", "gemini-3.8-flash-high",
               "gemini-3.8-flash-medium", "gemini-3.8-flash-low", "claude-opus-5-5-high"]
 HANGER = ("import subprocess, sys, time\n"
           "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)', sys.argv[1]])\n"
@@ -110,7 +110,10 @@ def main(name: str) -> int:
                           "result": "fake failure" if fail else text, "usage": {"inputTokens": 100, "outputTokens": 20}}))
     elif name == "agy":
         # on failure the real CLI leaves `response` empty and puts the message in `error`
-        print(json.dumps({"status": "ERROR" if fail else "SUCCESS", "response": "" if fail else text,
-                          "error": "fake failure" if fail else None,
-                          "num_turns": 1, "usage": {"input_tokens": 100, "output_tokens": 20}}))
+        out = {"status": "ERROR" if fail else "SUCCESS", "response": "" if fail else text,
+               "error": "fake failure" if fail else None,
+               "num_turns": 1, "usage": {"input_tokens": 100, "output_tokens": 20}}
+        if spec.get("denied"):   # the real CLI ends a headless run at a refused action and still says SUCCESS
+            out["denied_actions"] = [{"action": a, "display_name": a} for a in spec["denied"]]
+        print(json.dumps(out))
     return 0

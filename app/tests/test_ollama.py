@@ -137,7 +137,7 @@ def test_base_accepts_loopback(monkeypatch):
     "https://ollama.com",
     "https://api.ollama.com/v1",
     "http://192.168.1.50:11434",
-    "http://my-gpu-box.local:11434",
+    "http://my-server.local:11434",
 ])
 def test_base_refuses_non_local(monkeypatch, url):
     monkeypatch.setenv("OLLAMA_URL", url)

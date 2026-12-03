@@ -2611,7 +2611,7 @@ def ingest(vault: Path, keep_previous: bool = False,
     con.commit()
     con.execute("INSERT INTO meta(key, value) VALUES ('manifest', ?)",
                 (fingerprint,))
-    reconcile_extractions(con)
+    reconcile_section_extractions(con)
     con.commit()
     con.close()
     if keep_previous:
@@ -2648,7 +2648,7 @@ def _section_on_line(sections: list[dict], line: int) -> str:
     return best
 
 
-def reconcile_extractions(con: sqlite3.Connection) -> None:
+def reconcile_section_extractions(con: sqlite3.Connection) -> None:
     """Judgments survive a rebuild; kg_core.reconcile_extractions has the
     rules. A section's hash is the one this ingest stored."""
     live = {r[0]: r[1] for r in con.execute(

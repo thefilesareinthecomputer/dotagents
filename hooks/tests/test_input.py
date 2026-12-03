@@ -73,7 +73,7 @@ class Tables(unittest.TestCase):
 
     def test_expand_matcher_keeps_class_order_and_reports_unmapped(self):
         m, unmapped = hi.expand_matcher("claude-code", ["file-read", "file-write", "shell", "search"])
-        self.assertEqual(m, "Read|Write|Edit|MultiEdit|NotebookEdit|Update|Create|Bash|Grep|Glob")
+        self.assertEqual(m, "Read|Write|Edit|MultiEdit|NotebookEdit|Bash|Grep|Glob")
         self.assertEqual(unmapped, [])
         m, unmapped = hi.expand_matcher("codex", ["file-read", "shell"])
         self.assertEqual(m, "Bash")

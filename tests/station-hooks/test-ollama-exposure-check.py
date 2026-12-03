@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the ollama_exposure_check.py SessionStart hook and its --report mode.
-Target: the repo's hooks/ollama_exposure_check.py by default; HOOK_UNDER_TEST points the
+Target: the repo's hooks/claude-code/ollama_exposure_check.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the
 run at a station copy such as ~/.claude/hooks/ollama_exposure_check.py.
 Run: python3 tests/station-hooks/test-ollama-exposure-check.py
 
@@ -23,8 +23,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-TARGET = Path(os.environ.get("HOOK_UNDER_TEST")
-              or Path(__file__).resolve().parents[2] / "hooks" / "ollama_exposure_check.py")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("ollama_exposure_check.py"))
 HEADER = ("Active Internet connections (including servers)\n"
           "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)  "
           "rxbytes txbytes rhiwat shiwat process:pid state options gencnt flags flags1 usecnt rtncnt fltrs\n")

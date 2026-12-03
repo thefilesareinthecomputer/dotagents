@@ -136,6 +136,11 @@ the outcome, not the accounting.
    - The title says what changed. It carries a version number only when the repo has a
      release rule of its own (a version file or tag scheme it documents) **and** the user
      asked for a release; an ordinary push is never a new version.
+   - The title becomes line 3 of the merge commit's message, and `develop`'s fast-forward
+     pushes that commit through the repo's message gate. Where the repo has one, check the
+     title before `gh pr create` (in the station's repos, write it to a file and run
+     `sanitize.py gate --message <file>`). A title the gate refuses leaves `develop` unable to
+     follow `main`. Name the skills or areas, not words that describe sensitivity.
    - The merge is part of the push the user directed; a merge the checks block is reported,
      never forced, and `--admin` is never used.
    - Never delete `develop` on merge; protection blocks it, and the repo setting stays off.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Table-driven tests for the guard-rm PreToolUse hook.
-# Target: the repo's hooks/guard-rm.sh by default; HOOK_UNDER_TEST points the run at
+# Target: the repo's hooks/claude-code/guard-rm.sh, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at
 # a station copy such as ~/.claude/hooks/guard-rm.sh (per-machine, seeded from SPEC-CLAUDE-CODE.md
 # §8). Run: bash tests/station-hooks/test-guard-rm.sh
 # Exit 0 = all green; nonzero = failures listed.
@@ -11,7 +11,8 @@
 set -u
 
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-HOOK="${HOOK_UNDER_TEST:-$REPO/hooks/guard-rm.sh}"
+stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
+HOOK="${HOOK_UNDER_TEST:-$(python3 "$REPO/tests/hook_stage.py" --into "$stage" guard-rm.sh)}"
 [ -f "$HOOK" ] || { echo "FATAL: hook not found at $HOOK"; exit 2; }
 
 pass=0; fail=0
@@ -86,6 +87,64 @@ check pass "quoted-rm-text"  'git commit -m "rm -rf / is dangerous"'
 check pass "quoted-in-echo"  'echo "rm -rf ~"'
 check pass "no-rm"           'git status'
 check pass "rmdir-empty"     'rmdir emptydir'
+
+# ---- delete forms other than rm: the main session is asked -------------------
+check ask  "find-delete"     'find /tmp/old -name "*.tmp" -delete'
+check ask  "git-clean"       'git clean -fdx'
+check ask  "rsync-delete"    'rsync -a --delete empty/ target/'
+check ask  "py-rmtree"       "python3 -c 'import shutil; shutil.rmtree(\"/tmp/old\")'"
+check pass "git-clean-dry"   'git clean -n'
+check pass "find-no-delete"  'find . -name "*.tmp"'
+
+# ---- subagents: deny outside this session's scratchpad -----------------------
+# A payload with agent_id is a subagent's call. Its recursive, glob, bulk and folder
+# deletes are refused outside /tmp/claude-<uid>/<slug>/<session-id>/scratchpad/;
+# inside that lane they pass. The session id and uid anchor the lane, as in
+# deny-bash-file-writes.sh, so another session's folder or the sibling tasks/ tree
+# (links into ~/.claude/projects) is never in it.
+SID="test-session-0001"
+UIDN=$(id -u)
+LANE="/private/tmp/claude-$UIDN/-x-proj/$SID/scratchpad"
+subcheck() {
+  local expected="$1" label="$2" cmd="$3" sid="${4:-$SID}"
+  local payload decision
+  payload=$(jq -cn --arg c "$cmd" --arg s "$sid" '{tool_name:"Bash",tool_input:{command:$c},agent_id:"a1b2c3",session_id:$s,cwd:"/tmp"}')
+  decision=$(printf '%s' "$payload" | bash "$HOOK" | jq -r '.hookSpecificOutput.permissionDecision // "pass"' 2>/dev/null)
+  [ -z "$decision" ] && decision="pass"
+  if [ "$decision" = "$expected" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [sub-$label] expected=$expected got=$decision :: $cmd"; fi
+}
+subcheck deny "rf-tmp"          'rm -rf /tmp/arbase'
+subcheck deny "rf-repo-dir"     'rm -r tasks/wip'
+subcheck deny "glob"            'rm *.log'
+subcheck deny "xargs"           'find . -name "*.pyc" | xargs rm -f'
+subcheck deny "rmdir"           'rmdir tasks/wip'
+subcheck deny "find-delete"     'find /tmp/old -delete'
+subcheck deny "git-clean"       'git clean -fdx'
+subcheck deny "rsync-delete"    'rsync -a --delete empty/ target/'
+subcheck deny "py-rmtree"       "python3 -c 'import shutil; shutil.rmtree(\"/tmp/old\")'"
+subcheck deny "lane-parent"     "rm -rf /private/tmp/claude-$UIDN/-x-proj/$SID"
+subcheck deny "lane-sibling"    "rm -rf /private/tmp/claude-$UIDN/-x-proj/$SID/tasks"
+subcheck deny "lane-dotdot"     "rm -rf $LANE/../tasks"
+subcheck deny "lane-other-sid"  "rm -rf $LANE/out" "another-session"
+subcheck deny "lane-quoted"     "rm -rf \"$LANE/out\""
+subcheck deny "lane-glob"       "rm -rf $LANE/*"
+subcheck deny "lane-mixed"      "rm -rf $LANE/out /tmp/arbase"
+subcheck deny "catastrophic"    'rm -rf ~'
+subcheck pass "lane-rf"         "rm -rf $LANE/out"
+subcheck pass "lane-tmp-alias"  "rm -rf /tmp/claude-$UIDN/-x-proj/$SID/scratchpad/build"
+subcheck pass "lane-rmdir"      "rmdir $LANE/empty"
+subcheck pass "single-file"     'rm stale.lock'
+subcheck pass "no-delete"       'git status'
+# the main session's lane delete passes too; with no session id in the payload the lane
+# cannot be anchored, so the delete is asked
+for row in "pass|$SID" "ask|"; do
+  want=${row%%|*}; sid=${row#*|}
+  got=$(jq -cn --arg c "rm -rf $LANE/out" --arg s "$sid" '{tool_name:"Bash",tool_input:{command:$c},session_id:$s}' | bash "$HOOK" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')
+  [ -z "$got" ] && got=pass
+  if [ "$got" = "$want" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [main-lane sid=$sid] expected=$want got=$got"; fi
+done
+out=$(jq -cn --arg c 'rm -rf /tmp/arbase' '{tool_name:"Bash",tool_input:{command:$c},agent_id:"a1",session_id:"s"}' | bash "$HOOK" | jq -r '.hookSpecificOutput.permissionDecisionReason')
+case "$out" in *scratchpad*) pass=$((pass+1));; *) fail=$((fail+1)); echo "FAIL [sub-reason-names-lane] $out";; esac
 
 # ---- non-Bash tools pass through untouched ----------------------------------
 out=$(printf '{"tool_name":"Read","tool_input":{"file_path":"/tmp/x"}}' | bash "$HOOK")

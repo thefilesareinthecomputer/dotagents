@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the peer_turn_no_dialog.py PreToolUse hook.
-Target: the repo's specs/claude-code/hooks/peer_turn_no_dialog.py by default; HOOK_UNDER_TEST
+Target: the repo's hooks/claude-code/peer_turn_no_dialog.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST
 points the run at a station copy such as ~/.claude/hooks/peer_turn_no_dialog.py.
 Run: python3 tests/station-hooks/test-peer-turn-no-dialog.py   (or via unittest discover)
 
@@ -18,7 +18,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or Path(__file__).resolve().parents[2] / "specs" / "claude-code" / "hooks" / "peer_turn_no_dialog.py")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("peer_turn_no_dialog.py"))
 
 
 def row(content, origin: dict | None = None, sidechain: bool = False, meta: bool = False) -> str:

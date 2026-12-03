@@ -49,7 +49,12 @@ alert is for changes with behavioral or safety consequences.
 python3 ~/.agents/skills/agent-cc-configs-sync/scripts/harness_probe.py          # what is installed; columns explained in Phase 2
 python3 ~/.agents/skills/agent-cc-configs-sync/scripts/seed.py plan --harness all
 python3 ~/.agents/skills/agent-cc-configs-sync/scripts/seed.py apply --harness <h> [--element <e>] [--key <k>]   # after the user approves that harness's plan
+python3 ~/.agents/skills/agent-cc-configs-sync/scripts/seed.py plan --harness claude-code --check   # exit 1: needs action, 0: none, 3: error
 ```
+
+`plan --check` (on `seed.py` and `seed_hooks.py`) exits 1 when anything needs the user, including a pointer to
+reconcile, a retired hook file or a retired deny or ask rule (a row's `retired_rules`) to remove by hand, and a
+missing prerequisite; the `seed_drift_check.py` SessionStart hook runs it once a day.
 
 `seed.py` reads `specs/<harness>/seed.json`, the machine-readable copy of that
 spec's Seeding table, and does what each row's shape says. The six shapes are
@@ -66,10 +71,12 @@ defined in `specs/SEEDING-SHAPES.md`.
 A harness with no binary on PATH and no config home is skipped as not
 installed, so one `plan --harness all` covers whatever the station has. The plan
 writes nothing. `apply` recomputes the plan, prints the diff it writes, and
-writes one harness at a time; `--element` limits it to one row and `--key` to
-named keys inside a `FRAGMENT` row. An object or list value is written whole,
-and the plan names the station-only entries that drops, except that a
-permissions deny list is always the union. An existing file is kept once as
+writes one harness at a time; `--element` (repeatable) limits it to the rows with
+that element name, and `--key` (repeatable) to named keys inside a `FRAGMENT`
+row. An element name is the plan's label without any `(also ...)` suffix, and an
+unknown one exits 2 with the valid names. An object or list value is written whole,
+and the plan names the station-only entries that drops, except that the
+permissions deny and ask lists are always the union. An existing file is kept once as
 `<name>.seed-bak`. Every persistent invariant 7 switch (Claude Code's
 `disableRemoteControl` and telemetry env, Codex's daemon and analytics keys,
 goose's and pi's telemetry) is one of these fragments.
@@ -85,7 +92,7 @@ also runs by hand (`bash ~/.agents/sync-skills.sh`). It is idempotent and never
 clobbers a real local entry. If it errors on a parent-level symlink, follow the
 message it prints. Hooks go through `seed_hooks.py`, which the `Hooks` row runs.
 
-With Claude Code in scope, `plan` and `apply` end with `prerequisites outside the
+With Claude Code in scope and no `--element` or `--key`, `plan` and `apply` end with `prerequisites outside the
 seed: N of M in place`: the station git hooks, the claude-mem API token, the
 private term list and, where local-security is installed, its nightly signature
 updates. The seeder applies none of them. Report the station as set up only when
@@ -109,7 +116,7 @@ where the switch lives.
 Stamp a station spec's version line from this output, never from memory.
 
 Hooks come next, and `seed_hooks.py` handles them. Their scripts come from two folders
-(the repository's `hooks/` and `specs/claude-code/hooks/`), and the `hooks` key
+(the repository's `hooks/` and `hooks/<harness>/`), and the `hooks` key
 of `settings.json` is generated from their manifests, so neither is a plain
 file diff.
 
@@ -125,13 +132,16 @@ records what it installed in `~/.claude/hooks/.seed-hooks.json`, so a later
 rename or retirement is reported rather than left running. A wiring diff that
 changes only grouping is not applied.
 
-The remaining rows of the spec's section 0 table (CLAUDE.md.example,
-statusline.sh, subagent-statusline.sh, keybindings.json) are `seed.py` rows,
-and the Phase 1 plan already showed each as in parity, absent or drifted. Ask
+The remaining rows of the spec's section 0 table are `seed.py` elements:
+`Rules` (CLAUDE.md.example), `Status lines` (statusline.sh and
+subagent-statusline.sh, applied together) and `Keybindings` (keybindings.json).
+The Phase 1 plan already showed each as in parity, absent or drifted. Ask
 the user which side wins for every drifted row in one pass rather than one
 prompt per file:
 
 - **Seed wins** - `apply --element <row>` writes the seed over the station file.
+  `<row>` is the element name without any `(also ...)` suffix; an unknown name
+  exits 2 and lists the valid ones.
 - **Station wins** - leave the station alone and record the delta as a pending
   spec edit for the user to make deliberately - never edit the spec seeds from
   inside this ritual.
@@ -146,7 +156,8 @@ whole-file overwrite is always wrong. The `Permissions and settings` row of
 (`model`, `effortLevel`, `theme`, `tui` and the rest) alone. `seed_hooks.py`
 wrote the `hooks` key in Phase 2. The `seed.py` plan lists each differing key
 with both values. Ask the user which to apply, then run
-`apply --element "Permissions and settings"` for the seed-wins keys; a
+`apply --element "Permissions and settings" --key <key>` once per seed-wins key
+(repeat `--key`; without it every key in the row is written); a
 station-wins key is a pending spec edit, as in Phase 2.
 
 The spec's section 7 explains what each block enforces; consult it before

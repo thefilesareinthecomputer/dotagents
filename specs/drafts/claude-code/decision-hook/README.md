@@ -27,7 +27,7 @@ DECISION_HOOK_HARNESS=1 python3 -m unittest discover -s ~/.agents/specs/drafts/c
 
 ## Wiring
 
-Until `tasks/SPEC-DECISION-HOOK.md` records the judgment clearing recall and the base-rate budget on real labels, this folder stays in `specs/drafts/`, and no station copies, configures or wires it. After the judgment passes, wiring is the user's call on each machine. The snippet below is what that wiring will look like once it has moved to `specs/claude-code/hooks/` and the station copy exists.
+Until `tasks/SPEC-DECISION-HOOK.md` records the judgment clearing recall and the base-rate budget on real labels, this folder stays in `specs/drafts/`, and no station copies, configures or wires it. After the judgment passes, wiring is the user's call on each machine. The snippet below is what that wiring will look like once it has moved to `hooks/claude-code/` and the station copy exists.
 
 The hook entries read the harness payload on stdin:
 

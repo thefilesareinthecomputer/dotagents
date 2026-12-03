@@ -36,6 +36,9 @@ These came out of reviewing the first four tables, where three rows would have c
   A row that cannot name its keys is `N/A` pending a probe, never a fragment "of the relevant part".
 - **Widening keys move only in the restrictive direction.**
   Trust lists, URL allowlists and permission modes may be seeded tighter, never looser, and a blanket-allow value is never seeded.
+- **A seeded deny or ask list is a union, so a seed never removes a rule.**
+  The seeder writes the seed's rules plus every rule the station already holds; dropping a rule from the seed leaves it on every station.
+  A rule the seed drops goes into the row's `retired_rules` (`{"deny": [...], "ask": [...]}`), and `seed.py plan --check` then names it on any station that still holds it, for the user to remove by hand: removing a restriction is the user's change, never the seeder's.
 - **A row that grants trust bounds its scope.**
   Trusting a path grants it to everything beneath, so only a specific target is ever written and no ancestor of a home or multi-repo directory is eligible.
 - **An unverified location is not a row.**

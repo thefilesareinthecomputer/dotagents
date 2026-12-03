@@ -75,6 +75,17 @@ class Base(unittest.TestCase):
 
 
 class RunTests(Base):
+    def test_a_quick_child_is_not_held_for_a_poll_tick(self):
+        # The watchdog blocks on the child with a timeout, so a child that exits at once is seen
+        # at once; sleeping a whole POLL between checks added up to 0.2 s to every guarded call.
+        best = min(self._timed_true() for _ in range(3))
+        self.assertLess(best, procguard.POLL * 0.9, f"fastest of 3 guarded `true` calls took {best:.3f} s")
+
+    def _timed_true(self) -> float:
+        started = time.monotonic()
+        procguard.run(["/usr/bin/true"], timeout=10)
+        return time.monotonic() - started
+
     def test_output_and_status(self):
         p = procguard.run([PY, "-c", "print(42)"], timeout=10, capture_output=True, text=True)
         self.assertEqual((p.returncode, p.stdout), (0, "42\n"))
@@ -231,7 +242,11 @@ class CommandLineTests(Base):
         cmd = f"{PY} {SCRIPT} --timeout 300 --grace 0.5 -- {PY} -c \"{SPAWNER}\" {self.token}; true"
         shell = subprocess.Popen(["/bin/sh", "-c", cmd], stdin=subprocess.DEVNULL)
         self.addCleanup(lambda: shell.poll() is None and shell.kill())
-        self.assertTrue(wait_for(lambda: len(tagged(self.token)) >= 2), "spawner never started")
+        # The shell and the watchdog carry the token from their first instant, so two tagged
+        # processes can mean the watchdog has not read its parent yet; killing the shell then
+        # makes launchd its parent and the test races. Four (shell, watchdog, spawner and its
+        # child) means the watchdog started the command, which it does after reading its parent.
+        self.assertTrue(wait_for(lambda: len(tagged(self.token)) >= 4), "spawner never started")
         shell.kill()
         shell.wait(5)
         self.assert_gone(8)

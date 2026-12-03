@@ -46,6 +46,9 @@ These rules are the ones callers break on most. The full standard, with the sour
 - stdout holds the result and nothing else. Progress, warnings, errors and prompts go to stderr.
 - Exit 0 on success, 2 on a usage error, 1 or a documented code on failure.
 - An error names what was wrong and the next thing to do. A usage error never shows a stack trace.
+- A refusal says why and what to do instead: the allowed command, the opt-in flag, or who approves. A value outside a fixed set is refused with the valid values listed.
+- A selector that matches nothing is a usage error, never an exit 0 with nothing done.
+- Every name the program prints is accepted back verbatim as input, and the documents that wrap it use only the flags its help lists (section 15, consistency).
 - Color and progress appear only on a terminal, and never when `NO_COLOR` is set to a non-empty value.
 - With stdin closed or piped, the program returns. Every prompt has a flag, and `--no-input` turns prompts off.
 - Anything that writes offers `--dry-run`. Anything that destroys asks first, and needs `--force` without a terminal.
@@ -66,6 +69,7 @@ EXECUTE the probe; do not read it to learn the rules.
 python3 scripts/cli_probe.py -- COMMAND [ARGS...]
 python3 scripts/cli_probe.py --sub init --sub run -- COMMAND
 python3 scripts/cli_probe.py --no-args --json-args 'list --json' -- COMMAND
+python3 scripts/cli_probe.py --sub plan --sub apply --doc SKILL.md -- python3 tool.py
 ```
 
 `scripts/cli_probe.py` is relative to the folder this file is in; call it by its full path from wherever the program lives. It needs `python3` and the `procguard.py` beside it.
@@ -75,11 +79,12 @@ One check runs the program on a pseudo-terminal, a stand-in that makes the progr
 
 **Before the first probe, confirm the program parses its arguments.** A script with no argument parser may do its real work when called with `--help` or an unknown flag. Read its entry point first. A parser is anything that rejects an unknown flag before the work starts: `argparse`, `getopts`, a command framework, or a hand-written check. When there is none, that is the first finding, and the probe waits until one exists. Check too that `-h` and `--version` either mean help and version or are not defined: a program where `-h` means "host" or "halt" would act on the probe's call.
 
-By default the probe makes five calls, each with stdin at end-of-file and a 10-second limit: `--help`, `-h`, `--version`, one unknown flag, and `--help` once more on a pseudo-terminal with `NO_COLOR=1`. It removes `NO_COLOR`, `FORCE_COLOR` and `CLICOLOR_FORCE` from the environment for the other four.
+By default the probe makes five calls, each with stdin at end-of-file and a 10-second limit: `--help`, `-h`, `--version`, one unknown flag, and `--help` once more on a pseudo-terminal with `NO_COLOR=1` (skipped when the first `--help` never returned or no pseudo-terminal exists). It removes `NO_COLOR`, `FORCE_COLOR` and `CLICOLOR_FORCE` from the environment for the other four.
 
 | Option | Effect | Use when |
 |---|---|---|
-| `--sub NAME` | Also runs `COMMAND NAME --help` | The program has subcommands; repeat per subcommand |
+| `--sub NAME` | Also runs `COMMAND NAME --help`, and once `COMMAND <unknown> --help` to see the valid names listed | The program has subcommands; repeat per subcommand |
+| `--doc PATH` | Reads PATH and runs nothing more: each long flag in its command lines must appear in the help or a `--sub` help. A command line is one that names the last word of COMMAND without its folder (`tool.py` for `-- python3 scripts/tool.py`). Repeat for more documents | The program ships a README or SKILL.md; pass every subcommand with `--sub` so table rows like `` `plan [--x]` `` count. A row that does not name the program only warns, since another program in the document may share the subcommand |
 | `--no-args` | Also runs `COMMAND` exactly as given after `--` | That call changes nothing and starts nothing heavy |
 | `--json-args 'ARGS'` | Also runs `COMMAND ARGS` and requires JSON on stdout | `ARGS` is a read-only call |
 | `--timeout SECONDS` | Changes the limit for each call | The program is slow to start |
@@ -94,13 +99,13 @@ Each line of the report is a status, a check name, and what was seen.
 |---|---|---|
 | `FAIL` | A rule is broken | Fix it |
 | `WARN` | A judgment call, such as no example in the help or no `-h` | Fix it, or say why it stands |
-| `SKIP` | The `no-color` check could not run: no pseudo-terminal, the program would not start on one, or `--help` never returned there | Report it as not checked |
+| `SKIP` | A check could not run: for `no-color`, no pseudo-terminal, or a `--help` that never returned, piped or there; for `doc-flags`, no help text came back | Report it as not checked |
 | `PASS` | The check held | Nothing |
 
 With `--json` the statuses are lowercase, and the report has `command`, `results` and `summary`. Each result's `rule` is a section name in `references/standard.md`.
 The probe exits 0 with no failures, 1 with a failure, 2 when it was called wrongly, and 130 on Ctrl-C.
 
-The probe sees only the surface, and it is lenient where a rule needs judgment. It accepts any nonzero code for a usage error and notes when it is not 2. It does not test `TERM=dumb` or `--no-color`. It cannot check that a result is correct, that `--dry-run` matches the real run, that a destructive command asks first, or how a session program behaves once inside. Check those by running the program, and say which ones were checked.
+The probe sees only the surface, and it is lenient where a rule needs judgment. It accepts any nonzero code for a usage error and notes when it is not 2. It does not test `TERM=dumb` or `--no-color`. It cannot check that a result is correct, that `--dry-run` matches the real run, that a destructive command asks first, or how a session program behaves once inside. Nor can it check that the names the program prints are accepted back, that an empty selection fails, or that a refusal names a working next step; check those by feeding the program its own output and a name it does not have. Check all of these by running the program, and say which ones were checked.
 
 ## 4. Report
 

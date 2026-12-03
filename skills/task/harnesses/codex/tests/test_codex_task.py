@@ -10,6 +10,9 @@ through the worktree path, the fake's own children through the tag it gives them
 Process assertions look only at processes with that token, and tearDown kills only those.
 """
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -17,10 +20,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "scripts" / "codex_task.py"
@@ -50,6 +55,46 @@ def wait_for(cond, limit=20.0):
             return True
         time.sleep(0.1)
     return cond()
+
+
+# Git here sees no global or system config, so a station's core.hooksPath cannot run its commit
+# hooks on every fixture commit and every commit the script makes (about 0.4 s each).
+GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+           "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com"}
+_MODULE: list = []
+
+
+def watch_for(token: str) -> threading.Event:
+    """An event set once the fake's sleeping child (its `time.sleep(120)` command carrying
+    `token`) is seen running, within 5 s, so a kill check shows the process it expects gone
+    ever existed. The fake itself also carries the token, so it alone does not count."""
+    seen = threading.Event()
+
+    def watch():
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not seen.is_set():
+            if any("time.sleep(120)" in cmd for _, cmd in tagged(token)):
+                seen.set()
+            time.sleep(0.05)
+    threading.Thread(target=watch, daemon=True).start()
+    return seen
+
+
+def script_module():
+    """codex_task.py loaded once in this process, for the cases that call it directly."""
+    if not _MODULE:
+        spec = importlib.util.spec_from_file_location("codex_task_in_process", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _MODULE.append(mod)
+    return _MODULE[0]
+
+
+def setUpModule():
+    patch = mock.patch.dict(os.environ, GIT_ENV)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)     # runs even when module setup fails partway
 
 
 class Base(unittest.TestCase):
@@ -270,10 +315,47 @@ class TestProcessControl(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assert_gone(5)
 
+    # The CLI refuses a --timeout under 30 s, so the timeout cases call the spawn function
+    # in-process with a 1 s deadline, and the exit-code wiring is covered with spawn patched.
+    def spawn_in_process(self, mode: str, prompt: str = "brief"):
+        mod = script_module()
+        run_dir = self.tmp / "run"
+        (run_dir / "ws").mkdir(parents=True)
+        home = self.tmp / "inproc-home"
+        home.mkdir()
+        with mock.patch.dict(os.environ, dict(self.env, FAKE_CODEX_MODE=mode)):
+            argv = mod.build_argv(run_dir / "ws", mod.DEFAULT_MODEL, mod.DEFAULT_EFFORT, run_dir / "last.txt")
+            started = time.monotonic()
+            rc, reason = mod.spawn_codex(argv, prompt, run_dir, 1, home)
+        return reason, time.monotonic() - started
+
     def test_timeout_kills_process_group(self):
-        r = self.run_task(mode="child-sleep", extra=["--timeout", "30"])
-        self.assertEqual(r.returncode, 5, r.stderr)
+        seen = watch_for(self.token)
+        reason, took = self.spawn_in_process("child-sleep")
+        self.assertEqual(reason, "timeout")
+        self.assertLess(took, 10)
+        self.assertTrue(seen.wait(5), "the fake's child was never seen running, so the kill check proves nothing")
         self.assert_gone(5)
+
+    def test_a_timeout_exits_5_and_is_reported(self):
+        mod = script_module()
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(mod, "spawn_codex", return_value=(-15, "timeout")) as spawn, \
+                mock.patch.object(mod.procguard, "install_signal_handlers"), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = mod.main(["run", "--repo", str(self.repo), "--allow", "src/allowed.py",
+                           "--brief", str(self.brief), "--timeout", "45"])
+        self.assertEqual(spawn.call_args.args[3], 45, "--timeout must reach the spawn deadline")
+        self.assertEqual(rc, 5, out.getvalue())
+        self.assertIn("exit 5", out.getvalue())
+        rpt, _ = self.report()
+        self.assertEqual(rpt["exit_reason"], "timeout")
+
+    def test_a_timeout_under_30_seconds_is_refused(self):
+        r = self.run_cmd("run", "--repo", str(self.repo), "--allow", "src/allowed.py", "--brief", str(self.brief),
+                         "--timeout", "29")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("--timeout must be between 30 and 1800 seconds", r.stderr)
 
     def assert_signal_stops_everything(self, sig):
         proc = self.start_run()
@@ -295,21 +377,15 @@ class TestProcessControl(Base):
         self.assert_signal_stops_everything(signal.SIGKILL)
 
     def test_fast_timeout(self):
-        env = dict(self.env, FAKE_CODEX_MODE="sleep", FAKE_CODEX_SLEEP="120")
-        r = subprocess.run([sys.executable, str(SCRIPT), "run", "--repo", str(self.repo),
-                            "--allow", "src/allowed.py", "--brief", str(self.brief), "--timeout", "30"],
-                           env=env, text=True, capture_output=True, timeout=70)
-        self.assertEqual(r.returncode, 5, r.stderr)
-        rpt, _ = self.report()
-        self.assertEqual(rpt["exit_reason"], "timeout")
+        reason, took = self.spawn_in_process("sleep")
+        self.assertEqual(reason, "timeout")
+        self.assertLess(took, 10)
 
     def test_undrained_stdin_still_times_out(self):
-        self.brief.write_text("x" * 300_000)  # well past the pipe buffer
-        env = dict(self.env, FAKE_CODEX_MODE="bigprompt")
-        r = subprocess.run([sys.executable, str(SCRIPT), "run", "--repo", str(self.repo),
-                            "--allow", "src/allowed.py", "--brief", str(self.brief), "--timeout", "30"],
-                           env=env, text=True, capture_output=True, timeout=70)
-        self.assertEqual(r.returncode, 5, r.stderr)
+        # A prompt well past the pipe buffer, to a Codex that never reads stdin.
+        reason, took = self.spawn_in_process("bigprompt", prompt="x" * 300_000)
+        self.assertEqual(reason, "timeout")
+        self.assertLess(took, 10)
 
     def test_noread_stdin_does_not_hang(self):
         r = self.run_task(mode="noread")
@@ -550,6 +626,10 @@ class TestDaemonReaper(Base):
         proc = subprocess.Popen([sys.executable, "-c", "import sys, time; time.sleep(120)",
                                  *argv_tag.split()], start_new_session=True)
         (home / "app-server-daemon" / "daemon.pid").write_text(json.dumps({"pid": proc.pid}))
+        # Reap it the moment it dies, as the system reaps a real daemon: an unreaped child of
+        # this test stays a zombie, and the reaper's liveness probe then waits out its 5 s grace.
+        threading.Thread(target=proc.wait, daemon=True).start()
+
         def stop():
             if proc.poll() is None:
                 proc.kill()

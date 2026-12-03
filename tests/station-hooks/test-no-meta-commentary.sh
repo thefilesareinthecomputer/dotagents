@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for the no-meta-commentary pair: no-meta-commentary.sh (PreToolUse) and
 # no-meta-commentary-check.sh (PostToolUse).
-# Target: the repo's hooks/no-meta-commentary.sh and no-meta-commentary-check.sh by default;
+# Target: the repo's hooks/claude-code/no-meta-commentary.sh and no-meta-commentary-check.sh, staged as a
+# station holds them (tests/hook_stage.py), by default;
 # PRE_UNDER_TEST and POST_UNDER_TEST point the run at station copies under ~/.claude/hooks/.
 # Run: bash tests/station-hooks/test-no-meta-commentary.sh
 #
@@ -15,12 +16,14 @@
 set -u
 
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-PRE="${PRE_UNDER_TEST:-$REPO/hooks/no-meta-commentary.sh}"
-POST="${POST_UNDER_TEST:-$REPO/hooks/no-meta-commentary-check.sh}"
+stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
+staged="$(python3 "$REPO/tests/hook_stage.py" --into "$stage" no-meta-commentary.sh)"   # one stage holds both hooks
+PRE="${PRE_UNDER_TEST:-$staged}"
+POST="${POST_UNDER_TEST:-${staged%/*}/no-meta-commentary-check.sh}"
 for h in "$PRE" "$POST"; do [ -f "$h" ] || { echo "FATAL: hook not found at $h"; exit 2; }; done
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq required"; exit 2; }
 
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp" "$stage"' EXIT
 # Isolate the state dir so a test run cannot touch the real one.
 export XDG_STATE_HOME="$tmp/state"
 

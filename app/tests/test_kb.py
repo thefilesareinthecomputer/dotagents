@@ -90,10 +90,13 @@ def test_reindex_returns_stats_shape():
 # disk the enumeration misses is reported, so a regression is loud.
 
 def _git(vault, *argv):
+    # No global or system config: a station's core.hooksPath would run its commit hooks here.
+    import os
     import subprocess
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     subprocess.run(["git", "-C", str(vault), "-c", "user.email=t@t",
                     "-c", "user.name=t", *argv],
-                   check=True, capture_output=True)
+                   check=True, capture_output=True, env=env, timeout=60)
 
 
 def test_parity_clean_vault_reports_nothing(tmp_path):

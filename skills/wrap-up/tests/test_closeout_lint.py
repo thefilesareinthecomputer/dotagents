@@ -254,8 +254,9 @@ class TestIdentifiers(LintCase):
     def test_live_credential_prefixes_fail_unconditionally(self) -> None:
         # Split so this fixture does not trip the sweep on its own file. The
         # unconditional-FAIL path is the load-bearing half of the credential
-        # check, so it is pinned rather than left to a manual probe.
-        for token in ("AKIA" + "IOSFODNN7EXAMPLE",
+        # check, so it is pinned rather than left to a manual probe. The AWS
+        # key is not the vendor's documentation key, which sanitize allows.
+        for token in ("AKIA" + "J4QW7ZK2M9XB5TRN",
                       "ghp_" + "a" * 36,
                       "sk-ant-api03-" + "b" * 40):
             with self.subTest(token=token[:8]):

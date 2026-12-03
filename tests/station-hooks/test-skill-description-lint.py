@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the skill_description_lint.py PostToolUse hook.
-Target: the repo's hooks/skill_description_lint.py by default; HOOK_UNDER_TEST points the run
+Target: the repo's hooks/claude-code/skill_description_lint.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run
 at a station copy such as ~/.claude/hooks/skill_description_lint.py (seeded per SPEC-CLAUDE-CODE.md §8).
 Run: python3 tests/station-hooks/test-skill-description-lint.py
 
@@ -19,7 +19,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or Path(__file__).resolve().parents[2] / "hooks" / "skill_description_lint.py")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("skill_description_lint.py"))
 CHECKER = Path(__file__).resolve().parents[2] / "skills" / "skill-authoring" / "scripts" / "check_descriptions.py"
 
 

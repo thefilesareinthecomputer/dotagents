@@ -308,7 +308,7 @@ def allowed_tools() -> str:
 # anything: critical refuses the run.
 SEAT = "support-local"
 GATE_PREFIX = "brain-gate: memory-pressure"
-GATE_HOOKS = (Path.home() / ".claude" / "hooks" / "memory_pressure_gate.py", HERE.parent.parent.parent / "hooks" / "memory_pressure_gate.py")
+GATE_HOOKS = (Path.home() / ".claude" / "hooks" / "memory_pressure_gate.py", HERE.parent.parent.parent / "hooks" / "claude-code" / "memory_pressure_gate.py")
 
 
 def gate_check() -> str | None:

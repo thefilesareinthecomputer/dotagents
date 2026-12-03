@@ -72,7 +72,7 @@ class ArgumentParser(argparse.ArgumentParser):
     """Report argument errors on one line without a usage preamble."""
 
     def error(self, message: str) -> None:
-        self.exit(2, "error: " + " ".join(message.splitlines()) + "\n")
+        self.exit(2, "error: " + " ".join(message.splitlines()) + f"; see {self.prog} --help\n")
 
 
 def main() -> int:

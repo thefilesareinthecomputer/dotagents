@@ -142,7 +142,8 @@ class TestSecrets(unittest.TestCase):
         counts = {}
         self.assertEqual(sz.scrub_text(f"blob {key} end", set(), counts), "blob [SECRET] end")
         self.assertEqual(counts, {"secret-encoded": 1})
-        mail = base64.b64encode(b"write to someone@example.test today").decode()
+        # a non-reserved domain: a reserved example address passes every mode by design
+        mail = base64.b64encode(b"write to someone" + b"@" + b"zorbmail.io today").decode()
         counts = {}
         self.assertEqual(sz.scrub_text(f"blob {mail} end", set(), counts), "blob [EMAIL] end")
         self.assertEqual(counts, {"email-encoded": 1})
@@ -163,7 +164,7 @@ class TestSecrets(unittest.TestCase):
 class TestCustomChecks(unittest.TestCase):
     def test_email(self):
         counts = {}
-        out = sz.scrub_text("mail someone@example.test now", set(), counts)
+        out = sz.scrub_text("mail someone" + "@" + "zorbmail.io now", set(), counts)
         self.assertEqual(out, "mail [EMAIL] now")
         self.assertEqual(counts, {"email": 1})
 

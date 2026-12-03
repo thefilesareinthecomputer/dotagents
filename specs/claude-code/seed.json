@@ -10,11 +10,13 @@
      "keys": ["permissions", "env", "statusLine.type", "statusLine.command", "subagentStatusLine.type",
               "subagentStatusLine.command", "enabledPlugins", "extraKnownMarketplaces",
               "disableRemoteControl", "enableArtifact", "deniedMcpServers", "cleanupPeriodDays",
-              "crossSessionInbound", "idleCompaction", "attribution", "autoUpdatesChannel"]},
+              "crossSessionInbound", "idleCompaction", "attribution", "autoUpdatesChannel"],
+     "retired_rules": {"deny": ["Grep(**/.env)", "Grep(**/.env.*)", "Grep(~/.claude/private/**)"]}},
     {"element": "Hooks", "shape": "COPY", "path": "~/.claude/hooks/", "via": "seed_hooks"},
     {"element": "Status lines", "shape": "COPY", "path": "~/.claude/statusline.sh", "source": "specs/claude-code/statusline.sh"},
     {"element": "Status lines", "shape": "COPY", "path": "~/.claude/subagent-statusline.sh", "source": "specs/claude-code/subagent-statusline.sh"},
     {"element": "Keybindings", "shape": "COPY", "path": "~/.claude/keybindings.json", "source": "specs/claude-code/keybindings.json"},
+    {"element": "Path-scoped rules", "shape": "COPY", "path": "~/.claude/rules/tests.md", "source": "specs/claude-code/rules/tests.md"},
     {"element": "claude-mem settings", "shape": "FRAGMENT", "path": "~/.claude-mem/settings.json", "format": "json-flat",
      "if_present": true,
      "keys": {"CLAUDE_MEM_RUNTIME": "worker",
@@ -53,8 +55,6 @@
               "CLAUDE_MEM_CHROMA_PROCESS_NICE": "10",
               "CLAUDE_MEM_CHROMA_MAX_THREADS": "4"}},
     {"element": "claude-mem telemetry", "shape": "FRAGMENT", "path": "~/.claude-mem/telemetry.json", "format": "json-flat",
-     "if_present": true, "keys": {"enabled": false}},
-    {"element": "claude-mem uvx wrapper", "shape": "COPY", "path": "~/.claude-mem/bin/uvx",
-     "source": "specs/claude-code/claude-mem/uvx", "mode": "0755"}
+     "if_present": true, "keys": {"enabled": false}}
   ]
 }

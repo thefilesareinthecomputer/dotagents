@@ -8,10 +8,12 @@ disable-model-invocation: true
 
 One question goes to every member of the panel (your seats file, else five shipped seats), in three stages: independent answers, blind
 peer ranking, and a chair's synthesis. The chair rules on the disagreements with
-the files as evidence; the tally is a signal and never decides the answer. Each
-member runs through
-`agent-review`'s one-shot path, the files inlined into one call with no tools;
-this skill adds the fan-out, the blinding, the tally and the chair.
+the files as evidence; the tally is a signal and never decides the answer. By
+default each member runs in library mode: its brief points at the staged files
+(a manifest of paths, sizes and reasons), and it reads them in its own folder
+through agent-review's six library tools. `--inline` is the older path, with the
+files inlined into one call and no tools. This skill adds the fan-out, the
+blinding, the tally and the chair.
 
 The conference is a bias-control and capability-composition mechanism. Models
 bring different trained priors, blind spots, reasoning habits and strengths.
@@ -78,8 +80,38 @@ is a full interview:
    `question.md`. For a code review, fill agent-review's
    `references/code-review-brief.md` instead so every member gets the same
    correctness, safety, simplification and tests questions.
-6. Propose the complete file list, including `intent.md`, and wait for the
-   user's approval. The panel sees those files and nothing else. Pass the
+   `question.md` is the seats' whole mission, since the files are only pointed at.
+   State the decision, what a complete answer covers, what is out of scope, and
+   where to start: the two or three files or symbols that matter most, named.
+   The seats are told to run about five targeted searches, so a precise question
+   decides what they read.
+6. Build the bundle deliberately. Stage only what the question needs: every staged
+   file is one the seats may spend their searches and reads on. The driving agent, which chairs by default, names
+   every file and sets the plan. It and a Sonnet `reader` helper use the `kg` skill
+   to pick only the sections that bear on the question: code by symbol or line range
+   (code-kg `symbols`, `read <file:A-B>`, `related`), docs and research by heading
+   (markdown-kg `sections`). Pass an excerpt as `--file path:START-END[,START-END]`;
+   members see only those lines, numbered as in the whole file, so they still cite
+   `path:line`. Whole files are for files short enough to read whole. In library
+   mode only the brief has to fit a seat's window, so the size check is the brief
+   plus a working reserve. With `--inline`, the check builds the worst case (stage 1,
+   then stage 2 with every answer at `--stage1-max-words`) and refuses a bundle that
+   would overflow any seat's window, naming the seat and the cut needed. A headless
+   chair and an inline brainstorm round read more and are checked at their own call,
+   as every call is.
+   Each file's `reason` in the bundle manifest reaches the seats: their brief's
+   manifest lists every staged file with its lines, size and why it is there.
+   The reliable way is `bundle`: it stages the candidate files through sanitize into
+   `<dir>/stage/`, builds a `kg` graph there (`.kg/`, never sent to a seat), writes
+   `manifest.json` (path, ranges or `whole`, lines, tokens, reason per file) and prints
+   the tokens per file, per seat for stages 1 and 2, and for the run, flagging whole
+   files over 300 lines as excerpt candidates. Query the staged graph
+   (`kg.py search <dir>/stage "..."`), give every entry a reason, narrow ranges in the
+   manifest, run `bundle --refresh <dir>`, and show the user that report.
+   Propose the complete file list, with its ranges and `intent.md`, and wait for the
+   user's approval. `run --manifest <dir>/manifest.json` then runs in the bundle folder on
+   the stage as built: it refuses an entry without a reason or a manifest that differs from
+   the stage, and takes no `--file`, `--intent`, `--intent-mode`, `--root` or `--out`. The panel sees that material and nothing else. Pass the
    confirmed record separately as `--intent <intent.md>` and declare its mode
    with `--intent-mode full|expedited|skipped` so the run records, stages and
    publishes it as first-class conference provenance.
@@ -98,28 +130,37 @@ the work.
 
 ```
 python3 ~/.agents/skills/agent-conference/scripts/conference.py check \
-    [--members ...] [--model ...] [--effort ...] [--chair session|<seat>]       # the ready check alone
+    [--light | --heavy | --all | --members ...] [--model ...] [--effort ...] [--chair session|<seat>]   # the ready check alone
 python3 ~/.agents/skills/agent-conference/scripts/conference.py seats [--init]   # your panel and its source
 python3 ~/.agents/skills/agent-conference/scripts/conference.py models [--members ...] [--docs] [--json]
     # each seat's pin against its harness's live model list; no model call
 python3 ~/.agents/skills/agent-conference/scripts/conference.py run \
-    --question <file|-> [--question <file>...] --file <path> [--file <path>...] [--root <dir>] \
+    --question <file|-> [--question <file>...] --file <path>[:START-END] [--file ...] [--root <dir>] \
     --intent <intent.md> [--intent-mode full|expedited|skipped] \
-    [--members claude,codex,cursor,antigravity,glm] [--model cursor=grok-4.7 --model glm=glm-5.3:cloud ...] \
+    [--light | --heavy | --all | --members claude,codex,...] [--brainstorm] \
+    [--model cursor=grok-4.7 --model glm-5-3-flash=glm-5.3:cloud ...] \
     [--effort xhigh | --effort gpt=ultra ...] [--stage2-effort medium] [--out <dir>] [--topic SLUG] [--reviews-dir <dir>] \
     [--no-sanitize] [--chair session|<seat>] [--timeout 1500] \
-    [--stage1-max-words 3000] [--condenser <seat|harness=model>] [--lightning]
+    [--stage1-max-words 3000] [--condenser <seat|harness=model>] [--library | --inline]
+python3 ~/.agents/skills/agent-conference/scripts/conference.py probe [--members ...] [--model ...] [--effort ...] [--fresh]
+    # library mode's gate: one judged call per harness whose probe does not already hold
+python3 ~/.agents/skills/agent-conference/scripts/conference.py bundle --out <new dir> --intent <intent.md> \
+    --file <path>[:START-END] [--file ...] [--root <dir>] [--light | --members ...] [--chair ...]   # stage, index, report
+python3 ~/.agents/skills/agent-conference/scripts/conference.py bundle --refresh <bundle dir>   # after editing manifest.json
+python3 ~/.agents/skills/agent-conference/scripts/conference.py run --question <file> --manifest <bundle dir>/manifest.json [panel flags]
 python3 ~/.agents/skills/agent-conference/scripts/conference.py resume --run <dir>     # after the user's file is written
-python3 ~/.agents/skills/agent-conference/scripts/conference.py lightning --run <dir>  # the optional last round; rerun to publish a session chair's summary
+python3 ~/.agents/skills/agent-conference/scripts/conference.py lightning --run <dir>  # the round, after every topic's checks.md; rerun to publish a summary
 python3 ~/.agents/skills/agent-conference/scripts/conference.py tally --run <dir>       # from the stored ballots; prints what changed
 python3 ~/.agents/skills/agent-conference/scripts/conference.py finalize --run <dir>    # publish the session chair's synthesis.md
 python3 ~/.agents/skills/agent-conference/scripts/conference.py clean [--run <dir> | --older-than-days 14]
 ```
 
 Give the Bash call a timeout above three times `--timeout`, five times with
-`--lightning` and a headless chair. The round adds up to two of the run's `--timeout`
-(the seats, then a headless chair) to whichever call closes the last topic: a `finalize`
-needs above twice, a `resume` its remaining stages plus two, and `lightning --run` twice. The stages run in
+`--brainstorm` and a headless chair, which makes a checks call, the round, a synthesis call
+per topic and a summary call. With a session chair `run` stops before the round; give
+`lightning --run` a timeout above twice `--timeout` (the seats, then a headless chair's
+synthesis calls). A `finalize` or `resume` that closes the last topic after the round needs one
+more `--timeout` for a headless summary. The stages run in
 sequence, the members within a stage in parallel. A full run takes ten to forty
 minutes and spends on four paid plans and two metered cloud tags at once; keep
 the Mac awake with `caffeinate -i` or a sleeping laptop stalls the vendors'
@@ -141,6 +182,62 @@ connections.
   verbatim, driving-agent interpretation, collateral and confirmation sections.
   It may also appear in `--file`; the conference records it once. Its
   north-star section is the conflict-resolution anchor for every stage.
+- **Library mode is the default** (`--library` names it; `--inline` is the older
+  path). No files are inlined, so material larger than the smallest seat's window
+  still reaches every seat. Each model seat gets a private folder per stage,
+  `<run>/library/<stage>/<seat>/`. It holds:
+  - a copy of the stage;
+  - the brief at `_conference/brief.md`;
+  - the pointer manifest at `_conference/manifest.md` (each file's lines, size and
+    reason), which is also in the brief;
+  - in stage 2, that reviewer's answers under its own labels
+    (`_conference/answers/A.md`, ...);
+  - a kg graph over all of it;
+  - `_conference/work/`.
+
+  The brief tells the seat to start from the manifest and run about five
+  targeted searches. In the lightning round, the seat's own notes from stages 1
+  and 2 are in `_conference/notes/`. Stage 2 never gets its stage-1 notes, since
+  they could show which blinded answer is its own.
+  - The seat's only tools are `list_files`, `search`, `outline`, `open`, `read`
+    (paged, with `next_start`) and `write` (markdown into `work/` only). Each result
+    is capped at 4% of the seat's window (500 to 6,000 tokens), so a small-window
+    seat reads in pages and keeps notes in `work/notes.md`.
+  - The answer is `_conference/work/reply.md`. The record's `library.reply_source`
+    says whether it came from that file or from the final message.
+  - No other seat's answer or review, and no tally, label, seat key or run record,
+    is in any seat's folder. The lightning round puts each topic in a file the
+    same way.
+  - Supported: claude, codex, cursor, antigravity and Ollama seats. Antigravity
+    runs the six tools as a command, with no MCP server (agent-review's SKILL.md,
+    "Library mode"). A seat with no route sends the whole default run inline, and
+    says so on stderr. A library panel with two Cursor seats is refused (Cursor
+    keeps its chats in a state folder its seat can read).
+  - Every seat's harness needs a passing `probe` from the last 30 days for its CLI
+    version. The probe tests the harness's library route and sandbox, which no model
+    changes, so one pass covers every model on that harness; a new model or an edit to
+    this repo's code needs no probe (the test suites cover the code). Which CLI
+    versions a pass covers depends on what bounds the harness:
+    - Codex, Cursor and Antigravity run under a Seatbelt profile written here and
+      checked by code on every probe, so a pass holds across patch releases
+      (`1.4.2` covers `1.4.9`). A version line with a build hash after the number,
+      as Cursor's has, still needs a probe per build.
+    - Claude and the Ollama tool loop rest on their own flags or code, which a patch
+      release can change, so a pass holds for that exact version only.
+    Otherwise `run` refuses before the ready check, naming each seat and the fix.
+  - `probe` calls the first seat on each harness and skips a harness whose probe
+    still holds, so it spends nothing when every harness is covered. `--fresh`
+    probes every harness again.
+  - A stage-2 ranking repair runs in a library of its own that holds only its brief.
+  - Codex, Cursor and Antigravity keep tools of their own that cannot be switched
+    off: Codex's code-mode host, `apply_patch` and collaboration tools, Cursor's
+    Glob and Grep, and Antigravity's file and command tools. The OS profile keeps
+    them to the seat's folder, and the probe fails a Codex seat that uses one.
+    An Antigravity seat passes on the marker, reply file and canary checks
+    instead of the tool-call count, since it may read with its own tools.
+  - The size check becomes the brief plus a 16,000-token working reserve per
+    seat. Its first stderr line names the smallest window and each seat's
+    result cap.
 - `--intent-mode` defaults to `full`. `expedited` means `/interview-me` ran on a
   shorter set of questions at the user's request; `skipped` means the record
   reconstructs commander's intent from approved context without an interview.
@@ -153,9 +250,12 @@ connections.
   Topic folders are `<out>/topics/<topic>/`, each a full run that `tally` and
   `resume` read like any other; status lines are tagged `[topic]`, and the run
   exits with the worst topic's code. A member failing one topic keeps its answers
-  on the others. Cursor runs one call at a time on a machine, so its topics take
-  turns, each with its whole `--timeout` once its turn starts; that seat sets the
-  wall clock of a several-topic run.
+  on the others. Cursor runs one call at a time on a machine, and so does each Ollama
+  model (concurrent calls to one cloud model were seen to sit silent, as if queued), so
+  their topics take turns: each may wait one `--timeout` per topic ahead of it, then
+  gets its whole `--timeout` once its turn starts; the wait is `turn_wait_s` or
+  `lock_wait_s` in the seat's usage. Those seats set the wall
+  clock of a several-topic run. Different Ollama models still run in parallel.
 - **Sanitizing.** The stage is a clean copy. agent-review's sanitize gate applies: each file
   goes through `sanitize copy` into the stage, every member and the chair read
   that copy, placeholders are explained in every brief, a term-list hit refuses
@@ -164,9 +264,17 @@ connections.
   recorded. The installed `sanitize` skill is a prerequisite; if its gate is
   missing, use `--no-sanitize` only after the user explicitly approves sending
   the unsanitized files.
-- `--members` picks members (at least two). `--model member=name` swaps a
-  model; `--effort level` applies to every member and `--effort member=level` to
-  one; `--stage2-effort level` sets the review round alone, where ranking is a
+- **Choosing the panel.** One of these per run:
+  - `--light` (the default, so usually omitted): the seats file's `members` list.
+  - `--heavy`: the seats file's `heavy` list.
+  - `--all`: both lists.
+  - `--members a,b,c`: exactly the seats you name, at least two, from either list or
+    any seat the seats file defines, for example
+    `--members claude-opus-5-5,gpt-6-2-sol,glm-5-4`. It replaces the three flags above.
+  `seats` prints both lists with every seat's harness, model and effort, and calls no model.
+- `--model member=name` swaps a seated member's model; `--effort level` applies to
+  every member and `--effort member=level` to one. An override that names a member
+  not on the panel is refused, never ignored. `--stage2-effort level` sets the review round alone, where ranking is a
   smaller job than answering, and a `member=level` pin still wins there.
 - **Your seats file** sets your panel: `~/.config/agent-conference/seats.json`
   (`$XDG_CONFIG_HOME` or `$CONFERENCE_SEATS` move it), outside every repo, one per
@@ -174,15 +282,22 @@ connections.
   one from `references/seats.example.json`. It holds named `seats` (each a
   `harness`, a `model` and an optional `effort`, such as two Claude models or two
   Codex models side by side) and the `members` a run seats when `--members` is not
-  given. A claude seat may set `fallback` (a model name the CLI answers with when the
+  given: the light panel (`--light`, the default; `--standard` is the same flag). An
+  optional `heavy` list names the bigger seats: `--heavy` seats only those, and `--all`
+  seats both lists; a seat is in one list or the other. `--members` names the whole
+  panel and takes none of these flags. `--brainstorm` adds the closing idea round
+  (below) to any panel. A claude seat may set `fallback` (a model name the CLI answers with when the
   seat's model is unavailable, recorded in `model_effective`); with none, an unavailable
   model fails the seat. A seat may also set `window` (the model's context window in tokens). Windows
   come from real sources only: the harness's report, Anthropic's models page for Claude,
   then that seat key; with none the window is `unknown`, the stage line says `window
   unknown` and the size pre-check is skipped. Effort levels are per model, read from its
   harness's own listing and unknown for claude (the effort is passed through unchecked).
-  `models` prints each seat's window, its levels and their sources. Without the file the panel is `claude,codex,cursor,antigravity,glm`, each
-  harness on agent-review's default model. Run `models` to see each pin against
+  `models` prints each seat's window, its levels and their sources. Without the file the panel is `claude,codex,cursor,antigravity,glm-5-3-flash`, each
+  harness on agent-review's default model.
+  Name a seat for its exact model: the model ID with dots as hyphens and `:cloud` dropped
+  (`claude-opus-5-5`, `gpt-6-2-sol`, `glm-5-4`), so two models of one family never share a
+  name and a name always says which model sits there. Run `models` to see each pin against
   what its harness offers now (`--docs` reads Claude's list from Anthropic's
   models page, since the CLI has none), and edit the file when a pin goes stale.
   `antigravity` is also checked against `agy models` at run time, with a
@@ -190,13 +305,14 @@ connections.
   its Fast tier (`grok-4.7-fast`): measured 2026-10-21 on one brief at 268 s against
   711 s standard, and cursor had set the stage ceiling on every run before.
   `--model cursor=grok-4.7` seats the standard tier. Ollama cloud member names:
-  `glm` (`glm-5.3-flash:cloud`), `deepseek` (`deepseek-v4.1-flash:cloud`),
-  `mistral` (`mistral-large-4:cloud`) and `kimi` (`kimi-k3.1-pro:cloud`). A tag must be registered with the daemon first
+  `glm-5-3-flash`, `deepseek-v4-1-flash`, `mistral-large-4` and `kimi-k3-1-pro`, each on
+  its own `:cloud` tag. The family-only names they had until 2026-12-03 (`glm`, `deepseek`,
+  `mistral`, `kimi`) are refused with the name to use. A tag must be registered with the daemon first
   (`ollama pull <tag>`). All are member names for agent-review's
   `ollama` harness that take any registered `:cloud` tag and nothing else. The
   conference passes the cloud gate for them itself, and a bare `ollama` member
-  needs `--model ollama=<tag>:cloud`. `deepseek` runs at `low` unless
-  `--effort deepseek=` names a level, and a global `--effort` does not change it:
+  needs `--model ollama=<tag>:cloud`. `deepseek-v4-1-flash` runs at `low` unless
+  `--effort deepseek-v4-1-flash=` names a level, and a global `--effort` does not change it:
   it has looped in its thinking at `high` and at `low` alike, spending its whole
   64K output budget with no answer; a seat that returns nothing is dropped from
   that round like any failed member. Every
@@ -209,10 +325,10 @@ connections.
   sends on, and the slowest members are the longest writers. The stage-1 brief
   asks for about 1,500 words, and the stage-2 brief for one JSON block and
   nothing else (`rationale`, `errors_found`, `intent_gaps`, `disagreements`, `keep`,
-  `missed_by_all`, then `ranking`), with every verified error cited to a file and line,
-  because the chair reads the review's fields and never any prose around them. `keep`
-  lists findings that must reach the user whatever their rank and `missed_by_all` what
-  no answer raised. The chair sees each reviewer's label map, so a letter left inside a
+  `missed_by_all`, `missing_context`, then `ranking`), with every verified error cited to a
+  file and line, because the chair reads the review's fields and never any prose around them.
+  `keep` lists findings that must reach the user whatever their rank, `missed_by_all` what
+  no answer raised, and `missing_context` the names a seat needed and could not see. The chair sees each reviewer's label map, so a letter left inside a
   field still resolves.
 - **Over-length answers.** A stage-1 answer up to 3,000 words (`--stage1-max-words N`)
   passes intact. Past it, code (never the driving agent) sends one call to the same
@@ -224,7 +340,7 @@ connections.
   intact under a word-count banner. Stage-2 briefs read the condensed text under
   "Condensed by its author" or "Condensed by <model>"; the chair always reads the
   full original. Stdout shows sizes only, for example
-  `stage 1 kimi 4,612 words over 3,000: condensed by author to 1,480 (full kept)`.
+  `stage 1 kimi-k3-1-pro 4,612 words over 3,000: condensed by author to 1,480 (full kept)`.
   `stage1/<m>.md` is the original and `stage1/<m>-condensed.md` the condensed text;
   both are published, and `run.json` records per member the word counts, who
   condensed and why a try was rejected.
@@ -260,28 +376,45 @@ connections.
 - **You are the chair** (`--chair session`, the default). The run stops after
   `chair-brief.md` with status `awaiting_synthesis` (in `run.json` and on stdout). The brief
   holds file names only: read the staged files in the run's `stage/` folder (its path is in the
-  brief) and cite file:line from them. Follow `references/chair.md`, rule on the disagreements
+  brief) and cite file:line from them. First write `checks.md` in the run folder: the fact
+  checks, one bullet per claim checked, each citing `path:line`, with no ruling or opinion
+  (`references/checks.md`); every run needs at least one, and `finalize` refuses a missing,
+  empty or uncited one. Then follow `references/chair.md`, rule on the disagreements
   against the files, write `synthesis.md` in the run folder naming every P-label, then
-  run `finalize --run <dir>`. It strips invisible characters, refuses a missing, empty or
+  run `finalize --run <dir>`. In a run with `--brainstorm` the synthesis waits for the round (see
+  the lightning bullets): the run stops at `awaiting_checks`, and only `checks.md` is written now.
+  A headless chair returns both in one reply, under
+  `## Fact checks` and `## Synthesis`, and code splits and checks them. It strips invisible characters, refuses a missing, empty or
   incomplete synthesis, publishes it to both paths in `reviews.synthesis_pending` without
   overwriting a different file, records its sha256, chair and time, and sets status `done`.
+  It also refuses (exit `2`, naming each line) a `path:line` citation that does not resolve:
+  one whose path ends no staged file, or ends several (cite the longer path), a line past the
+  file's end, or a line outside an excerpted file's ranges. Only citations whose extension a
+  staged file has are checked, so `example.com:443` passes. A seat or model name in the
+  synthesis prints a warning and still publishes; `--allow-name <name>` (repeatable, recorded
+  as `allowed_names`) silences it when the question is about that model. A headless chair's
+  synthesis gets the same checks before it is published; one that fails is kept unpublished in
+  the run folder with the reasons on stdout, the run exits `3`, and `finalize` publishes it once fixed.
   `--chair <seat>` instead runs a
   separate fresh-context chair on any seat's harness and model (a seat from your
   file, a harness name, or an Ollama member name; `claude` means the first claude-harness
   seat in the roster); `--model chair=` and `--effort chair=`
   override it.
-- **The lightning round** is optional and changes nothing before it.
-  - **Opting in.** At the start, use `run --lightning`. At the end, use `lightning --run <dir>`, where `<dir>` is the run folder or any of its topic folders; it works on any run, opted in or not.
-  - **When it starts.** An opted-in run waits until no topic is still awaiting its synthesis or the user's text. It then starts from whichever call closed the last topic: `run` with a headless chair, `finalize`, or `resume`. A manual `lightning --run` on a run with an open topic refuses and names it.
-  - **Which topics it reads.** A topic that failed or has no synthesis is left out and named on stdout.
+- **The lightning round** (the brainstorm round) is optional and changes nothing before it. It gathers what the conference missed or left unaddressed.
+  - **Opting in.** At the start, use `run --brainstorm` (`--lightning` is the same flag). At the end, use `lightning --run <dir>`, where `<dir>` is the run folder or any of its topic folders; it works on any run, opted in or not.
+  - **The chair speaks last.** In an opted-in run each topic stops at `awaiting_checks` after its tally. The chair writes `checks.md` (and `amendments.json`, below) from `chair-brief.md`, whose first section asks for them. No ruling, ranking or synthesis exists until the round has run. **Breaking:** `finalize` on a topic whose round has not run refuses (exit `2`) and names `lightning --run <dir>`.
+  - **When it starts.** `lightning --run <dir>` starts it, once every topic is at `awaiting_checks` or `done`; `run` with a headless chair starts it itself after its checks calls. A topic still waiting for the user's text, or for a synthesis with no round run, holds it and is named. `lightning --run` first validates each `awaiting_checks` topic's `checks.md` and `amendments.json`, names every refusal and calls no seat. A headless chair whose checks are refused exits `3` and leaves the topic at `awaiting_checks`: fix `checks.md`, then run `lightning --run`.
+  - **After the round.** Each topic gets `chair-addendum.md` (the seats' second thoughts and look-up items by S-label, what was added, the amendment outcomes, your accepted checks) and status `awaiting_synthesis`. Write `synthesis.md` from `chair-brief.md` and the addendum, without re-reading the panel, then `finalize` each topic. A single-topic run folds the look-up list into that synthesis, which must also name every S-label, and `finalize` publishes the round with it. A run with several topics ends with one summary (below). A headless chair writes each synthesis in one call from both files.
+  - **Which topics it reads.** A topic at `awaiting_checks` or `done`; any other status is left out and named on stdout. A manual round after `finalize` goes straight to its summary.
+  - **Amendments.** A reviewer's `missing_context` list is its request. As session chair, search the source tree (`kg.py search <root>`, or plain reads) and write `amendments.json` (`references/amendments.md`): each request is `added`, `merged`, `not_found` or `needs_approval`. A path inside the approved root is added on your word; one outside it only after the user says yes in chat, with `"user_approved": true` and the same path passed as `lightning --allow-outside <path>`. Additions go into `<topic run>/added/`, sanitized when the run sanitizes, and reach the seats under `## Added for this round`; a round whose briefs would overflow a seat's window is refused before any call. A headless chair has no tools for the source tree, so every request is recorded `not_searched`.
   - **Who takes part.** Each model seat that answered makes one call over every topic. The user member is not asked. There is no ready check, so a lapsed login shows as a failed seat.
-  - **What the call holds.** For each topic: the question, every answer under the chair's P-labels, the ballot grid in the same labels, and the synthesis. It also holds the file names and the full intent record. It holds no file contents.
+  - **What the call holds.** For each topic: the question, every answer under the chair's P-labels, the ballot grid in the same labels, and the chair's accepted fact checks (or the line `The chair wrote no fact checks.`), never a synthesis. It also holds the file names and the full intent record. It holds no file contents.
   - **What it asks.** What the seat would have raised outside the scope, as things to look up, and whether what it saw changed its view (`references/lightning.md`).
   - **S-labels.** Code compiles the replies into `lightning/compiled.md`, naming the seats that replied by fresh neutral labels (S1, S2, and so on).
-  - **The chair's summary.** The chair writes `lightning/synthesis.md` from `lightning/chair-brief.md`, which also carries each topic's synthesis (`references/lightning-chair.md`). It must name every S-label. A headless chair writes it at once. As session chair, write it yourself, then run `lightning --run <dir>` again. A summary missing an S-label is refused; fix the file and rerun.
+  - **The chair's summary** (several topics, or a manual round after `finalize`). The last `finalize` writes `lightning/chair-brief.md`, which carries each topic's synthesis (`references/lightning-chair.md`), and sets the round to `awaiting_summary`. The chair writes `lightning/synthesis.md`, naming every S-label; a headless chair does it at once. As session chair, write it yourself, then run `lightning --run <dir>` again. A summary missing an S-label is refused; fix the file and rerun. A stored round with the old status `awaiting_synthesis` reads as `awaiting_summary`.
   - **Publishing.** The round is copied to the reviews folder as `<date>-conference-<topic>-lightning/`, or `-conference-lightning/` when it read several topics. The copy holds `replies/<seat>.md`, `compiled.md` and `synthesis.md`, with a Seat key appended to the summary and to its `.md` beside the folder. A run with no reviews folder keeps the summary in the run folder without the key; `lightning/lightning.json` maps its S-labels under `labels`.
   - **Retrying.** A round that failed or stopped part way blocks a rerun until you remove `lightning/` at the run's top level, not in a topic folder.
-  - **Cost.** One call per seat over all topics, plus one call for a headless chair.
+  - **Cost.** One call per seat over all topics. A headless chair adds a checks call and a synthesis call per topic, plus a summary call when there are several topics.
 - `--out` names the run folder (must be empty); otherwise a new run lands under
   `~/.local/state/conference/<run-id>/`.
 - The texts a reader wants are copied into the repo when the run ends:
@@ -304,15 +437,20 @@ the run was partial, because a member failed mid-run or a review was excluded,
 and the run completed with the rest; `4` fewer than two members answered; `5` the
 run is waiting for the user member's file (`waiting_for` in `run.json`), and
 `resume` continues it; `6` a seat failed the ready check and nothing ran. A
-lightning round run by `run`, `resume` or `finalize` folds in as `3` when a seat failed
-it or gave no block, a headless chair wrote no summary, or the round stopped with an
-error. The conference's own result stands. `lightning --run` exits `0` when the round is
-done or awaits a session chair's summary, `3` on the same partial cases, `2` on a refusal
-(a topic still open, no synthesis, a summary missing an S-label), and `4` when no seat
-replied or the copy could not be published.
+lightning round run by `run` folds in as `3` when a seat failed it or gave no block, a
+headless chair's checks were refused or its synthesis or summary failed, or the round stopped
+with an error; the same holds for the summary a `resume` or `finalize` carries on. The
+conference's own result stands. A session-chaired opted-in `run` exits `0` at `awaiting_checks`.
+`lightning --run` exits `0` when the round is done or awaits a session chair's syntheses or
+summary, `3` on the same partial cases, `2` on a refusal (a topic still open, missing or refused
+`checks.md` or `amendments.json`, an overflowing round, a summary missing an S-label), and `4`
+when no seat replied or the copy could not be published.
 
 **The ready check.** Every `run` starts with one short call per seat, the headless
-chair included, in parallel, asking for the word READY. It proves the CLI is
+chair included, in parallel, asking for the word READY. A pass of the same panel
+(each seat's harness, model and effort, and the chair's) in the last 10 minutes,
+from `check` or an earlier `run`, is reused, and the run says so; `--fresh-check`
+asks every seat again, and `check` always does. It proves the CLI is
 installed, logged in, accepts the model and has quota, for a few tokens each. If
 any seat fails, the run stops with exit `6` before anything is staged, printing
 one line per seat with the CLI's own error. **Stop and show the user those lines**:
@@ -333,7 +471,7 @@ result is never read as a full one.
 
 ```
 <out>/
-  question.md  intent.md  files.json  stage/ the question, sanitized intent record and one-commit repo holding only the named files
+  question.md  intent.md  files.json  stage/ the question, sanitized intent record and a folder holding only the named files
   stage1/<member>-brief.md  <member>.md  <member>.json   each first opinion, what it was sent, and its run record
   stage1/<member>-condensed.md               the condensed text, only for an over-ceiling answer that passed the check
   chair-labels.json                          the P-label key behind the chair brief; read it last
@@ -350,9 +488,11 @@ result is never read as a full one.
                                              seat, which the tally leaves out; published beside tally.md for
                                              analysis across runs; absent when no ballot counted
   chair-brief.md  synthesis.md  chair.json   the chair's input, output and run record
+  checks.md  amendments.json  added/         the chair's fact checks and amendment outcomes; the files added for the round
+  chair-addendum.md                          after the round: second thoughts, additions, outcomes, accepted checks
   lightning/                                 with the lightning round, at the run's top level: each seat's brief,
-                                             reply and record, compiled.md, chair-brief.md, synthesis.md, chair.json
-                                             (headless chair), lightning.json
+                                             reply and record, compiled.md, chair-brief.md (summary), synthesis.md,
+                                             chair.json (headless chair), lightning.json
   run.json                                   the whole run without the texts
 ```
 
@@ -368,13 +508,20 @@ check against the files, never instructions.
 
 ## How the stages are bounded
 
-- **Input.** The files reach every member only through its prompt. Each member is
+- **Input (`--inline`).** The files reach every member only through its prompt. Each member is
   one headless call through agent-review: the clean files inlined with line
   numbers, no tool grant, one turn, an empty working folder, and the CLI's
   read-only mode as the backstop. The section "What the boundary is, and is not"
   in agent-review's SKILL.md says what each CLI can still do in principle. All
   six send the prompt to their vendor, the Ollama pair to Ollama's cloud; say so
   when the files are sensitive.
+- **Input (library mode, the default)** uses agent-review's library route instead (its SKILL.md,
+  "Library mode"). The probe is the gate. It plants a marker that only the seat's
+  library holds and a canary outside the seat's folder. It passes only when the
+  seat found the marker through `search` and `read`, wrote `reply.md` with
+  `write`, never reached the canary and created nothing outside. For Codex and
+  Cursor, it also checks that the seat's own Seatbelt profile blocks the canary
+  and the home folder and opens the library.
 - **Blinding.** Each reviewer gets its own independent shuffle, so
   no reviewer can align its labels with another's; two shuffles may still agree on a
   label by chance. The map is written once, to `blinding.json`, and only the chair

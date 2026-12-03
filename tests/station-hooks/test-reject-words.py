@@ -1,7 +1,7 @@
-"""Tests for hooks/reject_words.py: list loading and matching against an
+"""Tests for hooks/claude-code/reject_words.py: list loading and matching against an
 invented list, the shipped list's shape, then the script run the way the
 harness runs it, payload on stdin, with state and list redirected to a temp dir.
-Target: the repo's hooks/reject_words.py by default; HOOK_UNDER_TEST points the run at a
+Target: the repo's hooks/claude-code/reject_words.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
 station copy such as ~/.claude/hooks/reject_words.py (seeded per SPEC-CLAUDE-CODE.md §8).
 Run: python3 tests/station-hooks/test-reject-words.py
 """
@@ -9,12 +9,16 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or Path(__file__).resolve().parents[2] / "hooks" / "reject_words.py")
-SHIPPED = HOOK.with_name("reject-words.json")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("reject_words.py"))
+SHIPPED = HOOK.with_name("reject-words.json")   # beside the hook, staged or at a station
 spec = importlib.util.spec_from_file_location("reject_words", HOOK)
 rw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rw)

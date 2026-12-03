@@ -17,12 +17,16 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hook_stage import hook as stage_hook  # noqa: E402
+
 DETECT = ROOT / "skills" / "sanitize" / "scripts"
 CALLERS = {
     "closeout_lint": ROOT / "skills" / "wrap-up" / "scripts" / "closeout_lint.py",
     "unicode_smuggle_check": ROOT / "skills" / "my-security-review-checklist" / "scripts" / "unicode_smuggle_check.py",
-    "reject_invisibles": ROOT / "hooks" / "reject_invisibles.py",
-    "reject_identifiers": ROOT / "hooks" / "reject_identifiers.py",
+    # hooks run from a station-shaped stage: they find the engine at ../skills/ (hook_stage.py)
+    "reject_invisibles": stage_hook("reject_invisibles.py"),
+    "reject_identifiers": stage_hook("reject_identifiers.py"),
     "scan_body": ROOT / "skills" / "agent-mail" / "scripts" / "scan_body.py",
 }
 PROBES = [
