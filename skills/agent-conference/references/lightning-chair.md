@@ -1,6 +1,6 @@
 # Lightning chair
 
-The conference you chaired has finished one last brainstorming round. Each seat had every answer, the ballot grid and the synthesis for every topic. It named what it would have raised outside the conference's scope, as things for the user to look up, and said whether what it saw changed its view. The seats are named by neutral labels (S1, S2, and so on) that are fresh for this round and match no earlier label.
+The conference you chaired has finished one last brainstorming round. Each seat had every answer, the ballot grid and the chair's fact checks for every topic, and no synthesis. It named what it would have raised outside the conference's scope, as things for the user to look up, and said whether what it saw changed its view. The seats are named by neutral labels (S1, S2, and so on) that are fresh for this round and match no earlier label.
 
 Write the round's summary for the user in two sections, and name every seat at least once by its label.
 

@@ -47,6 +47,12 @@ The values are in `../standard.json`; this file gives the reason for each rule i
   updates skip it), minor and patch updates grouped so majors arrive one per package, and
   security fixes grouped. Test fixtures and archives are left out. A publish copy has none.
   `baseline` generates the file from the repo's manifests.
+- **Tested bumps and releases** (checked by hand). Updates are tested and staged on `develop`
+  and reach `main` with the next release PR; a blocking one (a security fix, broken CI or a
+  broken build) goes first. A bump counts as tested when CI ran the real code path that uses it;
+  where the tests fake that dependency, run the real behavior by hand before the release and note
+  it in the release PR. Each repo names those dependencies in its CONTRIBUTING. While updates wait
+  on `develop`, cut a release at least monthly, and give every shipped bump a CHANGELOG line.
 - **`github.secret_scanning`** - public repos scan for secrets and refuse a push that holds one.
 - **`github.codeql`** - public repos run CodeQL on every pull request to `main`, and its
   findings block the merge. `baseline` turns on the default setup; the merge gate is set by hand:

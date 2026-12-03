@@ -30,6 +30,9 @@ sz = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sz)
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(64))
+# An invented, non-reserved domain: reserved example domains pass every mode by design
+# (tests/test_allowances.py), so the planted address must be one that is masked.
+MAIL = "x" + "@" + "zorbmail.io"
 
 
 def tree_hash(root: Path) -> dict:
@@ -53,7 +56,7 @@ class Fixture(unittest.TestCase):
         (self.src / "proj-b").mkdir()
         (self.src / ".git").mkdir()
         (self.src / ".git" / "config").write_text("zorbulate in git metadata\n")
-        (self.src / "proj-a" / "notes.md").write_text("# notes\nowner zorbulate, mail x@example.test\n")
+        (self.src / "proj-a" / "notes.md").write_text(f"# notes\nowner zorbulate, mail {MAIL}\n")
         (self.src / "proj-a" / "deep" / "data.json").write_text(json.dumps({"k": "Quintaxia", "n": 2}))
         (self.src / "proj-a" / "pic.png").write_bytes(PNG)
         (self.src / "proj-b" / "clean.txt").write_text("nothing here\n")
@@ -114,7 +117,7 @@ class TestCopyFolder(Fixture):
         self.assertEqual(changed["proj-a/deep/data.json"]["removed"], 1)
         self.assertEqual(sorted(s["why"] for s in report["skipped"]), ["binary", "pdf"])
         text = (out_dir / "sanitize-report.json").read_text() + out
-        for value in ("zorbulate", "Quintaxia", "x@example.test"):
+        for value in ("zorbulate", "Quintaxia", MAIL):
             self.assertNotIn(value, text)
         self.assertEqual(json.loads(out)["files"], 4)
 
@@ -296,7 +299,7 @@ class TestCopyFile(Fixture):
         self.assertEqual(code, 0, err)
         dst = self.src / "proj-a" / "notes-clean.md"
         self.assertEqual(dst.read_text(), "# notes\nowner [TERM], mail [EMAIL]\n")
-        self.assertEqual(src.read_text(), "# notes\nowner zorbulate, mail x@example.test\n")
+        self.assertEqual(src.read_text(), f"# notes\nowner zorbulate, mail {MAIL}\n")
         report = json.loads(Path(str(dst) + ".sanitize-report.json").read_text())
         self.assertEqual(report["files"], 1)
 

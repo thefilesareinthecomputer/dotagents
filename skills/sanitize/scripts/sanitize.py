@@ -104,8 +104,14 @@ def station_terms() -> set[str]:
 # ---------------------------------------------------------------- the passes
 
 
-def _sub_counting(regex: re.Pattern, text: str, placeholder: str, counts: dict, cls: str) -> str:
+def _sub_counting(regex: re.Pattern, text: str, placeholder: str, counts: dict, cls: str,
+                  allow: bool = False) -> str:
+    """Replace each match (its group 1 when it has one) with placeholder, counting it as cls.
+    With allow, a match detect.allowed() clears is left as it is, the same stand-in rule
+    check, gate and the verifier apply."""
     def repl(m):
+        if allow and detect.kept(cls, m):
+            return m.group(0)
         counts[cls] = counts.get(cls, 0) + 1
         if m.lastindex:
             return m.group(0)[:m.start(1) - m.start(0)] + placeholder + m.group(0)[m.end(1) - m.start(0):]
@@ -135,11 +141,11 @@ def _encoded_shape_pass(text: str, counts: dict) -> str:
     or email survives every view, since the term pass decodes runs for terms only."""
     taken: list[tuple[int, int, str, str]] = []
     for s, e, decoded in nz.encoded_runs(text):
-        if any(regex.search(decoded) for regex in SECRET_PATTERNS):
+        if any(detect.live_search("secret", regex, decoded) for regex in SECRET_PATTERNS):
             taken.append((s, e, SECRET, "secret-encoded"))
             continue
         for cls, placeholder, regex in CUSTOM_CHECKS:
-            if regex.search(decoded):
+            if detect.live_search(cls, regex, decoded):
                 taken.append((s, e, placeholder, f"{cls}-encoded"))
                 break
     if not taken:
@@ -170,9 +176,9 @@ def scrub_text(text: str, terms: set[str], counts: dict | None = None, *,
         return text
     counts = counts if counts is not None else {}
     for regex in SECRET_PATTERNS:
-        text = _sub_counting(regex, text, SECRET, counts, "secret")
+        text = _sub_counting(regex, text, SECRET, counts, "secret", allow=True)
     for cls, placeholder, regex in CUSTOM_CHECKS:
-        text = _sub_counting(regex, text, placeholder, counts, cls)
+        text = _sub_counting(regex, text, placeholder, counts, cls, allow=True)
     text = _encoded_shape_pass(text, counts)
     text = _term_pass(text, set(terms or ()), counts, "term")
     text = _term_pass(text, set(extra_terms or ()), counts, "ban")
@@ -186,20 +192,7 @@ def scrub_text(text: str, terms: set[str], counts: dict | None = None, *,
 KNOWN = "[SECRET:env]"
 _KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----")
 _KEY_END = "-----END "
-# Values a document writes where a password goes: an upper-case shell or template variable,
-# a lower-case named slot, or a format directive. Only those shapes: a real password may
-# start with `$` or sit in brackets, so anything with mixed case or digits is masked.
-_SLOT = re.compile(r"\$\{[A-Z_][A-Z0-9_]*\}|\$[A-Z_][A-Z0-9_]*|<[a-z][a-z _-]*>|\{[a-z_]+\}|%[sd]")
-# Vendors' published documentation keys, exact, joined so this file holds neither shape.
-_DOC_VALUES = frozenset({"AK" + "IAIOSFODNN7" + "EXAMPLE",
-                         "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCY" + "EXAMPLEKEY"})
 KNOWN_MIN_CHARS = 8
-
-
-def _kept_secret(value: str) -> bool:
-    """True for a matched value that is a stand-in rather than a credential."""
-    return (bool(detect.SECRET_PLACEHOLDER.fullmatch(value)) or value.lower() in detect.SECRET_STANDINS
-            or bool(_SLOT.fullmatch(value)) or value in _DOC_VALUES)
 
 
 def _mask_private_keys(text: str, counts: dict) -> str:
@@ -248,8 +241,7 @@ def mask_secrets(text: str, known: re.Pattern | None = None, counts: dict | None
     for regex in SECRET_PATTERNS[1:]:   # [0] is the private-key block, handled above
         def repl(m, regex=regex):
             span = (m.start(1), m.end(1)) if m.lastindex else (m.start(0), m.end(0))
-            value = m.string[span[0]:span[1]]
-            if _kept_secret(value):
+            if detect.kept("secret", m):
                 return m.group(0)
             counts["secret"] = counts.get("secret", 0) + 1
             return m.group(0)[:span[0] - m.start(0)] + SECRET + m.group(0)[span[1] - m.start(0):]

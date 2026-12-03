@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for the memory-routing.sh PreToolUse hook.
-# Target: the repo's specs/claude-code/hooks/memory-routing.sh by default; HOOK_UNDER_TEST
+# Target: the repo's hooks/claude-code/memory-routing.sh, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST
 # points the run at a station copy such as ~/.claude/hooks/memory-routing.sh (seeded per SPEC-CLAUDE-CODE.md §8).
 # Run: bash tests/station-hooks/test-memory-routing.sh
 #
@@ -10,25 +10,30 @@
 set -u
 
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-HOOK="${HOOK_UNDER_TEST:-$REPO/specs/claude-code/hooks/memory-routing.sh}"
+stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
+HOOK="${HOOK_UNDER_TEST:-$(python3 "$REPO/tests/hook_stage.py" --into "$stage" memory-routing.sh)}"
 [ -f "$HOOK" ] || { echo "FATAL: hook not found at $HOOK"; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq required"; exit 2; }
 
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp" "$stage"' EXIT
 memdir="$tmp/projects/slug/memory"; mkdir -p "$memdir"
 existing="$memdir/existing.md"; echo x > "$existing"
 
 pass=0; fail=0
 # The hook only fires under the harness config dir, so point it at the temp tree.
 run() { printf '{"tool_input":{"file_path":"%s"}}' "$1" | CLAUDE_CONFIG_DIR="${ROOT:-$tmp}" bash "$HOOK" 2>/dev/null; }
-# outcome: "nudge" (allow+additionalContext), "silent" (no output), "BLOCK(<decision>)"
+# outcome: "nudge" (additionalContext, no decision), "silent" (no output),
+# "BLOCK(<decision>)" for any decision: "allow" would skip the permission prompt.
 outcome() {
   local out dec ctx
   out="$(run "$1")"
   [ -z "$out" ] && { echo silent; return; }
-  dec="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // "?"')"
+  printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1 || { echo MALFORMED; return; }
+  if printf '%s' "$out" | jq -e '.hookSpecificOutput | objects | has("permissionDecision")' >/dev/null 2>&1; then
+    dec="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')"
+    echo "BLOCK($dec)"; return
+  fi
   ctx="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // empty')"
-  [ "$dec" != allow ] && { echo "BLOCK($dec)"; return; }
   [ -n "$ctx" ] && echo nudge || echo silent
 }
 check() { local got; got="$(outcome "$2")"; if [ "$got" = "$1" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [$3] want=$1 got=$got"; fi; }

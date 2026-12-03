@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Table-driven tests for the deny-bash-file-writes PreToolUse hook.
-# Target: the repo's hooks/deny-bash-file-writes.sh by default; HOOK_UNDER_TEST points
+# Target: the repo's hooks/claude-code/deny-bash-file-writes.sh, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points
 # the run at a station copy such as ~/.claude/hooks/deny-bash-file-writes.sh (per-machine, seeded from
 # SPEC-CLAUDE-CODE.md §8). Run: bash tests/station-hooks/test-deny-bash-file-writes.sh
 # Exit 0 = all green; nonzero = failures listed.
 set -u
 
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-HOOK="${HOOK_UNDER_TEST:-$REPO/hooks/deny-bash-file-writes.sh}"
+stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
+HOOK="${HOOK_UNDER_TEST:-$(python3 "$REPO/tests/hook_stage.py" --into "$stage" deny-bash-file-writes.sh)}"
 [ -f "$HOOK" ] || { echo "FATAL: hook not found at $HOOK"; exit 2; }
 
 pass=0; fail=0

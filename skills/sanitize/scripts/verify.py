@@ -40,16 +40,20 @@ def _decode(data: bytes) -> str | None:
 def flat_hits(text: str, opts: "sz.Options") -> dict:
     """Class counts for every matcher over one flat text, with nothing replaced."""
     counts: dict = {}
+    # Matches detect.allowed() clears are not counted: the scrub left them on purpose, and a
+    # verifier that counted them would refuse every copy holding one.
+    live = sz.detect.live_count
     for regex in sz.SECRET_PATTERNS:
-        n = len(regex.findall(text))
+        n = live("secret", regex, text)
         if n:
             counts["secret"] = counts.get("secret", 0) + n
     for cls, _, regex in sz.CUSTOM_CHECKS:
-        n = len(regex.findall(text))
+        n = live(cls, regex, text)
         if n:
             counts[cls] = counts.get(cls, 0) + n
     for s, e, decoded in nz.encoded_runs(text):
-        if any(r.search(decoded) for r in sz.SECRET_PATTERNS) or any(r.search(decoded) for _, _, r in sz.CUSTOM_CHECKS):
+        if (any(sz.detect.live_search("secret", r, decoded) for r in sz.SECRET_PATTERNS)
+                or any(sz.detect.live_search(c, r, decoded) for c, _, r in sz.CUSTOM_CHECKS)):
             counts["encoded"] = counts.get("encoded", 0) + 1
     for cls, terms in (("term", opts.terms), ("ban", opts.extra_terms)):
         if not terms:
@@ -68,8 +72,11 @@ def flat_hits(text: str, opts: "sz.Options") -> dict:
 
 
 def _placeholder_free(text: str) -> str:
-    """The engine's own placeholders are not hits: `[TERM]` is what a hit becomes."""
-    for ph in (sz.SECRET, sz.TERM, "[EMAIL]", "[PHONE]", "[HOME]", "[ROLE]", "[CATALOG]", "[PATTERN]"):
+    """The engine's own placeholders are not hits: `[TERM]` is what a hit becomes.
+    `[SECRET]` stays in place, where detect.allowed() clears it as a flag's or a URL's value:
+    removing it would make the next word the value (`--api-key [SECRET] {x}` read as
+    `--api-key {x}`), and the verifier would refuse the scrub's own output."""
+    for ph in (sz.TERM, "[EMAIL]", "[PHONE]", "[HOME]", "[ROLE]", "[CATALOG]", "[PATTERN]"):
         text = text.replace(ph, "")   # removed, not spaced: a space before `-plan.md` would read as a `-p` password flag
     return text
 

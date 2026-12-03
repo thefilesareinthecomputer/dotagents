@@ -9,6 +9,7 @@ docs-style guides tree that uses standard markdown links. The file-link tests
 run against a temp copy of tests/linked-fixture-repo, a small repo that holds
 code and its docs together."""
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -41,6 +42,30 @@ def run(*argv: str) -> tuple[int, str, str]:
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             rc = kg.main(list(argv))
+        except SystemExit as e:
+            if isinstance(e.code, int) or e.code is None:
+                rc = e.code or 0
+            else:
+                rc = 1
+                err.write(str(e.code))
+    return rc, out.getvalue(), err.getvalue()
+
+
+_CODE_KG: list = []
+
+
+def code_kg_run(*argv: str) -> tuple[int, str, str]:
+    """One code-kg call in-process, its module loaded once: (exit code, stdout, stderr).
+    A subprocess per call cost about 0.12 s of interpreter start-up and import, and some cases make 25."""
+    if not _CODE_KG:
+        spec = importlib.util.spec_from_file_location("code_kg_in_process", kg.SIBLING_CLI)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _CODE_KG.append(mod)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            rc = _CODE_KG[0].main(list(argv))
         except SystemExit as e:
             if isinstance(e.code, int) or e.code is None:
                 rc = e.code or 0
@@ -1155,9 +1180,8 @@ class LinkedCase(VaultCase):
         run("ingest", str(self.vault))
 
     def code_kg(self, *argv: str) -> None:
-        r = subprocess.run([sys.executable, str(kg.SIBLING_CLI), *argv],
-                           capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        rc, _, err = code_kg_run(*argv)
+        self.assertEqual(rc, 0, err)
 
     def files(self, note: str, *flags: str) -> dict:
         return {f["path"]: f for f in self.json("code", note, *flags)["files"]}
@@ -1486,11 +1510,46 @@ class LopsidedCountTests(LinkedCase):
     generated, never read back from an engine. The tree is lopsided on
     purpose: one file linked from 25 sections in 13 notes, one note that
     links 25 files, 15 files nothing links to, 5 notes that link no file,
-    and a second vault that sees one more link than the first."""
+    and a second vault that sees one more link than the first.
+    Every case only queries, so the tree is built and ingested once for the class."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._word_floor = kg.WORD_FLOOR
+        cls.tmp = Path(tempfile.mkdtemp(prefix="mdkg-lopsided-")).resolve()
+        try:
+            cls.repo = cls.tmp / "repo"
+            shutil.copytree(LINKED, cls.repo)
+            cls.vault = cls.repo / cls.vault_rel
+            kg.WORD_FLOOR = 1
+            cls.build_tree(cls.repo, cls.vault)
+            rc, _, err = run("ingest", str(cls.vault))
+            if rc != 0:
+                raise RuntimeError(f"vault ingest failed: {err}")
+            rc, _, err = code_kg_run("ingest", str(cls.repo))
+            if rc != 0:
+                raise RuntimeError(f"code-kg ingest failed: {err}")
+        except BaseException:
+            cls.tearDownClass()
+            raise
+        cls.fan_sections = sum(i % 3 + 1 for i in range(12))      # 24
+
+    @classmethod
+    def tearDownClass(cls):
+        kg.WORD_FLOOR = cls._word_floor
+        shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def setUp(self):
-        super().setUp()
-        pkg = self.repo / "src" / "pkg"
+        pass        # the class fixture above is shared by every case
+
+    @staticmethod
+    def build_tree(repo: Path, vault: Path) -> None:
+        def note_at(rel: str, text: str) -> None:
+            path = vault / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+        pkg = repo / "src" / "pkg"
         pkg.mkdir()
         (pkg / "__init__.py").write_text("", encoding="utf-8")
         for i in range(40):
@@ -1501,7 +1560,7 @@ class LopsidedCountTests(LinkedCase):
                      "\n\ndef shared_helper():\n    return 0\n")
             (pkg / f"m{i:02d}.py").write_text(body, encoding="utf-8")
         # hub: 5 sections of 5 files each; m01 is written twice in one.
-        self.note("hub.md", "# Hub\n\n" + "\n".join(
+        note_at("hub.md", "# Hub\n\n" + "\n".join(
             f"## Part {s}\n\n" + " ".join(
                 f"[m{i:02d}](../src/pkg/m{i:02d}.py)"
                 for i in range(s * 5, s * 5 + 5))
@@ -1509,30 +1568,25 @@ class LopsidedCountTests(LinkedCase):
             for s in range(5)))
         # fan notes: note i links m00 from i % 3 + 1 sections.
         for i in range(12):
-            self.note(f"fan/n{i:02d}.md", f"# Fan {i}\n\n" + "\n".join(
+            note_at(f"fan/n{i:02d}.md", f"# Fan {i}\n\n" + "\n".join(
                 f"## Use {s}\n\nSee [m00](../../src/pkg/m00.py).\n"
                 for s in range(i % 3 + 1)))
         for i in range(5):
-            self.note(f"quiet/q{i}.md",
-                      f"# Quiet {i}\n\nOnly the [hub](../hub.md).\n")
+            note_at(f"quiet/q{i}.md",
+                        f"# Quiet {i}\n\nOnly the [hub](../hub.md).\n")
         # name notes: note i names one function, its file and the shared
         # helper in each of i + 1 sections; the roll call names 20 functions.
         for i in range(6):
-            self.note(f"names/k{i:02d}.md", f"# Names {i}\n\n" + "\n".join(
+            note_at(f"names/k{i:02d}.md", f"# Names {i}\n\n" + "\n".join(
                 f"## Step {s}\n\nCall `unique_fn_00` from `m00.py`, never"
                 " `shared_helper`.\n" for s in range(i + 1)))
-        self.note("names/all.md", "# Roll call\n\n" + ", ".join(
+        note_at("names/all.md", "# Roll call\n\n" + ", ".join(
             f"`unique_fn_{i:02d}()`" for i in range(20)) + ".\n")
-        self.limits(1)
-        self.code_kg("ingest", str(self.repo))
-        self.fan_sections = sum(i % 3 + 1 for i in range(12))      # 24
 
     def docs(self, path: str, *flags: str) -> dict:
-        r = subprocess.run(
-            [sys.executable, str(kg.SIBLING_CLI), "docs", "--json", *flags,
-             "--", str(self.repo), path], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return json.loads(r.stdout)
+        rc, out, err = code_kg_run("docs", "--json", *flags, "--", str(self.repo), path)
+        self.assertEqual(rc, 0, err)
+        return json.loads(out)
 
     def test_refs_counts(self):
         m00 = self.json("refs", "../src/pkg/m00.py")
@@ -1623,6 +1677,37 @@ class LopsidedCountTests(LinkedCase):
         self.assertEqual(code_side, vault_side)
         self.assertEqual(len(vault_side), 21 + 21 + 20 + 9)
 
+    def test_docs_mentions_rank_exact_then_corroborated(self):
+        got = self.docs("src/pkg/m00.py", "--mentions", "--limit", "0")
+        texts = [m["text"] for m in got["mentions"]]
+        # The file named outright, then corroborated symbol mentions, then
+        # the roll call's lone uncorroborated one.
+        self.assertEqual(texts, ["m00.py"] * 21 + ["unique_fn_00"] * 21
+                         + ["unique_fn_00()"])
+        cut = self.docs("src/pkg/m00.py", "--mentions", "--limit", "5")
+        self.assertEqual([m["text"] for m in cut["mentions"]], ["m00.py"] * 5)
+        self.assertEqual(cut["status"], "TRUNCATED sections 5 of 25,"
+                         " doc_links 5 of 25, mentions 5 of 43")
+        self.assertEqual(len(cut["sections"]), 5)
+        self.assertEqual(len(cut["doc_links"]), 5)
+        whole = self.docs("src/pkg/m00.py")
+        self.assertEqual(len(whole["sections"]), 1 + self.fan_sections)
+        self.assertEqual(whole["status"], "COMPLETE")
+
+
+class LopsidedEditTests(LinkedCase):
+    """The lopsided tree's cases that add notes or a second vault and re-ingest: each gets a
+    fresh tree, since a write would leak into the shared one LopsidedCountTests queries."""
+
+    fan_sections = sum(i % 3 + 1 for i in range(12))      # 24
+    docs = LopsidedCountTests.docs
+
+    def setUp(self):
+        super().setUp()
+        LopsidedCountTests.build_tree(self.repo, self.vault)
+        self.limits(1)
+        self.code_kg("ingest", str(self.repo))
+
     def test_a_second_vault_that_sees_one_more_link(self):
         (self.repo / "NOTES.md").write_text(
             "# Notes\n\nStart at [m00](src/pkg/m00.py).\n", encoding="utf-8")
@@ -1679,23 +1764,6 @@ class LopsidedCountTests(LinkedCase):
                          {"unique_fn_00": 21, "unique_fn_00()": 1,
                           "m00.py": 21})
         self.assertEqual(m00["status"], "COMPLETE")
-
-    def test_docs_mentions_rank_exact_then_corroborated(self):
-        got = self.docs("src/pkg/m00.py", "--mentions", "--limit", "0")
-        texts = [m["text"] for m in got["mentions"]]
-        # The file named outright, then corroborated symbol mentions, then
-        # the roll call's lone uncorroborated one.
-        self.assertEqual(texts, ["m00.py"] * 21 + ["unique_fn_00"] * 21
-                         + ["unique_fn_00()"])
-        cut = self.docs("src/pkg/m00.py", "--mentions", "--limit", "5")
-        self.assertEqual([m["text"] for m in cut["mentions"]], ["m00.py"] * 5)
-        self.assertEqual(cut["status"], "TRUNCATED sections 5 of 25,"
-                         " doc_links 5 of 25, mentions 5 of 43")
-        self.assertEqual(len(cut["sections"]), 5)
-        self.assertEqual(len(cut["doc_links"]), 5)
-        whole = self.docs("src/pkg/m00.py")
-        self.assertEqual(len(whole["sections"]), 1 + self.fan_sections)
-        self.assertEqual(whole["status"], "COMPLETE")
 
 
 class CodeSpanScanTests(unittest.TestCase):

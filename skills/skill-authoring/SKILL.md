@@ -168,6 +168,13 @@ it was written on:
   to one machine's hardware.
 - Machine facts (names, term lists, tokens) live in gitignored manifests or are
   asked live.
+- Scripts are standard-library Python or bash, so a skill runs with no setup.
+  They target current Python (3.14 where it is installed) and stay compatible
+  back to 3.9, the stock macOS interpreter that a machine without a newer one
+  falls back to. Nothing newer than 3.9 at run time: no `match`, no `X | Y`
+  outside annotations (annotations need `from __future__ import annotations`),
+  no `zip(strict=)`, no `Path.write_text(newline=)`. Check a change with
+  `/usr/bin/python3 -m py_compile <files>` and run its tests on both versions.
 - A test that passes only on the author's machine is a failing test.
 
 ## Cross-OS scripts
@@ -332,6 +339,19 @@ Stdlib `unittest`, runnable with a plain `python3 -m unittest discover -s tests`
 matching the other script-bearing skills. A skill that ships no executable code
 owes evals only.
 
+A suite is designed, not accumulated, and runs in seconds (under a minute when
+large); a slower one states its reason at the top of the file. Shared fixtures
+are built once, logic is tested in-process before any subprocess run, slow
+independent cases run in parallel, and nothing sleeps or repeats an identical
+call. Every check has a test showing it fail on bad input. The full rules are
+the user-level `tests.md` rule seeded from `specs/claude-code/rules/tests.md`;
+`references/test-speed.md` has the causes of slow suites found in this repo, how
+to find them and the fix for each. `python3 tests/run_all.py` runs every suite.
+
+Scripts have no silent failure: a path that fails, skips work, matches nothing
+or falls back says so on stderr and exits nonzero, and a refusal names what to
+do instead (`cli-design` section 5).
+
 Tests are written against the behavior the code should have. When a test fails,
 decide which is wrong before editing either - a test encoding a mistaken
 expectation gets fixed, a defect in the code gets fixed in the code, and saying
@@ -356,7 +376,11 @@ over the scripts the change touched. Then, in order:
 3. **Tests written AND passing** - if the skill ships executable code, `tests/`
    exists per the test convention above, covers unit, integration and end-to-end
    at whatever levels apply, and the full suite passes. A green suite is the
-   evidence; "it worked when I ran it" is not.
+   evidence; "it worked when I ran it" is not. Report the suite's wall time
+   (`time python3 -m unittest discover -s tests`); over a minute, fix the cause
+   or name it. A skill whose scripts take flags also passes
+   `cli-design`'s `cli_probe.py --doc SKILL.md` with no failure, so its
+   documented commands match its help.
 4. **Cold read, before any eval and before saving** - run `goldfish` on the
    skill (its SKILL.md and the files it names) and fix what it finds. Then give
    the `description` alone to a fresh-context reader, per "Description

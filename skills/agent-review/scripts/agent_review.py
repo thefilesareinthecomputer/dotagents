@@ -12,10 +12,10 @@
 Exit codes: 0 review written; 2 bad arguments; 3 the harness is not installed on this
 machine (nothing is created); 4 the harness ran and failed or returned nothing.
 
-The named files, and nothing else, go into a one-commit staging repo, each through the
+The named files, and nothing else, go into a staging folder, each through the
 sanitize skill on the way (secrets and personal shapes replaced by placeholders, a term
 hit refusing the run), so the only copy outside the source is the clean one; the
-harness runs read-only in a worktree of it and hands its text back; this script
+harness runs read-only, given the staged files inlined, and hands its text back; this script
 writes the review as `YYYY-MM-DD-review-<harness>-<model>-<topic>.md` into the repo's
 `tasks/reviews/` (or `reviews/`; see `--reviews-dir`), never overwriting, and `run.json`
 into the run folder. Nothing the harness produces is applied anywhere.
@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import fcntl
+import hashlib
 import html.parser
 import http.client
 import ipaddress
@@ -48,6 +49,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -58,6 +60,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -67,6 +70,10 @@ REFS = SKILL_DIR / "references"
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 import procguard  # noqa: E402
+
+# A socket read timeout: `socket.timeout` is `TimeoutError` from Python 3.10, but on the 3.9
+# floor it is only an OSError, so a check for TimeoutError alone reads it as a dropped connection.
+TIMEOUTS = (TimeoutError, socket.timeout)
 
 # Every harness reviews the same way: one headless call, one turn, the clean staged files
 # inlined into the prompt with line numbers, no tool grant, an empty working directory. The
@@ -86,9 +93,9 @@ HARNESSES = {
               "inline_limit": None, "reads_files": False, "label": "Codex CLI"},
     "cursor": {"runner": "cursor", "bin": "agent", "model": "grok-4.7",
                "inline_limit": None, "reads_files": False, "label": "Cursor agent CLI"},
-    # the base slug; agy lists leveled slugs only (gemini-4-argon-high), so the effort becomes the suffix and the
+    # the base slug; agy lists leveled slugs only (gemini-4-carbon-high), so the effort becomes the suffix and the
     # pair is checked against `agy models` at run time, with the nearest listed level or family member substituted
-    "antigravity": {"runner": "antigravity", "bin": "agy", "model": "gemini-4-argon",
+    "antigravity": {"runner": "antigravity", "bin": "agy", "model": "gemini-4-carbon",
                     "inline_limit": 180_000, "reads_files": True,   # agy truncates argv prompts silently past about 187 KB
                     "label": "Antigravity CLI"},
     # No default model: the user names a `:cloud` tag, and the call is one request to the
@@ -157,6 +164,7 @@ class ReviewError(Exception):
         self.kind = kind
         self.status = status
         self.partial: dict | None = None   # text received before a stream failed, kept for the record
+        self.kept_path: str | None = None  # where that text was written, once it was
 
 
 # ---------------------------------------------------------------- helpers ---
@@ -298,11 +306,6 @@ def review_stem(kind: str, harness: str | None, model: str | None, topic: str,
     day = (when or _dt.date.today()).isoformat()
     parts = [day, kind] + ([harness, slug(model)] if harness else []) + [slug(topic)]
     return "-".join(parts)
-
-
-def git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-c", "user.email=review@local", "-c", "user.name=review", *args],
-                          cwd=str(cwd), text=True, capture_output=True, check=True, timeout=120)
 
 
 def test_mode() -> bool:
@@ -499,7 +502,7 @@ def ollama_request(method: str, path: str, body: dict | None, timeout: int) -> d
         raise ReviewError(f"{path} returned HTTP {exc.code}: {detail or exc.reason}", EXIT_FAILED, kind="http", status=exc.code)
     except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         reason = getattr(exc, "reason", exc)
-        if isinstance(reason, TimeoutError) or isinstance(exc, TimeoutError):
+        if isinstance(reason, TIMEOUTS) or isinstance(exc, TIMEOUTS):
             raise ReviewError(f"{path} did not answer within {timeout} s", EXIT_FAILED, kind="timeout")
         raise ReviewError(f"cannot reach the daemon for {path}: {reason}", EXIT_FAILED, kind="transport")
     if len(raw) > OLLAMA_MAX_RESPONSE:
@@ -514,7 +517,23 @@ def ollama_request(method: str, path: str, body: dict | None, timeout: int) -> d
 
 
 OLLAMA_RETRY_PAUSE_S = 5
-OLLAMA_IDLE_S = 120            # a streaming chat that sends nothing for this long is dead
+
+
+def retry_pause_s() -> float:
+    """The pause before the one Ollama retry. Only test mode may shorten it, through
+    AGENT_REVIEW_RETRY_PAUSE_S, as with the other test hooks; a real run always waits 5 s.
+    A value test mode cannot use is an error, never a silent fall back to 5 s."""
+    raw = os.environ.get("AGENT_REVIEW_RETRY_PAUSE_S")
+    if raw is None or not test_mode():
+        return OLLAMA_RETRY_PAUSE_S
+    try:
+        pause = float(raw)
+    except ValueError:
+        pause = -1.0
+    if not 0 <= pause < float("inf"):   # also refuses NaN
+        raise ReviewError(f"AGENT_REVIEW_RETRY_PAUSE_S must be a number of seconds, 0 or more, not {raw!r}")
+    return pause
+OLLAMA_IDLE_S = 120            # once streaming, a chat that sends nothing for this long is dead
 OLLAMA_MAX_LINE = 4 * 1024 * 1024   # one NDJSON chunk; a real chunk is a few hundred bytes
 OLLAMA_READ_SIZE = 65536
 
@@ -534,6 +553,28 @@ def _chunk_field(chunk: dict, key: str) -> str:
     return value
 
 
+def _chunk_tool_calls(chunk: dict) -> list[dict]:
+    """A streamed message's tool calls (library mode sends tools), or a protocol error for a wrong shape."""
+    msg = chunk.get("message")
+    calls = msg.get("tool_calls") if isinstance(msg, dict) else None
+    if calls is None:
+        return []
+    if not isinstance(calls, list) or not all(isinstance(c, dict) for c in calls):
+        raise ReviewError("/api/chat sent a chunk whose message.tool_calls is not a list of objects", EXIT_FAILED, kind="protocol")
+    return calls
+
+
+def _set_read_timeout(resp, seconds: float) -> None:
+    """Set the socket read timeout of an open HTTP response, so one connection can wait long for
+    its first byte and then hold later reads to the idle limit. A response whose socket cannot
+    be reached is refused rather than read with the wrong limit."""
+    sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+    if sock is None:
+        raise ReviewError("the /api/chat response gave no socket to set its read timeout on", EXIT_FAILED,
+                          kind="protocol")
+    sock.settimeout(max(seconds, 0.001))
+
+
 def ollama_chat_stream(body: dict, deadline: float) -> dict:
     """One streaming `/api/chat` call, accumulated into the non-streaming shape: `message`
     with the full `content` and `thinking`, plus the final chunk's counts. Streaming keeps
@@ -542,7 +583,9 @@ def ollama_chat_stream(body: dict, deadline: float) -> dict:
     11 minutes. The clock is this function's: `deadline` (monotonic) bounds the
     whole call including the final chunk, reads are bounded to OLLAMA_READ_SIZE so a server
     that dribbles bytes cannot hold a read open, a line is capped at OLLAMA_MAX_LINE before
-    it is buffered, and OLLAMA_IDLE_S bounds the gap between bytes."""
+    it is buffered, and once the first byte has arrived OLLAMA_IDLE_S bounds each gap after it.
+    Before the first byte only `deadline` applies, since the daemon is silent while the model
+    reads the prompt."""
     url = ollama_base() + "/api/chat"
     data = json.dumps(dict(body, stream=True)).encode()
     req = urllib.request.Request(url, data=data, method="POST",
@@ -556,6 +599,7 @@ def ollama_chat_stream(body: dict, deadline: float) -> dict:
         return left
 
     content, thinking, final, total, text_total, truncated = [], [], None, 0, 0, False
+    tool_calls: list[dict] = []
     buf = b""
 
     def partial() -> dict | None:
@@ -568,14 +612,20 @@ def ollama_chat_stream(body: dict, deadline: float) -> dict:
         err.partial = partial()
         return err
 
+    # The daemon sends nothing while the model reads the prompt, which for a large prompt to a
+    # cloud model can take minutes on a healthy call. So the wait for the first byte is bounded
+    # by the call's deadline alone, and OLLAMA_IDLE_S bounds only the gaps after it.
+    started = False
     try:
-        with opener.open(req, timeout=min(OLLAMA_IDLE_S, remaining())) as resp:
+        with opener.open(req, timeout=remaining()) as resp:
             eof = False
             while not eof and final is None and not truncated:
-                remaining()
+                _set_read_timeout(resp, min(OLLAMA_IDLE_S, remaining()) if started else remaining())
                 piece = resp.read1(OLLAMA_READ_SIZE) if hasattr(resp, "read1") else resp.read(OLLAMA_READ_SIZE)
                 if not piece:
                     eof = True
+                else:
+                    started = True
                 total += len(piece)
                 if total > OLLAMA_MAX_RESPONSE:
                     raise ReviewError(f"/api/chat answered with more than {OLLAMA_MAX_RESPONSE} bytes", EXIT_FAILED, kind="protocol")
@@ -605,6 +655,7 @@ def ollama_chat_stream(body: dict, deadline: float) -> dict:
                     if chunk.get("error"):
                         raise ReviewError(f"/api/chat reported: {str(chunk['error'])[:300]}", EXIT_FAILED, kind="app")
                     c, t = _chunk_field(chunk, "content"), _chunk_field(chunk, "thinking")
+                    tool_calls.extend(_chunk_tool_calls(chunk))
                     if c:
                         content.append(c)
                     if t:
@@ -630,14 +681,23 @@ def ollama_chat_stream(body: dict, deadline: float) -> dict:
         raise fail(f"/api/chat returned HTTP {exc.code}: {detail or exc.reason}", "http", exc.code)
     except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         reason = getattr(exc, "reason", exc)
-        if isinstance(reason, TimeoutError) or isinstance(exc, TimeoutError):
-            raise fail(f"/api/chat sent nothing for {OLLAMA_IDLE_S} s", "timeout")
+        if isinstance(reason, TIMEOUTS) or isinstance(exc, TIMEOUTS):
+            # A read waits min(idle, time left), so a timeout is the idle limit only while time is
+            # left; at the deadline it is the call running out of time, and says so.
+            if not started:
+                raise fail("/api/chat did not finish within the time allowed: the model never started "
+                           "answering. Raise --timeout for a very large prompt or a busy cloud queue, or "
+                           "split the review", "timeout")
+            if deadline - time.monotonic() > 0.05:
+                raise fail(f"/api/chat sent nothing for {OLLAMA_IDLE_S} s mid-answer", "timeout")
+            raise fail("/api/chat did not finish within the time allowed", "timeout")
         raise fail(f"the connection to the daemon dropped during /api/chat: {type(exc).__name__}: {reason}", "transport")
     if final is None and not truncated:
         raise fail("the stream from /api/chat ended before its final chunk", "transport")
     result = dict(final) if final is not None else {"model": body.get("model"), "done": False}
     result["truncated"] = truncated
-    result["message"] = {"role": "assistant", "content": "".join(content), "thinking": "".join(thinking)}
+    result["message"] = {"role": "assistant", "content": "".join(content), "thinking": "".join(thinking),
+                         **({"tool_calls": tool_calls} if tool_calls else {})}
     return result
 
 
@@ -691,18 +751,59 @@ def context_length(show: dict) -> int | None:
     return None
 
 
+STAGE_RECORDS = {".git", ".kg", ".kgignore"}   # names in a stage that are never inlined or reviewed
+
+
+def is_stage_record(parts) -> bool:
+    """True when any part of a path is one of the stage's own record names, in any letter case:
+    macOS and Windows file systems treat `.KG` and `.kg` as the same folder."""
+    return any(str(part).casefold() in STAGE_RECORDS for part in parts)
+
+
+def render_staged_file(stage: Path, p: Path, excerpts: dict) -> str:
+    """One staged file as the models see it: a fenced block headed by its path, each line
+    numbered as in the whole file; an excerpted file shows only its ranges."""
+    rel = p.relative_to(stage).as_posix()
+    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+    width = len(str(max(1, len(lines))))
+    ranges = excerpts.get(rel)
+    if ranges:
+        parts = ["\n".join(f"{i:>{width}}: {lines[i - 1]}" for i in range(first, last + 1))
+                 for first, last in ranges]
+        numbered = f"\n{'':>{width}}  ...\n".join(parts)
+        spans = ", ".join(f"{first}-{last}" for first, last in ranges)
+        return f"## {rel} (lines {spans} of {len(lines)})\n\n```\n{numbered}\n```"
+    numbered = "\n".join(f"{i:>{width}}: {line}" for i, line in enumerate(lines, 1))
+    return f"## {rel}\n\n```\n{numbered}\n```"
+_INLINED: dict = {}   # stage path -> (fingerprint, result); every call of a stage inlines it once
+_INLINED_LOCK = threading.Lock()   # the seats of a stage call in parallel threads
+
+
 def inline_files(stage: Path) -> tuple[str, int]:
     """Every staged file as a fenced block headed by its path, each line prefixed by its
-    number, so a model with no tools can cite file and line."""
-    blocks = []
-    files = sorted(p for p in stage.rglob("*") if p.is_file() and ".git" not in p.relative_to(stage).parts)
-    for p in files:
-        rel = p.relative_to(stage).as_posix()
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-        width = len(str(max(1, len(lines))))
-        numbered = "\n".join(f"{i:>{width}}: {line}" for i, line in enumerate(lines, 1))
-        blocks.append(f"## {rel}\n\n```\n{numbered}\n```")
-    return "\n\n".join(blocks), len(files)
+    number, so a model with no tools can cite file and line. An excerpted file shows only its
+    ranges, each line with its number in the whole file, and its heading names the ranges.
+
+    The result is kept per stage and reused while every file's path, size and mtime are the
+    same, so the size gate and each seat's calls render the bundle once; a changed, added or
+    removed file renders it again."""
+    marker = stage / EXCERPTS_FILE
+    # the stage's own records are never review material: git's folder, and the graph a bundle
+    # builds over the stage (`.kg/` and `.kgignore`) for the driving session to query
+    files = sorted(p for p in stage.rglob("*") if p.is_file() and p != marker
+                   and not is_stage_record(p.relative_to(stage).parts))
+    fingerprint = tuple((p.relative_to(stage).as_posix(), st.st_size, st.st_mtime_ns)
+                        for p in files + ([marker] if marker.is_file() else []) for st in (p.stat(),))
+    key = str(stage.resolve())
+    with _INLINED_LOCK:
+        cached = _INLINED.get(key)
+    if cached and cached[0] == fingerprint:
+        return cached[1]
+    excerpts = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
+    result = ("\n\n".join(render_staged_file(stage, p, excerpts) for p in files), len(files))
+    with _INLINED_LOCK:
+        _INLINED[key] = (fingerprint, result)
+    return result
 
 
 def build_prompt(brief_path: Path, stage: Path, window: int | None, label: str,
@@ -735,7 +836,10 @@ SB_PATH_BAD = re.compile(r'[\x00-\x1f"()\\]')
 # it is snapshotted and restored byte for byte after the run instead.
 CLI_STATE = {
     "cursor": ("~/.cursor", ("agents", "rules", "plugins", "extensions", "mcp.json", "hooks.json")),
-    "antigravity": ("~/.gemini", ("antigravity-cli/settings.json", "settings.json", "GEMINI.md", "extensions")),
+    # config/ is agy's customization root (plugins, hooks, MCP, skills); sandbox/ its terminal profiles;
+    # builtin/ the skills and plugins it ships; cache/marketplaces/ the plugin sources it installs from
+    "antigravity": ("~/.gemini", ("antigravity-cli/settings.json", "settings.json", "GEMINI.md", "extensions",
+                                  "config", "sandbox", "antigravity-cli/builtin", "antigravity-cli/cache/marketplaces")),
 }
 CURSOR_CLI_CONFIG = "cli-config.json"
 
@@ -782,8 +886,13 @@ def write_sandbox_profile(work: Path, harness: str, cwd: Path) -> Path:
     lines.append('(allow file-write* (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$"))')
     for name in CLI_STATE[harness][1]:
         lines.append(f'(deny file-write* (subpath "{_sb_path(home / name)}"))')
-    profile = work / f"sandbox-{harness}.sb"
-    profile.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # One profile per call: `cwd` is the seat's own folder (cwd-<member>), so two seats on one
+    # harness running in parallel never share a file, and a reader never sees a half-written one.
+    profile = work / f"sandbox-{cwd.name}.sb"
+    fd, tmp = tempfile.mkstemp(dir=work, prefix=f".{profile.name}.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    os.replace(tmp, profile)
     return profile
 
 
@@ -826,39 +935,36 @@ def restore_cursor_config(before: bytes | None) -> dict:
 
 
 CURSOR_LOCK = "cli-config.lock"
+TURN_POLL_S = 0.5   # how often a waiting call retries a held turn lock
 
 
-class CursorConfigLock:
-    """One Cursor call at a time per user. The snapshot and restore of Cursor's config file
-    cannot interleave: two runs that overlap (two conferences, or a conference and a
-    `/task cursor` run) would restore each other's copy. The lock file sits beside the
-    config, so `/task cursor` shares it. The wait is bounded by the call's own timeout, and in test mode
-    by AGENT_REVIEW_CURSOR_LOCK_WAIT."""
+class TurnLock:
+    """One call at a time through a per-user lock file, across topics, runs and processes.
+    The wait is bounded by `wait` seconds; the caller starts its own call budget once it holds
+    the lock, so a call that waited its turn still gets its whole timeout. `waited` records
+    how long it queued."""
 
-    def __init__(self, timeout: float):
-        self.timeout = timeout
+    def __init__(self, path: Path, wait: float, what: str):
+        self.path, self.wait, self.what = path, wait, what
         self.waited = 0.0
         self.fd: int | None = None
 
-    def __enter__(self) -> "CursorConfigLock":
-        path = cli_state_home("cursor") / CURSOR_LOCK
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        wait = self.timeout
-        if test_mode() and os.environ.get("AGENT_REVIEW_CURSOR_LOCK_WAIT"):
-            wait = float(os.environ["AGENT_REVIEW_CURSOR_LOCK_WAIT"])
+    def __enter__(self) -> "TurnLock":
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         start = time.monotonic()
         while True:
             try:
                 fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except OSError:
-                if time.monotonic() - start >= wait:
+                if time.monotonic() - start >= self.wait:
                     os.close(self.fd)
                     self.fd = None
-                    raise ReviewError(f"another run held Cursor's config lock ({path}) for the whole wait of {wait:g} s",
-                                      EXIT_FAILED, kind="timeout")
-                time.sleep(0.5)
+                    raise ReviewError(f"another call held {self.what} ({self.path}) for the whole wait of {self.wait:g} s "
+                                      "(another run, or more topics on this seat than the wait allowed for); retry once "
+                                      "it finishes", EXIT_FAILED, kind="timeout")
+                time.sleep(TURN_POLL_S)
         self.waited = round(time.monotonic() - start, 1)
         return self
 
@@ -866,6 +972,35 @@ class CursorConfigLock:
         if self.fd is not None:
             os.close(self.fd)   # closing releases the flock
             self.fd = None
+
+
+def turn_wait(cfg: dict, timeout: float) -> float:
+    """How long a call may wait for its turn: one call's timeout, or `turn_calls` of them when the
+    caller queues that many calls on the seat (a conference with several topics sets it), so the
+    last topic in line is not refused while the ones ahead of it run their full time."""
+    return timeout * max(1, int(cfg.get("turn_calls") or 1))
+
+
+def ollama_turn(tag: str, wait: float) -> TurnLock:
+    """One call at a time per Ollama model. Concurrent calls to one cloud model on one account
+    (a several-topic conference, or two runs at once) were seen to send nothing for minutes, as
+    if queued; taking turns makes each call's wait visible and keeps its budget whole.
+    Different models still run in parallel."""
+    return TurnLock(state_dir() / "turns" / f"ollama-{slug(tag)}.lock", wait, f"the turn for Ollama model {tag}")
+
+
+class CursorConfigLock(TurnLock):
+    """One Cursor call at a time per user. The snapshot and restore of Cursor's config file
+    cannot interleave: two runs that overlap (two conferences, or a conference and a
+    `/task cursor` run) would restore each other's copy. The lock file sits beside the
+    config, so `/task cursor` shares it. The wait is bounded by the call's own timeout, and in test mode
+    by AGENT_REVIEW_CURSOR_LOCK_WAIT."""
+
+    def __init__(self, timeout: float):
+        wait = timeout
+        if test_mode() and os.environ.get("AGENT_REVIEW_CURSOR_LOCK_WAIT"):
+            wait = float(os.environ["AGENT_REVIEW_CURSOR_LOCK_WAIT"])
+        super().__init__(cli_state_home("cursor") / CURSOR_LOCK, wait, "Cursor's config lock")
 
 
 def empty_cwd(work: Path, cfg: dict) -> Path:
@@ -912,6 +1047,215 @@ def routed_prompt(cfg: dict, brief_path: Path, stage: Path, work: Path | None, w
     return prompt, meta, cwd
 
 
+# ------------------------------------------------------------ library mode ---
+# A seat in library mode gets no inlined files. It works in its own folder (`cfg["library"]["root"]`)
+# through library.py's six tools and nothing else, and writes its answer to _conference/work/reply.md.
+# Each runner removes its harness's own tools by that CLI's flags; the CLIs that keep any tool of
+# their own (Codex, Cursor, Antigravity) also run under a Seatbelt profile that denies reading the run's
+# other folders, the sources, the state folders and the other harnesses' state. Antigravity runs the
+# tools as a command (`library.py call`): its CLI loads extra tools only from saved config.
+LIBRARY_RUNNERS = ("claude", "codex", "cursor", "antigravity", "ollama")
+# agy loads extra tools only from its saved config, so its seat runs the library tools as a command instead.
+AGY_LIBRARY_NOTE = (
+    "Your library's six tools are one shell command. Run it as: {call} <tool> '<json arguments>'. The tools are "
+    "list_files, search, outline, open, read and write, with the arguments described below; for example "
+    "{call} search '{{\"query\": \"invoice totals\"}}' and {call} read '{{\"path\": \"src/app.py\", \"start\": 1}}'. "
+    "Use this command for every search and read; its paths are relative to the library. Write your notes and your "
+    "reply with your own write_file tool, to {notes} and {reply}: that folder is the only place you can write, and "
+    "a long text does not fit in a shell argument.")
+LIBRARY_MAX_TURNS = 60
+LIBRARY_PRESSURE = 0.7     # of an Ollama tag's window: past it, the loop asks for the reply now
+LIBRARY_INPUT_END = ("\n# End-of-input check\n\nThe last line of {reply} must be exactly INPUT-END-{nonce} and nothing "
+                     "else. It confirms you read this whole brief, and it is removed before your answer is used.\n")
+LIBRARY_SYSTEM = ("You work only through the library tools: list_files, search, outline, open, read and write. "
+                  "Nothing outside the library is part of the task. Read in pages and keep notes in your work "
+                  "folder when the material is larger than you can hold.")
+LIBRARY_PRESSURE_NOTE = ("Your context is nearly full. Write your complete answer to {reply} now with the write tool "
+                         "(use append for parts), then reply with one line saying it is written.")
+# Codex keeps code mode's host (it carries the MCP calls), and in 0.172 still lists apply_patch and the
+# collaboration tools; the read-only sandbox and the Seatbelt read-deny bound them, and the probe checks it.
+CODEX_LIBRARY_OFF = ("shell_tool", "unified_exec", "goals", "multi_agent", "view_image", "sleep_tool",
+                     "image_generation", "browser_use", "computer_use", "in_app_browser", "apps", "plugins",
+                     "skill_search", "tool_suggest")
+CLI_STATE.setdefault("codex", ("~/.codex", ("config.toml", "AGENTS.md", "AGENTS.override.md", "rules", "skills",
+                                            "prompts", "plugins", "hooks.json")))
+# The codex JSONL items that are not a tool of the CLI's own; any other completed item in a library
+# call (a command, a file change, a web search) is counted under `own_tool_items`.
+CODEX_PLAIN_ITEMS = ("agent_message", "reasoning", "mcp_tool_call", "error", "todo_list")
+HARNESS_HOMES = {"claude": "~/.claude", "codex": "~/.codex", "cursor": "~/.cursor", "antigravity": "~/.gemini"}
+# What a CLI reads under the home folder besides its state and install, found by the probe: Cursor's
+# login is in the user's keychain, whose files the Security framework opens in the CLI's own process.
+LIBRARY_READ_EXTRA = {"cursor": ("~/Library/Keychains",), "antigravity": ("~/Library/Keychains",)}
+# Shared places outside the home folder where another session's files can sit: every user's folder,
+# the system temp, the per-user temp and cache trees (a chair's scratch is there), and mounted volumes.
+LIBRARY_DENY_SHARED = ("/Users", "/private/tmp", "/private/var/folders", "/Volumes")
+
+
+def _library_module():
+    """library.py beside this script, imported on first use so a plain review never loads it."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import library   # noqa: E402
+    return library
+
+
+def library_root(cfg: dict) -> Path:
+    """The seat's library folder, checked: a real folder (no link) holding a real _conference/work/."""
+    lib = cfg.get("library") or {}
+    raw = lib.get("root")
+    if not raw:
+        raise ReviewError("library mode needs cfg['library']['root']", EXIT_ARGS)
+    root = Path(raw)
+    work = root / "_conference" / "work"
+    for p in (root, root / "_conference", work):
+        if p.is_symlink() or not p.is_dir():
+            raise ReviewError(f"{p} is not a real folder; refusing to run a library seat there", EXIT_FAILED)
+    return root.resolve()
+
+
+def library_prompt(cfg: dict, brief_path: Path) -> tuple[str, dict]:
+    """The brief alone, ended by the library's end-of-input check: the files stay in the library."""
+    text = brief_path.read_text(encoding="utf-8").rstrip() + "\n"
+    nonce = secrets.token_hex(8) if cfg.get("end_check", True) else None
+    if nonce:
+        text += LIBRARY_INPUT_END.format(reply=_library_module().REPLY, nonce=nonce)
+    est = (len(LIBRARY_SYSTEM.encode()) + len(text.encode())) // BYTES_PER_TOKEN
+    window = cfg.get("window")
+    if window and est > CONTEXT_FRACTION * window:
+        raise ReviewError(f"the brief alone is about {est} tokens, over {int(CONTEXT_FRACTION * 100)}% of "
+                          f"{cfg['model']}'s {window}-token window", EXIT_FAILED)
+    return text, {"estimated_prompt_tokens": est, "files_inlined": 0, "window": window, "library": True,
+                  **({"input_end": nonce} if nonce else {})}
+
+
+def library_result_tokens(cfg: dict) -> int:
+    lib = _library_module()
+    return int((cfg.get("library") or {}).get("result_tokens") or lib.result_cap_for(cfg.get("window")))
+
+
+def library_server_argv(cfg: dict, root: Path) -> list[str]:
+    lib = _library_module()
+    return [sys.executable, "-I", str(Path(lib.__file__).resolve()), "serve", "--root", str(root),
+            "--result-tokens", str(library_result_tokens(cfg))]
+
+
+def library_tool_code() -> list[Path]:
+    """The folders the tool server runs from, readable even when a denied source root holds them."""
+    lib = _library_module()
+    kg = lib.KG_CLI.resolve()
+    return [Path(lib.__file__).resolve().parent, kg.parent, kg.parents[2] / "code-kg" / "scripts",
+            kg.parents[2] / "markdown-kg" / "scripts", kg.parents[3] / "lib", Path(sys.executable).resolve().parent.parent]
+
+
+def library_cwd(work: Path, cfg: dict) -> Path:
+    """The folder a library seat's CLI starts in: new and empty for each call, directly under `work`
+    and outside the library, so no file in the library (a staged .claude/, .cursor/ or AGENTS.md) is
+    ever the CLI's project config. The library is reached only through the server's --root."""
+    d = Path(tempfile.mkdtemp(prefix=f"lib-cwd-{slug(cfg.get('member') or cfg['harness'])}-", dir=work))
+    if d.resolve().parent != work.resolve():
+        raise ReviewError(f"{d} is not directly under {work}; refusing to run a CLI in it", EXIT_FAILED)
+    return d
+
+
+def write_library_profile(work: Path, harness: str, root: Path, deny_read: list[str], cwd: Path) -> Path:
+    """The library seat's Seatbelt profile.
+    Writes: only the CLI's state (its loader names denied), the call's empty cwd, and in the library
+    the work folder, the temp folder, the graph and the call log; never the staged files.
+    Reads: the home folder, `deny_read` and every other harness's state are denied, then the library,
+    the cwd, the CLI's state and install, the tool code and LIBRARY_READ_EXTRA are allowed again. An
+    allowed folder that is the home folder, holds it, or holds a denied folder is refused, since it
+    would undo the deny. `file-read-data` is the operation denied and allowed: path lookups stay
+    open, so a resolve() or getcwd() still works, while listing or opening a denied file fails."""
+    home = cli_state_home(harness)
+    lib = _library_module()
+    lines = ["(version 1)", "(allow default)", "(deny file-write*)"]
+    for p in (home, cwd, root / lib.WORK, root / lib.TMP, root / ".kg"):
+        lines.append(f'(allow file-write* (subpath "{_sb_path(p)}"))')
+    lines.append(f'(allow file-write* (literal "{_sb_path(root / lib.CALL_LOG)}"))')
+    # /dev/ptmx: a CLI that runs commands in a pseudo-terminal (agy's run_command) opens one per command
+    lines.append('(allow file-write* (literal "/dev/ptmx") (literal "/dev/null") (literal "/dev/tty") '
+                 '(regex #"^/dev/ttys[0-9]+$"))')
+    for name in CLI_STATE[harness][1]:
+        lines.append(f'(deny file-write* (subpath "{_sb_path(home / name)}"))')
+    # The whole home folder is denied, so the CLI's own file tools (Cursor keeps Glob and Grep) find
+    # nothing of the user's; the run, the state folders and the sources are denied by name as well,
+    # for a run folder outside the home folder.
+    others = [Path(os.path.expanduser(h)) for name, h in HARNESS_HOMES.items() if name != harness]
+    shared = [Path(p) for p in LIBRARY_DENY_SHARED]
+    denied = [d.resolve() for d in [Path.home(), *shared] + [Path(x) for x in deny_read] + others if d.exists()]
+    for d in denied:
+        lines.append(f'(deny file-read-data (subpath "{_sb_path(d)}"))')
+    install = cli_path(HARNESSES[harness]["bin"])
+    install_dir = [Path(os.path.realpath(install)).parent] if install else []
+    extra = [Path(os.path.expanduser(p)) for p in LIBRARY_READ_EXTRA.get(harness, ())]
+    for p in [root, cwd, home, *library_tool_code(), *install_dir, *extra]:
+        if not p.exists():
+            continue
+        p = p.resolve()
+        if any(p == d or p in d.parents for d in denied):
+            raise ReviewError(f"the library profile would allow reading {p}, which is or holds a denied folder; "
+                              "refusing to run the seat", EXIT_FAILED)
+        lines.append(f'(allow file-read-data (subpath "{_sb_path(p)}"))')
+    profile = work / f"sandbox-library-{slug(root.name)}.sb"
+    fd, tmp = tempfile.mkstemp(dir=work, prefix=f".{profile.name}.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    os.replace(tmp, profile)
+    return profile
+
+
+def profile_holds(profile: Path, root: Path, deny_read: list[str]) -> None:
+    """Check the profile itself before the CLI starts: under it, the library must list, and the home
+    folder and every denied folder must not. A profile that does not hold refuses the call."""
+    def lists(p: Path) -> bool:
+        proc = procguard.run([SANDBOX_EXEC, "-f", str(profile), "/bin/ls", str(p)], capture_output=True,
+                             text=True, timeout=30, env=child_env())
+        return proc.returncode == 0
+    if not lists(root):
+        raise ReviewError(f"the library profile {profile} blocks the seat's own library {root}", EXIT_FAILED)
+    session_tmp = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+    # a folder that holds the library still must not list: the allow covers the library's subtree only
+    for d in [Path.home(), Path("/private/tmp"), session_tmp, *[Path(x) for x in deny_read]]:
+        if d.exists() and lists(d):
+            raise ReviewError(f"the library profile {profile} lets {d} be listed; refusing to run the seat", EXIT_FAILED)
+
+
+
+def library_env(root: Path, claude: bool = False) -> dict[str, str]:
+    """child_env with TMPDIR in the seat's own folder, so no seat's scratch is another seat's to read."""
+    tmp = root / ".tmp"
+    tmp.mkdir(exist_ok=True)
+    return dict(child_env(claude=claude), TMPDIR=str(tmp) + "/")
+
+
+def library_reply(cfg: dict, res: dict) -> dict:
+    """The seat's answer: _conference/work/reply.md when written, else the final message, named as such.
+    The tool calls the seat made are counted from the library's call log."""
+    lib = _library_module()
+    root = Path(cfg["library"]["root"])
+    calls = lib.read_calls(root)
+    res["library"] = {"root": str(root), "tool_calls": len(calls),
+                      "tools": sorted({c.get("tool") for c in calls if isinstance(c.get("tool"), str)}),
+                      "refused_calls": sum(1 for c in calls if not c.get("ok"))}
+    reply = root / lib.REPLY
+    text = None
+    if reply.is_file() and not reply.is_symlink():
+        text = reply.read_text(encoding="utf-8", errors="replace")
+    if text and text.strip() and res.get("exit_code") == EXIT_OK:
+        res["library"]["reply_source"] = "file"
+        res.update(text=text, error=None)
+    elif text and text.strip():
+        # the call failed after the seat wrote a reply: not accepted, since it may be half-written
+        res["library"]["reply_source"] = None
+        res["error"] = f"{res.get('error') or 'the call failed'}; a reply of {len(text.encode())} bytes was written first, kept at {reply}"
+    elif res.get("text"):
+        res["library"]["reply_source"] = "message"
+    else:
+        res["library"]["reply_source"] = None
+    return res
+
+
 def _failed(error: str) -> dict:
     return {"text": None, "usage": None, "model_reported": None, "exit_code": EXIT_FAILED, "error": error[:500]}
 
@@ -947,10 +1291,24 @@ def _spawn(argv: list[str], stdin_text: str | None, timeout: int, cwd: Path, wor
 
 
 def _run_claude(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
-    """`claude -p` with every tool removed and one turn; the prompt on stdin."""
-    prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
-    argv = [cli_path("claude"), "-p", "--model", cfg["model"], "--output-format", "json", "--tools", "",
-            "--max-turns", "1", "--no-session-persistence", "--strict-mcp-config"]
+    """`claude -p` with every built-in tool removed and one turn; the prompt on stdin. In library
+    mode the library server is its only MCP server and its only tools, over up to LIBRARY_MAX_TURNS
+    turns, started in the seat's folder. No Seatbelt profile: `--tools ""` leaves Claude Code no
+    tool of its own, which the probe checks."""
+    if cfg.get("library"):
+        root = library_root(cfg)
+        prompt, meta = library_prompt(cfg, brief_path)
+        cwd = library_cwd(work, cfg)
+        mcp = cwd.parent / f"mcp-{cwd.name}.json"
+        mcp.write_text(json.dumps({"mcpServers": {"library": {"type": "stdio", "command": library_server_argv(cfg, root)[0],
+                                                              "args": library_server_argv(cfg, root)[1:]}}}), encoding="utf-8")
+        argv = [cli_path("claude"), "-p", "--model", cfg["model"], "--output-format", "json", "--tools", "",
+                "--max-turns", str(LIBRARY_MAX_TURNS), "--no-session-persistence", "--strict-mcp-config",
+                "--mcp-config", str(mcp), "--allowedTools", "mcp__library__*"]
+    else:
+        prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
+        argv = [cli_path("claude"), "-p", "--model", cfg["model"], "--output-format", "json", "--tools", "",
+                "--max-turns", "1", "--no-session-persistence", "--strict-mcp-config"]
     fallback = cfg.get("fallback")
     if fallback and fallback != cfg["model"]:
         argv += ["--fallback-model", fallback]
@@ -982,23 +1340,49 @@ def _run_claude(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
 def _run_codex(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
     """`codex exec` in its read-only sandbox, ephemeral, user config ignored, the prompt on
     stdin (`-`), parsed from its JSONL events."""
-    prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
+    library = bool(cfg.get("library"))
+    if library:
+        root = library_root(cfg)
+        prompt, meta = library_prompt(cfg, brief_path)
+        cwd = library_cwd(work, cfg)
+    else:
+        prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
     argv = [cli_path("codex"), "exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
             "-s", "read-only", "-C", str(cwd), "-m", cfg["model"]]
     if cfg["effort"]:   # none when the model's listing offers no level: the CLI's own default applies
         argv += ["-c", f'model_reasoning_effort="{cfg["effort"]}"']
     argv += ["-c", 'approval_policy="never"', "-c", "analytics.enabled=false", "-c", "features.memories=false",
-             "-c", "features.daemon_auto_start=false", "-"]
-    proc = _spawn(argv, prompt, timeout, cwd, work, f"codex-{slug(cfg.get('member') or 'codex')}")
+             "-c", "features.daemon_auto_start=false"]
+    env = None
+    if library:
+        server = library_server_argv(cfg, root)
+        for feature in CODEX_LIBRARY_OFF:
+            argv += ["--disable", feature]
+        # json.dumps writes a TOML basic string and array: the same quoting and escapes
+        argv += ["-c", 'web_search="disabled"', "-c", f"mcp_servers.library.command={json.dumps(server[0])}",
+                 "-c", f"mcp_servers.library.args={json.dumps(server[1:])}",
+                 "-c", 'mcp_servers.library.default_tools_approval_mode="approve"']
+        deny = cfg["library"].get("deny_read") or []
+        profile = write_library_profile(work, "codex", root, deny, cwd)
+        profile_holds(profile, root, deny)
+        argv = sandboxed(argv + ["-"], profile)
+        env = library_env(root)
+    else:
+        argv += ["-"]
+    proc = _spawn(argv, prompt, timeout, cwd, work, f"codex-{slug(cfg.get('member') or 'codex')}", env=env)
     if isinstance(proc, dict):
         return proc
     text, usage, errors = None, None, []
+    own_tools: dict[str, int] = {}   # library mode: any completed item that is not a message, reasoning or an MCP call
     for line in proc.stdout.splitlines():
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
             continue
         item = ev.get("item") if isinstance(ev.get("item"), dict) else {}
+        if ev.get("type") == "item.completed" and item.get("type") not in CODEX_PLAIN_ITEMS:
+            kind = str(item.get("type"))[:40]
+            own_tools[kind] = own_tools.get(kind, 0) + 1
         if ev.get("type") == "item.completed" and item.get("type") == "agent_message":
             text = item.get("text") or text
         elif ev.get("type") == "turn.completed":
@@ -1006,7 +1390,10 @@ def _run_codex(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pat
         elif ev.get("type") in ("error", "turn.failed"):
             errors.append(str(ev.get("message") or ev.get("error") or ev)[:300])
     error = errors[0] if errors else (None if text else (proc.stderr.strip()[-300:] or "the reply had no content"))
-    return {"text": None if error else text, "usage": dict(usage or {}, **meta), "model_reported": None,
+    usage = dict(usage or {}, **meta)
+    if library:
+        usage["own_tool_items"] = own_tools   # the probe fails on any; a run records them
+    return {"text": None if error else text, "usage": usage, "model_reported": None,
             "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error}
 
 
@@ -1026,16 +1413,38 @@ def _run_cursor(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
     """The Cursor agent CLI in print mode and ask mode, the prompt on stdin, one JSON
     result; the level rides on the model slug. Ask mode still writes files, so the call runs
     under a Seatbelt write-deny profile, and Cursor's config file is restored afterwards."""
-    prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
     model = cursor_slug(cfg)
-    argv = sandboxed([cli_path("agent"), "-p", "--output-format", "json", "--model", model, "--trust",
-                      "--workspace", str(cwd), "--mode", "ask"], write_sandbox_profile(work, "cursor", cwd))
+    env = None
+    if cfg.get("library"):
+        # The library server is the workspace's MCP server, and the workspace's permissions deny
+        # Cursor's own reads, writes and shell; the workspace is the call's own empty folder, outside
+        # the library. The Seatbelt profile bounds whatever Cursor's ask mode still reaches.
+        root = library_root(cfg)
+        prompt, meta = library_prompt(cfg, brief_path)
+        cwd = library_cwd(work, cfg)
+        conf = cwd / ".cursor"
+        conf.mkdir()
+        server = library_server_argv(cfg, root)
+        # a fresh folder per call, so write_new's refusal of an existing file or link never fires on a good run
+        write_new(conf / "mcp.json", json.dumps({"mcpServers": {"library": {"command": server[0], "args": server[1:]}}}).encode())
+        write_new(conf / "cli.json", json.dumps({"permissions": {
+            "allow": ["Mcp(library:*)"], "deny": ["Shell(*)", "Read(**)", "Write(**)", "WebFetch(*)"]}}).encode())
+        deny = cfg["library"].get("deny_read") or []
+        profile = write_library_profile(work, "cursor", root, deny, cwd)
+        profile_holds(profile, root, deny)
+        argv = sandboxed([cli_path("agent"), "-p", "--output-format", "json", "--model", model, "--trust",
+                          "--workspace", str(cwd), "--mode", "ask", "--approve-mcps"], profile)
+        env = library_env(root)
+    else:
+        prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
+        argv = sandboxed([cli_path("agent"), "-p", "--output-format", "json", "--model", model, "--trust",
+                          "--workspace", str(cwd), "--mode", "ask"], write_sandbox_profile(work, "cursor", cwd))
     # The call's budget starts once it holds the lock: a run that waited behind another
     # Cursor call (a second conference topic, a /task cursor run) still gets its whole timeout.
-    with CursorConfigLock(timeout) as lock:
+    with CursorConfigLock(turn_wait(cfg, timeout)) as lock:
         before = snapshot_cursor_config()
         try:
-            proc = _spawn(argv, prompt, int(timeout), cwd, work, f"cursor-{slug(cfg.get('member') or 'cursor')}")
+            proc = _spawn(argv, prompt, int(timeout), cwd, work, f"cursor-{slug(cfg.get('member') or 'cursor')}", env=env)
         finally:
             cli_config = restore_cursor_config(before)
             cli_config["lock_wait_s"] = lock.waited
@@ -1092,7 +1501,8 @@ _AGY_MODELS: list[str] | None | object = _UNSET
 
 # Claude Code has no model-list command; Anthropic's models page is the reliable list. Fetched
 # only on request (`models --docs`), since everything else here works offline.
-CLAUDE_MODELS_URL = "https://docs.claude.com/en/docs/about-claude/models/overview"
+# The old docs.claude.com address now redirects here, and fetch_page refuses redirects (2026-12-01).
+CLAUDE_MODELS_URL = "https://platform.claude.com/docs/en/models/overview"
 CLAUDE_ID_RE = re.compile(r"\bclaude-(?:fable|opus|sonnet|haiku)-\d+(?:-\d+)?(?:-\d{8})?\b")
 CURSOR_LINE_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*) - ")
 # A listed name is printed to a terminal and an agent's context; anything else is dropped.
@@ -1390,15 +1800,26 @@ def claude_windows() -> dict[str, int]:
     return cached  # type: ignore[return-value]
 
 
+def one_line(text: object, cap: int = 200) -> str:
+    """Remote error text made safe to print: control characters out, whitespace collapsed,
+    at most `cap` characters. Used where a daemon's or a page's error reaches a terminal."""
+    flat = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", str(text)).split())
+    return flat if len(flat) <= cap else flat[:cap - 3] + "..."
+
+
 def settle_window(cfg: dict) -> dict:
     """A copy of `cfg` with `window` and `window_source` set, in this order: the harness's own
     report for the model (codex), Anthropic's models page (claude), the seat's `window_override`.
     Ollama's /api/show is read by its runner, which has the call open. None and `unknown`
-    when nothing answers; no number is ever assumed."""
+    when nothing answers; no number is ever assumed. `window_why` says why a window is unknown
+    and how to fix it, so no caller reports a bare `unknown`; it is empty when a window is known."""
     model, harness = cfg["model"], cfg["harness"]
-    window, source = None, "unknown"
-    if harness == "codex" and (win := codex_windows().get(model)):
-        window, source = win, "codex debug models"
+    window, source, why = None, "unknown", ""
+    if harness == "codex":
+        if win := codex_windows().get(model):
+            window, source = win, "codex debug models"
+        else:
+            why = f"`codex debug models` gives no window for {model}"
     elif harness == "claude":
         wins = claude_windows()
         # the page may list the dated id of a model the seat names undated, or the reverse
@@ -1406,9 +1827,19 @@ def settle_window(cfg: dict) -> dict:
                                        or re.fullmatch(re.escape(k) + r"-\d{8}", model)), None)
         if win:
             window, source = win, CLAUDE_MODELS_URL
+        else:
+            page_error = claude_page()[1]
+            why = (f"Anthropic's models page ({CLAUDE_MODELS_URL}) could not be read: {one_line(page_error)}" if page_error
+                   else f"Anthropic's models page ({CLAUDE_MODELS_URL}) lists no window for {model}")
+    elif harness == "ollama":
+        why = f"Ollama's /api/show gives the window for {model} at call time"
+    else:
+        why = f"{HARNESSES[harness]['label']} reports no context window"
     if window is None and cfg.get("window_override"):
-        window, source = cfg["window_override"], "seats file"
-    return dict(cfg, window=window, window_source=source)
+        window, source, why = cfg["window_override"], "seats file", ""
+    if window is None:
+        why += "; set `window` on this seat in the seats file from the vendor's documentation"
+    return dict(cfg, window=window, window_source=source, window_why=why)
 
 
 # ---------------------------------------------------------------- effort levels ---
@@ -1572,12 +2003,51 @@ def _run_agy(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path)
     substituted = {"from": requested, "to": model_slug, "why": note} if note else None
     if note:
         print(f"  antigravity: {note}")
-    prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
-    # the level rides in the slug; agy refuses --effort beside a leveled slug, and it lists leveled slugs only
-    argv = [cli_path("agy"), "--output-format", "json", "--model", model_slug, "--print-timeout", "0", "--mode", "plan"]
-    argv += ["-p", prompt]
-    argv = sandboxed(argv, write_sandbox_profile(work, "antigravity", cwd))
-    proc = _spawn(argv, None, timeout, cwd, work, f"agy-{slug(cfg.get('member') or 'antigravity')}")
+    env = None
+    if cfg.get("library"):
+        # No MCP: agy runs the library's six tools as one command, `library.py call`, which applies the
+        # same folder checks and call log. Its own file tools stay, so the library is its added workspace,
+        # its start folder is empty, and the library Seatbelt profile bounds every read and write.
+        root = library_root(cfg)
+        prompt, meta = library_prompt(cfg, brief_path)
+        cwd = library_cwd(work, cfg)
+        server = library_server_argv(cfg, root)          # [python, -I, library.py, serve, --root, R, ...]
+        if server[3:4] != ["serve"]:
+            raise ReviewError(f"the library server command changed shape ({server[:4]}); the agy route needs "
+                              "`serve` at index 3 to build its `call` command", EXIT_FAILED)
+        # ends in `--`: the allow rule is this prefix, so an appended --root cannot re-point the library
+        call = " ".join(shlex.quote(p) for p in [*server[:3], "call", *server[4:], "--"])
+        lib = _library_module()
+        note = AGY_LIBRARY_NOTE.format(call=call, notes=root / lib.WORK / "notes.md", reply=root / lib.REPLY)
+        prompt = note + "\n\n" + prompt
+        deny = cfg["library"].get("deny_read") or []
+        profile = write_library_profile(work, "antigravity", root, deny, cwd)
+        profile_holds(profile, root, deny)
+        # agy's gate, checked live on CLI 1.5.22: headless -p starts in Auto mode, which runs any command
+        # it judges safe; "agentMode": "" (Default) refuses every command without an allow rule, and the
+        # run then ends with `denied_actions`. A command(...) rule matches as a prefix, a chained command
+        # (`; ...`) does not match, and a deny rule beats an allow rule. So: the library call is the one
+        # command; the file tools may try any path and the Seatbelt profile refuses writes outside work/,
+        # .tmp/ and .kg/; agy's state folder (later sessions load from it, and it holds earlier
+        # conversations) and the call log are closed by deny rules, since the profile must leave them open.
+        home = cli_state_home("antigravity")
+        settings = {"agentMode": "", "permissions": {
+            # one rule per tool: a prefix match ends inside the tool name, after the `--`
+            "allow": [f"command({call} {t})" for t in lib.TOOL_NAMES] + ["read_file(*)", "write_file(*)"],
+            # the keychain stays readable to the CLI process for its login, never to its read tool
+            "deny": [f"read_file({home})", f"write_file({home})", f"write_file({root / lib.CALL_LOG})",
+                     f"read_file({Path('~/Library/Keychains').expanduser().resolve()})"]}}
+        argv = [cli_path("agy"), "--output-format", "json", "--model", model_slug, "--print-timeout", "0",
+                "--add-dir", str(root), "--settings", json.dumps(settings), "-p", prompt]
+        argv = sandboxed(argv, profile)
+        env = library_env(root)
+    else:
+        prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
+        # the level rides in the slug; agy refuses --effort beside a leveled slug, and it lists leveled slugs only
+        argv = [cli_path("agy"), "--output-format", "json", "--model", model_slug, "--print-timeout", "0", "--mode", "plan"]
+        argv += ["-p", prompt]
+        argv = sandboxed(argv, write_sandbox_profile(work, "antigravity", cwd))
+    proc = _spawn(argv, None, timeout, cwd, work, f"agy-{slug(cfg.get('member') or 'antigravity')}", env=env)
     if isinstance(proc, dict):
         return proc
     data = {}
@@ -1594,6 +2064,11 @@ def _run_agy(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path)
         # the CLI puts its message in `error` and leaves `response` empty; stderr is the last resort
         detail = str(data.get("error") or data.get("response") or proc.stderr.strip()[-300:] or "")[:300]
         error = f"status {data.get('status')}: {detail}"
+    elif data.get("denied_actions"):
+        # a headless run ends at the first action agy's own gate refuses, and still reports SUCCESS
+        names = ", ".join(str((d.get("action") or d.get("display_name") or "an unnamed action") if isinstance(d, dict) else d)
+                          for d in data["denied_actions"])
+        error = f"agy refused {names}, which ends a headless run; the reply is cut off there"
     elif not data.get("response"):
         error = "the reply had no content"
     text = data.get("response")
@@ -1605,9 +2080,135 @@ def _run_agy(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path)
     return res
 
 
-def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
-    tag = cfg["model"]
+_SHOWN: dict = {}   # (daemon base URL, tag) -> /api/show's answer, asked once per process
+_SHOWN_LOCK = threading.Lock()
+
+
+def ollama_show(tag: str) -> dict:
+    """The daemon's /api/show answer for a tag, asked once per daemon and tag in a process (one
+    run is one process), so the size gate and every stage's call share it. A failed ask is
+    not kept: it raises, and the next caller asks again."""
+    key = (ollama_base(), tag)
+    with _SHOWN_LOCK:
+        if key in _SHOWN:
+            return _SHOWN[key]
     show = ollama_request("POST", "/api/show", {"model": tag}, 30)
+    with _SHOWN_LOCK:
+        _SHOWN[key] = show
+    return show
+
+
+OLLAMA_CALLS_PER_TURN = 8
+
+
+def ollama_tools() -> list[dict]:
+    """library.py's tools in /api/chat's `tools` shape: the same names and schemas the MCP server lists."""
+    return [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                              "parameters": t["inputSchema"]}} for t in _library_module().TOOLS]
+
+
+def tool_call_args(call: dict) -> tuple[str, dict | None, str | None]:
+    """(name, arguments, why-refused) for one tool call a model sent; arguments may arrive as JSON text."""
+    fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+    name, args = str(fn.get("name") or ""), fn.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args) if args.strip() else {}
+        except json.JSONDecodeError:
+            return name, None, "the arguments are not JSON"
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        return name, None, "the arguments are not an object"
+    return name, args, None
+
+
+def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -> dict:
+    """The tool loop for an Ollama tag in library mode. Each /api/chat turn carries the library's
+    tools; each tool call the model sends runs in this process through library.Library.call, the
+    function the MCP server runs, so its path checks, caps and call log are the same; the result
+    goes back as a `tool` message and the next turn starts. The loop ends on a turn with no tool
+    call, at LIBRARY_MAX_TURNS, or at the call's deadline. Thinking is not carried into the history.
+    Past LIBRARY_PRESSURE of the tag's window, the model is told once to write its reply now."""
+    tag = cfg["model"]
+    show = ollama_show(tag)
+    think = think_setting(cfg["effort"], show, tag)
+    levels = ollama_levels(show)
+    shown_ctx = context_length(show)
+    ctx = shown_ctx or cfg.get("window")
+    window_source = "ollama /api/show" if shown_ctx else (cfg.get("window_source") if ctx else "unknown")
+    root = library_root(cfg)
+    lib_mod = _library_module()
+    lib = lib_mod.Library(root, library_result_tokens(dict(cfg, window=ctx)))
+    prompt, meta = library_prompt(dict(cfg, window=ctx), brief_path)
+    messages = [{"role": "system", "content": LIBRARY_SYSTEM}, {"role": "user", "content": prompt}]
+    body = {"model": tag, "options": {"temperature": 0, "num_predict": OLLAMA_MAX_OUTPUT_TOKENS}, "tools": ollama_tools()}
+    if think is not None:
+        body["think"] = think
+    turns, calls_made, warned, retried_after, peak = 0, 0, False, None, 0
+    text, error, cut, data = None, None, None, {}
+    with ollama_turn(tag, turn_wait(cfg, timeout)) as turn:
+        deadline = time.monotonic() + timeout
+        while True:
+            if turns >= LIBRARY_MAX_TURNS:
+                error = f"the model used all {LIBRARY_MAX_TURNS} turns without a turn that ends the task"
+                break
+            turns += 1
+            try:
+                data = ollama_chat_stream(dict(body, messages=messages), deadline)
+            except ReviewError as exc:
+                if retried_after is None and _retryable(exc) and deadline - time.monotonic() > retry_pause_s() + 30:
+                    retried_after = str(exc)[:300]
+                    turns -= 1
+                    time.sleep(retry_pause_s())
+                    continue
+                raise
+            msg = data.get("message") if isinstance(data.get("message"), dict) else {}
+            peak = max(peak, int(data.get("prompt_eval_count") or 0) + int(data.get("eval_count") or 0))
+            if data.get("truncated"):
+                error, cut = f"a turn passed {OLLAMA_MAX_TEXT} characters of text and was cut", "text_cap"
+                break
+            # some tags end a tool-call turn with done_reason "tool_calls" (mistral-large-4 on 2026-12-02)
+            if data.get("done_reason") not in (None, "stop", "tool_calls"):
+                error = f"a turn stopped early (done_reason {data.get('done_reason')!r})"
+                cut = "output_cap" if data.get("done_reason") == "length" else "stopped"
+                break
+            calls = msg.get("tool_calls") or []
+            messages.append({"role": "assistant", "content": msg.get("content") or "",
+                             **({"tool_calls": calls} if calls else {})})
+            if not calls:
+                text = msg.get("content") or None
+                break
+            for call in calls[:OLLAMA_CALLS_PER_TURN]:
+                name, args, bad = tool_call_args(call)
+                result = f"refused: {bad}" if bad else lib.call(name, args)[0]
+                messages.append({"role": "tool", "content": result, "tool_name": name or "unknown"})
+                calls_made += 1
+            if len(calls) > OLLAMA_CALLS_PER_TURN:
+                messages.append({"role": "tool", "tool_name": "library",
+                                 "content": f"refused: at most {OLLAMA_CALLS_PER_TURN} tool calls run per turn; "
+                                            f"the other {len(calls) - OLLAMA_CALLS_PER_TURN} did not run"})
+            if ctx and not warned and peak > LIBRARY_PRESSURE * ctx:
+                messages.append({"role": "user", "content": LIBRARY_PRESSURE_NOTE.format(reply=lib_mod.REPLY)})
+                warned = True
+    reported = data.get("model")
+    if not error and reported and reported not in (tag, tag[: -len(":cloud")]):
+        error = f"model mismatch: asked {tag}, got {reported}"
+    usage = {"turns": turns, "tool_calls_sent": calls_made, "peak_context_tokens": peak, "pressure_note": warned,
+             "think": think, "context_length": ctx, "estimated_prompt_tokens": meta["estimated_prompt_tokens"],
+             "files_inlined": 0, "input_end": meta.get("input_end"), "retried_after": retried_after,
+             "turn_wait_s": turn.waited, "library": True}
+    return {"text": None if error else text, "usage": usage, "model_reported": reported,
+            "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error, **({"cut": cut} if cut else {}),
+            "window": ctx, "window_source": window_source, "levels": levels, "levels_source": "ollama /api/show",
+            **({"window_unknown": True} if ctx is None else {})}
+
+
+def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
+    if cfg.get("library"):
+        return _run_ollama_library(cfg, brief_path, timeout, work)
+    tag = cfg["model"]
+    show = ollama_show(tag)
     think = think_setting(cfg["effort"], show, tag)
     levels = ollama_levels(show)
     ctx = context_length(show)
@@ -1626,13 +2227,11 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     if think is not None:
         body["think"] = think
-    # One absolute deadline for the whole call: both attempts and the pause between them
-    # share it, so a retry never extends `timeout`.
     attempts, retried_after = 0, None
-    deadline = time.monotonic() + timeout
     name = slug(cfg.get("member") or tag)
 
     attempt_partials: list[str] = []
+    final_partial: list[str] = []   # the path of the final attempt's partial, for the result's `partial`
 
     def keep_partial(partial: dict | None, attempt: int | None = None) -> str:
         """A failed call's text, written beside the run as partial-<name>.md (and its
@@ -1647,25 +2246,36 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             (work / f"partial-thinking-{name}{sfx}.md").write_text(scan_output(partial["thinking"])[0], encoding="utf-8")
         if attempt:
             attempt_partials.append(str(path))
+        else:
+            final_partial[:] = [str(path)]
         return f"; {len(partial.get('content') or '')} characters of content kept at {path}"
 
-    while True:
-        attempts += 1
-        try:
-            data = ollama_chat_stream(body, deadline)
-            break
-        except ReviewError as exc:
-            left = deadline - time.monotonic()
-            if attempts == 1 and _retryable(exc) and left > OLLAMA_RETRY_PAUSE_S + 30:
-                retried_after = str(exc)[:300]
-                keep_partial(exc.partial, attempts)
-                time.sleep(OLLAMA_RETRY_PAUSE_S)
-                continue
-            kept = keep_partial(exc.partial)
-            if attempts > 1:
-                raise ReviewError(f"attempt {attempts} of {attempts} failed: {exc}{kept}; attempt 1 failed: {retried_after}",
-                                  exc.code, kind=exc.kind, status=exc.status)
-            raise ReviewError(f"{exc}{kept}", exc.code, kind=exc.kind, status=exc.status)
+    # Calls to one model take turns. Once the turn is held, one absolute deadline covers the
+    # whole call: both attempts and the pause between them share it, so a retry never extends
+    # `timeout`, and time spent waiting for the turn never shortens it.
+    with ollama_turn(tag, turn_wait(cfg, timeout)) as turn:
+        deadline = time.monotonic() + timeout
+        while True:
+            attempts += 1
+            try:
+                data = ollama_chat_stream(body, deadline)
+                break
+            except ReviewError as exc:
+                left = deadline - time.monotonic()
+                pause = retry_pause_s()
+                if attempts == 1 and _retryable(exc) and left > pause + 30:
+                    retried_after = str(exc)[:300]
+                    keep_partial(exc.partial, attempts)
+                    time.sleep(pause)
+                    continue
+                kept = keep_partial(exc.partial)
+                if attempts > 1:
+                    err = ReviewError(f"attempt {attempts} of {attempts} failed: {exc}{kept}; attempt 1 failed: {retried_after}",
+                                      exc.code, kind=exc.kind, status=exc.status)
+                else:
+                    err = ReviewError(f"{exc}{kept}", exc.code, kind=exc.kind, status=exc.status)
+                err.kept_path = final_partial[0] if final_partial else None
+                raise err
     msg = data.get("message") if isinstance(data.get("message"), dict) else {}
     text = msg.get("content") or None
     thinking_path = None
@@ -1674,17 +2284,20 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
         thinking_path.write_text(str(msg["thinking"]), encoding="utf-8")
     usage = {k: data.get(k) for k in ("prompt_eval_count", "eval_count", "prompt_eval_cached_count", "total_duration")}
     usage.update({"think": think, "context_length": ctx, "estimated_prompt_tokens": est, "files_inlined": n,
-                  "input_end": meta.get("input_end"), "attempts": attempts, "retried_after": retried_after, "truncated": bool(data.get("truncated"))})
+                  "input_end": meta.get("input_end"), "attempts": attempts, "retried_after": retried_after, "truncated": bool(data.get("truncated")),
+                  "turn_wait_s": turn.waited})
     reported = data.get("model")
-    error = None
+    error, cut = None, None
     if data.get("truncated"):
         kept = keep_partial({"content": text or "", "thinking": ""})
         error = f"the reply passed {OLLAMA_MAX_TEXT} characters of text and was cut{kept}"
+        cut = "text_cap"
     elif text and data.get("done_reason") not in (None, "stop"):
         # num_predict (or the daemon) stopped the reply: what arrived is a cut answer, not a review
         kept = keep_partial({"content": text, "thinking": ""})
         error = f"the reply stopped early (done_reason {data.get('done_reason')!r}) and is incomplete{kept}"
         usage["done_reason"] = data.get("done_reason")
+        cut = "output_cap" if data.get("done_reason") == "length" else "stopped"
     elif not text:
         loop = thinking_loop(str(msg.get("thinking") or ""))
         spent = data.get("eval_count")
@@ -1703,11 +2316,58 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error,
             "thinking": str(thinking_path) if thinking_path else None,
             **({"attempt_partials": attempt_partials} if attempt_partials else {}),
+            **({"cut": cut, "partial": final_partial[0] if final_partial else None} if cut else {}),
             "window": ctx, "window_source": window_source, "levels": levels, "levels_source": "ollama /api/show",
             **({"window_unknown": True} if ctx is None else {})}
 
 
 # ---------------------------------------------------------------- staging ---
+
+FILE_RANGE_RE = re.compile(r"^(?P<path>.+?):(?P<ranges>\d+-\d+(?:,\d+-\d+)*)$")
+EXCERPTS_FILE = ".excerpts.json"   # in the stage: {rel: [[first, last], ...]}; never inlined itself
+
+
+def split_file_specs(specs: list[str]) -> tuple[list[str], dict[str, list[list[int]]]]:
+    """`--file path` or `--file path:START-END[,START-END...]`. Returns the files, each once, and
+    the merged line ranges of each excerpted one, keyed by the file as named. A path that exists
+    as named is a whole file even if it ends in `:N-M`. Repeating a file merges its ranges; a
+    file named both whole and with ranges is refused, since the two disagree."""
+    files: list[str] = []
+    ranges: dict[str, list[list[int]]] = {}
+    whole: set[str] = set()
+    for spec in specs:
+        m = FILE_RANGE_RE.match(spec)
+        if m and not Path(spec).expanduser().exists():
+            path = m["path"]
+            for part in m["ranges"].split(","):
+                first, last = (int(x) for x in part.split("-"))
+                if first < 1 or last < first:
+                    raise ReviewError(f"--file {spec}: a range is START-END with 1 <= START <= END, not {part}")
+                ranges.setdefault(path, []).append([first, last])
+        else:
+            path = spec
+            whole.add(path)
+        if path not in files:
+            files.append(path)
+    both = sorted(whole & set(ranges))
+    if both:
+        raise ReviewError(f"--file names {', '.join(both)} both whole and as line ranges; name it one way")
+    for path, rs in ranges.items():
+        rs.sort()
+        merged = [rs[0]]
+        for first, last in rs[1:]:
+            if first <= merged[-1][1] + 1:
+                merged[-1][1] = max(merged[-1][1], last)
+            else:
+                merged.append([first, last])
+        ranges[path] = merged
+    return files, ranges
+
+
+def excerpts_by_rel(files: list[str], rels: list[str], ranges: dict[str, list[list[int]]]) -> dict[str, list[list[int]]]:
+    """split_file_specs' ranges re-keyed from the file as named to its staged relative path."""
+    return {rel: ranges[f] for f, rel in zip(files, rels) if f in ranges}
+
 
 def validate_files(files: list[str], root: str | None) -> tuple[list[Path], list[str]]:
     """Resolve the named files and their relative paths, refusing symlinks, directories,
@@ -1744,7 +2404,8 @@ def validate_files(files: list[str], root: str | None) -> tuple[list[Path], list
             probe = probe.parent
         rels.append(rel.as_posix())
     if len(set(rels)) != len(rels):
-        raise ReviewError("two files map to the same relative path")
+        raise ReviewError("two --file entries name the same file; name it once, with all its line ranges "
+                          "comma-separated (path:1-5,9-12)")
     return paths, rels
 
 
@@ -1766,15 +2427,29 @@ def take_terms_file(argv: list[str]) -> list[str]:
     return argv
 
 
-def stage_files(paths: list[Path], rels: list[str], out: Path, sanitize: bool = True) -> tuple[Path, dict]:
-    """Stage the validated files, and nothing else, into out/stage as a one-commit git repo.
+def stage_files(paths: list[Path], rels: list[str], out: Path, sanitize: bool = True,
+                excerpts: dict[str, list[list[int]]] | None = None, stage_dir: Path | None = None,
+                merge_excerpts: bool = False) -> tuple[Path, dict]:
+    """Stage the validated files, and nothing else, into the plain folder out/stage, or into
+    `stage_dir` when given (a folder that may already exist, for files added to a run later).
+    `excerpts` maps a rel path to the line ranges a model sees of it (inline_files shows only
+    those, with their real line numbers); `merge_excerpts` keeps the ranges an earlier call
+    recorded in the folder for other files.
 
     With `sanitize` on, the only copy that ever exists outside the source repo is the clean
     one: each file goes through `sanitize copy` straight into its stage path, the per-file
     reports are folded into counts and removed from the stage, and a hit on the term list
     refuses the run before anything is sent anywhere. Returns (stage, sanitize record)."""
-    stage = out / "stage"
-    stage.mkdir(parents=True)
+    reserved = [rel for rel in rels if is_stage_record(Path(rel).parts)]
+    if reserved:
+        raise ReviewError(f"{reserved[0]} sits under a name the stage keeps for its own records "
+                          f"({', '.join(sorted(STAGE_RECORDS))}), which is never sent to a model; review it "
+                          "from a copy under another name")
+    if EXCERPTS_FILE in rels:
+        raise ReviewError(f"a file under review is named {EXCERPTS_FILE} at the top of the file set, the name the "
+                          "stage keeps its line ranges under; rename it, or set --root one folder higher")
+    stage = stage_dir if stage_dir is not None else out / "stage"
+    stage.mkdir(parents=True, exist_ok=stage_dir is not None)
     record: dict = {"on": sanitize}
     if sanitize:
         if not SANITIZE_SCRIPT.exists():
@@ -1783,10 +2458,19 @@ def stage_files(paths: list[Path], rels: list[str], out: Path, sanitize: bool = 
         env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
         lead = ["--terms-file", TERMS_FILE_ARG] if TERMS_FILE_ARG else []
         for p, rel in zip(paths, rels):
-            dst = stage / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            proc = procguard.run([sys.executable, str(SANITIZE_SCRIPT), *lead, "copy", str(p), "--out", str(dst)],
+            (stage / rel).parent.mkdir(parents=True, exist_ok=True)
+
+        def copy(p: Path, rel: str):
+            return procguard.run([sys.executable, str(SANITIZE_SCRIPT), *lead, "copy", str(p), "--out", str(stage / rel)],
                                  capture_output=True, text=True, timeout=600, env=env)
+
+        # One sanitize process per file, all at once: each is an interpreter start, and the files
+        # are independent. The results are then checked in the files' own order, so the first
+        # refusal reported is the same one a one-at-a-time run would report.
+        with ThreadPoolExecutor(max_workers=min(8, len(paths)) or 1) as pool:
+            procs = list(pool.map(copy, paths, rels))
+        for p, rel, proc in zip(paths, rels, procs):
+            dst = stage / rel
             report_path = Path(str(dst) + ".sanitize-report.json")
             if proc.returncode != 0:
                 raise ReviewError(f"sanitize refused {rel}: {(proc.stderr or proc.stdout).strip()[-300:]}")
@@ -1815,21 +2499,51 @@ def stage_files(paths: list[Path], rels: list[str], out: Path, sanitize: bool = 
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(p, dst)
             os.chmod(dst, 0o600)
-    git(["init", "-q"], stage)
-    git(["add", "-A"], stage)
-    git(["commit", "-q", "-m", "files under review"], stage)
+    if excerpts:
+        record_excerpts(stage, paths, rels, excerpts, merge=merge_excerpts)
+        record["excerpts"] = {rel: excerpts[rel] for rel in rels if rel in excerpts}
+    # A plain folder: every harness starts in its own empty working folder and gets the files
+    # inlined from here (inline_files), so nothing reads a repo or a commit. A commit here also
+    # ran the station's git hooks on every call.
     return stage, record
+
+
+def record_excerpts(stage: Path, paths: list[Path], rels: list[str], excerpts: dict[str, list[list[int]]],
+                    merge: bool = False) -> None:
+    """Check each excerpt's ranges against its staged file and write them to the stage for
+    inline_files. The staged copy must keep the source's line count, or a cited line would point
+    at the wrong text: sanitizing a multi-line secret into one placeholder shifts every line after
+    it, and that file is refused rather than numbered wrongly. With `merge`, the ranges already
+    recorded in the stage stay for the files this call does not name; the ones it names replace
+    their own."""
+    for p, rel in zip(paths, rels):
+        ranges = excerpts.get(rel)
+        if not ranges:
+            continue
+        staged = len((stage / rel).read_text(encoding="utf-8", errors="replace").splitlines())
+        source = len(p.read_text(encoding="utf-8", errors="replace").splitlines())
+        if staged != source:
+            raise ReviewError(f"{rel}: sanitizing changed its line count ({source} to {staged}), so excerpt line "
+                              "numbers would not match the file; name the whole file instead of a line range")
+        if ranges[-1][1] > staged:
+            raise ReviewError(f"{rel} has {staged} lines, so the range ending at line {ranges[-1][1]} is past its end")
+    path = stage / EXCERPTS_FILE
+    kept = json.loads(path.read_text(encoding="utf-8")) if merge and path.is_file() else {}
+    kept.update({rel: excerpts[rel] for rel in rels if rel in excerpts})
+    path.write_text(json.dumps(kept, indent=1), encoding="utf-8")
+    os.chmod(path, 0o600)
 
 
 # ---------------------------------------------------------------- runners ---
 
 def run_harness(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
-    """Run one harness read-only against the staging repo. Returns
+    """Run one harness read-only against the staged files. Returns
     {text, usage, model_reported, exit_code, error, elapsed_s, harness, model, effort}. Never raises."""
     started = time.time()
     try:
         if fake_bin():
-            res = _run_fake(cfg, brief_path, stage)
+            # a library seat's fake works in its library, as the real seat does
+            res = _run_fake(cfg, brief_path, library_root(cfg) if cfg.get("library") else stage)
             res["fake_bin"] = fake_bin()
         else:
             cfg = settle_levels(settle_window(cfg))
@@ -1838,10 +2552,21 @@ def run_harness(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             res = runner(cfg, brief_path, stage, timeout, work)
             res.setdefault("window", cfg["window"])
             res.setdefault("window_source", cfg["window_source"])
+            res.setdefault("window_why", cfg["window_why"] if res.get("window") is None else "")
             res.setdefault("levels", cfg.get("levels"))
             res.setdefault("levels_source", cfg.get("levels_source", "unknown"))
     except Exception as exc:  # a harness failing must not take the caller down
         res = {"text": None, "usage": None, "model_reported": None, "exit_code": EXIT_FAILED, "error": str(exc)[:500]}
+        if getattr(exc, "kept_path", None):
+            # a stream that failed after text arrived: what arrived is on disk, named here
+            res.update(cut="stream", partial=exc.kept_path)
+    if cfg.get("library"):
+        try:
+            res = library_reply(cfg, res)
+        except (OSError, ReviewError) as exc:
+            res.update(text=None, exit_code=EXIT_FAILED, error=f"the seat's library could not be read back: {exc}"[:500])
+        if not res.get("text") and res.get("exit_code") == EXIT_OK:
+            res.update(exit_code=EXIT_FAILED, error="the seat wrote no reply.md and its final message was empty")
     nonce = (res.get("usage") or {}).pop("input_end", None)
     if res.get("text") and nonce:
         res["text"], res["input_end_confirmed"] = confirm_input_end(res["text"], nonce)
@@ -1876,10 +2601,15 @@ def _run_fake(cfg: dict, brief_path: Path, stage: Path) -> dict:
     proc = subprocess.run([fake_bin(), cfg.get("member") or cfg["harness"], str(brief_path), str(stage),
                            cfg["model"], cfg["effort"] or ""],
                           capture_output=True, text=True, timeout=60, env=child_env())
-    data = json.loads(proc.stdout) if proc.stdout.strip() else {}
+    return fake_result(json.loads(proc.stdout) if proc.stdout.strip() else {}, proc.returncode)
+
+
+def fake_result(data: dict, returncode: int = 0) -> dict:
+    """A test-mode fake member's printed object as a runner's result."""
     return {"text": data.get("text"), "usage": data.get("usage"), "model_reported": data.get("model"),
-            "exit_code": data.get("exit_code", proc.returncode), "error": data.get("error"),
-            **({"input_end_confirmed": data["input_end_confirmed"]} if "input_end_confirmed" in data else {})}
+            "exit_code": data.get("exit_code", returncode), "error": data.get("error"),
+            **({"input_end_confirmed": data["input_end_confirmed"]} if "input_end_confirmed" in data else {}),
+            **{k: data[k] for k in ("cut", "partial") if k in data}}
 
 
 def extract_json_blocks(text: str | None) -> list[dict]:
@@ -1921,7 +2651,9 @@ def cmd_run(a: argparse.Namespace) -> int:
     timeout = int(a.timeout)
     if not 60 <= timeout <= MAX_TIMEOUT:
         raise ReviewError(f"--timeout must be between 60 and {MAX_TIMEOUT}")
-    paths, rels = validate_files(a.file, a.root)
+    files, ranges = split_file_specs(a.file)
+    paths, rels = validate_files(files, a.root)
+    excerpts = excerpts_by_rel(files, rels, ranges)
     topic = a.topic or ("stdin" if a.brief == "-" else Path(a.brief).stem)
     topic = slug(topic)
 
@@ -1937,7 +2669,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         print(f"  reviews dir {rdir} is not writable; the review stays in the run folder")
         rdir, rule = out, "fallback-run-folder"
     try:
-        stage, sanitized = stage_files(paths, rels, out, sanitize=not a.no_sanitize)
+        stage, sanitized = stage_files(paths, rels, out, sanitize=not a.no_sanitize, excerpts=excerpts)
     except ReviewError:
         shutil.rmtree(out, ignore_errors=True)
         raise
@@ -2038,7 +2770,7 @@ def levels_report(harness: str, model: str) -> dict:
     /api/show, or `unknown` (claude lists none, a listing that cannot answer says nothing)."""
     if harness == "ollama":
         try:
-            return {"levels": ollama_levels(ollama_request("POST", "/api/show", {"model": model}, 30)),
+            return {"levels": ollama_levels(ollama_show(model)),
                     "levels_source": "ollama /api/show"}
         except ReviewError:
             return {"levels": None, "levels_source": "unknown"}
@@ -2056,20 +2788,27 @@ def levels_text(levels: list[str] | None, source: str) -> str:
 def window_report(cfg: dict) -> dict:
     """{window, window_source} for one harness and model, from settle_window; an Ollama tag asks
     the daemon (`/api/show`) first, and a daemon that does not answer leaves the seat's own figure."""
+    show_error = ""
     if cfg["harness"] == "ollama":
         try:
-            ctx = context_length(ollama_request("POST", "/api/show", {"model": cfg["model"]}, 30))
-        except ReviewError:
-            ctx = None
+            ctx = context_length(ollama_show(cfg["model"]))
+        except ReviewError as exc:
+            ctx, show_error = None, f"Ollama's /api/show failed for {cfg['model']}: {one_line(exc)}"
         if ctx:
-            return {"window": ctx, "window_source": "ollama /api/show"}
+            return {"window": ctx, "window_source": "ollama /api/show", "window_why": ""}
+        show_error = show_error or f"Ollama's /api/show gives no context_length for {cfg['model']}"
     got = settle_window(cfg)
-    return {"window": got["window"], "window_source": got["window_source"]}
+    why = got["window_why"]
+    if show_error and got["window"] is None:
+        why = show_error + "; set `window` on this seat in the seats file from the vendor's documentation"
+    return {"window": got["window"], "window_source": got["window_source"], "window_why": why}
 
 
 def window_text(r: dict) -> str:
-    """A window as the commands print it: the figure and its source, or `unknown`."""
-    return f"{r['window']:,} tokens ({r['window_source']})" if r.get("window") else "unknown"
+    """A window as the commands print it: the figure and its source, or `unknown` and why."""
+    if r.get("window"):
+        return f"{r['window']:,} tokens ({r['window_source']})"
+    return f"unknown ({r['window_why']})" if r.get("window_why") else "unknown"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2084,9 +2823,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--allow-cloud", action="store_true", help="required for ollama: the tag is served by Ollama's cloud and the files are sent to it")
     r.add_argument("--no-sanitize", action="store_true", help="stage the files as they are; by default each goes through the sanitize skill into the stage, and a term hit refuses the run")
     r.add_argument("--brief", required=True, help="what to review and what a complete answer holds; a file, or - for stdin")
-    r.add_argument("--file", action="append", required=True, help="a file the harness may read; repeatable")
+    r.add_argument("--file", action="append", required=True,
+                   help="a file the harness may read, or path:START-END[,START-END] for only those lines (cited by their "
+                        "real numbers); repeatable")
     r.add_argument("--root", help="directory the files are relative to (default: their common parent)")
-    r.add_argument("--out", help="run folder for the staging repo, the brief and run.json (must be empty); default: a new run under the state dir")
+    r.add_argument("--out", help="run folder for the staged files, the brief and run.json (must be empty); default: a new run under the state dir")
     r.add_argument("--topic", help="slug in the review's file name; default: the brief file's stem")
     r.add_argument("--reviews-dir", help="where the review lands; default: tasks/reviews/ under the nearest git root with a tasks/ folder, else <git-root>/reviews/, else reviews/ beside the files")
     r.add_argument("--timeout", default=DEFAULT_TIMEOUT, help=f"seconds, max {MAX_TIMEOUT}")

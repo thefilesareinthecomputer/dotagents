@@ -315,7 +315,10 @@ def _watch(argv: list[str], parent: int, timeout: float, grace: float) -> int:
             _sweep(child, grace)
             _notice(f"procguard: stopped {os.path.basename(argv[0])} ({reason[0]})")
             return EXIT_TIMEOUT if reason[0].startswith("time limit") else EXIT_STOPPED
-        time.sleep(POLL)
+        try:
+            child.wait(timeout=POLL)   # returns as soon as the child exits; a sleep held it a whole tick
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def _notice(text: str) -> None:

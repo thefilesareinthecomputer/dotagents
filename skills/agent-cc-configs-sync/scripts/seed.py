@@ -12,8 +12,12 @@ Nothing is written without `apply`, and a FRAGMENT write is verified by
 re-reading the file before it lands.
 
 Commands
-  plan   --harness H|all [--home DIR] [--element E ...] [--key K ...]   show every change the station needs
+  plan   --harness H|all [--home DIR] [--element E ...] [--key K ...] [--check]   show every change the station needs
   apply  --harness H|all [--home DIR] [--element E ...] [--key K ...]   write the plan
+
+plan --check prints the same plan, then exits 1 when the station needs any action (a
+row to write, a pointer to reconcile, a link to make, a hook to install or remove, a
+missing prerequisite), 0 when it needs none, and 3 on an error.
 
 --element takes a row, --key narrows a FRAGMENT row to named keys. A JSON
 object or list value is written whole and the plan names the station-only
@@ -90,6 +94,14 @@ def load_table(repo: Path, harness: str) -> list[dict]:
                 raise SeedError(f"{where} {r['format']} keys are flat, no dots")
             if r["format"] == "profile" and not all(PROFILE_KEY_RE.fullmatch(k) for k in names):
                 raise SeedError(f"{where} profile keys are shell variable names")
+        retired = r.get("retired_rules")
+        if retired is not None and not (
+                r["shape"] == "FRAGMENT" and r.get("format") == "json" and isinstance(retired, dict) and retired
+                and set(retired) <= {"deny", "ask"}
+                and all(isinstance(v, list) and v and all(isinstance(e, str) and e for e in v)
+                        for v in retired.values())):
+            raise SeedError(f"{where} retired_rules is a json FRAGMENT's {{\"deny\": [...], \"ask\": [...]}} "
+                            "of rule strings the seed no longer carries")
         if r["shape"] == "POINTER" and not (r.get("source") or r.get("format") == "json-entries"):
             raise SeedError(f"{where} pointer needs a source file or format json-entries with a target")
         if r["shape"] == "COPY" and not (r.get("source") or r.get("via")):
@@ -119,6 +131,16 @@ def detected(row: harness_probe.Row, home: Path) -> tuple[bool, str]:
 
 def expand(path_str: str, home: Path) -> Path:
     return Path(path_str.replace("~", str(home), 1)) if path_str.startswith("~") else Path(path_str)
+
+
+def tilde(path: Path) -> str:
+    """A path for a message: under the home folder it is written ~/..., which is shorter and
+    names no account."""
+    home = Path.home()
+    try:
+        return "~/" + str(path.expanduser().relative_to(home)) if path.expanduser() != home else "~"
+    except ValueError:
+        return str(path)
 
 
 def expand_values(v, home: Path):
@@ -440,7 +462,7 @@ def write_text_atomic(path: Path, text: str, home: Path, mode: int | None = None
             bak.unlink()
         shutil.copy2(target, bak)
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".seed-tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     if target.exists():
         shutil.copymode(target, tmp)
@@ -461,7 +483,8 @@ def plan_row(row: dict, home: Path, repo: Path, harness: str, write: bool, only_
     `write` only matters for the two verbs that call another script; `only_keys`
     narrows a FRAGMENT row to the keys named."""
     shape, element = row["shape"], row["element"]
-    out = {"verb": shape.lower(), "element": element, "lines": [], "diff": "", "writes": [], "via": None, "summarize": False}
+    out = {"verb": shape.lower(), "element": element, "lines": [], "diff": "", "writes": [], "via": None,
+           "summarize": False, "action": False}
     path = expand(row["path"], home) if row.get("path") else None
     label = row.get("path", "")
     if path is not None and shape in ("POINTER", "COPY", "FRAGMENT") and path.is_symlink():
@@ -526,6 +549,7 @@ def plan_row(row: dict, home: Path, repo: Path, harness: str, write: bool, only_
             else:
                 out["lines"].append(f"{label}: present and differs from {row['source']}; a pointer is never overwritten, reconcile by hand")
                 out["diff"] = udiff(cur, seed, label)
+                out["action"] = True    # nothing to write, but the user has work
     elif shape == "FRAGMENT":
         if row.get("if_present") and not path.exists():
             out["lines"].append(f"{label}: not present, skipped (the seed does not create this file)")
@@ -553,7 +577,29 @@ def plan_row(row: dict, home: Path, repo: Path, harness: str, write: bool, only_
             out["writes"].append((path, merged))
         else:
             out["lines"].append(f"{label}: {len(keys)} keys in parity")
+        retired = retired_rules_present(row, cur)
+        if retired:
+            # The deny and ask lists are always a union, so a rule the seed dropped stays on the
+            # station; removing one loosens a restriction, which is the user's change to make.
+            out["lines"].append(f"{label}: retired rules still present, remove by hand: {', '.join(retired)}")
+            out["action"] = True
     return out
+
+
+def retired_rules_present(row: dict, text: str) -> list[str]:
+    """The row's retired deny and ask rules that the station file still holds."""
+    retired = row.get("retired_rules") or {}
+    if not retired or not text.strip():
+        return []
+    try:
+        perms = (json.loads(text) or {}).get("permissions") or {}
+    except (ValueError, AttributeError):
+        return []       # the merge above already reported a file that does not parse
+    found = []
+    for lst, rules in retired.items():
+        have = perms.get(lst) if isinstance(perms, dict) else None
+        found += [f"{lst} {rule}" for rule in rules if isinstance(have, list) and rule in have]
+    return found
 
 
 def json_subset(text: str, keys: dict, flat: bool) -> str:
@@ -567,7 +613,7 @@ def json_subset(text: str, keys: dict, flat: bool) -> str:
 
 
 def summarize_links(text: str) -> list[str]:
-    """sync-skills.sh prints one line per entry; refreshes of existing links
+    """sync-skills.sh prints one line per entry; correct and refreshed links
     are counted, everything else (new links, prunes, kept locals, errors) is
     shown as is."""
     counts: dict[str, int] = {}
@@ -576,9 +622,9 @@ def summarize_links(text: str) -> list[str]:
         if line.startswith("DRY: ") or line.startswith("== ") or line.startswith("done."):
             continue
         tag = line.split(":", 1)[0].strip()
-        if tag in ("link (refresh)", "link global", "prune dangling", "skip local"):
+        if tag in ("link ok", "link (refresh)", "link global", "prune dangling", "skip local"):
             counts[tag] = counts.get(tag, 0) + 1
-            if tag != "link (refresh)":
+            if tag not in ("link ok", "link (refresh)"):
                 kept.append(line)
         elif line.strip():
             kept.append(line)
@@ -604,12 +650,18 @@ def prerequisites(home: Path, repo: Path) -> list[tuple[str, bool, str]]:
     Nothing here reads or prints a secret's value.
     """
     out: list[tuple[str, bool, str]] = []
-    want = (repo / "hooks" / "git").resolve()
+    want = (repo / "hooks").resolve()
     code, text = run_via(["git", "config", "--global", "--get", "core.hooksPath"], home)
     got = text.strip()
     hooks_ok = code == 0 and bool(got) and Path(got).expanduser().resolve() == want
+    # A path still on the old hooks/git/ folder runs no git hooks at all: say so plainly. The
+    # row is relayed by seed_drift_check.py at 200 characters a line, so it stays short, puts
+    # the command whole, and writes the repo in ~/ form.
+    moved = bool(got) and Path(got).expanduser() == repo / "hooks" / "git"
+    installer = f"{tilde(repo)}/hooks/install-git-hooks.sh"
     out.append(("station git hooks (sanitize gate on commit and push)", hooks_ok,
-                f"core.hooksPath is {got or 'unset'}; run sh {repo}/hooks/git/install.sh"))
+                (f"hooks/git moved, so git runs no hooks; run sh {installer} --force" if moved
+                 else f"core.hooksPath is {tilde(Path(got)) if got else 'unset'}; run sh {installer} --force")))
     code, text = run_via(["git", "config", "--global", "--get", "safe.bareRepository"], home)
     bare = text.strip() if code == 0 else ""
     out.append(("git opens a bare repository only when named (--git-dir or GIT_DIR)", bare == "explicit",
@@ -634,7 +686,8 @@ def prerequisites(home: Path, repo: Path) -> list[tuple[str, bool, str]]:
     return out
 
 
-def print_prerequisites(home: Path, repo: Path) -> None:
+def print_prerequisites(home: Path, repo: Path) -> int:
+    """Print the prerequisite table; return how many are missing."""
     checks = prerequisites(home, repo)
     missing = [c for c in checks if not c[1]]
     print(f"prerequisites outside the seed: {len(checks) - len(missing)} of {len(checks)} in place")
@@ -642,10 +695,21 @@ def print_prerequisites(home: Path, repo: Path) -> None:
         print(f"  {'ok' if ok else 'missing':<8} {name}" + ("" if ok else f": {fix}"))
     if missing:
         print("  The station is not fully set up until every prerequisite is in place.")
+    return len(missing)
+
+
+def link_needs_action(text: str) -> bool:
+    """A sync-skills.sh --dry-run needs action when it would run a command or warns."""
+    return any(line.startswith("DRY: ") or line.startswith(("warning:", "error:"))
+               for line in text.splitlines())
 
 
 def seed_harness(harness: str, home: Path, repo: Path, write: bool, elements: list[str], force: bool,
-                 only_keys: list[str] = ()) -> int:
+                 only_keys: list[str] = (), found: list | None = None) -> int:
+    """Plan or apply one harness; return 1 on an error, else 0. Each row that needs
+    action (a write, a pointer to reconcile, a link to make, a hook to install or
+    remove) is appended to `found` when a list is passed."""
+    found = [] if found is None else found
     row = probe_row(harness)
     if row is None:
         raise SeedError(f"unknown harness {harness}; one of {', '.join(r.harness for r in harness_probe.ROWS)}")
@@ -676,13 +740,24 @@ def seed_harness(harness: str, home: Path, repo: Path, write: bool, elements: li
             continue
         tag = f"  {p['verb']:<8} {p['element']}"
         if p["via"]:
-            code, text = run_via(p["via"], home)
+            hooks_check = not write and r.get("via") == "seed_hooks"
+            argv = p["via"] + (["--check"] if hooks_check else [])
+            code, text = run_via(argv, home)
             print(f"{tag}: {Path(p['via'][1]).name} {' '.join(p['via'][2:3])}".rstrip())
             lines = summarize_links(text) if p["summarize"] else text.rstrip().splitlines()
             for line in lines:
                 print(f"           {line}")
+            if hooks_check and code == 1:
+                found.append(p["element"])      # seed_hooks --check: 1 is "needs action", not an error
+                code = 0
+            elif p["summarize"] and not write and link_needs_action(text):
+                found.append(p["element"])
+            if code:
+                print(f"  error    {p['element']}: {Path(p['via'][1]).name} exited {code}")
             rc = rc or code
             continue
+        if p["writes"] or p["action"]:
+            found.append(p["element"])
         for i, line in enumerate(p["lines"]):
             print(f"{tag}: {line}" if i == 0 else f"  {'':<8} {'':<{len(p['element'])}}  {line}")
         # The diff is shown on apply too: the station may have moved since the
@@ -707,7 +782,11 @@ def main(argv=None) -> int:
         p.add_argument("--element", action="append", default=[], help="seed only these elements (repeatable)")
         p.add_argument("--key", action="append", default=[], help="within FRAGMENT rows, seed only these keys (repeatable)")
         p.add_argument("--force", action="store_true", help="seed even when the harness is not detected")
+        if name == "plan":
+            p.add_argument("--check", action="store_true",
+                           help="exit 1 when the station needs any action, 0 when it needs none, 3 on an error")
     a = ap.parse_args(argv)
+    check = a.cmd == "plan" and a.check
     if a.force and a.harness == "all":
         ap.error("--force takes one harness; with all it would create config homes for harnesses the station lacks")
     home = Path(a.home).expanduser().resolve()
@@ -716,14 +795,43 @@ def main(argv=None) -> int:
     rc = 0
     try:
         for h in names:
-            rc = seed_harness(h, home, repo, a.cmd == "apply", a.element, a.force, a.key) or rc
+            if probe_row(h) is None:
+                raise SeedError(f"unknown harness {h}; one of {', '.join(r.harness for r in harness_probe.ROWS)}")
+        if a.element:
+            # Checked before any harness runs: an unknown name would otherwise
+            # match no row, write nothing and still exit 0.
+            known = {r["element"] for h in names for r in load_table(repo, h)}
+            unknown = [e for e in a.element if e not in known]
+            if unknown:
+                print(f"error: --element names no seed row: {', '.join(unknown)}\n"
+                      f"valid for --harness {a.harness}: {', '.join(sorted(known)) or 'none'}",
+                      file=sys.stderr)
+                return 2
+        found: list = []
+        for h in names:
+            rc = seed_harness(h, home, repo, a.cmd == "apply", a.element, a.force, a.key, found) or rc
         if "claude-code" in names and not a.element and not a.key:
-            print_prerequisites(home, repo)
+            if print_prerequisites(home, repo):
+                found.append("prerequisites")
     except SeedError as e:
         print(f"error: {e}", file=sys.stderr)
-        return 1
+        return 3 if check else 1
+    except Exception as e:
+        if not check:
+            raise
+        # A traceback exits 1, which --check reserves for "needs action".
+        print(f"error: {type(e).__name__}: {e}", file=sys.stderr)
+        return 3
+    if check:
+        if rc:
+            return 3
+        print(f"check: {'needs action: ' + ', '.join(found) if found else 'nothing to do'}")
+        return 1 if found else 0
     return rc
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":  # the console code page is not UTF-8; note text often is
+        for _stream in (sys.stdout, sys.stderr):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

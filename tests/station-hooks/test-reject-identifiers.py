@@ -2,7 +2,7 @@
 """Repo-side tests for reject_identifiers.py: the guarded paths this repo adds and the
 engine it reads. The full behavior suite (case and edge rules, the term list header, the
 commit-message hook) lives with the station in ~/.claude/tests/test_identifier_hooks.py.
-Target: the repo's hooks/reject_identifiers.py by default; HOOK_UNDER_TEST points the run
+Target: the repo's hooks/claude-code/reject_identifiers.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run
 at a station copy.
 Run: python3 tests/station-hooks/test-reject-identifiers.py
 """
@@ -16,7 +16,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or Path(__file__).resolve().parents[2] / "hooks" / "reject_identifiers.py")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("reject_identifiers.py"))
 TERM = "Zebrafish"   # invented
 
 

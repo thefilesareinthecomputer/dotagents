@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 TOOL_CLASSES: dict[str, dict[str, list[str]]] = {
     "claude-code": {
         "shell": ["Bash"],
-        "file-write": ["Write", "Edit", "MultiEdit", "NotebookEdit", "Update", "Create"],
+        "file-write": ["Write", "Edit", "MultiEdit", "NotebookEdit"],
         "file-read": ["Read"],
         "search": ["Grep", "Glob"],
         "agent": ["Agent", "Workflow"],

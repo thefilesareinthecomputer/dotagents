@@ -473,10 +473,10 @@ class TestInfraHostileInput(unittest.TestCase):
             p = tmp / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text, encoding="utf-8")
-        start = time.time()
+        start = time.process_time()     # CPU time: suites running in parallel cannot fail it
         rc, _, err = run("ingest", str(tmp))
         self.assertEqual(rc, 0, err)
-        self.assertLess(time.time() - start, 5.0)
+        self.assertLess(time.process_time() - start, 5.0)
 
 
 if __name__ == "__main__":

@@ -42,6 +42,8 @@ LearningCircuit/local-deep-research	rag
 Lum1104/Understand-Anything	triage
 MemPalace/mempalace	memory|map
 MemoriLabs/Memori	memory|map
+MoonshotAI/kimi-cli	harnesses
+MoonshotAI/kimi-code	harnesses|map
 NVIDIA/skills	skills|map
 NousResearch/hermes-agent	harnesses
 OpenHands/OpenHands	harnesses|map
@@ -394,3 +396,4 @@ opensetlabs/openset-llm	serving
 travisvn/openai-edge-tts	media
 AtomicBot-ai/Atomic-Chat	frontend|serving
 techjarves/USB-Uncensored-LLM	serving
+n8n-io/nod	harnesses|memory|security

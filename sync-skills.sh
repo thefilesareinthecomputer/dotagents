@@ -79,7 +79,9 @@ rel_target() {
 link_one() {
   local src="$1" dest="$2" name target
   name="$(basename "$dest")"; target="$(rel_target "$src")"
-  if [ -L "$dest" ]; then
+  if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$target" ]; then
+    echo "link ok        : $name"
+  elif [ -L "$dest" ]; then
     run ln -sfn "$target" "$dest"; echo "link (refresh): $name"
   elif [ -e "$dest" ]; then
     echo "skip local     : $name (real local entry present - keeping yours)"
@@ -93,7 +95,7 @@ sync_skill_dirs() {
   local global="$1" local_dir="$2"
   [ -d "$global" ] || { echo "(no $global - skipping)"; return 0; }
   assert_real_dir "$local_dir"
-  run mkdir -p "$local_dir"
+  [ -d "$local_dir" ] || run mkdir -p "$local_dir"
   prune_dangling "$local_dir"
   for src in "$global"/*/; do
     src="${src%/}"
@@ -107,7 +109,7 @@ sync_md_files() {
   local global="$1" local_dir="$2"
   [ -d "$global" ] || { echo "(no $global - skipping)"; return 0; }
   assert_real_dir "$local_dir"
-  run mkdir -p "$local_dir"
+  [ -d "$local_dir" ] || run mkdir -p "$local_dir"
   prune_dangling "$local_dir"
   for src in "$global"/*.md; do
     [ -f "$src" ] || continue                   # tolerate empty dir
@@ -139,7 +141,7 @@ sync_cursor_project() {
       echo "note: added .cursor/agents/ to .git/info/exclude (absolute-path links must never be committed)"
     fi
   fi
-  run mkdir -p "$dest"
+  [ -d "$dest" ] || run mkdir -p "$dest"
   for entry in "$dest"/*; do
     [ -L "$entry" ] || continue
     case "$(readlink "$entry")" in "$AGENTS_ROOT"/*) ;; *) continue ;; esac

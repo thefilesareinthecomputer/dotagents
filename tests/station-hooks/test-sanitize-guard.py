@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Tests for sanitize_guard.py, the outbound sanitize gate.
-Target: the repo's hooks/sanitize_guard.py by default; HOOK_UNDER_TEST points the run at a
+Target: the repo's hooks/claude-code/sanitize_guard.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
 station copy such as ~/.claude/hooks/sanitize_guard.py.
 Run: python3 tests/station-hooks/test-sanitize-guard.py   (or via unittest discover)
 
 Contract: a search query, a fetched URL or a researcher brief holding a station term, a
-secret, an email or a phone number is refused, as is a query or URL holding a home path;
+secret, an email, a phone number, a private host name or a MAC address is refused, as is a
+query or URL holding a home path;
 `deny` in a subagent, `ask` in the main session; the reason never repeats the value. Clean
 text, other tools and other subagent types pass silently. A missing detector or term list
 refuses rather than passing. Every term, address and path here is synthetic, and the
@@ -24,8 +25,11 @@ import time
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
-TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or REPO / "hooks" / "sanitize_guard.py")
+TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("sanitize_guard.py"))
 SANITIZE = REPO / "skills" / "sanitize" / "scripts"
 TERM = "quorvantelix"                                  # synthetic station term
 EMAIL = "pat.lee" + "@" + "quorvan-mail.io"
@@ -77,6 +81,21 @@ class ResearchGate(unittest.TestCase):
                             "ask", "email", "fetched URL")
         self.assert_refused(self.run_hook("WebFetch", {"url": f"https://example.org/?f={HOME}"}),
                             "ask", "home path")
+
+    def test_a_private_host_name_or_mac_address_is_refused(self):
+        host = ".".join(("pats-mbp", "local"))
+        mac = ":".join(("3c", "22", "fb", "12", "34", "56"))
+        self.assert_refused(self.run_hook("WebSearch", {"query": f"cannot reach {host} over ssh"}),
+                            "ask", "machine or private host name")
+        self.assert_refused(self.run_hook("WebFetch", {"url": f"https://example.org/?mac={mac}"}),
+                            "ask", "MAC address")
+        self.assert_refused(self.run_hook("WebFetch", {"url": f"http://{host}:8080/status"}),
+                            "ask", "machine or private host name", "fetched URL")
+        self.assertIsNone(self.run_hook("WebSearch", {"query": "what is host.docker.internal"}))
+        # percent-encoded, dots included: refused, never a crash that lets the fetch through
+        encoded = "%2F%2F" + host.replace(".", "%2E") + "%2F"
+        self.assert_refused(self.run_hook("WebFetch", {"url": f"https://x.example/u=https%3A{encoded}"}),
+                            "ask", "machine or private host name")
 
     def test_a_researcher_brief_is_checked_but_may_name_local_files(self):
         brief = {"subagent_type": "researcher", "prompt": f"Topic: how {TERM} deploys. Write to {HOME}/f.md"}

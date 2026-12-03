@@ -86,6 +86,8 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 | `hi` | Session-start orientation: reads the living docs, memory and git state, then names the next action. Read-only. |
 | `focus` | `/focus` for a session that drifted: the `supervisor` re-derives the user's requests from the record. |
 | `cmon` | Restates the last verbose reply in as few words as possible, then holds that register. |
+| `fast` | Re-reads the global rules and the session's instructions, then finishes the work heads-down at full speed with no shortcuts, speaking only for blockers. Fires on `/fast` or when the user urges speed; the `worker` subagent preloads it. |
+| `lessons` | `/lessons` after a session went badly: a cold reader names what the agent and the user's steering each got wrong, proposes fixes on both sides, and on the user's yes records the lesson in AGENTS.md. |
 | `notes` | End-of-session docs sweep that also corrects any repo text the session made false. |
 | `reflect` | End-of-session memory reconciliation, applied only after the user approves it. |
 | `wrap-up` | Closes a session: file review, docs and handoff, commit and push, then memory. |
@@ -215,10 +217,10 @@ Judgment stays in the prose.
   lib/             python modules more than one skill imports (`ships: repo-lib`)
   agents/          one .md per subagent
   commands/        one .md per slash command
-  hooks/           cross-harness hook scripts and their manifest
-  hooks/git/       global git hooks: the sanitize gate at commit and push
+  hooks/           hooks for every harness, shared helpers, manifest (no entries yet), and the global git hooks (the sanitize gate at commit and push)
+  hooks/claude-code/  hooks bound to Claude Code, with their manifest
   specs/           one folder per harness: station spec and seed files
-  tests/           station hook suites and repo-wide checks
+  tests/           station hook suites, repo-wide checks, run_all.py (runs every suite)
   app/             the agents chat app, its own uv project
   sync-skills.sh   links skills, agents and commands into ~/.claude
   AGENTS.md        the rules every agent works under

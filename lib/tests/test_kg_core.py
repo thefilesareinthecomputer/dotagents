@@ -365,6 +365,25 @@ def reference_greedy_modularity(adj: dict, deg: dict, m: float) -> dict:
     return comm
 
 
+def cpu_units(fn) -> float:
+    """CPU time of fn() in units of a fixed dict-and-heap workload timed just before it in
+    the same process. Load on the machine slows both alike, so the ratio holds when other
+    suites run in parallel (measured on the 4000-node graph: about 6.5 units here, about 31
+    for reference_greedy_modularity)."""
+    rng, d, h = random.Random(1), {}, []
+    start = time.process_time()
+    for i in range(100_000):
+        k = rng.randrange(25_000)
+        d[k] = d.get(k, 0) + i
+        heapq.heappush(h, (d[k], k))
+        if len(h) > 1000:
+            heapq.heappop(h)
+    unit = (time.process_time() - start) * 2      # the measurements above used a 200 000-step unit
+    start = time.process_time()
+    fn()
+    return (time.process_time() - start) / unit
+
+
 def random_graph(rng, nodes: int, edges: int):
     """Symmetric weighted adjacency in the shape both engines build."""
     names = [f"n{i:05d}" for i in range(nodes)]
@@ -477,18 +496,20 @@ class ClusteringTests(unittest.TestCase):
 
     def test_a_star_clusters_quickly(self):
         adj, deg, m = star_graph(1000)
-        start = time.time()
+        start = time.process_time()     # CPU time: other suites running in parallel cannot fail it
         got = kg_core.greedy_modularity(adj, deg, m)
         # A queue that re-queues every stale entry needs minutes here.
-        self.assertLess(time.time() - start, 5.0)
+        self.assertLess(time.process_time() - start, 5.0)
         self.assertEqual(len(got), 1001)
 
     def test_a_large_graph_clusters_quickly(self):
         adj, deg, m = random_graph(random.Random(7), 4000, 20000)
-        start = time.time()
-        got = kg_core.greedy_modularity(adj, deg, m)
-        # The reference needs several seconds here.
-        self.assertLess(time.time() - start, 2.0)
+        got = {}
+
+        def cluster():
+            got.update(kg_core.greedy_modularity(adj, deg, m))
+        # About 6.5 units; the reference algorithm costs about 31. 14 sits between them.
+        self.assertLess(cpu_units(cluster), 14.0)
         self.assertEqual(set(got), set(adj))
 
     def test_empty_graph(self):

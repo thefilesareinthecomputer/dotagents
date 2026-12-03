@@ -5582,7 +5582,7 @@ def ingest(repo: Path, keep_previous: bool = False,
         for path_, rule in sorted(set(ignored) | set(dep_overflow)):
             con.execute("INSERT OR REPLACE INTO ignored(path, rule)"
                         " VALUES (?,?)", (path_, rule))
-        reconcile_extractions(con)
+        reconcile_unit_extractions(con)
         con.execute("DELETE FROM coverage WHERE file_id NOT IN"
                     " (SELECT id FROM files)")
         con.execute("DELETE FROM observed_lines WHERE file_id NOT IN"
@@ -8742,7 +8742,7 @@ def relate_record(repo: Path, unit: str, predicate: str, target: str,
     return payload
 
 
-def reconcile_extractions(con: sqlite3.Connection) -> None:
+def reconcile_unit_extractions(con: sqlite3.Connection) -> None:
     """Judgments survive a rebuild; kg_core.reconcile_extractions has the
     rules. A file's or symbol's hash is its current text's."""
     def current(unit):

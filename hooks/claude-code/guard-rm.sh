@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# PreToolUse guard (matcher Bash): intercepts destructive `rm` before it runs.
+# Shell `rm` bypasses /rewind checkpointing and diff review the same way shell
+# writes do (see deny-bash-file-writes.sh), and a recursive rm of the wrong
+# root is unrecoverable. Two tiers:
+#
+#   DENY - catastrophic, irreversible recursive wipes the agent must never do
+#          on its own: recursive rm targeting /, ~, $HOME, . (cwd), .., or
+#          .git. Denied outright; the agent does not get to self-approve.
+#   ASK  - a real but plausibly-legitimate destructive delete (recursive dir
+#          removal, or a glob). Routed to the user, with steering toward the
+#          house convention: mv the target into an __archive/ folder instead.
+#
+# Routine low-blast removals (a single named file, no -r, no glob) PASS - the
+# guard targets the dangerous habit, not every rm. find -delete, a forced git
+# clean, rsync --delete and interpreter tree-deletes count as destructive too.
+#
+#   SCRATCH LANE - every target a literal path inside this session's
+#          scratchpad: PASS, for the main session and subagents.
+#   SUBAGENT - a payload with agent_id gets no ASK tier: anything destructive,
+#          or any rmdir, outside the lane is DENIED, so it never becomes a
+#          prompt to the user. The subagent reports what to delete instead. Companion to
+# block-env-files.sh / ask-before-claude-folder-edits.sh / deny-bash-file-writes.sh.
+# Needs jq (payload parsing), perl (the shell-quote state machine) and python3
+# (the normpath climb check). A missing dependency denies the call instead of
+# allowing it; see _require.sh.
+
+. "$(dirname "$0")/_require.sh" 2>/dev/null || { printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hook preamble missing: _require.sh. This guard cannot evaluate the call, so it refuses."}}\n'; exit 0; }
+require_deps jq perl python3
+
+input=$(cat)
+tool=$(printf '%s' "$input" | jq -r '.tool_name // ""')
+[ "$tool" = "Bash" ] || exit 0
+
+cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
+[ -z "$cmd" ] && exit 0
+# A payload with agent_id is a subagent's call. Subagents get no ask tier: a recursive, glob,
+# bulk or folder delete outside this session's scratchpad is denied, so it never reaches the
+# user as a prompt. The session id anchors the scratchpad lane (see scratch_lane below).
+agent_id=$(printf '%s' "$input" | jq -r '.agent_id // ""')
+session_id=$(printf '%s' "$input" | jq -r '.session_id // ""')
+
+# Unquoted view via a shell quote state machine (identical quoting rules to
+# deny-bash-file-writes.sh): emit only characters OUTSIDE quotes and not
+# backslash-escaped. This makes `echo "rm -rf /"` inert (the rm is quoted) and
+# reads unquoted targets literally (rm -rf $HOME keeps "$HOME"; rm -rf "$HOME"
+# has its target stripped and so falls to ASK, never a silent pass).
+shellview=$(printf '%s' "$cmd" | perl -0777 -ne '
+  my $s = $_;
+  my $SQ = chr(39); my $DQ = chr(34); my $BS = chr(92);
+  my @o; my $n = length($s); my $i = 0; my $st = 0;  # 0 normal, 1 single, 2 double
+  while ($i < $n) {
+    my $c = substr($s, $i, 1);
+    if ($st == 0) {
+      if    ($c eq $BS) { $i += 2; next; }
+      elsif ($c eq $SQ) { $st = 1; $i++; next; }
+      elsif ($c eq $DQ) { $st = 2; $i++; next; }
+      else { push @o, $c; $i++; next; }
+    } elsif ($st == 1) {
+      $st = 0 if $c eq $SQ; $i++; next;
+    } else {
+      if ($c eq $BS) { $i += 2; next; }
+      $st = 0 if $c eq $DQ; $i++; next;
+    }
+  }
+  print join("", @o);
+')
+
+# Collect the argument text of every real `rm` command word (from the rm up to
+# the next unquoted separator), so flags/targets of OTHER commands in a chain
+# do not trip the guard. The rm may be introduced by a separator (start, | & ;
+# ( ) { } newline backtick) OR by a command wrapper that runs it (sudo,
+# command, env, xargs, time, nice) OR by find's -exec/-execdir. Matches rm,
+# /bin/rm, /usr/bin/rm. `rm-stuff`, `alarm`, `run rm-foo` do NOT match (no
+# separator/wrapper before the rm word).
+rmargs=$(printf '%s' "$shellview" | perl -0777 -ne '
+  my @segs;
+  while (/(?:^|[|&;(){}\n`]|\b(?:sudo|command|env|xargs|time|nice)\b|-exec(?:dir)?\b)[ \t]*(?:\/(?:usr\/)?bin\/)?rm\b([^|&;()\n]*)/g) {
+    push @segs, $1;
+  }
+  print join(" ", @segs);
+')
+
+# The same for rmdir, which removes a folder: a subagent's rmdir is held to the lane.
+rmdirargs=$(printf '%s' "$shellview" | perl -0777 -ne '
+  my @segs;
+  while (/(?:^|[|&;(){}\n`]|\b(?:sudo|command|env|xargs|time|nice)\b|-exec(?:dir)?\b)[ \t]*(?:\/(?:usr\/)?bin\/)?rmdir\b([^|&;()\n]*)/g) {
+    push @segs, $1;
+  }
+  print join(" ", @segs);
+')
+
+# Delete forms that are not rm: find -delete, a forced git clean, rsync --delete, and an
+# interpreter one-liner calling a tree-delete API. Asked in the main session, denied in a
+# subagent. Code is quoted, so that check reads the raw command, and only when an
+# interpreter is named.
+otherdel=0
+if printf '%s' "$shellview" | grep -qE '(^|[^[:alnum:]_-])find[[:space:]][^|&;]*[[:space:]]-delete([[:space:]]|$)' \
+  || printf '%s' "$shellview" | grep -qE '(^|[^[:alnum:]_-])git[[:space:]]([^|&;]*[[:space:]])?clean([[:space:]][^|&;]*)?[[:space:]](-[a-zA-Z]*f|--force)' \
+  || printf '%s' "$shellview" | grep -qE '(^|[^[:alnum:]_-])rsync[[:space:]][^|&;]*--delete'; then
+  otherdel=1
+fi
+if printf '%s' "$cmd" | grep -qE '\b(python[0-9.]*|node|perl|ruby|bun|deno|pwsh|powershell)\b' \
+  && printf '%s' "$cmd" | grep -qE '\b(rmtree|removedirs|rm_rf|rm_r|remove_tree|rmSync|rmdirSync|rimraf|Remove-Item|rmdir)\b|\bfs\.rm\b'; then
+  otherdel=1
+fi
+
+hasrm=0; [ -n "$(printf '%s' "$rmargs" | tr -d '[:space:]')" ] && hasrm=1
+hasrmdir=0; [ -n "$(printf '%s' "$rmdirargs" | tr -d '[:space:]')" ] && hasrmdir=1
+# Nothing that deletes → nothing to guard.
+[ "$hasrm" -eq 0 ] && [ "$hasrmdir" -eq 0 ] && [ "$otherdel" -eq 0 ] && exit 0
+
+recursive=0
+if printf '%s' "$rmargs" | grep -qE '(^|[[:space:]])-[a-zA-Z]*[rR]' \
+  || printf '%s' "$rmargs" | grep -qE '(^|[[:space:]])--recursive([[:space:]]|$)'; then
+  recursive=1
+fi
+
+glob=0
+printf '%s' "$rmargs" | grep -qE '[*?]|\[[^]]*\]' && glob=1
+
+# Dynamic target: rm fed by find -exec or xargs deletes an unbounded, not-yet-
+# visible set of paths - destructive enough to route to the user even when the
+# command line itself shows no -r/glob (e.g. `find … | xargs rm -f`).
+dynamic=0
+printf '%s' "$shellview" | grep -qE '(xargs[^|&;]*[[:space:]]rm([[:space:]]|$))|(-exec(dir)?[[:space:]]+(sudo[[:space:]]+)?rm([[:space:]]|$))' && dynamic=1
+
+# Catastrophic targets (only decisive together with recursion): filesystem
+# root, home, current/parent dir, or the git dir.
+#
+# These are scanned on a quote-CHARACTER-stripped view of the rm args, not the
+# quote-stripped-CONTENT shellview: quoting a doomsday target must NOT soften
+# the verdict - `rm -rf "$HOME"` is exactly as fatal as `rm -rf $HOME`, so the
+# quotes are peeled off (`"$HOME"` -> $HOME, `"/"` -> /) and the target is
+# still caught. This only runs after `recursive` (from the quote-aware
+# shellview) has confirmed a REAL rm command word, so `echo "rm -rf ~"` never
+# reaches here (its rm is inside quotes, so shellview shows no rm at all).
+catargs=$(printf '%s' "$cmd" | tr -d '\42\47' | perl -0777 -ne '
+  my @segs;
+  while (/(?:^|[|&;(){}\n`]|\b(?:sudo|command|env|xargs|time|nice)\b|-exec(?:dir)?\b)[ \t]*(?:\/(?:usr\/)?bin\/)?rm\b([^|&;()\n]*)/g) {
+    push @segs, $1;
+  }
+  print join(" ", @segs);
+')
+
+catastrophic=0
+if printf '%s' "$catargs" | grep -qE '(^|[[:space:]])/([[:space:]]|$)' \
+  || printf '%s' "$catargs" | grep -qE '(^|[[:space:]])/\*' \
+  || printf '%s' "$catargs" | grep -qE '(^|[[:space:]])~/?([[:space:]]|$)' \
+  || printf '%s' "$catargs" | grep -qE '(^|[[:space:]])\$\{?HOME\}?/?([[:space:]]|$)' \
+  || printf '%s' "$catargs" | grep -qE '(^|[[:space:]])\.\.?/?([[:space:]]|$)' \
+  || printf '%s' "$catargs" | grep -qE '(^|[[:space:]])\.git([[:space:]/]|$)'; then
+  catastrophic=1
+fi
+
+# Path-arithmetic climb: a home/root-anchored target that RESOLVES (via ..) to
+# the home dir, an ancestor of it, or / is a wipe in disguise (rm -rf
+# $HOME/../.. -> /). normpath collapses the .. so we compare the real
+# destination - and, crucially, this does NOT flag a genuine subdir reached
+# through .. (rm -rf $HOME/projects/../old -> $HOME/old, left as ASK). Only
+# absolute / ~ / $HOME-anchored tokens are resolved (relative paths need a cwd
+# we don't trust). python3 is a §2 dep; if absent, the lexical checks above
+# still stand and a climb simply falls to ASK.
+if [ "$catastrophic" -eq 0 ] && command -v python3 >/dev/null 2>&1; then
+  if printf '%s' "$catargs" | python3 -c '
+import os, sys, shlex
+home = os.path.expanduser("~")
+data = sys.stdin.read()
+try:
+    toks = shlex.split(data)
+except Exception:
+    toks = data.split()
+hit = False
+for t in toks:
+    if t.startswith("-"):
+        continue
+    x = t.replace("${HOME}", home).replace("$HOME", home)
+    if x == "~" or x.startswith("~/"):
+        x = home + x[1:]
+    if not x.startswith("/"):
+        continue
+    n = os.path.normpath(x)
+    if n == "/" or n == home or home.startswith(n + "/"):
+        hit = True
+        break
+sys.exit(0 if hit else 1)
+'; then
+    catastrophic=1
+  fi
+fi
+
+if [ "$recursive" -eq 1 ] && [ "$catastrophic" -eq 1 ]; then
+  reason="Blocked: this is a recursive rm targeting a filesystem/home root, the current directory, or .git - an irreversible wipe with blast radius far beyond one file, and it bypasses /rewind entirely. This is never a safe agent action. Do NOT rephrase to evade it. If a specific directory genuinely must go, name it explicitly (not /, ~, \$HOME, ., or .git) and hand the exact command to the user to run."
+  jq -n --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+  exit 0
+fi
+
+# Scratchpad lane: an rm or rmdir whose every target is a literal path inside THIS session's
+# scratchpad, /tmp/claude-<uid>/<slug>/<session-id>/scratchpad/ (or the /private/tmp
+# realpath), passes for the main session and subagents alike. The same anchor as the write
+# lane in deny-bash-file-writes.sh: never the wider /tmp/claude-<uid> tree, whose sibling
+# tasks/ folder links into ~/.claude/projects, and never another session's folder. Fails
+# closed: no session id, a quoted target (absent from the shell view), a glob, `$`, `~`,
+# `..`, a find/xargs/other delete form, or a target whose real path leaves the scratchpad
+# (a planted link) keeps the call out of the lane.
+scratch_lane=0
+if [ -n "$session_id" ] && [ "$dynamic" -eq 0 ] && [ "$otherdel" -eq 0 ] && [ "$glob" -eq 0 ]; then
+  if printf '%s %s' "$rmargs" "$rmdirargs" | SCRATCH_SID="$session_id" python3 -c '
+import os, re, sys
+sid = os.environ.get("SCRATCH_SID", "")
+uid = str(os.getuid())
+lane = re.compile(r"^(?:/private)?/tmp/claude-" + re.escape(uid) + r"/[A-Za-z0-9._-]+/" + re.escape(sid)
+                  + r"/scratchpad/[A-Za-z0-9._/-]+$")
+paths = [t for t in sys.stdin.read().split() if not t.startswith("-")]
+ok = bool(paths) and bool(sid)
+for t in paths:
+    if not lane.match(t) or ".." in t.split("/"):
+        ok = False
+        break
+    root = os.path.realpath(t[: t.index("/scratchpad/") + len("/scratchpad")])
+    if not os.path.realpath(t).startswith(root + "/"):
+        ok = False
+        break
+sys.exit(0 if ok else 1)
+'; then
+    scratch_lane=1
+  fi
+fi
+[ "$scratch_lane" -eq 1 ] && exit 0
+
+if [ -n "$agent_id" ]; then
+  if [ "$recursive" -eq 1 ] || [ "$glob" -eq 1 ] || [ "$dynamic" -eq 1 ] || [ "$otherdel" -eq 1 ] || [ "$hasrmdir" -eq 1 ]; then
+    reason="Blocked: a subagent may not delete folders or delete recursively, by glob, in bulk or through find, git clean, rsync --delete or an interpreter outside this session's scratchpad (/tmp/claude-<uid>/<project>/<session-id>/scratchpad/). Leave the files in place and list in your report what should be deleted; the main session asks the user. Do NOT rephrase to evade this."
+    jq -n --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+    exit 0
+  fi
+  exit 0
+fi
+
+if [ "$recursive" -eq 1 ] || [ "$glob" -eq 1 ] || [ "$dynamic" -eq 1 ] || [ "$otherdel" -eq 1 ]; then
+  reason="This deletes recursively, by glob, over a find/xargs set, or through find -delete, git clean, rsync --delete or an interpreter - destructive, and it bypasses /rewind checkpointing (a shell delete is not recoverable the way a Write/Edit is). Prefer the reversible path: mv the target into an __archive/ folder, or work in this session's scratchpad, where deletes pass. If it truly must be deleted, confirm the exact paths first - a glob, -r, or find/xargs can match more than intended."
+  jq -n --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'
+  exit 0
+fi
+
+exit 0

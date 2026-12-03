@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the claude_mem_last_session.py SessionEnd hook and its --drain mode.
-Target: the repo's hooks/claude_mem_last_session.py by default; HOOK_UNDER_TEST points the
+Target: the repo's hooks/claude-code/claude_mem_last_session.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the
 run at a station copy such as ~/.claude/hooks/claude_mem_last_session.py.
 Run: python3 tests/station-hooks/test-claude-mem-last-session.py   (or via unittest discover)
 
@@ -25,8 +25,10 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-TARGET = Path(os.environ.get("HOOK_UNDER_TEST")
-              or Path(__file__).resolve().parents[2] / "hooks" / "claude_mem_last_session.py")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("claude_mem_last_session.py"))
 WORKER = 5000
 ENDING = 6000
 HOOK_PARENT = 6001          # the shell the harness runs the hook under

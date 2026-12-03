@@ -39,6 +39,7 @@ seq	date	url	kind	resolution	state
 59	2026-09-18	https://blog.google/innovation-and-ai/models-and-research/google-labs/notebooklm-audio-overviews-50-languages	manual-override	'learning' -> 'media|learning'	hot
 60	2026-09-18	https://blog.google/innovation-and-ai/models-and-research/google-labs/notebooklm-new-features-december-2024	manual-override	'learning' -> 'media|learning'	hot
 61	2026-09-18	https://blog.google/innovation-and-ai/products/notebooklm-update-october-2024	manual-override	'learning' -> 'media|learning'	hot
+249	2026-12-02	https://blog.n8n.io/meet-nod	manual-override	'adjacent' -> 'docs|harnesses'	hot
 200	2026-11-28	https://blog.stratoslouvaris.gr/agent-harness-explained	manual-override	'adjacent' -> 'harnesses|learning'	cold
 203	2026-11-28	https://blog.stratoslouvaris.gr/agent-harness-explained	kept-manual	kept 'harnesses|learning', auto said 'adjacent'	hot
 78	2026-09-25	https://buzz.xyz/	manual-override	'adjacent' -> 'docs|harnesses'	hot
@@ -79,6 +80,8 @@ seq	date	url	kind	resolution	state
 32	2026-09-02	https://github.com/MakazhanAlpamys/Soup	manual-override	'triage' -> 'tuning|models'	hot
 156	2026-11-22	https://github.com/MatinKhajavi/Weight-Space-Programming	manual-override	'triage' -> 'tuning|papers'	hot
 87	2026-10-29	https://github.com/MemPalace/mempalace	merge	merged https://github.com/milla-jovovich/mempalace (moved repo) into https://github.com/MemPalace/mempalace	hot
+250	2026-12-03	https://github.com/MoonshotAI/kimi-cli	manual-override	'triage' -> 'harnesses'	hot
+251	2026-12-03	https://github.com/MoonshotAI/kimi-code	manual-override	'triage' -> 'harnesses|map'	hot
 139	2026-11-21	https://github.com/MrLesk/Backlog.md	manual-override	'triage' -> 'skills|harnesses'	hot
 10	2026-07-28	https://github.com/NVIDIA-AI-Blueprints	manual-override	'adjacent' -> 'learning|frameworks'	hot
 17	2026-08-14	https://github.com/NVIDIA/cloud-native-stack	manual-override	'triage' -> 'serving|adjacent'	hot

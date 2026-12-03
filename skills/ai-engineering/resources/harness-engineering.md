@@ -47,6 +47,7 @@ A source-code study of eleven harnesses pinned in July 2026 (Claude Code, Codex,
 | Instructions | AGENTS.md, nested by folder, always loaded, so kept minimal | load and merge AGENTS.md with a size cap (Codex caps the cascade at 32 KiB, per a secondary source) | open standard; Deep Agents docs |
 | Skills | Agent Skills folders with a description that routes | discovery, listing, on-demand load | open standard; 9 of 11 harnesses |
 | Hooks | Claude Code's event names; exit 0 success, 2 blocks, others non-blocking | PreToolUse, PostToolUse, Stop, PreCompact over a stdin-JSON contract; an enforcing hook catches its own errors, because a crash fails open | Claude Code docs; Codex copy |
+| Action gate | a model check per non-read action, above rules and sandbox, never in place of them | the checker sees only the owner's own words and the proposed call; it cites one of them and the harness verifies the citation; any failure asks in a live turn and refuses in unattended work; a confirmation is bound to exact arguments and used once | nod (source-read 2026-12-02, `agent-stack-map.md` B.7) |
 | Sandbox | an OS-level boundary for shell commands, separate from permission rules | a documented choice: OS sandbox, separate account, or none with that risk stated | Claude Code docs; arXiv 2609.00006 |
 | Compaction | threshold, buffer, verbatim tail, merged summary, tool-result clearing | the four, plus a PreCompact hook | arXiv 2609.00006 |
 | Sessions | one append-only JSONL transcript per session, grouped per project | scrubbed of secrets on write; it is the memory's episode record (`memory-systems.md`) | Claude Code (secondary for paths) |
@@ -77,6 +78,7 @@ A source-code study of eleven harnesses pinned in July 2026 (Claude Code, Codex,
 
 ## 6. Evidence and how much to trust it
 
+- **Source-read:** nod at `7539e18` (2026-12-02), for the action gate. Its docs state that the check can be wrong and is not immune to prompt injection, and that by default it runs on the agent's own model.
 - **Primary:** Anthropic's three posts (2025-09-29, 2025-11-26, 2026-04-02); Claude Code's settings, permissions and hooks documentation (read 2026-11-28; the hooks page read in part); arXiv 2609.00006 (read through a summarizer, not verbatim); goose's architecture page.
 - **Practitioner:** Osmani (2026-04-19), Louvaris (2026-08-29, including the 90-second check figure) - consistent with each other and with the primary sources.
 - **Read through a summarizer:** Deep Agents' context-engineering docs (offloading and summarization numbers).

@@ -19,8 +19,12 @@ from pieces, so this file does not match its own detectors.
 
 from __future__ import annotations
 
+import functools
+import ipaddress
 import os
 import re
+import socket
+import subprocess
 import sys
 import unicodedata
 from dataclasses import dataclass
@@ -96,6 +100,9 @@ KEY_LOOKAHEAD = 8
 
 # The owner segment of a home path: login characters, ending at the first other character.
 OWNER = r"[\w.@+-]+(?![\w.@+-])"
+# One dotted-quad IPv4 address, each octet 0 to 255.
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+IPV4 = _OCTET + r"(?:\." + _OCTET + r"){3}"
 
 CUSTOM_CHECKS = [
     ("email", "[EMAIL]", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
@@ -124,6 +131,32 @@ CUSTOM_CHECKS = [
                                          r"(?![A-Za-z0-9_+])")),
     ("role_code", "[ROLE]", re.compile(r"\b[A-Z]{1,4}\s*\((?:DE|DA|ITL|BA|PM|QA|SA|SO)\d+\)")),
     ("catalog", "[CATALOG]", re.compile(r"\b(?:prod|uat|dev|test|stg)[-_]?(?:bronze|silver|gold|raw|landing)\b", re.I)),
+    # Network shapes: an address, a MAC or a host name tells a public reader about the network
+    # and the machines behind it. allowed() clears loopback, the unspecified address, the
+    # documentation ranges and a version string. A port is never a finding on its own: after
+    # a loopback address it says only that a tool runs with its defaults.
+    # Not after a word character or a dot (a longer number, `x1.2.3.4`, `pkg_1.2.3.4`); after a
+    # percent escape (`%2F`, `%3D`) it still counts.
+    ("ip_address", "[IP]", re.compile(r"(?:(?<=%[0-9A-Fa-f]{2})|(?<![\w.]))(" + IPV4 + r")(?![\w]|\.\d)")),
+    # A host name that spells its address with dashes before a dot: a cloud name
+    # (`ec2-<a>-<b>-<c>-<d>.`), a provider's reverse-DNS name (`c-<a>-...`, `<a>-<b>-<c>-<d>.static.`).
+    # Two more labels must follow, so a file name (`release-<a>-<b>-<c>-<d>.zip`) is no match.
+    ("ip_address", "[IP]", re.compile(r"(?<![\w-])(?:[a-z0-9]+-)?(" + IPV4.replace(r"\.", "-") + r")"
+                                      r"(?=\.[a-z][a-z0-9-]*\.[a-z])", re.I)),
+    # An IPv6 candidate: hex groups and at least two colons; allowed() clears what is not a
+    # valid address (a clock time, a MAC) and a short `::` form outside global unicast.
+    ("ip_address", "[IP]", re.compile(r"(?<![\w:.])([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?![\w:])")),
+    ("mac_address", "[MAC]", re.compile(r"(?<![\w:-])((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}"
+                                        r"|(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2})(?![\w:-])")),
+    # Cisco's dotted form; allowed() clears an all-digit run (a date or a version).
+    ("mac_address", "[MAC]", re.compile(r"(?<![\w.])([0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4})(?![\w]|\.\w)")),
+    # A name in a private or link-local namespace: mDNS `.local`, a router's `.lan`, `.internal`,
+    # `.localdomain`, `.home.arpa` (RFC 8375) and a Tailscale tailnet's `.ts.net`, bare or after
+    # a URL's `//`. Not when a word or `(` follows, so `threading.local()` and
+    # `settings.local.json` are no match.
+    ("host", "[HOST]", re.compile(r"(?:(?<=//)|(?<=%2[Ff])|(?<![\w./%-]))([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+                                  r"(?:\.[A-Za-z0-9-]+)*\.(?:local|lan|internal|localdomain|home\.arpa|ts\.net))"
+                                  r"(?![\w(-]|\.\w)", re.I)),
 ]
 
 # Shapes reported by find() only; a copy never rewrites them.
@@ -282,6 +315,77 @@ def station_terms_lenient() -> set[str] | None:
     return terms or None
 
 
+# This machine's own names. A machine is often named with a common word, so the host class
+# matches them only where a host goes: after `@`, `//`, `ssh `, `Host ` or `HostName `, or
+# before `:<port>` or `.local`. Tests set MACHINE_NAMES_OVERRIDE.
+MACHINE_NAMES_OVERRIDE: frozenset[str] | None = None
+SCUTIL = "/usr/sbin/scutil"
+HOST_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def machine_names() -> frozenset[str]:
+    return MACHINE_NAMES_OVERRIDE if MACHINE_NAMES_OVERRIDE is not None else _probed_machine_names()
+
+
+@functools.lru_cache(maxsize=1)
+def _probed_machine_names() -> frozenset[str]:
+    """The host name's first label, and on macOS the Bonjour name and the computer name, read
+    once per process. A name that cannot be read is said on stderr; the others still count. A
+    computer name that is not a host label (macOS's default "Name's Mac") is skipped: the
+    Bonjour name is its host-label form. With no name at all, stderr says the check is off."""
+    found = []
+    try:
+        found.append(socket.gethostname().split(".")[0])
+    except OSError as exc:
+        print(f"sanitize: could not read the host name ({type(exc).__name__})", file=sys.stderr)
+    if sys.platform == "darwin" and os.path.exists(SCUTIL):
+        for key in ("LocalHostName", "ComputerName"):
+            try:
+                proc = subprocess.run([SCUTIL, "--get", key], capture_output=True, encoding="utf-8",
+                                      errors="replace", timeout=2)
+                why = None if proc.returncode == 0 else f"exit {proc.returncode}"
+            except (OSError, subprocess.SubprocessError) as exc:
+                proc, why = None, type(exc).__name__
+            if why:
+                print(f"sanitize: could not read the machine's {key} ({why}); "
+                      "the host check uses its other names", file=sys.stderr)
+                continue
+            found.append(proc.stdout.strip())
+    names = frozenset(n.lower() for n in found if HOST_LABEL.fullmatch(n) and n.lower() != "localhost")
+    if not names:
+        print("sanitize: no usable machine name was found, so the check for this machine's own "
+              "name is off; the other network shapes still apply", file=sys.stderr)
+    return names
+
+
+@functools.lru_cache(maxsize=4)
+def machine_host_pattern(names: frozenset[str]) -> re.Pattern | None:
+    """Where a host goes: `user@`, `//`; after a `host`, `hostname` or `proxyjump` key in any
+    case, quoted or not, with `:`, `=` or a space (`Host atlas`, `HOSTNAME=atlas`,
+    `{"host": "atlas"}`, `--host atlas`); after `ssh` with options; or before `:<port>`, a
+    single `:/` or `:~` (scp, rsync) or `.local`. A bare `@name` (a decorator, an npm scope)
+    and `name://` (a URL scheme) are not host positions. Every repeat is bounded."""
+    if not names:
+        return None
+    alts = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    return re.compile(r"(?:(?<=\w@)|(?<=//))(" + alts + r")(?![\w-])"
+                      r"|(?<![\w.-])(" + alts + r")(?=:\d{1,5}(?!\d)|:/(?!/)|:~|\.local\b)"
+                      r"|\bssh\s+(?:(?:-[A-Za-z-]\S*)(?:\s+[^\s-]\S*)?\s+){0,8}(?:[\w.-]+@)?(" + alts + r")(?![\w-])"
+                      r"|\b(?:\w{0,40}_)?(?:host(?:_?name)?|proxyjump)[\"']?(?:\s{1,3}|\s{0,3}[:=]\s{0,3})[\"']?"
+                      r"(" + alts + r")(?![\w-])", re.I)
+
+
+def machine_host_hits(text: str) -> list[Hit]:
+    pattern = machine_host_pattern(machine_names())
+    if pattern is None:
+        return []
+    out = []
+    for m in pattern.finditer(text):
+        g = next(i for i in (1, 2, 3, 4) if m.group(i) is not None)   # one branch always matched
+        out.append(Hit(m.start(g), m.end(g), "host", "machine"))
+    return out
+
+
 SHORT_TERM = 4   # below this length a term matches as typed only; the normalized view skips it already
 
 
@@ -360,8 +464,12 @@ def project_aliases(repo: Path | None) -> set[str]:
 # and never rewrites the text before detection: a term inside an allowed address is
 # still a term.
 
+# RFC 2606 and RFC 6761 names. `.local` is not one: it is an internal corporate namespace.
 RESERVED_DOMAINS = ("example.com", "example.net", "example.org", "example", "test", "invalid",
-                    "localhost", "local", "noreply.github.com")
+                    "localhost")
+# GitHub's noreply domain carries the account's handle (`<id>+<handle>@`), so only a generic
+# owner passes there.
+NOREPLY_DOMAIN = "users.noreply.github.com"
 GENERIC_OWNERS = frozenset({
     "me", "you", "user", "username", "name", "someone", "example", "test",
     "alice", "bob", "foo", "bar", "runner", "your-name", "yourname", "owner",
@@ -377,7 +485,60 @@ SECRET_PLACEHOLDER = re.compile(r"\{redacted[-_][A-Za-z0-9_-]+\}|(?:[A-Za-z]{1,1
 # password of a local database URL or a documentation example.
 SECRET_STANDINS = frozenset({"pw", "pass", "password", "secret", "changeme", "example", "test",
                              "dummy", "app", "postgres", "root", "admin", "user"})
+# Values a document writes where a password goes: an upper-case shell or template variable,
+# a lower-case named slot, or a format directive. Only those shapes: a real password may
+# start with `$` or sit in brackets. The `$` form clears capitals and digits (`$VAR2`), so a
+# value such as `$K9X2Q7ZP4` passes as a variable name; the bracket forms hold lower case only.
+SECRET_SLOT = re.compile(r"\$\{[A-Z_][A-Z0-9_]*\}|\$[A-Z_][A-Z0-9_]*|<[a-z][a-z _-]*>|\{[a-z_]+\}|%[sd]")
+# Vendors' published documentation keys, exact, joined so this file holds neither shape.
+DOC_VALUES = frozenset({"AK" + "IAIOSFODNN7" + "EXAMPLE",
+                        "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCY" + "EXAMPLEKEY"})
+# After a credential flag and a space, a word of letters ending in one `:`, `,`, `;` or `.` is
+# prose about the flag (`Invalid --api-key format: ...`), not its value. `=` or a quote after
+# the flag means a value, and `!` or `?` end passwords, so those stay secrets; so does a bare
+# word, or one holding a digit: a password can be a plain word.
+FLAG_BEFORE = re.compile(r"--?(?:password|passwd|pwd|token|secret|api[-_]?key)\s+$", re.I)
+PROSE_WORD = re.compile(r"[A-Za-z]+[:,;.]")
 FICTIONAL_PHONE = re.compile(r"555[-. ]?01\d\d$")
+# Addresses that say nothing about a network: the documentation ranges (RFC 5737, RFC 3849),
+# and the public resolvers a network guide names.
+DOC_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
+    "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32"))
+PUBLIC_RESOLVERS = frozenset({"1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112",
+                              "208.67.222.222", "208.67.220.220", "2606:4700:4700::1111", "2001:4860:4860::8888"})
+# Private-use ranges (RFC 1918, RFC 4193) and IPv4 link-local: millions of networks use the
+# same addresses, so one says little on its own; reported as `private_ip`, a warning.
+PRIVATE_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7"))
+# Tailscale's ranges: each address names one node of one tailnet, so it stays `ip_address`
+# (a block) though its IPv6 range sits inside fc00::/7.
+TAILNET_NETWORKS = tuple(ipaddress.ip_network(n) for n in ("100.64.0.0/10", "fd7a:115c:a1e0::/48"))
+# Fixed, vendor-defined endpoints, the same on every machine: the cloud instance-metadata
+# address over IPv4 and IPv6, and Tailscale's resolver.
+WELL_KNOWN_ENDPOINTS = frozenset({"169.254.169.254", "fd00:ec2::254", "100.100.100.100"})
+# The well-known private and special-purpose blocks, written as networks: naming one is a fact
+# about the protocol, not about a network.
+WELL_KNOWN_BLOCKS = frozenset({"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
+                               "127.0.0.0/8", "0.0.0.0/8", "224.0.0.0/4", "240.0.0.0/4", "fc00::/7",
+                               "fd7a:115c:a1e0::/48", "2000::/3", "fe80::/10"})
+# Only `v` or the word `version` marks a version string; anything wider would let an address through.
+VERSION_BEFORE = re.compile(r"(?:\bv|\bversion\s?)$", re.I)
+GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
+CIDR_AFTER = re.compile(r"/(\d{1,3})(?!\d)")
+# RFC 7042's documentation block for MAC addresses.
+DOC_MAC_PREFIX = "00005e0053"
+# Generic names in a private namespace: placeholders, a service's role, or a device default.
+# They name a kind of machine, not one machine.
+GENERIC_HOSTS = frozenset({
+    "host", "hostname", "myhost", "my-host", "your-host", "yourhost", "example", "machine", "mymac", "my-mac",
+    "your-mac", "server", "myserver", "my-server", "router", "nas", "printer", "raspberrypi", "homeassistant",
+    "foo", "bar", "test", "device", "my-device", "box", "corp", "db", "cache", "api", "app", "web", "pypi",
+    "registry", "git", "proxy", "vault", "mail", "auth", "guarded", "service", "metadata", "google",
+})
+# The private namespaces the host shape matches, longest first so `.home.arpa` wins.
+PRIVATE_HOST_SUFFIXES = (".localdomain", ".home.arpa", ".internal", ".ts.net", ".local", ".lan")
+# Suffixes a vendor defines for its own names: Docker's `*.docker.internal`, Kubernetes' cluster DNS.
+VENDOR_HOST_SUFFIXES = (".docker.internal", ".cluster.local")
 
 
 def synthetic(digits: str) -> bool:
@@ -398,10 +559,63 @@ SNAKE_WORD = re.compile(r"[a-z]+(?:_[a-z]+)+")
 DB_CLIENT = re.compile(r"\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mysqlcheck|mariadb)\b|(?<!\S)-u\S*")
 
 
+@functools.lru_cache(maxsize=256)
+def _line_runs_db_client(text: str, line_start: int) -> bool:
+    """Whether the line starting at line_start runs a database client. Cached per text and
+    line, so a line with many `-p<word>` hits is scanned once, not once per hit (a str caches
+    its own hash, so the key costs nothing after the first call)."""
+    line_end = text.find("\n", line_start)
+    return bool(DB_CLIENT.search(text, line_start, line_end if line_end != -1 else len(text)))
+
+
+DASHED_IPV4 = re.compile(r"\d{1,3}(?:-\d{1,3}){3}")
+
+
+def as_address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The address a match names, a cloud host name's dashed form included, or None."""
+    if DASHED_IPV4.fullmatch(value):
+        value = value.replace("-", ".")
+    try:
+        return ipaddress.ip_address(value)
+    except ValueError:
+        return None
+
+
+def _address_allowed(value: str, text: str, start: int, end: int) -> bool:
+    """True for a match that is not an address worth hiding: not a valid address at all (a
+    clock time, a MAC read as IPv6), a version string (`v1.2.3.4`, `version 10.0.0.1`), a short
+    `::` form outside global unicast (more often code; `fe80::1` too), loopback, unspecified,
+    multicast, a documentation address, a public resolver, a fixed vendor endpoint, a netmask,
+    or a well-known block named as a network. A full link-local IPv6 address is kept: its
+    interface id is often built from the MAC."""
+    if VERSION_BEFORE.search(text[max(0, start - 9):start]):
+        return True
+    addr = as_address(value)
+    if addr is None:
+        return True
+    if (addr.version == 6 and "::" in value and sum(1 for g in value.split(":") if g) < 3
+            and addr not in GLOBAL_UNICAST):
+        return True
+    cidr = CIDR_AFTER.match(text, end)
+    if cidr and f"{value}/{cidr.group(1)}" in WELL_KNOWN_BLOCKS:
+        return True
+    if addr.version == 4 and (value.startswith("255.") or addr in ipaddress.ip_network("0.0.0.0/8")):
+        return True   # a netmask, or "this network": never a host, and the shape a four-part version takes
+    return (addr.is_loopback or addr.is_unspecified or addr.is_multicast or str(addr) in PUBLIC_RESOLVERS
+            or str(addr) in WELL_KNOWN_ENDPOINTS
+            or any(addr in n for n in DOC_NETWORKS if n.version == addr.version))
+
+
 def allowed(hit: Hit, text: str) -> bool:
     value = text[hit.start:hit.end]
+    if hit.rule == "encoded":
+        # judged already, on the decoded text (live_search); the raw run is not the value
+        return False
     if hit.cls == "email":
-        domain = value.rsplit("@", 1)[-1].lower().rstrip(".")
+        owner, _, domain = value.rpartition("@")
+        domain = domain.lower().rstrip(".")
+        if domain == NOREPLY_DOMAIN:
+            return owner.split("+", 1)[-1].lower() in GENERIC_OWNERS | {"noreply"}
         return any(domain == d or domain.endswith("." + d) for d in RESERVED_DOMAINS)
     if hit.cls == "home_path":
         # a one-letter owner is a placeholder; two letters can be a real login
@@ -420,15 +634,38 @@ def allowed(hit: Hit, text: str) -> bool:
         return all(set(s.lower()) <= {"x"} for s in segments)
     if hit.cls == "phone":
         return bool(FICTIONAL_PHONE.search(re.sub(r"[^\d. -]", "", value).strip()))
+    if hit.cls == "ip_address":
+        return _address_allowed(value, text, hit.start, hit.end)
+    if hit.cls == "mac_address":
+        digits = re.sub(r"[:.-]", "", value).lower()
+        # an all-digit dotted run is a date or a version, not Cisco's MAC form
+        # a dotted run of all digits (a date, a version) or all letters (`dead.beef.cafe`) is
+        # not Cisco's MAC form
+        dotted_word = "." in value and (digits.isdigit() or digits.isalpha())
+        return synthetic(digits) or digits.startswith(DOC_MAC_PREFIX) or dotted_word
+    if hit.cls == "host":
+        if hit.rule == "machine":
+            return False
+        name = value.lower()
+        if name.endswith(VENDOR_HOST_SUFFIXES):
+            return True
+        if name.endswith(".ts.net"):
+            return False   # the label before it names the tailnet
+        suffix = next((s for s in PRIVATE_HOST_SUFFIXES if name.endswith(s)), None)
+        if suffix is None:
+            return False   # not the shape this branch reads: keep the finding, never raise
+        # every label generic: `db.internal` passes, `<machine>.corp.internal` does not
+        return all(label in GENERIC_HOSTS for label in name[:-len(suffix)].split("."))
     if hit.cls == "secret":
         if text[max(0, hit.start - 2):hit.start] == "-p" and SNAKE_WORD.fullmatch(value):
             # `-points_all` in prose about code is a negated identifier; the same shape on a
             # line that runs a database client is still a glued password
-            line_start = text.rfind("\n", 0, hit.start) + 1
-            line_end = text.find("\n", hit.end)
-            if not DB_CLIENT.search(text[line_start:line_end if line_end != -1 else len(text)]):
+            if not _line_runs_db_client(text, text.rfind("\n", 0, hit.start) + 1):
                 return True
-        return bool(SECRET_PLACEHOLDER.fullmatch(value)) or value.lower() in SECRET_STANDINS
+        if PROSE_WORD.fullmatch(value) and FLAG_BEFORE.search(text[max(0, hit.start - 40):hit.start]):
+            return True
+        return (bool(SECRET_PLACEHOLDER.fullmatch(value)) or value.lower() in SECRET_STANDINS
+                or bool(SECRET_SLOT.fullmatch(value)) or value in DOC_VALUES)
     if hit.cls == "work_item":
         m = WORK_ITEM.fullmatch(value)
         return bool(m and synthetic(m.group(1)))
@@ -465,6 +702,24 @@ def _key_header_hits(text: str, secret_spans: list[tuple[int, int]]) -> list[Hit
     return out
 
 
+def kept(cls: str, m: re.Match) -> bool:
+    """True when a match of a class's pattern is a stand-in that allowed() clears. Every mode
+    (find, scrub, verify, mask) asks this one function, so a value one mode passes no other
+    mode masks or refuses. The span judged is group 1 when the pattern has one."""
+    s, e = (m.start(1), m.end(1)) if m.lastindex else (m.start(), m.end())
+    return allowed(Hit(s, e, cls, "shape"), m.string)
+
+
+def live_search(cls: str, regex: re.Pattern, text: str) -> bool:
+    """True when text holds a match of regex that allowed() does not clear."""
+    return any(not kept(cls, m) for m in regex.finditer(text))
+
+
+def live_count(cls: str, regex: re.Pattern, text: str) -> int:
+    """How many matches of regex in text allowed() does not clear."""
+    return sum(1 for m in regex.finditer(text) if not kept(cls, m))
+
+
 def find(text: str, terms=None, *, allow: bool = True) -> list[Hit]:
     """Every detector over text. terms is a set of term-list entries, or None to skip the
     term class. Allowances are applied unless allow is False."""
@@ -483,24 +738,35 @@ def find(text: str, terms=None, *, allow: bool = True) -> list[Hit]:
         for m in regex.finditer(text):
             s, e = (m.start(1), m.end(1)) if m.lastindex else (m.start(), m.end())
             hits.append(Hit(s, e, cls, "shape"))
+    hits += machine_host_hits(text)
     for m in WORK_ITEM.finditer(text):
         hits.append(Hit(m.start(), m.end(), "work_item", "shape"))
     for m in GUID.finditer(text):
         hits.append(Hit(m.start(), m.end(), "guid", "shape"))
     # an encoded run whose decoded text holds a secret or a personal shape
     for s, e, decoded in nz.encoded_runs(text):
-        if any(regex.search(decoded) for regex in SECRET_PATTERNS):
+        if any(live_search("secret", regex, decoded) for regex in SECRET_PATTERNS):
             hits.append(Hit(s, e, "secret", "encoded"))
             continue
         for cls, _placeholder, regex in CUSTOM_CHECKS:
-            if regex.search(decoded):
+            if live_search(cls, regex, decoded):
                 hits.append(Hit(s, e, cls, "encoded"))
                 break
     hits += [Hit(s, e, "term", view) for s, e, view in term_spans(text, terms or ())]
     hits += invisible_hits(text)
     if allow:
         hits = [h for h in hits if not allowed(h, text)]
+    hits = [Hit(h.start, h.end, "private_ip", h.rule) if h.cls == "ip_address" and private_address(text[h.start:h.end])
+            else h for h in hits]
     return sorted(set(hits), key=lambda h: (h.start, h.end, h.cls))
+
+
+def private_address(value: str) -> bool:
+    """In a private-use range and not one of Tailscale's, which name a node."""
+    addr = as_address(value)
+    if addr is None or any(addr in n for n in TAILNET_NETWORKS if n.version == addr.version):
+        return False
+    return any(addr in n for n in PRIVATE_NETWORKS if n.version == addr.version)
 
 
 # ---------------------------------------------------------------- commit messages
@@ -547,7 +813,11 @@ HARMLESS_USE = re.compile(
     re.I,
 )
 PROJECT_FOLDER = re.compile(r"(?:PROJECTS/)?[\w]+[-_](?:OKF|ENRICH|STAGING|PREV)\b")
-MESSAGE_CLASSES = ("role_code", "catalog", "work_item", "term", "secret")
+MESSAGE_CLASSES = ("role_code", "catalog", "work_item", "term", "secret", "ip_address", "private_ip",
+                   "mac_address", "host")
+# Classes the commit gate treats like a term: it blocks them except in the repo-root private
+# folders, which a public repo gitignores and a mirror holds back.
+PRIVATE_ROOT_WARNS = ("term", "ip_address", "mac_address", "host")
 
 
 def find_message(text: str, terms=None) -> list[Hit]:
@@ -582,18 +852,23 @@ TIERS = {
         "secret": BLOCK, "disclosure": BLOCK, "home_path": BLOCK, "temp_path": BLOCK,
         "term": BLOCK, "email": WARN, "phone": WARN, "key_header": WARN,
         "work_item": WARN, "role_code": WARN, "catalog": WARN, "guid": WARN, "project_folder": WARN,
+        "ip_address": BLOCK, "mac_address": BLOCK, "host": BLOCK, "private_ip": WARN,
         "invisible-attack": BLOCK, "invisible-selector": WARN, "invisible-other": WARN,
     },
     # The last check before a copy goes public: whole files, the classes that name a person,
-    # a machine or a project. Secrets are the commit gate's; their fixtures are published.
+    # a machine, a network or a project. Secrets are the commit gate's; their fixtures are published.
     "publish": {
         "term": BLOCK, "home_path": BLOCK, "temp_path": BLOCK, "invisible-attack": BLOCK,
+        "ip_address": BLOCK, "mac_address": BLOCK, "host": BLOCK,
     },
     "review": {
         "secret": BLOCK, "term": BLOCK, "home_path": BLOCK, "temp_path": BLOCK, "email": BLOCK,
+        "ip_address": BLOCK, "mac_address": BLOCK, "host": BLOCK, "private_ip": WARN,
         "key_header": WARN, "work_item": WARN, "role_code": WARN, "catalog": WARN,
         "invisible-attack": BLOCK, "invisible-selector": WARN,
     },
+    # agent-mail stays on this machine, between agents that already know its network, so the
+    # network classes are not reported here. Revisit if mail ever leaves the machine.
     "mail": {
         "secret": BLOCK, "term": BLOCK, "email": BLOCK, "phone": BLOCK, "key_header": BLOCK,
         "work_item": BLOCK, "role_code": BLOCK, "catalog": BLOCK,
@@ -613,7 +888,7 @@ def tier_key(hit: Hit) -> str:
 def severity(consumer: str, hit: Hit, path: str | None = None) -> str | None:
     """block, warn or None (not reported) for one hit in one consumer."""
     level = TIERS[consumer].get(tier_key(hit))
-    if consumer == "gate" and hit.cls == "term" and path is not None:
+    if consumer == "gate" and hit.cls in PRIVATE_ROOT_WARNS and path is not None:
         # a repo's own working notes, which a public repo gitignores and a mirror holds back
         if str(path).replace(os.sep, "/").startswith(PRIVATE_ROOTS):
             return WARN

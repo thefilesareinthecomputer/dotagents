@@ -64,6 +64,17 @@ or destructive file ops as Critical until proven otherwise.
 - [ ] **Variation selectors** (`U+FE00-U+FE0F`, `U+E0100-U+E01EF`) warn rather than fail, since emoji sequences use them legitimately - confirm each one sits on an emoji and is not carrying payload.
 - [ ] Content that arrived from **outside** (web fetch, MCP response, inbox message, pasted text) is scanned before it is committed or acted on, not after.
 
+### 4b. What CodeQL has caught here before
+
+The repository a change is published to may run CodeQL code scanning, where a new high alert can block a protected merge. Review for its rules before the push, not after. The script is `skills/my-security-review-checklist/scripts/codeql_lessons.py` (run from the repo root, like 4a).
+
+- [ ] **Names.** `python3 .../codeql_lessons.py names <path>...` over the changed `.py` files or folders. Each line is `file:line  kind  name`: a variable, attribute, parameter, definition, keyword argument or string key whose name CodeQL may treat as a secret. It is this script's approximation of CodeQL's name heuristic, with no flow analysis, so a clean run is not a clean CodeQL run.
+  - A name for a value that is not a secret (a canary path, a test fixture): rename it for what it is, such as `outside` rather than `secret`, and rate it **[Important]** when it reaches print, logging or a file write, since CodeQL will flag it there.
+  - A real secret that reaches print, logging or a file write: **[Critical]**.
+  - A `key` or `keyword` hit fixed by an outside API or data format stays; say so in the report.
+  - Exit 0 clean, or no Python files given (it says so); 1 names listed; 2 a path missing or a file it could not parse.
+- [ ] **Past alerts.** When the brief names the publish repository, run `codeql_lessons.py alerts --repo OWNER/NAME` (all states by default; `--state open` for live ones). It lists each rule that has fired there, such as `py/path-injection` or `py/redos`, with its severity, counts and example locations; check the change for each listed rule's pattern. Exit 2 means `gh` could not read the alerts (not signed in, or no code scanning there): report the step as not run. With no repository named, skip it and say so.
+
 ### 5. Plugin & MCP trust
 
 - [ ] Plugin/MCP source is known and trusted before install (Anthropic's own caution: you trust what it ships - hooks, agents, MCP servers, scripts)
@@ -225,6 +236,10 @@ Ask these of the arrangement, not the change: they only exist once work fans out
       long-running, read the actual allowlist - frontmatter `tools:`, `settings.json`
       permissions - and confirm it matches what the prose claims. A documented scope
       is not a control; §7 already says this, and it applies hardest here.
+      A headless CLI that keeps a shell (an agent CLI run as a review seat) needs
+      its commands allowlisted by the CLI's own rules, since a deny rule on its
+      file-write tool bounds nothing once a command can write. Check the mode the
+      CLI starts in headless as well: an auto mode can approve commands no rule names.
 
 ## Done when
 

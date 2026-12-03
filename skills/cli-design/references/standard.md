@@ -11,7 +11,7 @@ Each rule carries a tag for how well it is supported; `sources.md` has the docum
 | `[house]` | Learned from building and operating command-line tools; not from a cited source |
 
 A tag covers the sentence it follows.
-Section names, without their numbers, match the `rule` field in `cli_probe.py` reports. The probe reports against sections 1, 3 to 7, 9 and 10; the others are checked by hand.
+Section names, without their numbers, match the `rule` field in `cli_probe.py` reports. The probe reports against sections 1, 3 to 7, 9, 10 and 15; the others are checked by hand.
 
 ## Contents
 
@@ -29,6 +29,7 @@ Section names, without their numbers, match the `rule` field in `cli_probe.py` r
 12. secrets
 13. programs called by agents
 14. resilience
+15. consistency
 
 ## 1. help
 
@@ -65,12 +66,16 @@ Section names, without their numbers, match the `rule` field in `cli_probe.py` r
 - Stay within 0 to 125. Shells use 126, 127 and 128 plus the signal number (130 for Ctrl-C, 143 for SIGTERM). `[practice]`
 - The `sysexits.h` codes (64 to 78) are described as legacy by their own manual page; do not adopt them for a new tool. `[practice]`
 - A partial success is a failure with its own code, and the message says what was done and what was not. `[house]`
+- A selector that matches nothing (a name, a filter, a pattern) is a usage error, checked before any work starts, unless "nothing matched" is the documented answer, as in a search. An exit 0 with nothing done reads as success to every caller. `[house]`
 
 ## 5. errors
 
 - An error says what went wrong, in the user's terms, and what to do next. `[clig]`
 - Name the offending value: the flag, the path, the line. `[house]`
 - For a mistyped command or flag, suggest the nearest match. Never run the suggestion without asking. `[clig]`
+- A value outside a fixed set (a choice, a subcommand, a named item) is refused with the valid values listed, or with the command that lists them. `[practice]`
+- A refusal says why, and what to do instead: the command that is allowed, the flag that opts in, or who has to approve. A bare "denied" leaves the caller guessing, and a guessing agent may try a worse route. `[house]`
+- The next step an error names is one that works: the command exists, its flags exist, and it is allowed. It never routes around the rule that refused. `[house]`
 - A stack trace is for an unexpected fault, with a line on how to report it. `[clig]` A usage error never shows one. `[house]`
 - Put the most important line last, where a terminal leaves the eye. `[clig]`
 - Debug detail goes behind `--verbose` or `--debug`, on stderr. `[practice]`
@@ -160,3 +165,13 @@ These rules apply in full to a program people reach for when something is alread
 - On a machine that may be under load, read state directly (a system call, `/proc`) before spawning a helper program, and keep the helper as the fallback. `[house]`
 - Call the system tools a safety path depends on by absolute path where their location is fixed, so a broken `PATH` cannot stop it. `[house]`
 - Run an interpreter in its isolated mode where it has one, such as `python3 -I`, so environment variables, user packages and the current folder cannot change what runs. `[house]`
+
+## 15. consistency
+
+An agent learns a program from three places: its help, the documents that wrap it, and its own output. It acts on all three without cross-checking, so where they disagree it follows the wrong one. `[house]`
+
+- Every name the program prints is accepted back verbatim wherever that kind of name is input: an item in a list, a row in a plan, a key in a report, a choice named in an error. A display label that differs from the accepted name is a defect; print the name, and put any label beside it. `[house]`
+- Every command line in the documents shipped with the program (its README, the skill or man page that wraps it) uses only subcommands and flags its help lists, with the meaning the help gives them. `[house]`
+- Help, documents and messages use one name for each thing, and a rename changes all three in the same commit. `[house]`
+- Each example in the help runs as written. `[house]`
+- `cli_probe.py --doc` checks the long flags in a document's command lines against the help. Names, values and examples are checked by running them.

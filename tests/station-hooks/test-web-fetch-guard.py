@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the session web state (_web_guard.py), the fetch-tool hook (web_fetch_guard.py)
 and the session-end hook (web_session_end.py).
-Target: the repo's hooks/ by default; HOOKS_UNDER_TEST points the run at a station copy such
+Target: the repo's hooks/claude-code/ (web_fetch_guard.py, web_session_end.py) beside hooks/_web_guard.py, staged as a station holds them (tests/hook_stage.py), by default; HOOKS_UNDER_TEST points the run at a station copy such
 as ~/.claude/hooks.
 Run: python3 tests/station-hooks/test-web-fetch-guard.py   (or via unittest discover)
 
@@ -24,7 +24,10 @@ import time
 import unittest
 from pathlib import Path
 
-HOOKS = Path(os.environ.get("HOOKS_UNDER_TEST") or Path(__file__).resolve().parents[2] / "hooks")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+HOOKS = Path(os.environ.get("HOOKS_UNDER_TEST") or stage_hook("web_fetch_guard.py").parent)
 FETCH, END, GUARD = HOOKS / "web_fetch_guard.py", HOOKS / "web_session_end.py", HOOKS / "_web_guard.py"
 
 spec = importlib.util.spec_from_file_location("_web_guard", GUARD)

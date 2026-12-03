@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "scripts" / "trigger_ab.py"
@@ -53,6 +54,19 @@ def git(args, cwd):
 
 def skill_md(desc: str) -> str:
     return f"---\nname: demo\ndescription: {desc}\n---\n\n# demo\n"
+
+
+# Git here sees no global or system config, so a station's core.hooksPath cannot run its commit
+# hooks on every fixture commit (about 0.4 s each).
+GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+           "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com"}
+
+
+def setUpModule():
+    patch = mock.patch.dict(os.environ, GIT_ENV)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)     # runs even when module setup fails partway
 
 
 class DescriptionParserTest(unittest.TestCase):

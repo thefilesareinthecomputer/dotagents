@@ -75,6 +75,7 @@ https://blaizzy.github.io/mlx-audio/models/tts	docs|media	active	ingest	2026-09-
 https://blog.google/innovation-and-ai/models-and-research/google-labs/notebooklm-audio-overviews-50-languages	media|learning	active	ingest	2026-09-18			manual
 https://blog.google/innovation-and-ai/models-and-research/google-labs/notebooklm-new-features-december-2024	media|learning	active	ingest	2026-09-18			manual
 https://blog.google/innovation-and-ai/products/notebooklm-update-october-2024	media|learning	active	ingest	2026-09-18			manual
+https://blog.n8n.io/meet-nod	docs|harnesses|map	active	ingest	2026-12-02		2026-12-02	manual
 https://blog.stratoslouvaris.gr/agent-harness-explained	harnesses|learning	active	ingest	2026-11-28			manual
 https://brave.com/search/api	serving	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://build.nvidia.com/	serving|models	active	2026-07-28 NVIDIA NeMo directed refresh	2026-07-28			
@@ -364,9 +365,7 @@ https://github.com/AtomicBot-ai/Atomic-Chat	frontend|serving|avoid	active	ingest
 https://github.com/AtomicBot-ai/atomic-agent	harnesses	active	ingest	2026-11-28			
 https://github.com/Avaiga/taipy	frontend	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/BerriAI/litellm	serving|avoid	active	ingest	2026-10-29			manual
-https://github.com/Blaizzy/mlx-audio	media|serving|map	active	ingest	2026-09-18			
 https://github.com/Blaizzy/mlx-embeddings	vectordb|serving	active	ingest	2026-09-18			
-https://github.com/Blaizzy/mlx-vlm	serving|models	active	ingest	2026-09-18			
 https://github.com/BloopAI/vibe-kanban	harnesses|frontend	active	ingest	2026-11-21			manual
 https://github.com/BridgLabs/opencodereview	eval|harnesses	active	ingest	2026-11-21			manual
 https://github.com/Canner/WrenAI	rag|frontend|map	active	2026-07-26 directed refresh	2026-07-27			
@@ -390,9 +389,9 @@ https://github.com/Goekdeniz-Guelmez/mlx-lm-lora	tuning|map	active	research-2026
 https://github.com/GoogleCloudPlatform/knowledge-catalog	learning	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29		2026-08-14	
 https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md	learning	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/Graphify-Labs/graphify	codeintel|rag|ingestion|map	active	2026-07-14 firehose paste	2026-06-29		2026-07-28	
+https://github.com/HKUDS/AgentPilot	skills|harnesses|eval	active	ingest	2026-08-14			manual
 https://github.com/HKUDS/LightRAG	rag|map	active	phase0-map-reconcile	2026-07-27			
 https://github.com/HKUDS/OpenHarness	harnesses|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
-https://github.com/HKUDS/OpenSpace	skills|harnesses|eval	active	ingest	2026-08-14			manual
 https://github.com/HKUDS/nanobot	harnesses|map|avoid	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			manual
 https://github.com/HelixDB/helix-db	vectordb	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/Infisical/cli	security	active	ingest	2026-10-29			
@@ -409,7 +408,8 @@ https://github.com/MatinKhajavi/Weight-Space-Programming	tuning|papers|map	activ
 https://github.com/MemPalace/mempalace	memory|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/MemTensor/MemOS	memory|map	active	phase0-map-reconcile	2026-07-27			
 https://github.com/MemoriLabs/Memori	memory|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
-https://github.com/MoonshotAI/kimi-cli	triage	triage	ingest	2026-11-25			
+https://github.com/MoonshotAI/kimi-cli	harnesses	active	ingest	2026-11-25			manual
+https://github.com/MoonshotAI/kimi-code	harnesses|map	active	source-read-2026-12-03	2026-12-03			manual
 https://github.com/MrLesk/Backlog.md	skills|harnesses|map	active	ingest	2026-11-21			manual
 https://github.com/NVIDIA-AI-Blueprints	learning|frameworks|map	active	2026-07-28 NVIDIA NeMo directed refresh	2026-07-28		2026-07-28	manual
 https://github.com/NVIDIA-AI-Blueprints/ai-virtual-assistant	learning	active	2026-07-28 NVIDIA NeMo directed refresh	2026-07-28			
@@ -441,10 +441,11 @@ https://github.com/NVIDIA-NeMo/nemo-helix	serving	active	2026-07-28 NVIDIA NeMo 
 https://github.com/NVIDIA/Megatron-LM	tuning	active	2026-07-28 NVIDIA NeMo directed refresh	2026-07-28			
 https://github.com/NVIDIA/NeMo-Agent-Toolkit	frameworks|map	active	2026-07-28 NVIDIA NeMo directed refresh	2026-07-28		2026-07-28	
 https://github.com/NVIDIA/NeMo-Aligner	tuning|map	active	2026-07-28 NVIDIA NeMo directed refresh	2026-07-28		2026-07-28	
-https://github.com/NVIDIA/OpenShell	security|harnesses|map	active	manual	2026-08-07			manual
 https://github.com/NVIDIA/cloud-native-stack	serving|adjacent	active	ingest	2026-08-14			manual
 https://github.com/NVIDIA/cuml	adjacent|ingestion|map	active	manual	2026-08-07			manual
 https://github.com/NVIDIA/skills	skills|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
+https://github.com/Neywa-Labs/mlx-audio	media|serving|map	active	ingest	2026-09-18			
+https://github.com/Neywa-Labs/mlx-vlm	serving|models	active	ingest	2026-09-18			
 https://github.com/NousResearch/hermes-agent	harnesses|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/OSU-NLP-Group/HippoRAG	rag|map	active	ingest	2026-10-29			
 https://github.com/OpenHands/OpenHands	harnesses|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29		2026-11-10	
@@ -496,6 +497,7 @@ https://github.com/agentskills/agentskills	triage|map	triage	ingest	2026-11-21
 https://github.com/agntcy/dir	frameworks	active	ingest	2026-11-01			manual
 https://github.com/agntcy/oasf	frameworks|map	active	ingest	2026-11-01			manual
 https://github.com/agntcy/slim	frameworks|map	active	ingest	2026-11-01			manual
+https://github.com/ai-openshell/openshell	security|harnesses|map	active	manual	2026-08-07			manual
 https://github.com/airweave-ai/airweave	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/algorithmicsuperintelligence/optillm	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/alibaba/open-code-review	codeintel	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
@@ -541,6 +543,7 @@ https://github.com/crewAIInc/crewAI	frameworks|map	active	phase0-map-reconcile	2
 https://github.com/cth9191/chase-ai-skills	skills	active	ingest	2026-11-21			manual
 https://github.com/cwida/duckpgq-extension	vectordb|map	active	ingest	2026-10-29			
 https://github.com/danielmiessler/LifeOS	harnesses|skills|memory	active	ingest	2026-08-14			manual
+https://github.com/data-privacy-stack/presidio	security	active	ingest	2026-10-29			
 https://github.com/datalab-to/marker	ingestion	active	ingest	2026-09-18			
 https://github.com/datalab-to/surya	ingestion|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/ddalcu/mlx-serve	serving|media	active	ingest	2026-11-28			
@@ -569,7 +572,7 @@ https://github.com/getzep/graphiti/issues/2165	memory	active	ingest	2026-11-28
 https://github.com/ggml-org/llama.cpp	serving|map	active	deep-research 2026-11-24 local harness	2026-11-24			manual
 https://github.com/github/spec-kit	learning|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/google-gemini/gemini-cli	harnesses|map	active	ai-tooling-refresh-2026-07	2026-07-01			
-https://github.com/google-research/harness2	harnesses|tuning|map	active	2026-10-19 harness self-improvement + Tencent memory research	2026-10-19		2026-10-19	
+https://github.com/google-research/harness2	harnesses|tuning|map	active	2026-10-19 harness self-improvement + Tencent memory research	2026-10-19		2026-12-02	
 https://github.com/google-research/rrsi	harnesses|tuning|map	active	2026-10-19 harness self-improvement + Tencent memory research	2026-10-19		2026-10-19	
 https://github.com/google/adk-python	frameworks|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/google/adk-python/issues/6461	frameworks|map	active	ingest	2026-11-21			
@@ -587,6 +590,7 @@ https://github.com/haydenschmitty/floorplan	codeintel|skills|map	active	ingest	2
 https://github.com/headroomlabs-ai/headroom	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/herdrdev/herdr	harnesses|map	active	2026-07-26 directed refresh	2026-07-27			
 https://github.com/hexgrad/kokoro	media|models	active	ingest	2026-09-18			
+https://github.com/hindsightai/hindsight	memory|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/hiyouga/LlamaFactory	tuning|map	active	ingest	2026-11-27			manual
 https://github.com/huggingface/huggingface_hub	models|serving|map	active	source-read 2026-11-27	2026-11-27			manual
 https://github.com/huggingface/peft	tuning|map	active	phase0-map-reconcile	2026-07-27			
@@ -641,7 +645,6 @@ https://github.com/microsoft/agent-lightning	tuning|map	active	AI-AGENT-DEV-TOOL
 https://github.com/microsoft/autogen	frameworks|map	active	phase0-map-reconcile	2026-07-27			
 https://github.com/microsoft/azure-devops-mcp	adjacent|map	active	ingest	2026-11-21			manual
 https://github.com/microsoft/graphrag	rag|map	active	ingest	2026-10-29			
-https://github.com/microsoft/presidio	security	active	ingest	2026-10-29			
 https://github.com/microsoft/semantic-kernel	frameworks|map	active	phase0-map-reconcile	2026-07-27			
 https://github.com/microsoft/tgrep	adjacent	active	ingest	2026-10-09			manual
 https://github.com/milvus-io/milvus	vectordb	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
@@ -659,6 +662,7 @@ https://github.com/mvanhorn/cli-printing-press	adjacent	active	AI-AGENT-DEV-TOOL
 https://github.com/mvanhorn/last30days-skill	skills	active	2026-07-14 firehose paste	2026-07-14			
 https://github.com/mw00/project-maya	serving	active	ingest	2026-11-28			
 https://github.com/n8n-io/n8n	frameworks	active	ingest	2026-11-21			manual
+https://github.com/n8n-io/nod	harnesses|memory|security|map	active	ingest	2026-12-02		2026-12-02	
 https://github.com/nari-labs/dia	media|models	active	ingest	2026-09-18			
 https://github.com/nari-labs/dia2	media|models	active	ingest	2026-09-18			
 https://github.com/nekko-labs/nekko-agent	harnesses|map	active	deep-research 2026-11-24 local harness	2026-11-24			manual
@@ -759,7 +763,6 @@ https://github.com/typesafe-ai/typesafe-sdk-js	serving	active	2026-09-23 Jev dee
 https://github.com/typesafe-ai/typesafe-sdk-python	serving	active	2026-09-23 Jev deep-research	2026-09-23		2026-09-23	
 https://github.com/unslothai/unsloth	tuning|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29		2026-09-02	
 https://github.com/usestrix/strix	security	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
-https://github.com/vectorize-io/hindsight	memory|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/vercel-labs/lat.md	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/vercel-labs/wterm	adjacent	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/virgiliojr94/book-to-skill	skills	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			

@@ -7,6 +7,7 @@ Each test builds a small workspace in a temp folder: a repo marker, a
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -38,6 +39,19 @@ def write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
+
+
+# Git here sees no global or system config, so a station's core.hooksPath cannot run its commit
+# hooks on every fixture commit (about 0.4 s each).
+GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+           "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com"}
+
+
+def setUpModule():
+    patch = mock.patch.dict(os.environ, GIT_ENV)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)     # runs even when module setup fails partway
 
 
 class Workspace(unittest.TestCase):

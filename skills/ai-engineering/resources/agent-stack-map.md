@@ -132,6 +132,7 @@ Stars/status verified 2026-07-01 where dated; treat undated `verify` cells as un
 | Gemini CLI | Apache-2.0 | Coding-agent harness | Google's open terminal agent; TS/npm, ReAct loop, MCP, GitHub Actions mode, only genuinely free tier (1k req/day). | **Consumer access ended 2026-06-18 and moved to Antigravity; enterprise access (Code Assist Standard and Enterprise) continues.** | [repo](https://github.com/google-gemini/gemini-cli) |
 | OpenCode | MIT | Coding-agent harness (OSS default) | Provider-agnostic terminal agent (75+ providers), TUI + client/server + LSP, build/plan agents. Very active, and the most adopted provider-agnostic OSS harness. | `sst/opencode` moved to `anomalyco/opencode`; not the archived Go "opencode" (that's now Crush). **`serve`, `web` and `acp` listen on 127.0.0.1:4096 with no auth unless `OPENCODE_SERVER_PASSWORD` is set**; three advisories have been published against that server (CVE-2026-22812, CVE-2026-22813, GHSA-632h-h47v-g4x4), so stay on 1.18.22 or later. Its permission system is not a sandbox by project policy. See `advisories.md`. | [repo](https://github.com/anomalyco/opencode) |
 | Pi | MIT | Minimal/hackable harness | Deliberately minimal 4-tool core (Read/Write/Edit/Bash), self-extends at runtime; BYOK across many providers; tree-based sessions. By M. Zechner. | **No built-in permission system - sandbox/containerize it.** Fork: `can1357/oh-my-pi` (omp). | [repo](https://github.com/earendil-works/pi) |
+| Kimi Code | MIT | Coding-agent harness | Moonshot AI's terminal coding agent (TypeScript), the successor to the archived Python Kimi CLI. Vendors Pi's terminal UI library as `packages/pi-tui` with a written reason per patch. allow/ask/deny rules, folder trust, hooks, skills, plan mode, `/fork`, ACP. Source-read 2026-12-03 (B.8). | **Telemetry is on by default** (`KIMI_DISABLE_TELEMETRY=1`). No OS sandbox. The archived `MoonshotAI/kimi-cli` gets no further fixes. | [repo](https://github.com/MoonshotAI/kimi-code) |
 | Cline | open source | IDE+CLI coding agent | Plan/Act modes, MCP, parallel agents + Kanban boards; grew standalone CLI + SDK in 3.x. 8M+ users. Roo Code/Kilo Code forked from it. | VS Code-first heritage. | [repo](https://github.com/cline/cline) |
 | Aider | Apache-2.0 | Git-native pair-programmer | Terminal pair-programming pioneer; every edit a git commit; model-agnostic BYOK. | **Cadence slowed - last push 2026-05-22; leaderboard not refreshed for 2026 frontier models.** | [repo](https://github.com/Aider-AI/aider) |
 | goose | Apache-2.0 | Coding agent harness | Open, extensible agent (Rust; desktop/CLI/API), recipes (YAML), subagents, MCP, 15+ providers. v1.39.0 (2026-06-25). | **Governance moved Block → Agentic AI Foundation (Linux Foundation); `block/goose` redirects to `aaif-goose/goose`.** | [repo](https://github.com/aaif-goose/goose) |
@@ -158,6 +159,7 @@ Stars/status verified 2026-07-01 where dated; treat undated `verify` cells as un
 | Shepherd | MIT | Agent runtime substrate | Makes a run a reversible git-like trace: fork, replay, revert; syscall-level permissions (Seatbelt/Landlock); outputs held as reviewable proposals. | **Self-declared alpha, APIs changing.** macOS/Linux only. The fork-and-replay primitive is the transferable idea. Re-verified 2026-08-14: still early alpha; companion repo `shepherd-experiments` now carries the paper's meta-agent applications, microbenchmarks and a frozen substrate snapshot for reproducibility. | [repo](https://github.com/shepherd-agents/shepherd) |
 | Raven (EverMind) | Apache-2.0 | Self-improving harness | Harness over EverOS memory: durable user + agent memory, evolving skills, Agent Templates, scheduler, tracing. Backed by EverMind (Shanda Group). | **Pre-alpha by its own README**; not on PyPI (install is a Release wheel). Memory benchmark claims are first-party. | [repo](https://github.com/EverMind-AI/Raven) |
 | OpenWorker | MIT | Desktop task agent | Andrew Ng's desktop "AI coworker": files + 25 app integrations, decomposes a task into steps, gates consequential actions behind approval. | Open beta, 4 contributors, published 2026-07-20. Read it as a **HITL-approval reference implementation**, not a dependency. Re-verified 2026-08-14: still beta, MIT, no material change. | [repo](https://github.com/andrewyng/openworker) |
+| nod | Apache-2.0 | Personal assistant harness (on Pi) | n8n's personal agent: web, Electron desktop, Telegram, WhatsApp and voice over one server. Pi's runtime runs the loop; nod adds a per-action trust check, a vault that fills logins outside the model's view, owner-only memory, and a shell and browser in containers (inside a Lima VM on desktop). Any OpenAI-compatible endpoint works, Ollama included. Released 2026-11-10 as a research preview. Source-read 2026-12-02; see B.7. | **Telemetry on by default** (PostHog EU) until `NOD_ANALYTICS_ENABLED=false` or the per-owner setting; desktop update checks have no off switch found. Sandbox egress is the open internet minus private ranges, and Chromium runs with `--no-sandbox` inside its container. The trust check runs on the user's own agent model by default. | [repo](https://github.com/n8n-io/nod) |
 | Agent Orchestrator | Apache-2.0 | **Meta-harness** (layer *above* harnesses) | Go daemon (`ao` CLI, SQLite, lifecycle/reaper, ~25 harness adapters) plus an Electron/React Kanban supervisor. One worker = one task = one agent process = one git worktree and branch, and the branch's owner owns its PR. Verification is CI and PR review; no LLM critic. Failure handling is declarative in `agent-orchestrator.yaml` (`event -> action`, `retries`, `escalateAfter` as count or duration). Architectural rule is **Observe -> Update -> Derive**: store observed facts, compute status at read time, never store a derived status. (checked 2026-09-02). | **No token or cost budget anywhere**, with automatic retry across premium agents. Handoff is unschema'd plain text injected into the agent's terminal. Two epoch counters mutated by different subsystems already cause session-resume bugs (#4122). Moved from `ComposioHQ`; npm `@aoagents/ao` frozen at 0.10.0 and legacy, so pre-rewrite tutorials describe a system that no longer exists. | [repo](https://github.com/OrchestratorInc/agent-orchestrator) |
 | Aiden | **AGPL-3.0** | Autonomous work engine | Drives files, terminal, browser and APIs from a prompt; 76 skills, 121 tools, 19 providers. | **AGPL core + paid commercial relicensing** - dual-license trap, not a permissive dependency. Solo-maintained. | [repo](https://github.com/taracodlabs/aiden) |
 
@@ -488,6 +490,112 @@ Pi's session format and Hermes Agent's file memory are the patterns worth copyin
 - Per-round prefill is the dominant cost on a local runtime. That makes spill-to-file, gated stubbing of old results and summarizing on the cached prefix worth more locally than on a hosted API.
 - Pick a sandbox model up front. "Approvals only" leaves shell expansion and git's exec flags as escape routes. A local harness on this setup hit both (B.5).
 
+### B.7 - nod: an action gate, a vault and owner-only memory on Pi (source-read 2026-12-02)
+
+[n8n-io/nod](https://github.com/n8n-io/nod) was read at commit `7539e18`. It is about 148k lines of TypeScript, and nothing was run.
+
+nod is a personal agent rather than a coding harness. It is worth reading for what it adds around Pi's loop: Pi owns the loop, the transcript, compaction and retries, and nod rebuilds Pi's `bash`, `read`, `edit` and `write` tools to run in a container.
+
+The launch post ([blog.n8n.io/meet-nod](https://blog.n8n.io/meet-nod)) makes four claims. Here is how the code compares:
+- **"A separate model check" before risky actions.**
+  - It is a separate *call*, made for every action that is not a read or private preparation. It is not limited to a list of send, pay, post or delete actions.
+  - By default it runs on the user's own agent model (`NOD_TRUST_MODEL=selected`).
+  - A second classifier model or a hosted decision API is opt-in.
+- **"Runs inside a private VM".**
+  - True for the desktop build, with a split: only the shell and browser containers are in the Lima VM.
+  - The server, the agent loop, the vault and Postgres run on the host.
+  - A source install uses the host's Docker with no VM.
+- **"Forms the model cannot read".**
+  - True for saved logins: the server decrypts the login and fills the field outside the loop.
+  - The model can still type any secret it already knows.
+- **93.2% on LongMemEval-S.**
+  - n8n's own figure, in its docs only. The runner is in `evals/`, but no run records are in the repo.
+  - The docs report 96.4% on the 418 questions not inspected during development.
+
+**Patterns worth copying:**
+
+| Concern | Mechanism | Why it transfers |
+|---|---|---|
+| Action gate | One `check(action, args)` before every action that is not a read. The checker gets only the owner's own recent messages, standing rules and the proposed call, never the transcript, tool output or page text (a test pins the input keys). It must cite a source id from an enum built per call, and the server verifies the id is a real owner message | Injected content never reaches the judge. A citation the server checks is harder to fake than a yes |
+| Gate failure | In an interactive turn, any error, timeout or unparseable answer becomes "ask the user". Unattended work refuses without asking. A rules change or argument change during the check aborts it | Fail closed, with the two modes kept apart |
+| Confirmations | Bound to the exact action and arguments, used once, never cached. A later identical request is checked again | A "yes" cannot be replayed onto a different call |
+| Read-only claims | A separate, stricter check for background reads: "A familiar name, GET method or read-only annotation alone does not prove the whole action reads only" | Tool annotations are claims, not proof |
+| Secrets | AES-GCM vault with the key in the OS keychain. The model passes a login id and field selectors, and the server fills the field after checking the page origin and the focused frame's origin. The model's browser is locked during the fill, the login is used once per turn, and known values (with their JSON and URL encodings) are redacted from snapshots, URLs and screenshots | The model never holds the secret, so it cannot leak it |
+| Memory write path | The working model never writes memory. A curator sees only owner messages. Every op cites an owner message, an inferred fact needs a verbatim quote that the server finds in that message, secrets are refused, and supersession saves the new note before archiving the old one with a `by` link | Untrusted content cannot become a remembered fact |
+| Memory read path | The note index goes into each prompt as a labeled data block. Search is a deterministic token matcher (slug 3, abstract 2, body 1) plus Postgres full-text over raw history. An LLM only plans and ranks among server-supplied candidates, with a 1 s deadline and a word-match fallback | Deterministic first, with the model bounded |
+| Retries | No retry after a side effect, approval or reply starts. One bounded retry only for a read-only failure before anything commits | Retries never repeat an action |
+| Evals | 226 errands run against fake apps and test sites. A memory-poisoning bench (WhisperBench) reports 0 of 216 injections saved, but 12 later answers used the injected claim after re-reading the email | Memory gates do not cover re-reading the source |
+
+**Where it falls short:**
+- Telemetry is on by default (see Section B).
+- Egress is the open internet minus private ranges, and Chromium runs with `--no-sandbox` inside its container.
+- No turn step cap or wall-clock cap was found. A tool that fails five times does stop the run.
+- Memory is one JSON blob capped at 256 KiB that evicts its archive. Valid-time fields exist but are not queried.
+- Learned skills can be shaped by web or email content. nod treats them as guidance, not permission.
+
+**Stance:** read nod as a reference for the action gate, the vault and the memory write path. It is not a coding harness. Adopting it means its host-side server, Postgres, a VM and default-on telemetry.
+
+For a local-only harness:
+- Run the checker on a different model from the worker where memory allows.
+- Make the checker's citation server-verified.
+- Treat a model gate as one layer above an OS sandbox, never in place of one.
+
+### B.8 - What coding-agent harnesses build around the loop (source-read 2026-12-03)
+
+**How this was researched:**
+- Seven projects were read from shallow clones at pinned commits, with path and line citations, by read-only reader agents. Nothing was installed, built or run. Two to four claims per report were checked against the files.
+  - Codex `081295b`
+  - Pi `4fcd17e`
+  - Kimi Code `d219188`, with the archived Kimi CLI `9ab1286`
+  - OpenCode `1a8580d7`
+  - goose `60ff58b`
+  - Deep Agents `39d2372`
+  - nod `ff4ce8c`, mostly from its in-repo docs
+- B.6 covers the core loop. This section covers instructions, tool output, compaction, the shell, edits, permissions, hooks, the terminal UI, local models and telemetry.
+
+**What has converged:**
+
+| Area | De facto standard | Notable variants |
+|---|---|---|
+| Instruction files | `AGENTS.md` from the repo root down to cwd | goose and OpenCode load nested files lazily when a tool touches a folder. Codex and Kimi CLI cap all files with one 32 KiB budget and warn on a cut; Kimi CLI cuts shallow files first. OpenCode reads `CLAUDE.md` only where a folder has no `AGENTS.md` |
+| Tool output | 2,000 lines or 50 KB, full output saved to a file, a pointer in the result | Pi, OpenCode and goose's shell. Kimi Code: 50,000 characters, 4,096 head, 1,024 tail. Codex: middle truncation with the original size in a header. Deep Agents evicts over 20,000 tokens and exempts read tools |
+| Compaction split | Never inside an open tool exchange | Kimi Code also never right after a user message. Kimi's summary prompt asks for a self-sufficient handoff and to treat unverified claims as unverified |
+| Shell | Own process group, SIGKILL the group on timeout | Kimi SIGTERM then 5 s, OpenCode 3 s. Pi SIGSTOPs the group first on macOS. Kimi Code and OpenCode move a timed-out foreground command to the background instead of killing it |
+| Edit | Exact replace, unique match or error | Pi, OpenCode and Codex fall back to whitespace- and punctuation-normalized matching. goose and OpenCode return the closest lines on a miss. Kimi Code refuses a file not read this session or changed on disk |
+| Permission rules | allow / ask / deny on `Tool(pattern)` | Kimi deny > ask > allow; OpenCode last match wins, and saved "always" answers only settle an ask; Codex Starlark rules carry `match` / `not_match` examples checked at load |
+| Approval choices | Once, always for the session, reject | Codex, Kimi CLI, OpenCode and Deep Agents add "reject and tell the model what to do instead" |
+| Hooks | JSON on stdin, exit 2 blocks with stderr as the reason | Codex: exit 2 with empty stderr is a failed hook. Kimi: other non-zero codes fail open and project-level hooks are not allowed. Deep Agents: `onError: deny` makes a security hook fail closed |
+| Undo | Conversation only | OpenCode alone restores files, from git-tree snapshots |
+| Masking secrets in tool output | Not done | Codex filters secret-named variables from the child environment, but its TOML default turns the filter off. Kimi Code blocks sensitive files outright. nod removes known secret values |
+
+**Terminal UI:**
+- Pi's `packages/tui` is the reference renderer, and Kimi Code vendors it whole.
+  - Components return lines from `render(width)`, and the renderer diffs them against the previous frame.
+  - Each frame is wrapped in synchronized output (`CSI ?2026`).
+  - It redraws fully only on resize or when a change lands above the viewport, so the terminal's own scrollback survives.
+  - Keystrokes take an immediate path, and other frames have a 16 ms floor.
+  - The native clipboard prebuilds are optional: the loader returns nothing on failure and the UI falls back.
+- Codex writes finished history into native scrollback and redraws only the live tail. Streaming markdown is split into a stable part and a mutable tail, and tables are held back.
+- Codex, Deep Agents and Kimi Code treat a fast keystroke burst as a paste, so an Enter inside it does not submit when bracketed paste is missing.
+
+**Local models:**
+- goose uses Ollama's `/api/show` `context_length` only for cloud models, because for a local model it is the trained maximum, not the served `num_ctx`.
+- Codex's Ollama provider uses the Responses API; its chat wire API was removed.
+- goose emulates tools for small models with `$ command` lines.
+
+**Telemetry defaults:**
+- On by default: Kimi Code and nod.
+- Off by default: Pi, goose, OpenCode and Deep Agents.
+- Update and catalog checks with no switch found: goose's models.dev fetch and nod's desktop update check.
+
+**Stance:** copy the converged rows. For a stdlib or local-first harness, the cheapest high-value pieces are:
+- the 2,000-line / 50 KB cap with the output saved;
+- an edit tool whose errors teach (closest lines, a stale-file refusal);
+- a compaction split that respects tool exchanges;
+- a main-screen renderer on Pi's rules.
+
+Kimi CLI and Deep Agents are the Python references.
+
 ---
 
 ## Section C - Memory / long-term context / entity recall
@@ -504,7 +612,7 @@ Pi's session format and Hermes Agent's file memory are the patterns worth copyin
 | claude-mem | verify | Claude memory add-on | Memory daemon for Claude/Claude Code. | Niche; verify status. | Unverified | [repo](https://github.com/thedotmack/claude-mem) |
 | Acontext | verify | Context platform | Self-learning context store. | Verify current OSS status. | Unverified | [repo](https://github.com/memodb-io/Acontext) |
 | Memori | verify | SQL-native memory | SQL-native agent memory engine. | Verify status. | Unverified | [repo](https://github.com/MemoriLabs/Memori) |
-| Hindsight | verify | Human-like memory | Memory concept/system. | Verify status. | Unverified | [repo](https://github.com/vectorize-io/hindsight) |
+| Hindsight | verify | Human-like memory | Memory concept/system. | Verify status. | Unverified | [repo](https://github.com/hindsightai/hindsight) |
 | MemPalace | MIT | Verbatim store + temporal graph | Keeps every exchange verbatim in "drawers" grouped in wings and rooms, a local SQLite temporal entity graph, and a pluggable vector backend (ChromaDB default); CLI, hooks and an MCP server; always-loaded identity and key moments, then on-demand topics and deep search. v3.12.0 (2026-11-12, GitHub API 2026-11-28). | Its README corrected early launch claims (2026-04-07): the headline LongMemEval recall comes from raw verbatim mode, the lossy compressed mode scores about 12 points lower, and the "palace boost" is metadata filtering. Self-reported benchmark. | Include | [repo](https://github.com/MemPalace/mempalace) |
 | Memoria | Apache-2.0 | **Version-controlled** memory | Snapshot / branch / merge / roll back a memory store like a git repo; hybrid vector + full-text recall, contradiction detection, audit trail per mutation. | Branching rides **MatrixOne's** copy-on-write MVCC engine - the headline feature carries a DB dependency, not a drop-in store. Quiet since 2026-06-29. | Caution | [repo](https://github.com/matrixorigin/Memoria) |
 | EverOS | Apache-2.0 | Markdown-native local memory | Local-first portable memory layer; the store underneath Raven (Section B). | Pre-1.0, moves with Raven. | Unverified | [repo](https://github.com/EverMind-AI/EverOS) |
@@ -702,7 +810,7 @@ the API, checked 2026-10-19.
 
 | Project | License | What it edits | Keep/reject signal | Edits its own improver? | Headline result (self-reported) | Link |
 |---|---|---|---|---|---|---|
-| Harness² (Google Cloud AI Research) | Apache-2.0 | Eight harness files of an OpenCode or Codex executor, per task | **No labels.** Candidate and base runs of the same task are compared by an anonymized model selector | No. Stage prompts and the decision rule are fixed; a per-domain library of adopted harnesses and lessons grows, and starts empty on every sweep | One step: WorkBuddy-Bench +11.5, JobBench +4.5, LAB +11.8 pp; beats Meta-Harness at k=5. v0.1.0 | [repo](https://github.com/google-research/harness2) |
+| Harness² (Google Cloud AI Research) | Apache-2.0 | Allowlisted harness files of an OpenCode or Codex executor, per task (the set differs per executor) | **No labels.** Composers weigh candidate runs against base runs of the same task and may keep the base; an anonymized selector then picks among the finals (k>1) | No. Stage prompts and the decision rule are fixed; a per-domain library of adopted harnesses and lessons grows, and starts empty on every sweep | One step: WorkBuddy-Bench +11.5, JobBench +4.5, LAB +11.8 pp; beats Meta-Harness at k=5. v0.1.0 | [repo](https://github.com/google-research/harness2) |
 | Meta-Harness (Stanford) | MIT | Harness code, searched offline | Scores on a search set; the proposer reads every prior candidate's code, traces and scores | No | Gains over hand-built harnesses on TerminalBench-2 and text classification. | [repo](https://github.com/stanford-iris-lab/meta-harness) |
 | RRSI (Google Cloud AI Research, UNC, Stanford, WashU) | Apache-2.0 | The whole harness, component by component | Evolve-set scores, regularized: an annealed cap on edits per candidate, a critic that rejects benchmark-specific edits, a pruner for low-value ones | No | Up to +14.1 on the evolve split and +4.7 on five unseen benchmarks, with 30% fewer tokens. | [repo](https://github.com/google-research/rrsi) |
 | Darwin Gödel Machine (UBC, Sakana; ICLR 2026) | Apache-2.0 | **Its own agent code**, including the code that does the editing | Benchmark scores over an open-ended archive of variants | Yes | SWE-bench 20% to 50% (secondary source). quiet since 2025-08-13 | [repo](https://github.com/jennyzzt/dgm) |
@@ -711,23 +819,46 @@ the API, checked 2026-10-19.
 | Recursive Harness Self-Improvement (Sakana, UC Berkeley) | Paper only | A prompt-level specification of the agent loop | Pairwise comparison over its own revision history | No | Low-effort agents beat max-effort ones at up to 60% lower cost, on 30 synthetic tasks | [arXiv 2607.15524](https://arxiv.org/abs/2607.15524) |
 | HSI | **No license** | Task harness code, plus the evolver's strategy through a meta-evolver | Environment reward | Yes (strategy) | BabyAI +39.3%, Crafter +33.0%. | [repo](https://github.com/TailinZhou/hsi) |
 
-**Harness² in detail** (read in code at v0.1.0, 2026-10-19). Per task it runs
-`4k` executor rollouts and `3k` editor sessions (k=1: 4 and 3; k=5: 20 and 15),
-plus one selection and one reflection session. The default editor is Claude Opus
-4.8. The editable surface is a path allowlist per executor, and an invalid
-proposal gets one retry before the current harness is kept. Four patterns transfer
-to any self-editing system:
+**Harness² in detail** (read in code at v0.1.0, 2026-10-19; re-read at commit
+`6868817`, 2026-12-02, which changed four of the earlier claims).
 
-- **Probe against the unmodified harness on the same task**, and treat "keep the
-  base output" as a first-class verdict. The selector prompt states it is "a
-  completely valid and expected outcome."
+- **Budget.** Each mode schedules `4k` executor rollouts and `3k` editor sessions:
+  - rollouts: k base runs (shared across modes), 2k candidates and k finals;
+  - editor sessions: k on procedure, k on domain knowledge and k compositions.
+  - Selection runs only at k>1. Reflection runs only when a library is attached.
+  - Executor rollouts are recorded at $0.
+- **Models.** No model default is hard-coded.
+  - The executor model must be set, and the editor defaults to the executor model.
+  - Vertex AI is the default backend.
+  - The published results used GLM-5 and Gemini 3.5 Flash.
+- **Editable files.** Paths are allowlisted per executor, and the two executors differ:
+  - OpenCode: system prompt, guardrails, memory, tool guidance, skills, subagents, scripts and a TypeScript plugin;
+  - Codex: `AGENTS.md`, skills, subagents, scripts and `.codex/hooks.json`.
+- **Edits.** Whole files in a temp copy; files a proposal omits are inherited. Only allowlisted paths are harvested.
+- **Validation.** Validators check:
+  - the cap on always-on text;
+  - frontmatter;
+  - that every script compiles;
+  - that every referenced script ships.
+  An invalid proposal gets one retry, with the errors fed back verbatim, before the current harness is kept.
+
+Five patterns transfer to any self-editing system:
+
+- **Probe against the unmodified harness on the same task,** and treat "keep the
+  base" as a first-class verdict. At this commit the composer holds that verdict
+  ("KEEPING THE BASE UNCHANGED IS A VALID OUTCOME"). The selector pool holds only
+  the finals, "so ... there is no abstention by construction".
 - **Anonymize and shuffle candidates** with a seeded order before a model chooses,
   so position and label cannot steer the pick.
+- **Keep the score away from the proposers.** The run view a proposer sees has no
+  score field, and scoring runs only after selection commits. Benchmark prompts may
+  not contain "grader", "rubric" or "score".
 - **Gate what enters memory.** A lesson is refused unless cue, lesson and evidence
   are all present, and stored harnesses are scanned for grader markers
-  (`pass_rate`, `passed_count`) before they reach any context.
-- **Make the composer the last gate.** Its prompt says that "merging an edit
-  launders it", so every rule that bound the proposers binds the merge.
+  (`pass_rate`, `passed_count`) before they reach any context. The code calls that
+  scan "a tripwire ... not the defence itself".
+- **Make the composer the last gate.** Its prompt says that "merging an edit does
+  not launder it", so every rule that bound the proposers binds the merge.
 
 Cautions for Harness²:
 
@@ -736,13 +867,15 @@ Cautions for Harness²:
 - **The executor is not isolated.** Codex runs with
   `--dangerously-bypass-approvals-and-sandbox` and `--dangerously-bypass-hook-trust`,
   network access is unrestricted, and the README leaves egress control to the
-  operator. A third-party report says Codex fetched a public grading rubric during
-  a run (unverified).
+  operator. The OpenCode executor has only a path fence. The repo's own
+  experiments doc reports that a Codex rollout downloaded its rubric without being
+  told to.
 - **It is shaped as a benchmark runner.** Your own task stream needs a benchmark
   adapter. It is Linux-only, Vertex AI by default, and supports OpenCode and Codex
-  executors only (Claude Code and Pi requested in #64). An open bug has the grader
-  trusting a task's self-reported pass counts (#80). No independent reproduction
-  existed at check time.
+  executors only (Claude Code and Pi requested in #64). Issue #80 (the grader
+  trusting a task's self-reported pass counts) is still open as of 2026-12-02.
+  WorkBuddy's scorer bounds its input to [0,1]; the JobBench and LAB scorers were not
+  traced. No independent reproduction existed at check time.
 
 **Stance:** every entrant except Harness² needs a score, so they fit domains that
 already have a test suite. Harness² is the one built for open-ended work with no
@@ -1129,7 +1262,7 @@ clients built on those features need a migration plan (checked 2026-10-29).
 | [abide](https://github.com/coldteadotai/abide) | MIT | Post-edit hook, semantic (Jev) | Checks each Claude Code, Codex or OpenCode edit against rules the agent compiles from AGENTS.md or CLAUDE.md into `.abide/rubric.json`, one Jev probability per rule; 0.8 or above tells the agent to repair, and a Stop hook re-checks the turn. pushed 2026-09-25 (GitHub API, checked 2026-09-25). | Runs after the edit lands and fails open. Sends the user's prompt despite the README; a repo `.env` can redirect the API endpoint; `.abide/` itself is unchecked; vendor-measured edit precision 26%. A model verdict rather than a control, so anything a script can decide stays with a script. |
 | [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) | Apache-2.0 | OS/container isolation | Sandbox runtime for agent workloads, split into a Python/FastAPI control plane (lifecycle) and a Go `execd` daemon (command and file ops inside the sandbox), with session-ID reattachment for stateless workers. Docker local, Kubernetes distributed; `osb` CLI and MCP server; worked examples run Claude Code, Codex CLI, Gemini CLI, OpenCode and others inside it. Cosign-signed releases with provenance; PEP-style OSEP proposal process. 14, Go, pushed 2026-09-02. | Organizational backing behind "opensandbox-group" not established - verify governance before a production dependency. |
 | [Shepherd](https://github.com/shepherd-agents/shepherd) | MIT | Syscall (Seatbelt/Landlock) + reversible trace | Makes a run a git-like reversible trace - fork, replay, revert - with syscall-level permissions and outputs held as reviewable proposals. See Section B. | Self-declared alpha; macOS/Linux only. |
-| [NVIDIA/OpenShell](https://github.com/NVIDIA/OpenShell) | see repo | Sandboxed shell for agents | Sandbox execution wired to Deep Agents via `langchain-nvidia-openshell`. | Not re-verified this pass. |
+| [NVIDIA/OpenShell](https://github.com/ai-openshell/openshell) | see repo | Sandboxed shell for agents | Sandbox execution wired to Deep Agents via `langchain-nvidia-openshell`. | Not re-verified this pass. |
 | [Omnigent](https://github.com/omnigent-ai/omnigent) | Apache-2.0 | Meta-harness + OS sandbox | Adds bubblewrap/seatbelt sandboxing and stacked cost/access policies above interchangeable harnesses. See Section B. | Self-described alpha. |
 | [NeMo-Guardrails](https://github.com/NVIDIA-NeMo/Guardrails) | Apache-2.0 | Conversational I/O rails | Topic boundaries, safety checks and dialogue policy as config. Complementary to this lane, not a substitute - it governs what an agent *says*, not what it *does*. | The one NeMo piece free of NVIDIA licensing. |
 
@@ -1263,7 +1396,7 @@ Apache-2.0. Avoid mlx-embeddings (GPLv3 per PyPI 0.1.0, 2026-03-24) and pymupdf4
 |---|---|---|---|
 | Ingest | Docling for layout, pypdf when text is enough, trafilatura for HTML | MIT, BSD-3, Apache-2.0 | 2026-09-18 |
 | Write | [mlx-lm](https://github.com/ml-explore/mlx-lm) v0.31.3 (2026-04-22), documented reusable prompt cache for multi-turn; 4-bit Qwen3.8-27B loads text-only under stock mlx-lm, Gemma 4 31B mlx-community repos are mlx-vlm conversions | MIT | 2026-09-18 |
-| Render | [mlx-audio](https://github.com/Blaizzy/mlx-audio) v0.5.4 (2026-09-14); Kokoro for speed, MOSS-TTSD for Apache-licensed multi-speaker with cloning, Higgs for quality under a non-Apache weight license | MIT runtime, see catalog for weights | 2026-09-18 |
+| Render | [mlx-audio](https://github.com/Neywa-Labs/mlx-audio) v0.5.4 (2026-09-14); Kokoro for speed, MOSS-TTSD for Apache-licensed multi-speaker with cloning, Higgs for quality under a non-Apache weight license | MIT runtime, see catalog for weights | 2026-09-18 |
 | Whole app | none runs on MLX; Open Notebook (MIT) and SurfSense (custom license) are Docker web apps around Ollama and replace a pipeline rather than extend one | | 2026-09-18 |
 
 Measured on mlx-audio on 2026-09-18 (Apple Silicon, 64GB, one two-host script):
