@@ -40,7 +40,7 @@ import procguard  # noqa: E402  - the byte-identical copy beside this script
 SKILL_DIR = Path(__file__).resolve().parent.parent
 BRIEF_TEMPLATE = SKILL_DIR / "references" / "brief.md"
 
-DEFAULT_MODEL = "gemini-4-argon"
+DEFAULT_MODEL = "gemini-4-carbon"
 DEFAULT_EFFORT = "high"
 DEFAULT_TIMEOUT = 900
 MAX_TIMEOUT = 1800

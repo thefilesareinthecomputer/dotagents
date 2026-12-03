@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the reject_invisibles.py PreToolUse hook.
-Target: the repo's hooks/reject_invisibles.py by default; HOOK_UNDER_TEST points the run at
+Target: the repo's hooks/claude-code/reject_invisibles.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at
 a station copy such as ~/.claude/hooks/reject_invisibles.py (seeded per SPEC-CLAUDE-CODE.md §8).
 Run: python3 tests/station-hooks/test-reject-invisibles.py
 
@@ -19,7 +19,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or Path(__file__).resolve().parents[2] / "hooks" / "reject_invisibles.py")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("reject_invisibles.py"))
 
 ZWSP = chr(0x200B)   # zero width space (Cf)
 NBSP = chr(0x00A0)   # no-break space (Zs)

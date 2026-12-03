@@ -225,6 +225,10 @@ Ask these of the arrangement, not the change: they only exist once work fans out
       long-running, read the actual allowlist - frontmatter `tools:`, `settings.json`
       permissions - and confirm it matches what the prose claims. A documented scope
       is not a control; §7 already says this, and it applies hardest here.
+      A headless CLI that keeps a shell (an agent CLI run as a review seat) needs
+      its commands allowlisted by the CLI's own rules, since a deny rule on its
+      file-write tool bounds nothing once a command can write. Check the mode the
+      CLI starts in headless as well: an auto mode can approve commands no rule names.
 
 ## Done when
 

@@ -1,0 +1,113 @@
+#!/bin/sh
+# Station git hook dispatcher, in hooks/ beside the agent hooks because git hooks bind every
+# harness and person on the machine. The global core.hooksPath points at this folder
+# (install-git-hooks.sh sets it), and git runs only the files named after its hooks, so
+# the agent hooks and helpers here are never run by git. Every
+# hook name in githooks(5) is a link to this file, because a name with no link is
+# silenced in every repo once the global path is set. Two names are left unlinked on
+# purpose: git changes its own behavior when push-to-checkout or proc-receive merely
+# exists (updateInstead stops updating the work tree; the receive protocol expects a
+# speaker), so a pass-through link would break both.
+#
+# Each event chains to the repo's own hook at $(git rev-parse --git-common-dir)/hooks/<name>
+# when it exists, passing arguments, stdin and exit status through. The common dir also
+# finds a linked worktree's hooks; `git rev-parse --git-path hooks` is never used, because
+# it honors core.hooksPath and would chain into this file.
+#
+# pre-commit, commit-msg and pre-push also run `sanitize.py gate` (skills/sanitize/scripts/),
+# after the repo's hook, so the gate scans what is actually committed. A missing python3 or
+# gate prints one line and lets the operation through, matching the gate's own failure mode.
+#
+# pre-commit then runs markdown-kg's `links --forbidden` on the repo's docs/ graph, when
+# docs/.kg/ exists: a committed docs note that links to, or names in a code span, a file
+# that is not committed blocks the commit (exit 3). The check may refresh docs/.kg/, which
+# is gitignored. Any other failure prints one line and lets the commit through.
+
+name=$(basename "$0")
+here=$(cd "$(dirname "$0")" && pwd -P)
+gate="$here/../skills/sanitize/scripts/sanitize.py"
+mdkg="$here/../skills/markdown-kg/scripts/markdown_kg.py"
+
+# Run only from the station folder. A link to this file from anywhere else (a repo's
+# .git/hooks, a husky folder) would resolve the gate path inside that repo's own files.
+if [ ! -f "$here/dispatch" ] || [ -L "$here/dispatch" ]; then
+  echo "station git hook: linked from outside its folder, so it did nothing here" >&2
+  exit 0
+fi
+
+repo_hook=""
+common=$(git rev-parse --git-common-dir 2>/dev/null)
+if [ -n "$common" ] && [ -f "$common/hooks/$name" ] && [ -x "$common/hooks/$name" ]; then
+  hook_dir=$(cd "$common/hooks" && pwd -P)
+  [ "$hook_dir" != "$here" ] && repo_hook="$common/hooks/$name"
+fi
+
+run_gate() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "station git hook: python3 not found, so the content check did not run" >&2
+    return 0
+  fi
+  if [ ! -f "$gate" ]; then
+    echo "station git hook: sanitize gate not found, so the content check did not run" >&2
+    return 0
+  fi
+  python3 "$gate" gate "$@"
+}
+
+run_links_check() {
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  [ -L "$top/docs" ] && return 0
+  [ -d "$top/docs/.kg" ] || return 0
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "station git hook: python3 not found, so the docs link check did not run" >&2
+    return 0
+  fi
+  if [ ! -f "$mdkg" ]; then
+    echo "station git hook: markdown-kg not found, so the docs link check did not run" >&2
+    return 0
+  fi
+  python3 "$mdkg" links "$top/docs" --forbidden 1>&2
+  rc=$?
+  if [ "$rc" -eq 3 ]; then
+    echo "station git hook: commit blocked - docs/ points at files that are not committed (listed above)" >&2
+    return 1
+  fi
+  if [ "$rc" -ne 0 ]; then
+    echo "station git hook: the docs link check failed (exit $rc), so it did not run" >&2
+  fi
+  return 0
+}
+
+case "$name" in
+  pre-commit)
+    if [ -n "$repo_hook" ]; then "$repo_hook" "$@" || exit $?; fi
+    run_gate --staged || exit $?
+    run_links_check
+    exit $?
+    ;;
+  commit-msg)
+    if [ -n "$repo_hook" ]; then "$repo_hook" "$@" || exit $?; fi
+    run_gate --message "$1"
+    exit $?
+    ;;
+  pre-push)
+    buf=$(mktemp "${TMPDIR:-/tmp}/station-pre-push.XXXXXX") || {
+      echo "station git hook: could not buffer the push list, so the content check did not run" >&2
+      if [ -n "$repo_hook" ]; then exec "$repo_hook" "$@"; fi
+      exit 0
+    }
+    trap 'rm -f "$buf"' EXIT INT TERM HUP
+    cat > "$buf"
+    if [ -n "$repo_hook" ]; then "$repo_hook" "$@" < "$buf" || exit $?; fi
+    run_gate --refs --remote "$1" < "$buf"
+    exit $?
+    ;;
+  dispatch)
+    echo "station git hook: run through a hook name link, not directly" >&2
+    exit 2
+    ;;
+  *)
+    if [ -n "$repo_hook" ]; then exec "$repo_hook" "$@"; fi
+    exit 0
+    ;;
+esac

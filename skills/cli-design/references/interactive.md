@@ -28,6 +28,25 @@ Three terms used below:
 
 In raw mode the terminal delivers Ctrl-C as byte 0x03 and Ctrl-D as 0x04; no signal arrives and no end-of-file is seen. The program must read and act on them itself. `[practice]`
 
+- Esc arrives as a lone ESC byte, which also starts every arrow and function key. Treat it as Esc only when no byte follows within about 50 ms. `[practice]`
+- Ctrl-S and Ctrl-Q belong to terminal flow control (IXON), and on macOS Ctrl-O and Ctrl-V belong to IEXTEN. A program that binds any of them turns that flag off in raw mode. `[house]`
+
+## Raw mode in practice
+
+- Turn off ICANON, ECHO, ISIG, IEXTEN, IXON and ICRNL. Keep OPOST, so a newline from any writer in the process still returns to column 0. `[house]`
+- With ISIG off, the terminal sends no SIGINT. A thread that reads keys and sees Ctrl-C signals the main thread itself (in Python, `signal.pthread_kill` with SIGINT), so a blocking call there is interrupted as before. Block those signals in the reader thread. `[house]`
+- Send that stop before taking any screen lock. A write stalled on a slow terminal must never hold back Ctrl-C. `[house]`
+- If the key reader fails, restore the terminal at once and end the session. With ISIG off, a dead reader leaves the user no key that works. `[house]`
+- Keys can arrive before the program is ready for them, for example when the prompt is drawn before setup ends. Until work is running, a stop key clears the line instead of interrupting the main thread. `[house]`
+
+## Typing while work runs
+
+- Enter queues the line and shows it above the input. When the work ends, the queued lines go out together as the next message. `[practice]`
+- A separate send-now key delivers the queued lines at the next safe point in the running work, such as between tool rounds, instead of cancelling it. `[practice]`
+- A command typed during work waits in the input until the work ends; it is never sent as message text. `[house]`
+- Ctrl-D on an empty line during work keeps its type-ahead meaning: the session ends when the work ends. `[house]`
+- A question asked during work, such as an approval, takes the input line and hands the draft back after the answer. Write the question and the answer into the scrollback, so the record survives. `[house]`
+
 ## Stopping work in progress
 
 - An interrupt reaches the running operation and its child processes, within a second. `[house]`
@@ -47,6 +66,10 @@ In raw mode the terminal delivers Ctrl-C as byte 0x03 and Ctrl-D as 0x04; no sig
 - Show that work is happening within about a tenth of a second, and show what: the step, the tool, the file. `[clig]` `[house]`
 - Keep the user's result visually apart from the program's own notes about the run. `[house]`
 - Respect the terminal's width, and reflow on resize in a full-screen interface. `[practice]`
+- To keep an input line and a status line below streaming output without a full-screen interface, draw a footer under the output and redraw it around every write: erase it, write the output, draw it again. `[practice]`
+- Make room for the footer with index (ESC D), which scrolls at the bottom and keeps the column, move back up, and save the cursor (ESC 7). Erase it by restoring the cursor (ESC 8) and clearing to the end of the screen. The output then never moves, even mid-line. `[house]`
+- A scroll region (DECSTBM) looks simpler, but some terminals keep the lines that scroll out of a region out of the scrollback. `[house]`
+- Cut each footer row to the width minus one column, counting wide characters as two and escape sequences as zero, so no row wraps. Wrap each redraw in synchronized output (`ESC[?2026h` to `ESC[?2026l`), which terminals without it ignore. `[house]`
 - When the output is not a terminal, or `TERM=dumb`, write plain lines with no cursor movement. `[clig]`
 
 ## State across sessions
@@ -60,4 +83,6 @@ In raw mode the terminal delivers Ctrl-C as byte 0x03 and Ctrl-D as 0x04; no sig
 
 - Drive the program through a pseudo-terminal; pipes cannot show terminal behavior. `[practice]`
 - Test each exit: quit, Ctrl-C mid-operation, SIGTERM, and the parent going away. After each, assert that the terminal modes are restored and no child process is left. `[house]`
+- `tcgetattr` on the pseudo-terminal's controlling side reads the program's terminal modes (checked on macOS), so a test can assert raw mode during the session and the saved modes after each exit. `[house]`
+- A prompt drawn all the time no longer means the program is idle. Wait for a marker of the state the test needs, or repeat the key until its effect shows. `[house]`
 - `cli_probe.py` checks only the command surface. Add `--no-args` to confirm the bare program returns when stdin is closed.

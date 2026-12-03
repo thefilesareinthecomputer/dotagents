@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the plugin_update_check.py SessionStart hook and its --refresh and --report modes.
-Target: the repo's hooks/plugin_update_check.py by default; HOOK_UNDER_TEST points the run at a
+Target: the repo's hooks/claude-code/plugin_update_check.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
 station copy such as ~/.claude/hooks/plugin_update_check.py.
 Run: python3 tests/station-hooks/test-plugin-update-check.py   (or via unittest discover)
 
@@ -25,8 +25,10 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-TARGET = Path(os.environ.get("HOOK_UNDER_TEST")
-              or Path(__file__).resolve().parents[2] / "hooks" / "plugin_update_check.py")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("plugin_update_check.py"))
 
 CATALOGS = {
     "example-org/tools": {"plugins": [

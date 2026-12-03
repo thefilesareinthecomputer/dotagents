@@ -23,6 +23,25 @@ HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "scripts" / "agent_review.py"
 FAKE = HERE / "fake_harness.py"
 
+# The fake CLIs (`#!/usr/bin/env python3`) and the station's git hooks start `python3` from PATH.
+# A version-manager shim there costs about 0.2 s per start, which made this suite take minutes;
+# the interpreter running the tests goes first, so every child starts it directly. Set for this
+# module only and restored after it, so other modules in the same run keep their PATH.
+_SAVED_PATH: list = []
+
+
+def setUpModule():
+    _SAVED_PATH.append(os.environ.get("PATH"))
+    os.environ["PATH"] = os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")
+
+
+def tearDownModule():
+    saved = _SAVED_PATH.pop()
+    if saved is None:
+        os.environ.pop("PATH", None)
+    else:
+        os.environ["PATH"] = saved
+
 # An invented term list, so the suite never depends on, or names, the station's own. It reaches
 # the script only through its leading test flag; no environment variable moves the station list.
 _TERMS_DIR = tempfile.mkdtemp(prefix="agent-review-terms-")
@@ -36,10 +55,66 @@ ar = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ar)
 
 
+def run_cli(args, env=None, timeout=None, **kw):
+    """`run_cli([*RUN, ...], env=..., text=True, capture_output=True)`, run in this process.
+
+    A CLI start costs an interpreter and the module's import on every case. main() runs here
+    instead, with the case's environment, stdout and stderr captured, the per-process caches
+    cleared, and no signal handlers installed in the test runner. The fake CLIs are still real
+    processes, and TestProcessLifecycle keeps the real entry point. Anything that is not this
+    script runs as a subprocess, as before."""
+    if [str(a) for a in args[:2]] != [sys.executable, str(SCRIPT)]:
+        return subprocess.run(args, env=env, timeout=timeout, **kw)
+    import contextlib
+    import io
+    from unittest import mock
+    ar._AGY_MODELS = ar._UNSET
+    ar._WINDOWS.clear()
+    ar._SHOWN.clear()
+    ar.TERMS_FILE_ARG = None
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.dict(os.environ, env if env is not None else os.environ, clear=True), \
+            mock.patch.object(ar.procguard, "install_signal_handlers", lambda: None), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = ar.main([str(a) for a in args[2:]])
+        except SystemExit as exc:   # argparse's usage errors
+            code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 2)
+    return subprocess.CompletedProcess(args, code, out.getvalue(), err.getvalue())
+
+
+HELD_AFTER_BLOCK_S = 0.6
+
+
+def release_once_blocked(held_fd: int):
+    """A patch for `fcntl.flock` while an in-process run executes: the first time the run finds
+    the lock held, a thread lets it wait HELD_AFTER_BLOCK_S more, then closes `held_fd`, which
+    releases the lock. The wait is measured from the moment the run is blocked, so a slow start
+    cannot make it pass without waiting, and no fixed head start is slept."""
+    from unittest import mock
+    blocked = threading.Event()
+    real = ar.fcntl.flock
+
+    def watching(fd, op):
+        try:
+            return real(fd, op)
+        except OSError:
+            blocked.set()
+            raise
+
+    def release():
+        blocked.wait(30)
+        time.sleep(HELD_AFTER_BLOCK_S)
+        os.close(held_fd)
+
+    threading.Thread(target=release, daemon=True).start()
+    return mock.patch.object(ar.fcntl, "flock", watching)
+
+
 class TestResolve(unittest.TestCase):
     def test_defaults_per_harness_with_effort_high(self):
         for harness, model in (("claude", "claude-fable-5-2"), ("codex", "gpt-6-astra"),
-                               ("cursor", "grok-4.7"), ("antigravity", "gemini-4-argon")):
+                               ("cursor", "grok-4.7"), ("antigravity", "gemini-4-carbon")):
             cfg = ar.resolve(harness, None, None)
             self.assertEqual((cfg["model"], cfg["effort"]), (model, "high"), harness)
 
@@ -84,16 +159,16 @@ class TestLiveModelLists(unittest.TestCase):
 class TestAgyModelChoice(unittest.TestCase):
     """The Antigravity CLI lists only level-suffixed slugs and refuses a name it does not list; two panels lost the
     member to a stale pin before the slug was checked against the list. The choice is made from the live list."""
-    LISTING = ["gemini-4-argon-medium", "gemini-4-argon-high", "gemini-4-argon-low", "gemini-3.8-flash-high",
+    LISTING = ["gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-carbon-low", "gemini-3.8-flash-high",
                "gemini-3.8-flash-low", "claude-opus-5-5-high"]
 
     def test_a_listed_slug_is_used_as_given(self):
-        self.assertEqual(ar.pick_agy_model("gemini-4-argon-high", None, self.LISTING), ("gemini-4-argon-high", None))
-        self.assertEqual(ar.pick_agy_model("gemini-4-argon", "low", self.LISTING), ("gemini-4-argon-low", None))
+        self.assertEqual(ar.pick_agy_model("gemini-4-carbon-high", None, self.LISTING), ("gemini-4-carbon-high", None))
+        self.assertEqual(ar.pick_agy_model("gemini-4-carbon", "low", self.LISTING), ("gemini-4-carbon-low", None))
 
     def test_a_missing_level_falls_to_the_nearest_listed_level_and_says_so(self):
-        slug, note = ar.pick_agy_model("gemini-4-argon", "xhigh", self.LISTING)
-        self.assertEqual(slug, "gemini-4-argon-high")
+        slug, note = ar.pick_agy_model("gemini-4-carbon", "xhigh", self.LISTING)
+        self.assertEqual(slug, "gemini-4-carbon-high")
         self.assertIn("xhigh", note)
         slug, note = ar.pick_agy_model("gemini-3.8-flash", "medium", self.LISTING)
         self.assertEqual(slug, "gemini-3.8-flash-low", "the nearest lower level first, the next level up only when nothing lower is listed")
@@ -102,21 +177,21 @@ class TestAgyModelChoice(unittest.TestCase):
 
     def test_a_stale_pin_moves_to_the_same_family_at_the_same_level(self):
         slug, note = ar.pick_agy_model("gemini-3.1-pro", "high", self.LISTING)
-        self.assertEqual(slug, "gemini-4-argon-high", "the first gemini entry in the CLI's own order")
+        self.assertEqual(slug, "gemini-4-carbon-high", "the first gemini entry in the CLI's own order")
         self.assertIn("gemini-3.1-pro", note)
         slug, note = ar.pick_agy_model("gemini-3.1-pro-low", None, self.LISTING)
-        self.assertEqual(slug, "gemini-4-argon-low")
+        self.assertEqual(slug, "gemini-4-carbon-low")
 
     def test_no_model_of_that_family_is_a_refusal_naming_the_list(self):
         with self.assertRaises(ar.ReviewError) as cm:
             ar.pick_agy_model("mistral-9", "high", self.LISTING)
-        self.assertIn("gemini-4-argon-high", str(cm.exception))
+        self.assertIn("gemini-4-carbon-high", str(cm.exception))
         with self.assertRaises(ar.ReviewError):
-            ar.pick_agy_model("gemini-4-argon", "high", [])
+            ar.pick_agy_model("gemini-4-carbon", "high", [])
 
     def test_the_listing_is_parsed_from_the_clis_output(self):
-        out = "Fetching available models...\ngemini-4-argon-high\tGemini 4 Argon (High)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n\n"
-        self.assertEqual(ar.parse_agy_models(out), ["gemini-4-argon-high", "claude-opus-5-5-low"])
+        out = "Fetching available models...\ngemini-4-carbon-high\tGemini 4 Carbon (High)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n\n"
+        self.assertEqual(ar.parse_agy_models(out), ["gemini-4-carbon-high", "claude-opus-5-5-low"])
         self.assertEqual(ar.parse_agy_models(""), [])
 
     def test_level_in_the_model_name_drops_the_effort(self):
@@ -252,7 +327,7 @@ class TestWindowsAndRouting(unittest.TestCase):
         ar._WINDOWS.clear()
 
     def test_provider_comes_from_the_model_name(self):
-        for model, want in (("claude-fable-5-2", "claude"), ("gpt-6-astra", "gpt"), ("gemini-4-argon-high", "gemini"),
+        for model, want in (("claude-fable-5-2", "claude"), ("gpt-6-astra", "gpt"), ("gemini-4-carbon-high", "gemini"),
                             ("grok-4.7-fast", "grok"), ("glm-5.3-flash:cloud", "glm"), ("deepseek-v4.1-flash:cloud", "deepseek"),
                             ("mistral-large-4:cloud", "mistral"), ("kimi-k3:cloud", "kimi"), ("llama-9", "unknown"), (None, "unknown")):
             self.assertEqual(ar.provider_of(model), want, model)
@@ -295,6 +370,61 @@ class TestWindowsAndRouting(unittest.TestCase):
         got = ar.settle_window(ar.resolve("claude", "claude-opus-9-1", None))
         self.assertEqual((got["window"], got["window_source"]), (None, "unknown"))
 
+    def test_two_seats_on_one_harness_get_their_own_complete_sandbox_profiles(self):
+        # The conference runs every seat in parallel in one work folder; carbon and neon both run
+        # on antigravity. Each seat's profile is its own file, written whole before it is read.
+        work = Path(tempfile.mkdtemp(prefix="sb-race-"))
+        self.addCleanup(shutil.rmtree, work, True)
+        cwds = [work / "cwd-carbon", work / "cwd-neon"]
+        for d in cwds:
+            d.mkdir()
+        got, errors = {}, []
+
+        def write(cwd):
+            try:
+                for _ in range(50):
+                    got[cwd.name] = ar.write_sandbox_profile(work, "antigravity", cwd)
+            except Exception as exc:   # surfaced below; a thread's exception is otherwise lost
+                errors.append(exc)
+
+        threads = [threading.Thread(target=write, args=(d,)) for d in cwds]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        self.assertEqual(errors, [])
+        self.assertEqual({p.name for p in got.values()}, {"sandbox-cwd-carbon.sb", "sandbox-cwd-neon.sb"})
+        for d in cwds:
+            text = (work / f"sandbox-{d.name}.sb").read_text()
+            self.assertTrue(text.startswith("(version 1)\n") and text.endswith("\n"))
+            self.assertIn(f'(allow file-write* (subpath "{d.resolve()}"))', text)
+        self.assertEqual(sorted(p.name for p in work.glob(".sandbox-*")), [], "no temp file is left behind")
+
+    def test_remote_error_text_is_one_capped_line_without_control_characters(self):
+        got = ar.one_line("HTTP 500\x1b[31m red\r\nnext\tline" + "x" * 500)
+        self.assertNotRegex(got, r"[\x00-\x1f\x7f]")
+        self.assertTrue(got.startswith("HTTP 500 [31m red next line"))
+        self.assertEqual(len(got), 200)
+        self.assertTrue(got.endswith("..."))
+        self.assertEqual(ar.one_line("short"), "short")
+
+    def test_an_unknown_window_always_says_why_and_what_to_do(self):
+        ar._WINDOWS["claude_page"] = (None, "HTTP Error 302: redirect refused")
+        got = ar.settle_window(ar.resolve("claude", "claude-opus-9-1", None))
+        self.assertIn("HTTP Error 302", got["window_why"])
+        self.assertIn(ar.CLAUDE_MODELS_URL, got["window_why"])
+        self.assertIn("`window`", got["window_why"])
+        ar._WINDOWS["claude_page"] = ("claude-opus-9-1 has a 1M token context window", "")
+        ar._WINDOWS.pop("claude", None)
+        got = ar.settle_window(ar.resolve("claude", "claude-nonesuch-1", None))   # page read, model absent
+        self.assertIn("claude-nonesuch-1", got["window_why"])
+        got = ar.settle_window(ar.resolve("cursor", "grok-4.7", None))
+        self.assertIn("reports no context window", got["window_why"])
+        self.assertIn("`window`", got["window_why"])
+        self.assertIn("HTTP Error 302", ar.window_text({"window": None, "window_why": "HTTP Error 302: x"}))
+        got = ar.settle_window(ar.resolve("cursor", "grok-4.7", None, window=256_000))
+        self.assertEqual((got["window"], got["window_why"]), (256_000, ""))
+
     def _routed(self, **row):
         cfg = dict(ar.resolve("claude", "claude-opus-9-1", None), **row)
         return ar.routed_prompt(cfg, self.brief, self.tmp / "stage", self.tmp / "work")
@@ -318,6 +448,228 @@ class TestWindowsAndRouting(unittest.TestCase):
             prompt, meta, _ = self._routed(**row)
             self.assertIn("Is x right?", prompt)
             self.assertNotIn("prompt_via", meta)
+
+
+class TestExcerpts(unittest.TestCase):
+    """`--file path:START-END` stages only those lines, each shown with its number in the whole
+    file, so a member can still cite path:line. In-process; nothing runs."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="excerpts-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.src = self.tmp / "src"
+        self.src.mkdir()
+        (self.src / "a.py").write_text("".join(f"line {i}\n" for i in range(1, 21)))
+        (self.src / "b.md").write_text("# b\n")
+
+    def test_specs_split_merge_and_refuse(self):
+        a = str(self.src / "a.py")
+        files, ranges = ar.split_file_specs([f"{a}:5-7", str(self.src / "b.md"), f"{a}:7-9,15-16"])
+        self.assertEqual(files, [a, str(self.src / "b.md")])
+        self.assertEqual(ranges, {a: [[5, 9], [15, 16]]})          # overlaps merge, order kept
+        for bad, want in ((f"{a}:9-3", "START <= END"), (f"{a}:0-2", "START <= END")):
+            with self.subTest(bad=bad), self.assertRaises(ar.ReviewError) as cm:
+                ar.split_file_specs([bad])
+            self.assertIn(want, str(cm.exception))
+        with self.assertRaises(ar.ReviewError) as cm:
+            ar.split_file_specs([a, f"{a}:1-2"])
+        self.assertIn("both whole and as line ranges", str(cm.exception))
+        odd = self.src / "odd:1-2"                                   # a real file with such a name stays whole
+        odd.write_text("x\n")
+        self.assertEqual(ar.split_file_specs([str(odd)]), ([str(odd)], {}))
+
+    def stage(self, specs):
+        files, ranges = ar.split_file_specs(specs)
+        paths, rels = ar.validate_files(files, str(self.src))
+        out = self.tmp / "out"
+        stage, record = ar.stage_files(paths, rels, out, sanitize=False,
+                                       excerpts=ar.excerpts_by_rel(files, rels, ranges))
+        return stage, record
+
+    def test_only_the_ranges_are_inlined_with_their_real_numbers(self):
+        stage, record = self.stage([f"{self.src / 'a.py'}:5-6,18-18", str(self.src / "b.md")])
+        text, n = ar.inline_files(stage)
+        self.assertEqual(n, 2)                                       # the excerpt record is not a file
+        self.assertIn("## a.py (lines 5-6, 18-18 of 20)", text)
+        self.assertIn(" 5: line 5\n 6: line 6\n    ...\n18: line 18", text)
+        self.assertNotIn("line 7", text)
+        self.assertIn("## b.md\n\n```\n1: # b\n```", text)           # a whole file is unchanged
+        self.assertEqual(record["excerpts"], {"a.py": [[5, 6], [18, 18]]})
+
+    def test_a_graph_store_in_the_stage_is_never_inlined(self):
+        stage, _ = self.stage([str(self.src / "a.py")])
+        (stage / ".kg").mkdir()
+        (stage / ".kg" / "code.sqlite").write_text("GRAPH-BYTES\n")
+        (stage / ".kgignore").write_text("IGNORE-RULES\n")
+        text, n = ar.inline_files(stage)
+        self.assertEqual(n, 1)
+        self.assertNotIn("GRAPH-BYTES", text)
+        self.assertNotIn("IGNORE-RULES", text)
+        # a file under review in such a folder would vanish from the bundle, so staging refuses it
+        (self.src / ".kg").mkdir()
+        (self.src / ".kg" / "notes.md").write_text("# x\n")
+        with self.assertRaises(ar.ReviewError) as cm:
+            self.stage([str(self.src / ".kg" / "notes.md")])
+        self.assertIn("never sent to a model", str(cm.exception))
+        # in any letter case: macOS and Windows treat .KG and .kg as one folder
+        self.assertTrue(ar.is_stage_record(("pkg", ".KG", "x.md")))
+        self.assertTrue(ar.is_stage_record((".KgIgnore",)))
+        self.assertFalse(ar.is_stage_record(("pkg", "kg", "x.md")))
+
+    def test_the_inlined_text_is_built_once_until_a_file_changes(self):
+        stage, _ = self.stage([str(self.src / "a.py"), str(self.src / "b.md")])
+        first, _ = ar.inline_files(stage)
+        self.assertIs(ar.inline_files(stage)[0], first)              # the same object: nothing was re-read
+        p = stage / "b.md"
+        p.write_text("# b changed\n")
+        os.utime(p, ns=(p.stat().st_atime_ns, p.stat().st_mtime_ns + 1_000_000))
+        changed, _ = ar.inline_files(stage)
+        self.assertIn("# b changed", changed)
+        (stage / "c.md").write_text("# new\n")                        # a file added to the stage
+        self.assertIn("## c.md", ar.inline_files(stage)[0])
+
+    def test_a_reviewed_file_named_like_the_excerpt_record_is_refused(self):
+        (self.src / ".excerpts.json").write_text('{"a.py": [[1, 1]]}\n')
+        with self.assertRaises(ar.ReviewError) as cm:
+            self.stage([str(self.src / "a.py"), str(self.src / ".excerpts.json")])
+        self.assertIn("rename it", str(cm.exception))
+
+    def test_a_range_past_the_end_is_refused(self):
+        with self.assertRaises(ar.ReviewError) as cm:
+            self.stage([f"{self.src / 'a.py'}:19-25"])
+        self.assertIn("has 20 lines", str(cm.exception))
+
+    def test_a_second_stage_into_the_same_folder_keeps_the_first_ranges(self):
+        out = self.tmp / "out"
+        added = out / "added"
+        for spec, rel in ((f"{self.src / 'a.py'}:5-6", "a.py"), (f"{self.src / 'b.md'}:1-1", "b.md")):
+            files, ranges = ar.split_file_specs([spec])
+            paths, rels = ar.validate_files(files, str(self.src))
+            stage, _ = ar.stage_files(paths, rels, out, sanitize=False, excerpts=ar.excerpts_by_rel(files, rels, ranges),
+                                      stage_dir=added, merge_excerpts=True)
+            self.assertEqual(stage, added)
+        self.assertEqual(json.loads((added / ar.EXCERPTS_FILE).read_text()), {"a.py": [[5, 6]], "b.md": [[1, 1]]})
+        self.assertFalse((out / "stage").exists())                   # the default folder is untouched
+        files, ranges = ar.split_file_specs([f"{self.src / 'a.py'}:9-9"])
+        paths, rels = ar.validate_files(files, str(self.src))
+        ar.record_excerpts(added, paths, rels, ar.excerpts_by_rel(files, rels, ranges), merge=True)
+        self.assertEqual(json.loads((added / ar.EXCERPTS_FILE).read_text()), {"a.py": [[9, 9]], "b.md": [[1, 1]]})
+        ar.record_excerpts(added, paths, rels, {"a.py": [[1, 1]]}, merge=False)
+        self.assertEqual(json.loads((added / ar.EXCERPTS_FILE).read_text()), {"a.py": [[1, 1]]})
+
+    def test_a_staged_copy_with_another_line_count_is_refused(self):
+        paths, rels = ar.validate_files([str(self.src / "a.py")], str(self.src))
+        stage = self.tmp / "stage"
+        stage.mkdir()
+        (stage / "a.py").write_text("one line now\n")                # as if sanitizing merged lines
+        with self.assertRaises(ar.ReviewError) as cm:
+            ar.record_excerpts(stage, paths, rels, {"a.py": [[1, 2]]})
+        self.assertIn("changed its line count (20 to 1)", str(cm.exception))
+
+
+class TestOllamaStreamTiming(unittest.TestCase):
+    """The daemon is silent while a model reads a large prompt, so the wait for the first byte is
+    bounded by the call's deadline, not the idle limit; once bytes flow, a stall still fails at the
+    idle limit. In-process against a loopback fake daemon, with the idle limit cut to 0.3 s."""
+
+    IDLE = 0.3
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+
+        def chunk(text, done=False):
+            return (json.dumps({"message": {"content": text}, "done": done}) + "\n").encode()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                mode = json.loads(self.headers.get("X-Mode", '"normal"'))
+                try:
+                    if mode == "slow_start":
+                        time.sleep(cls.IDLE * 3)    # prompt reading, longer than the idle limit
+                    elif mode == "never":
+                        time.sleep(5)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ndjson")
+                    self.end_headers()
+                    self.wfile.write(chunk("first "))
+                    self.wfile.flush()
+                    if mode == "stall":
+                        time.sleep(cls.IDLE * 3)    # silent mid-answer, past the idle limit
+                    self.wfile.write(chunk("last", done=True))
+                    self.wfile.flush()
+                except OSError:
+                    pass                            # the client gave up; nothing to answer
+
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.server.daemon_threads = True
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.host = f"127.0.0.1:{cls.server.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def chat(self, mode, budget):
+        from unittest import mock
+        real_request = ar.urllib.request.Request
+
+        def with_mode(*args, **kw):
+            req = real_request(*args, **kw)
+            req.add_header("X-Mode", json.dumps(mode))
+            return req
+
+        with mock.patch.dict(os.environ, {"OLLAMA_HOST": self.host}), \
+                mock.patch.object(ar, "OLLAMA_IDLE_S", self.IDLE), \
+                mock.patch.object(ar.urllib.request, "Request", with_mode):
+            return ar.ollama_chat_stream({"model": "m"}, time.monotonic() + budget)
+
+    def test_calls_to_one_model_take_turns_and_other_models_do_not_wait(self):
+        from unittest import mock
+        state = Path(tempfile.mkdtemp(prefix="turns-"))
+        self.addCleanup(shutil.rmtree, state, True)
+        with mock.patch.dict(os.environ, {"AGENT_REVIEW_STATE": str(state)}), \
+                mock.patch.object(ar, "TURN_POLL_S", 0.02):
+            with ar.ollama_turn("glm-5.3-flash:cloud", 5):
+                with ar.ollama_turn("kimi-k3.1-pro:cloud", 0.1) as other:   # another model: no wait
+                    self.assertLess(other.waited, 0.1)
+                with self.assertRaises(ar.ReviewError) as cm:                 # the same model: waits, then refuses
+                    with ar.ollama_turn("glm-5.3-flash:cloud", 0.2):
+                        pass
+                self.assertIn("the turn for Ollama model glm-5.3-flash:cloud", str(cm.exception))
+                self.assertIn("retry once it finishes", str(cm.exception))
+                self.assertNotIn("--timeout", str(cm.exception))      # a longer timeout would not shorten the wait
+            with ar.ollama_turn("glm-5.3-flash:cloud", 0.1) as again:         # released: straight through
+                self.assertLess(again.waited, 0.1)
+
+    def test_the_turn_wait_covers_every_call_queued_ahead(self):
+        self.assertEqual(ar.turn_wait({}, 600), 600)                     # a lone call waits one timeout
+        self.assertEqual(ar.turn_wait({"turn_calls": 3}, 600), 1800)     # the third topic waits for two
+        self.assertEqual(ar.turn_wait({"turn_calls": 0}, 600), 600)
+
+    def test_a_first_byte_later_than_the_idle_limit_still_succeeds(self):
+        got = self.chat("slow_start", budget=5)
+        self.assertEqual(got["message"]["content"], "first last")
+
+    def test_a_stall_after_the_first_byte_fails_at_the_idle_limit(self):
+        started = time.monotonic()
+        with self.assertRaises(ar.ReviewError) as cm:
+            self.chat("stall", budget=5)
+        self.assertIn("mid-answer", str(cm.exception))
+        self.assertEqual(cm.exception.kind, "timeout")
+        self.assertEqual(cm.exception.partial["content"], "first ", "what arrived travels with the error")
+        self.assertLess(time.monotonic() - started, self.IDLE * 3, "it failed at the idle limit, not later")
+
+    def test_no_first_byte_before_the_deadline_names_the_cause_and_the_fix(self):
+        with self.assertRaises(ar.ReviewError) as cm:
+            self.chat("never", budget=0.5)
+        self.assertIn("never started answering", str(cm.exception))
+        self.assertIn("--timeout", str(cm.exception))
 
 
 class TestPageFetchAndParse(unittest.TestCase):
@@ -432,7 +784,7 @@ class TestPageFetchAndParse(unittest.TestCase):
 class TestEffortLevels(unittest.TestCase):
     """Effort levels are per model, from the harness's own listing, and unknown where it lists none."""
     CURSOR = ["grok-4.7-low", "grok-4.7-high", "grok-4.7-low-fast", "grok-4.7-high-fast", "composer-2"]
-    AGY = ["gemini-4-argon-low", "gemini-4-argon-medium", "gemini-4-argon-high", "gemini-3.8-flash-low"]
+    AGY = ["gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-3.8-flash-low"]
 
     def setUp(self):
         saved = dict(ar._WINDOWS)
@@ -493,11 +845,11 @@ class TestEffortLevels(unittest.TestCase):
 
     def test_agy_levels_are_derived_from_its_listing_and_a_missing_one_is_substituted_later(self):
         ar._AGY_MODELS = self.AGY
-        self.assertEqual(ar.level_info("antigravity", "gemini-4-argon"), (["low", "medium", "high"], "agy models"))
-        got = ar.settle_levels(ar.resolve("antigravity", "gemini-4-argon", "xhigh"))
+        self.assertEqual(ar.level_info("antigravity", "gemini-4-carbon"), (["low", "medium", "high"], "agy models"))
+        got = ar.settle_levels(ar.resolve("antigravity", "gemini-4-carbon", "xhigh"))
         self.assertEqual((got["effort"], got["levels"]), ("xhigh", ["low", "medium", "high"]))   # pick_agy_model substitutes
         ar._AGY_MODELS = None
-        self.assertEqual(ar.level_info("antigravity", "gemini-4-argon"), (None, "unknown"))
+        self.assertEqual(ar.level_info("antigravity", "gemini-4-carbon"), (None, "unknown"))
 
     def test_claude_levels_are_unknown_and_the_effort_is_passed_through(self):
         self.assertEqual(ar.level_info("claude", "claude-fable-5-2"), (None, "unknown"))
@@ -510,9 +862,11 @@ class TestEffortLevels(unittest.TestCase):
         self.assertEqual(ar.ollama_levels({"thinking": {"values": [False, True]}}), ["off"])
         self.assertEqual(ar.ollama_levels({}), ["off"])
         from unittest import mock
+        ar._SHOWN.clear()   # /api/show is asked once per process; each case here is a fresh daemon
         with mock.patch.object(ar, "ollama_request", return_value={"thinking": {"values": ["low", "max"]}}):
             self.assertEqual(ar.levels_report("ollama", "glm-5.3-flash:cloud"),
                              {"levels": ["low", "max"], "levels_source": "ollama /api/show"})
+        ar._SHOWN.clear()
         with mock.patch.object(ar, "ollama_request", side_effect=ar.ReviewError("down")):
             self.assertEqual(ar.levels_report("ollama", "glm-5.3-flash:cloud"), {"levels": None, "levels_source": "unknown"})
 
@@ -574,7 +928,7 @@ class Base(unittest.TestCase):
         args = [*RUN, "run", "--harness", harness, "--brief", str(self.brief), "--out", str(self.out), *extra]
         for f in files:
             args += ["--file", f]
-        return subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
+        return run_cli(args, env=env, text=True, capture_output=True, timeout=120)
 
     def calls(self):
         return [json.loads(l) for l in self.record.read_text().splitlines()] if self.record.exists() else []
@@ -650,10 +1004,11 @@ class TestSanitizedStage(Base):
         self.assertEqual(run["sanitize"]["files"], 2)
         self.assertEqual(run["sanitize"]["removed"].get("secret"), 1)
         self.assertIn("redactions, not as defects", self.calls()[0]["brief_text"])
-        # the original is untouched and the committed stage holds the clean text
+        # the original is untouched and the staged copy holds only the clean text
         self.assertIn("BEGIN PRIVATE KEY", (self.src / "pkg" / "a.py").read_text())
-        shown = subprocess.run(["git", "show", "HEAD:pkg/a.py"], cwd=self.out / "stage", text=True, capture_output=True).stdout
-        self.assertIn("[SECRET]", shown)
+        staged = (self.out / "stage" / "pkg" / "a.py").read_text()
+        self.assertIn("[SECRET]", staged)
+        self.assertNotIn("BEGIN PRIVATE KEY", staged)
 
     def test_a_protected_term_refuses_the_run_and_leaves_nothing_behind(self):
         (self.src / "notes.md").write_text("# notes\nthe zorbulate project\n")
@@ -682,11 +1037,11 @@ class TestSanitizedStage(Base):
         env_missing = dict(self.env, IDENTIFIER_TERMS_FILE=str(TERMS))   # ignored: only the flag moves the list
         args = [sys.executable, str(SCRIPT), "--terms-file", str(self.tmp / "nope.txt"), "run", "--harness", "codex", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "notes.md")]
-        r = subprocess.run(args, env=env_missing, text=True, capture_output=True, timeout=120)
+        r = run_cli(args, env=env_missing, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("term list", r.stderr)
         self.assertFalse(self.out.exists())
-        r = subprocess.run(args + ["--no-sanitize"], env=env_missing, text=True, capture_output=True, timeout=120)
+        r = run_cli(args + ["--no-sanitize"], env=env_missing, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
@@ -711,7 +1066,7 @@ class TestOneShotRunners(Base):
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(env_responses))
         args = [*RUN, "run", "--harness", harness, "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "pkg" / "a.py"), "--file", str(self.src / "pkg" / "b.py"), *extra]
-        return subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
+        return run_cli(args, env=env, text=True, capture_output=True, timeout=120)
 
     def test_every_harness_gets_the_inlined_files_no_tool_grant_and_an_empty_cwd(self):
         expect = {"claude": (["--tools", "", "--max-turns", "1", "--no-session-persistence"], "stdin"),
@@ -755,7 +1110,7 @@ class TestOneShotRunners(Base):
         self.assertIn("--effort", argvs["claude"])
         self.assertIn('model_reasoning_effort="low"', argvs["codex"])
         self.assertIn("grok-4.7-low", argvs["agent"])
-        self.assertIn("gemini-4-argon-low", argvs["agy"])   # agy takes the level in the slug, never --effort
+        self.assertIn("gemini-4-carbon-low", argvs["agy"])   # agy takes the level in the slug, never --effort
         self.assertNotIn("--effort", argvs["agy"])
 
     def test_antigravity_checks_its_slug_against_the_clis_model_list_and_records_a_substitution(self):
@@ -764,18 +1119,18 @@ class TestOneShotRunners(Base):
         r = self.run_one("antigravity", extra=["--model", "gemini-3.1-pro", "--effort", "high"])
         self.assertEqual(r.returncode, 0, r.stderr)
         agy = [c for c in self.calls() if c["cli"] == "agy" and c["argv"][:1] != ["models"]]
-        self.assertEqual(agy[0]["argv"][agy[0]["argv"].index("--model") + 1], "gemini-4-argon-high")
+        self.assertEqual(agy[0]["argv"][agy[0]["argv"].index("--model") + 1], "gemini-4-carbon-high")
         run = json.loads((self.out / "run.json").read_text())
-        self.assertEqual(run["model"], "gemini-4-argon-high")
+        self.assertEqual(run["model"], "gemini-4-carbon-high")
         self.assertEqual(run["model_substituted"]["from"], "gemini-3.1-pro")
-        self.assertIn("gemini-4-argon-high", r.stdout)
+        self.assertIn("gemini-4-carbon-high", r.stdout)
         self.assertIn("gemini-3.1-pro", r.stdout)
 
     def test_antigravity_with_no_model_of_the_family_fails_with_the_list_and_no_call(self):
         r = self.run_one("antigravity", extra=["--model", "mistral-9"])
         self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
         run = json.loads((self.out / "run.json").read_text())
-        self.assertIn("gemini-4-argon-high", run["error"])
+        self.assertIn("gemini-4-carbon-high", run["error"])
         self.assertEqual([c for c in self.calls() if c["cli"] == "agy" and c["argv"][:1] != ["models"]], [])
 
     def test_antigravity_failure_records_the_clis_own_error_text(self):
@@ -783,6 +1138,12 @@ class TestOneShotRunners(Base):
         self.assertEqual(r.returncode, 4)
         run = json.loads((self.out / "run.json").read_text())
         self.assertIn("fake failure", run["error"], "the message is in the CLI's `error` field, not `response`")
+        # a headless run ends at the first action agy's gate refuses: SUCCESS with a cut-off reply is a failure
+        shutil.rmtree(self.out)
+        r = self.run_one("antigravity", responses={"denied": ["write_file"]})
+        self.assertEqual(r.returncode, 4, r.stderr + r.stdout)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual(run["error"], "agy refused write_file, which ends a headless run; the reply is cut off there")
 
     def test_cursor_and_antigravity_run_under_a_write_deny_profile(self):
         if not Path("/usr/bin/sandbox-exec").exists():
@@ -794,7 +1155,7 @@ class TestOneShotRunners(Base):
                     shutil.rmtree(self.out)
                 r = self.run_one(harness)
                 self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-                profile = (self.out / f"sandbox-{harness}.sb").read_text()
+                profile = (self.out / f"sandbox-cwd-{harness}.sb").read_text()
                 self.assertIn("(deny file-write*)", profile)
                 self.assertIn(f'(allow file-write* (subpath "{home.resolve()}"))', profile)
                 self.assertIn(f'(allow file-write* (subpath "{(self.out / ("cwd-" + harness)).resolve()}"))', profile)
@@ -820,7 +1181,7 @@ class TestOneShotRunners(Base):
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({"agent": {"write_config": str(cfg)}}))
         args = [*RUN, "run", "--harness", "cursor", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "pkg" / "a.py")]
-        r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
+        r = run_cli(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(cfg.read_bytes(), before)
         self.assertEqual(json.loads((self.out / "run.json").read_text())["usage"]["cli_config"],
@@ -838,14 +1199,14 @@ class TestOneShotRunners(Base):
         env = dict(self.env, AGENT_REVIEW_CURSOR_LOCK_WAIT="1")
         args = [*RUN, "run", "--harness", "cursor", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "pkg" / "a.py")]
-        r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
+        r = run_cli(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 4, r.stderr + r.stdout)
         run = json.loads((self.out / "run.json").read_text())
         self.assertIn("Cursor's config lock", run["error"])
         self.assertEqual([c for c in self.calls() if c["cli"] == "agent"], [])    # the CLI never started
         os.close(held)                         # released: the next run goes straight through
         shutil.rmtree(self.out)
-        r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
+        r = run_cli(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
     def test_a_call_that_waited_for_the_lock_still_gets_its_whole_timeout(self):
@@ -858,14 +1219,14 @@ class TestOneShotRunners(Base):
         self.cursor_home.mkdir(exist_ok=True)
         held = os.open(self.cursor_home / "cli-config.lock", os.O_CREAT | os.O_RDWR, 0o600)
         fcntl.flock(held, fcntl.LOCK_EX)
-        threading.Timer(4.0, os.close, [held]).start()   # the run's own start-up (listings, staging) takes part of it
         env = dict(self.env, AGENT_REVIEW_CURSOR_LOCK_WAIT="30")
         args = [*RUN, "run", "--harness", "cursor", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "pkg" / "a.py"), "--timeout", "300"]
-        r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
+        with release_once_blocked(held):
+            r = run_cli(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         cli_config = json.loads((self.out / "run.json").read_text())["usage"]["cli_config"]
-        self.assertGreaterEqual(cli_config["lock_wait_s"], 1.5)
+        self.assertGreaterEqual(cli_config["lock_wait_s"], HELD_AFTER_BLOCK_S - 0.1)
         self.assertEqual(cli_config["call_timeout_s"], 300)
 
     def test_review_output_never_follows_a_link(self):
@@ -889,7 +1250,7 @@ class TestOneShotRunners(Base):
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES="{}")
         args = [*RUN, "run", "--harness", "codex", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(root / "lib" / "x.py")]
-        r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
+        r = run_cli(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("symlink", r.stderr)
         self.assertEqual(len([c for c in self.calls() if c["cli"] == "codex"]), 1)  # only the first run reached the CLI
@@ -1002,19 +1363,21 @@ class TestOneShotRunners(Base):
 
     def test_oversized_prompt_is_refused_by_the_window_and_agy_by_argv_bytes(self):
         (self.src / "pkg" / "b.py").write_text("x = 1\n" * 160_000)  # about 960 KB, about 320K tokens
+        # --no-sanitize: this case is about the window check, and sanitizing a megabyte three
+        # times was most of its run time; the sanitized path has its own tests
         # a window the harness itself reports (the fixture's listing says 400000): 320K is over 80%
-        r = self.run_one("codex", responses={"windows": {"gpt-6-astra": 400_000}})
+        r = self.run_one("codex", extra=["--no-sanitize"], responses={"windows": {"gpt-6-astra": 400_000}})
         self.assertEqual(r.returncode, 4, r.stderr + r.stdout)
         self.assertRegex(json.loads((self.out / "run.json").read_text())["error"], r"over 80% of gpt-6-astra's 400000-token window")
         self.assertEqual([c for c in self.calls() if c["cli"] == "codex"], [])
         shutil.rmtree(self.out)
         # a window the seat sets, none from the harness
-        r = self.run_one("antigravity", extra=["--window", "300000"])
+        r = self.run_one("antigravity", extra=["--window", "300000", "--no-sanitize"])
         self.assertEqual(r.returncode, 4, r.stderr + r.stdout)
         self.assertRegex(json.loads((self.out / "run.json").read_text())["error"], r"over 80% of .*300000-token window")
         shutil.rmtree(self.out)
         # no source answers: the pre-check is skipped, and the too-long-for-argv prompt goes as a file
-        r = self.run_one("antigravity")
+        r = self.run_one("antigravity", extra=["--no-sanitize"])
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         run = json.loads((self.out / "run.json").read_text())
         self.assertEqual((run["window"], run["window_source"]), (None, "unknown"))
@@ -1123,7 +1486,7 @@ class TestOneShotRunners(Base):
         r = self.run_one("antigravity", extra=["--model", "gemini-3.1-pro", "--effort", "high"])
         self.assertEqual(r.returncode, 0, r.stderr)
         run = json.loads((self.out / "run.json").read_text())
-        self.assertEqual((run["model_effective"], run["model_verified"]), ("gemini-4-argon-high", False))
+        self.assertEqual((run["model_effective"], run["model_verified"]), ("gemini-4-carbon-high", False))
         shutil.rmtree(self.out)
         r = self.run_one("codex")   # reports no model: the configured one, unverified
         run = json.loads((self.out / "run.json").read_text())
@@ -1140,7 +1503,7 @@ class TestOneShotRunners(Base):
             res = ar._run_agy(cfg, self.brief, stage, 60, self.tmp)
         self.assertEqual(cfg, before)
         self.assertEqual(cfg["model"], "gemini-3.1-pro")
-        self.assertEqual(res["model_substituted"]["to"], "gemini-4-argon-high")
+        self.assertEqual(res["model_substituted"]["to"], "gemini-4-carbon-high")
 
     def test_a_missing_cli_exits_3_before_anything_is_created_and_the_fake_dir_is_bounded(self):
         self.env["AGENT_REVIEW_CLI_DIR"] = str(self.tmp / "no-such")
@@ -1164,7 +1527,7 @@ class TestOneShotRunners(Base):
                    PATH=os.pathsep.join([os.path.dirname(shutil.which("git")), "/bin"]))
         args = [*RUN, "run", "--harness", "antigravity", "--brief", str(self.brief), "--out", str(self.out),
                 "--file", str(self.src / "pkg" / "a.py")]
-        r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
+        r = run_cli(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
 
@@ -1177,6 +1540,20 @@ class TestOllama(Base):
         super().setUp()
         self.fake = None
         self.env = {k: v for k, v in self.env.items() if k != "AGENT_REVIEW_FAKE_BIN"}
+        # the CLI runs retry after 0.1 s instead of 5 s; the in-process deadline test keeps the real pause
+        self.env["AGENT_REVIEW_RETRY_PAUSE_S"] = "0.1"
+
+    def test_the_retry_pause_is_5_s_and_only_test_mode_may_shorten_it(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"AGENT_REVIEW_RETRY_PAUSE_S": "0.1"}):
+            os.environ.pop("AGENT_REVIEW_TEST", None)
+            self.assertEqual(ar.retry_pause_s(), ar.OLLAMA_RETRY_PAUSE_S)   # a real run ignores it
+            os.environ["AGENT_REVIEW_TEST"] = "1"
+            self.assertEqual(ar.retry_pause_s(), 0.1)
+            for bad in ("", "x", "-1", "nan", "inf"):
+                os.environ["AGENT_REVIEW_RETRY_PAUSE_S"] = bad
+                with self.assertRaises(ar.ReviewError):
+                    ar.retry_pause_s()
 
     def tearDown(self):
         if self.fake:
@@ -1187,12 +1564,48 @@ class TestOllama(Base):
         if str(HERE) not in sys.path:
             sys.path.insert(0, str(HERE))
         from fake_ollama import FakeOllama
+        ar._SHOWN.clear()   # a new server can reuse a stopped one's port; its answers are its own
         self.fake = FakeOllama(**kw).start()
         self.env["OLLAMA_HOST"] = self.fake.host
         return self.fake
 
     def run_ollama(self, extra=(), tag=None, files=None):
         return self.run_review(harness="ollama", extra=["--model", tag or self.TAG, "--allow-cloud", *extra], files=files)
+
+    def test_a_call_that_waited_its_turn_still_gets_its_whole_timeout(self):
+        # Two topics of one conference seat the same Ollama model; the second waits for the
+        # first. The wait is recorded and does not come out of the call's own budget.
+        import fcntl
+        self.serve()
+        lock = Path(self.env["AGENT_REVIEW_STATE"]) / "turns" / f"ollama-{ar.slug(self.TAG)}.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        held = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(held, fcntl.LOCK_EX)          # another topic's call is in flight
+        with release_once_blocked(held):
+            r = self.run_ollama(extra=["--timeout", "60"])
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        usage = json.loads((self.out / "run.json").read_text())["usage"]
+        self.assertGreaterEqual(usage["turn_wait_s"], HELD_AFTER_BLOCK_S - 0.1)
+
+    def test_show_is_asked_once_per_tag_and_daemon_in_a_process(self):
+        fake = self.serve()
+        cfg = None
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"OLLAMA_HOST": fake.host, "AGENT_REVIEW_TEST": "1"}):
+            cfg = ar.resolve("ollama", self.TAG, "high", allow_cloud=True)
+            ar.window_report(cfg)
+        self.in_process(fake, 30)
+        self.in_process(fake, 30)
+        self.assertEqual(len(fake.posts("/api/show")), 1)            # the size gate and both calls share one answer
+        self.fake.stop()
+        # a failed ask is not kept: the next caller asks again
+        with mock.patch.dict(os.environ, {"OLLAMA_HOST": "127.0.0.1:9", "AGENT_REVIEW_TEST": "1"}):
+            with self.assertRaises(ar.ReviewError):
+                ar.ollama_show(self.TAG)
+            self.assertNotIn((ar.ollama_base(), self.TAG), ar._SHOWN)
+        other = self.serve()                                          # another daemon is asked again
+        self.in_process(other, 30)
+        self.assertEqual(len(other.posts("/api/show")), 1)
 
     def test_files_are_inlined_with_line_numbers_and_nothing_else_is_sent(self):
         fake = self.serve(thinking={"values": [False, "low", "high", "max"], "default": "high"})
@@ -1367,7 +1780,9 @@ class TestOllama(Base):
     def in_process(self, fake, timeout, effort="high"):
         """Call the runner directly with a short timeout, so the clock tests stay fast."""
         from unittest import mock
-        with mock.patch.dict(os.environ, {"OLLAMA_HOST": fake.host, "AGENT_REVIEW_TEST": "1"}):
+        # the retry pause is shortened as test mode allows; its 5 s default has its own test
+        with mock.patch.dict(os.environ, {"OLLAMA_HOST": fake.host, "AGENT_REVIEW_TEST": "1",
+                                          "AGENT_REVIEW_RETRY_PAUSE_S": "0.1"}):
             cfg = ar.resolve("ollama", self.TAG, effort, allow_cloud=True)
             stage = Path(tempfile.mkdtemp(prefix="stage-", dir=self.tmp))
             (stage / "a.py").write_text("x = 1\n")
@@ -1415,6 +1830,7 @@ class TestOllama(Base):
         partial = self.tmp / f"partial-{ar.slug(self.TAG)}.md"
         self.assertEqual(partial.read_text(), "good so far ")
         self.assertEqual((self.tmp / f"partial-thinking-{ar.slug(self.TAG)}.md").read_text(), "hmm")
+        self.assertEqual((res.get("cut"), res.get("partial")), ("stream", str(partial)))
 
     def test_the_text_cap_is_on_characters_and_a_cut_reply_is_kept(self):
         from unittest import mock
@@ -1428,6 +1844,7 @@ class TestOllama(Base):
         kept = (self.tmp / f"partial-{ar.slug(self.TAG)}.md").read_text()
         self.assertGreaterEqual(len(kept), 100)
         self.assertLess(len(kept), 200)
+        self.assertEqual((res["cut"], res["partial"]), ("text_cap", str(self.tmp / f"partial-{ar.slug(self.TAG)}.md")))
         self.assertEqual(len(fake.posts("/api/chat")), 1)       # a cut is not retried
         # framing is not text: 700 characters of content arrive as about 100 chunks of
         # a few hundred bytes each, and the default text cap lets the whole reply through
@@ -1437,6 +1854,7 @@ class TestOllama(Base):
         self.assertEqual(res["exit_code"], 0, res)
         self.assertFalse(res["usage"]["truncated"])
         self.assertEqual(len(res["text"]), 700)
+        self.assertNotIn("cut", res)                               # a whole reply carries no cut fields
 
     def test_an_oversized_chunk_is_refused_before_it_is_buffered(self):
         fake = self.serve(raw_lines=[b"x" * (ar.OLLAMA_MAX_LINE + 10)])
@@ -1488,11 +1906,11 @@ class TestOllama(Base):
         res, elapsed = self.in_process(fake, 40)
         self.assertEqual(res["exit_code"], 0, res)
         self.assertEqual(res["usage"]["attempts"], 2)
-        self.assertGreaterEqual(elapsed, ar.OLLAMA_RETRY_PAUSE_S)
+        self.assertGreaterEqual(elapsed, 0.1)       # the (test-mode) pause was waited
         self.assertLess(elapsed, 40)
         self.fake.stop()
         fake = self.serve(fail_first=1)
-        res, elapsed = self.in_process(fake, 34)  # under the pause plus 30 s floor: no retry
+        res, elapsed = self.in_process(fake, 30)  # under the 0.1 s pause plus the 30 s floor: no retry
         self.assertEqual(res["exit_code"], 4)
         self.assertEqual(len(fake.posts("/api/chat")), 1)
         self.assertLess(elapsed, 3)
@@ -1507,6 +1925,12 @@ class TestOllama(Base):
         self.assertIn(str(partial), res["error"])
         self.assertEqual(partial.read_text(), "A half-finished verdict that stops mid")
         self.assertEqual(len(fake.posts("/api/chat")), 1)
+        # named structurally, so a caller never parses the error text for the kind or the path
+        self.assertEqual((res["cut"], res["partial"]), ("output_cap", str(partial)))
+        self.fake.stop()
+        fake = self.serve(done_reason="unload", reply="Stopped by the daemon")
+        res, _ = self.in_process(fake, 30)
+        self.assertEqual(res["cut"], "stopped")
 
     def test_a_first_attempts_partial_text_survives_a_successful_retry(self):
         from unittest import mock
@@ -1536,7 +1960,7 @@ class TestOllama(Base):
 
     def test_harnesses_table_lists_ollama(self):
         self.serve()
-        r = subprocess.run([*RUN, "harnesses"], env=self.env, text=True, capture_output=True)
+        r = run_cli([*RUN, "harnesses"], env=self.env, text=True, capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         line = [l for l in r.stdout.splitlines() if l.startswith("ollama")][0]
         self.assertIn("(a :cloud tag)", line)
@@ -1662,7 +2086,7 @@ class TestReviewPaths(Base):
 
     def test_harnesses_table_prints_availability(self):
         env = dict(self.env, AGENT_REVIEW_FAKE_MISSING="cursor")
-        r = subprocess.run([*RUN, "harnesses"], env=env, text=True, capture_output=True)
+        r = run_cli([*RUN, "harnesses"], env=env, text=True, capture_output=True)
         self.assertEqual(r.returncode, 0)
         rows = {line.split()[0]: line for line in r.stdout.splitlines()[1:]}
         for name in ("claude", "codex", "antigravity"):
@@ -1676,7 +2100,7 @@ class TestReviewPaths(Base):
         env["PATH"] = str(empty)
         args = [*RUN, "run", "--harness", "claude", "--brief", str(self.brief),
                 "--out", str(self.out), "--file", str(self.src / "notes.md")]
-        r = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
+        r = run_cli(args, env=env, text=True, capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 3, r.stderr + r.stdout)
         self.assertIn("not on PATH", r.stderr)
         self.assertFalse(self.out.exists())

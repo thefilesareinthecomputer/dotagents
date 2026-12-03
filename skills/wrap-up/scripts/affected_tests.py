@@ -10,8 +10,8 @@ Each changed file maps to the one check that covers it:
 
   a code file under a folder with tests/      that folder's suite (the nearest one up the tree)
   a folder whose suite is pytest (pyproject)  `uv run --offline pytest -q` there
-  hooks/<name>.py or .sh                      tests/station-hooks/test-<name>.*
-  hooks/manifest.json                         the hook seeder's suite
+  hooks/[<harness>/]<name>.py or .sh          tests/station-hooks/test-<name>.*
+  hooks/[<harness>/]manifest.json             the hook seeder's suite
   a test file                                 that file's own suite
   a procguard.py copy identical to the        tests/test_procguard_copies.py only: its behavior
     canonical file                            is tested once, in skill-authoring
@@ -91,7 +91,10 @@ def plan(root: Path, files: list[str]) -> tuple[list[tuple], list[str]]:
         if rel.name == "procguard.py" and rel != CANONICAL_GUARD and full.read_bytes() == canonical:
             checks[("procguard copies", "file", "tests/test_procguard_copies.py")] = None
             continue
-        if rel.parts[0] == "hooks" and len(rel.parts) == 2:
+        # a hook in hooks/ (every harness) or in a harness's own folder, hooks/<harness>/
+        harness_hook = (len(rel.parts) == 3 and rel.parts[0] == "hooks"
+                        and (root / "hooks" / rel.parts[1] / "manifest.json").is_file())
+        if rel.parts[0] == "hooks" and (len(rel.parts) == 2 or harness_hook):
             if rel.name == "manifest.json":
                 checks[("hook seeder", "suite", "skills/agent-cc-configs-sync")] = None
                 continue

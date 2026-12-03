@@ -7,7 +7,7 @@ description: Deterministic scrubbing engine and the station's one detector sourc
 
 The skill is one engine with no model inside it. The original is read by the script
 and nothing else; what comes out is a copy with every hit replaced by a class placeholder
-(`[SECRET]`, `[TERM]`, `[EMAIL]`, `[PHONE]`, `[HOME]`, `[ROLE]`, `[CATALOG]`,
+(`[SECRET]`, `[TERM]`, `[EMAIL]`, `[PHONE]`, `[HOME]`, `[ROLE]`, `[CATALOG]`, `[IP]`, `[MAC]`, `[HOST]`,
 `[PATTERN]`) and a report of counts and paths. Any model pass, local or cloud, is
 something you run afterwards over the copy.
 
@@ -15,6 +15,10 @@ something you run afterwards over the copy.
 codepoint table and severity table lives there. The `gate` command, the wrap-up lint,
 agent-mail's send-time check, the hidden-character scanner and the write-time hooks all
 import it, so a detector is fixed once and every consumer gets the fix.
+Its allowances (`detect.allowed`) bind every mode alike: `filter`, `copy`, the verifier,
+`check`, `gate` and `mask_secrets` leave the same stand-ins alone. These include reserved
+example-domain addresses, the engine's own markers, template slots, and a punctuated word
+after a key flag (`--api-key format:`).
 
 ## Commands
 
@@ -120,19 +124,43 @@ when the list is missing.
 sanitize.py gate --staged | --refs [--remote R] | --range A..B | --message FILE | [--tier publish] --files PATH... [--json]
 ```
 
-`gate` is the commit and push check behind the station's git hooks (`hooks/git/`,
-installed with `sh hooks/git/install.sh`). It reports on added lines only: every detector
+`gate` is the commit and push check behind the station's git hooks (files in `hooks/`,
+installed with `sh hooks/install-git-hooks.sh`). It reports on added lines only: every detector
 runs over each touched file's full post-image, and a finding counts when it touches an
 added line. A range (and a pre-push ref list) is scanned commit by commit, reading each
 commit's diff and message, so a secret added and then removed still counts.
 The gate blocks with exit `3` on secrets, hidden-character attacks (tag, bidi, zero-width),
 a home path with a real login (a placeholder owner, such as a one-letter name, passes), a
-station term anywhere but under the repo-root `tasks/` and `_RESEARCH/` (where it warns),
-and a commit message that describes sensitivity or holds a term. The other identifier
-shapes (emails, work items, GUIDs) warn and exit `0`. `--files` reads whole files at the
-review severity the wrap-up lint uses; `--tier publish --files` is the check a public copy
-must pass (terms, home and temp paths, hidden-character attacks; a missing term list
+station term or a network shape (below) anywhere but under the repo-root `tasks/` and
+`_RESEARCH/` (where it warns), and a commit message that describes sensitivity or holds a
+term or a network shape. The other identifier shapes (emails, work items, GUIDs, private
+addresses) warn and exit `0`. `--files` reads whole files at the review severity the
+wrap-up lint uses; `--tier publish --files` is the check a public copy must pass (terms,
+home and temp paths, network shapes, hidden-character attacks; a missing term list
 blocks). Output is `path:line  class  tier` and never includes the value.
+
+The network shapes, which say where a machine is or what it is called:
+- `ip_address`: a public address, a Tailscale address (IPv4 or IPv6), or a full
+  link-local IPv6 address, also after a percent escape and when a host name spells it
+  with dashes (a cloud name, a provider's reverse-DNS name). Loopback,
+  unspecified, multicast, the documentation ranges, the big public resolvers, fixed
+  vendor endpoints (cloud metadata, Tailscale's resolver), a netmask, a well-known block
+  written as a network (`10.0.0.0/8`) and a version string (`v1.2.3.4`) pass. A port is
+  never a finding on its own.
+- `private_ip`: an RFC 1918, unique-local or IPv4 link-local address. Millions of
+  networks share them, so it is a warning, and publish does not report it.
+- `mac_address`: a MAC in colon, dash or Cisco dotted form, except an all-same or
+  sequential stand-in and RFC 7042's documentation block.
+- `host`: a name under `.local`, `.lan`, `.internal`, `.localdomain`, `.home.arpa` or
+  `.ts.net`, bare or in a URL. A name whose every label is generic (`db.internal`,
+  `printer.home.arpa`) and Docker's and Kubernetes' own names pass; a `.ts.net` name
+  never does, since it names the tailnet. A percent-encoded name is found too. Also this
+  machine's own names (its host name, and on macOS its Bonjour name) wherever a host
+  goes: `user@`, `//`, `ssh` (with options), a `host`, `hostname` or `proxyjump` key in
+  any case and config form (`HOSTNAME=`, `{"host": ...}`, `--host`), or before
+  `:<port>`, a single `:/`, `:~` or `.local`. A machine named with a common word is not
+  flagged in prose, and `@name` and `name://` are not host positions.
+- agent-mail does not report the network classes: mail stays on this machine.
 
 A missing term list skips the term class with one note. A git object the gate cannot
 read blocks. A bug in the gate exits `0` with a stderr line, so a gate bug never stops
@@ -154,7 +182,9 @@ terminal. `hooks/guard_git_bypass.py` refuses the same flag when an agent passes
    characters with a digit), so `key = parts[0]` in code is left alone.
 2. **Personal shapes:** email addresses, phone numbers, a macOS or Linux home
    directory prefix with its user name (the rest of the path stays), role-coded
-   initials and environment-prefixed catalog names.
+   initials, environment-prefixed catalog names, and the network shapes' address, MAC
+   and private-namespace host patterns (`[IP]`, `[MAC]`, `[HOST]`; private addresses
+   are replaced too). The machine's own names are found by the gate, not replaced.
 3. **The station term list,** read from a fixed path in the harness config folder's
    private directory. The home folder comes from the user database, so `$HOME` does not
    move it; with no usable database entry (Windows, or an account with none) Python's

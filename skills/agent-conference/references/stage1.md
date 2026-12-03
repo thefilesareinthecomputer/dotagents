@@ -16,6 +16,12 @@ Use the record's north star as the tie-breaker when evidence, requirements or
 local optimizations conflict. A technically correct answer that misses the real
 desired outcome is not complete.
 
+Standing rules in the files and the record are the user's dated rulings. Challenge
+one only with evidence that it blocks a settled outcome, never on taste or your own
+preferences; the panel exists to remove that bias. Lead with the near-term,
+practical changes for the stated subjects, concrete enough to act on now; put
+longer-range ideas after them and mark them as such.
+
 # Question
 
 {{QUESTION}}

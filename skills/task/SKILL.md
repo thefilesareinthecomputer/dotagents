@@ -49,7 +49,7 @@ task.py run <harness> --repo <path-in-repo> --read-only --brief <file|-> [--mode
 |---|---|---|---|---|
 | `codex` | `codex exec` | `gpt-6-astra`, effort `high` | Codex's sandbox (the worktree only), then the allowlist at apply | off |
 | `cursor` | `agent` | `grok-4.7`, effort `high` | a per-run `sandbox-exec` profile, then the allowlist at apply | on |
-| `antigravity` | `agy` | `gemini-4-argon`, effort `high` | a per-run `sandbox-exec` profile, then the allowlist at apply | on |
+| `antigravity` | `agy` | `gemini-4-carbon`, effort `high` | a per-run `sandbox-exec` profile, then the allowlist at apply | on |
 
 Read [`references/<harness>.md`](references/) before a harness's first run in a session.
 Each reference covers that harness's own rules, such as how effort reaches the model,

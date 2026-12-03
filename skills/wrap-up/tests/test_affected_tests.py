@@ -36,6 +36,12 @@ class Plan(unittest.TestCase):
             "hooks/reaper.py": "",
             "hooks/web_session_end.py": "",
             "hooks/manifest.json": "{}",
+            "hooks/claude-code/memory_lint.py": "",
+            "hooks/claude-code/manifest.json": "{}",
+            "hooks/dispatch": "",
+            "hooks/tests/test_input.py": "",
+            "tests/station-hooks/test-git-dispatch.py": "drives hooks/dispatch\n",
+            "tests/station-hooks/test-memory-lint.py": "",
             "tests/station-hooks/test-reaper.py": "",
             "tests/station-hooks/test-web-fetch-guard.py": "covers web_session_end.py too\n",
             "app/pyproject.toml": "",
@@ -69,6 +75,13 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.paths(["hooks/web_session_end.py"])[0],
                          [("file", "tests/station-hooks/test-web-fetch-guard.py")])
         self.assertEqual(self.paths(["hooks/manifest.json"])[0], [("suite", "skills/agent-cc-configs-sync")])
+        # a harness's own folder maps the same way; a folder with no manifest is not a harness
+        self.assertEqual(self.paths(["hooks/claude-code/memory_lint.py"])[0],
+                         [("file", "tests/station-hooks/test-memory-lint.py")])
+        self.assertEqual(self.paths(["hooks/claude-code/manifest.json"])[0],
+                         [("suite", "skills/agent-cc-configs-sync")])
+        # the git dispatcher sits in hooks/ beside the agent hooks and maps to its own test
+        self.assertEqual(self.paths(["hooks/dispatch"])[0], [("file", "tests/station-hooks/test-git-dispatch.py")])
 
     def test_docs_run_nothing_but_a_skill_md_gets_the_description_check(self):
         self.assertEqual(self.paths(["skills/alpha/references/notes.md"])[0], [])

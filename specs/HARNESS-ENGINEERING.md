@@ -90,6 +90,10 @@ These harnesses are read for reference and not installed. B.6 covers them:
 - the OpenHands SDK, source at `ce9206ef`;
 - Hermes Agent, source at `22facbc2`.
 
+These are read for reference and covered elsewhere in the corpus (2026-12-02):
+- nod (n8n), source at `7539e18`. It is a personal agent on Pi's runtime, read for its action gate, vault and memory write path (corpus B.7).
+- Harness² (Google), source at `6868817`. It is a harness self-improvement method that runs over OpenCode or Codex (corpus H.1).
+
 A self-built harness gets its own folder and a row here once it installs and runs on a station.
 Until then, its design lives in its own repo.
 
@@ -164,6 +168,13 @@ A runtime can reuse its cached computation only for a prefix that is byte-identi
   - `rg --pre=COMMAND` runs a program, `git diff --output=<file>` writes anywhere, and `git -c` sets config.
   - The shell expands `$x` and globs after the gate has inspected the words.
   - Run allowlisted commands without a shell, or sandbox them.
+- **A model action gate is a layer above the sandbox, not a substitute for it** (nod, corpus B.7).
+  - The checker sees only the user's own words and the proposed call, never the transcript or tool output.
+  - It must cite one of those words, and the harness verifies that citation.
+  - On any failure it asks the user in a live turn and refuses in unattended work.
+  - A confirmation is bound to the exact arguments and is used once.
+  - By default nod runs the checker on the agent's own model. Use a different model where memory allows.
+- **Keep secrets out of the model's hands.** The model names a stored credential by id, and the harness fills it outside the loop and redacts known values from every result (nod).
 - **Confine writes** to workspace roots.
 - **Own every process.** Run each command in its own process group with a timeout and an output cap, and kill the group on timeout or cancel ([process lifecycle](../skills/skill-authoring/references/process-lifecycle.md)).
 - **Treat retrieved content as data.** Wrap memory, documents and web content in a labeled block. Hermes also scans rules files for prompt injection.

@@ -4,7 +4,9 @@ end in a temp home, idempotence, the not-installed skip and the agreement of
 every specs/<harness>/seed.json row with that spec's Seeding table.
 Run: python3 -m unittest discover -s skills/agent-cc-configs-sync/tests -v
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -23,6 +25,18 @@ spec = importlib.util.spec_from_file_location("seed", SCRIPT)
 seed = importlib.util.module_from_spec(spec)
 sys.modules["seed"] = seed
 spec.loader.exec_module(seed)
+
+sys.path.insert(0, str(REPO / "tests"))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+
+def load_staged_module(name: str):
+    """A hook loaded from the station-shaped stage, where its helpers sit beside it."""
+    path = stage_hook(name)
+    mod_spec = importlib.util.spec_from_file_location(f"staged_{path.stem}", path)
+    module = importlib.util.module_from_spec(mod_spec)
+    mod_spec.loader.exec_module(module)
+    return module
 
 
 def run(*args):
@@ -48,7 +62,7 @@ class Prerequisites(unittest.TestCase):
 
     def test_each_prerequisite_in_place_reads_ok(self):
         env = dict(os.environ, HOME=str(self.home))
-        subprocess.run(["git", "config", "--global", "core.hooksPath", str(REPO / "hooks" / "git")],
+        subprocess.run(["git", "config", "--global", "core.hooksPath", str(REPO / "hooks")],
                        env=env, check=True, timeout=30)
         subprocess.run(["git", "config", "--global", "safe.bareRepository", "explicit"],
                        env=env, check=True, timeout=30)
@@ -64,6 +78,24 @@ class Prerequisites(unittest.TestCase):
         subprocess.run(["git", "config", "--global", "core.hooksPath", str(self.home)],
                        env=env, check=True, timeout=30)
         self.assertFalse(self.states()["station git hooks (sanitize gate on commit and push)"])
+
+    def test_hooks_on_the_old_folder_say_git_runs_none_and_name_the_fix(self):
+        env = dict(os.environ, HOME=str(self.home))
+        subprocess.run(["git", "config", "--global", "core.hooksPath", str(REPO / "hooks" / "git")],
+                       env=env, check=True, timeout=30)
+        rows = {name: (ok, why) for name, ok, why in seed.prerequisites(self.home, REPO)}
+        ok, why = rows["station git hooks (sanitize gate on commit and push)"]
+        self.assertFalse(ok)
+        self.assertIn("hooks/git moved, so git runs no hooks; run sh ", why)
+        self.assertTrue(why.endswith("/hooks/install-git-hooks.sh --force"), why)
+        # the daily drift check relays the printed row whole: the command must survive its cap
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            seed.print_prerequisites(self.home, REPO)
+        drift = load_staged_module("seed_drift_check.py")
+        relayed = [line for line in drift.action_lines(out.getvalue()) if "station git hooks" in line]
+        self.assertEqual(len(relayed), 1, out.getvalue())
+        self.assertTrue(relayed[0].endswith("install-git-hooks.sh --force"), relayed[0])
 
     def test_implicit_bare_repositories_allowed_is_missing(self):
         env = dict(os.environ, HOME=str(self.home))
@@ -351,6 +383,165 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("unknown harness", r.stderr)
 
 
+class PlanCheck(unittest.TestCase):
+    """plan --check: 0 on a station in parity, 1 for each kind of drift, 3 on an error.
+    One fake station is seeded once; each case breaks one thing, checks, and puts it back.
+    Cases that concern one row pass --element, which keeps them off the slower full plan."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.home = Path(tempfile.mkdtemp(prefix="seed-check-")).resolve()
+        h = cls.home
+        (h / ".agents" / "skills" / "demo").mkdir(parents=True)     # sync-skills.sh reads $HOME/.agents
+        (h / ".agents" / "skills" / "demo" / "SKILL.md").write_text("---\nname: demo\ndescription: d\n---\n")
+        (h / ".agents" / "agents").mkdir()
+        (h / ".agents" / "commands").mkdir()
+        (h / ".claude").mkdir()
+        (h / ".claude" / "settings.json").write_text('{\n  "model": "opus"\n}\n')
+        env = dict(os.environ, HOME=str(h))
+        for key, value in (("core.hooksPath", str(REPO / "hooks")), ("safe.bareRepository", "explicit")):
+            subprocess.run(["git", "config", "--global", key, value], env=env, check=True, timeout=30)
+        (h / ".claude-mem").mkdir()
+        (h / ".claude-mem" / "settings.json").write_text(json.dumps({"CLAUDE_MEM_LOCAL_API_TOKEN": "x" * 8}))
+        (h / ".claude" / "private").mkdir()
+        (h / ".claude" / "private" / "identifier-terms.txt").write_text("zorbulate\n")
+        cls.which = seed.shutil.which
+        seed.shutil.which = lambda name: None       # no local-security on the fake station
+        rc, out = cls.seed("apply", "--force")
+        if rc != 0:
+            raise AssertionError(f"fixture apply failed ({rc}):\n{out}")
+
+    @classmethod
+    def tearDownClass(cls):
+        seed.shutil.which = cls.which
+        shutil.rmtree(cls.home, ignore_errors=True)
+
+    @classmethod
+    def seed(cls, verb, *args):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = seed.main([verb, "--harness", "claude-code", "--home", str(cls.home), "--repo", str(REPO), *args])
+        return rc, buf.getvalue()
+
+    def check(self, *args):
+        return self.seed("plan", "--check", *args)
+
+    def broken(self, path: Path, change):
+        """Apply `change` to path for this case only; the original bytes and mode come back after."""
+        data, mode = path.read_bytes(), path.stat().st_mode
+        self.addCleanup(os.chmod, path, mode)
+        self.addCleanup(path.write_bytes, data)
+        change(path)
+
+    def test_a_station_in_parity_exits_0(self):
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("check: nothing to do", out)
+        self.assertIn("link ok", out)
+        self.assertNotIn("DRY: ", out)
+
+    def test_each_kind_of_drift_exits_1_and_names_its_row(self):
+        h = self.home
+        cases = [
+            ("absent COPY", h / ".claude/keybindings.json", lambda p: p.unlink(), "Keybindings"),
+            ("FRAGMENT key", h / ".claude/settings.json",
+             lambda p: p.write_text(p.read_text().replace('"autoUpdatesChannel": "latest"',
+                                                          '"autoUpdatesChannel": "stable"')),
+             "Permissions and settings"),
+            ("POINTER differs", h / ".claude/CLAUDE.md", lambda p: p.write_text("# mine\n"), "Rules"),
+        ]
+        for name, path, change, element in cases:
+            with self.subTest(name):
+                data, mode = path.read_bytes(), path.stat().st_mode
+                try:
+                    change(path)
+                    rc, out = self.check("--element", element)
+                finally:
+                    path.write_bytes(data)
+                    path.chmod(mode & 0o777)
+                self.assertEqual(rc, 1, out)
+                self.assertIn(f"check: needs action: {element}", out)
+
+    def test_a_retired_rule_left_on_the_station_exits_1_and_is_never_removed(self):
+        settings = self.home / ".claude/settings.json"
+
+        def add_retired(p):
+            doc = json.loads(p.read_text())
+            doc["permissions"]["deny"].append("Grep(**/.env)")
+            p.write_text(json.dumps(doc))
+        self.broken(settings, add_retired)
+        rc, out = self.check("--element", "Permissions and settings")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("retired rules still present, remove by hand: deny Grep(**/.env)", out)
+        rc, out = self.seed("apply", "--element", "Permissions and settings")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Grep(**/.env)", json.loads(settings.read_text())["permissions"]["deny"])
+
+    def test_retired_rules_must_be_a_deny_or_ask_list_of_strings(self):
+        for bad in ({"allow": ["X"]}, {"deny": []}, {"deny": "Grep(x)"}, {"deny": [""]}, []):
+            with self.subTest(bad=bad):
+                repo = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, repo)
+                (repo / "specs" / "claude-code").mkdir(parents=True)
+                (repo / "specs" / "claude-code" / "seed.json").write_text(json.dumps({
+                    "schema": 1, "harness": "claude-code", "rows": [{
+                        "element": "S", "shape": "FRAGMENT", "path": "~/.claude/settings.json", "format": "json",
+                        "keys": {"model": "x"}, "retired_rules": bad}]}))
+                with self.assertRaises(seed.SeedError) as cm:
+                    seed.load_table(repo, "claude-code")
+                self.assertIn("retired_rules is a json FRAGMENT's", str(cm.exception))
+
+    def test_a_missing_link_exits_1(self):
+        link = self.home / ".claude/skills/demo"
+        target = os.readlink(link)
+        link.unlink()
+        self.addCleanup(os.symlink, target, link)
+        rc, out = self.check("--element", "Skills")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 link global", out)
+
+    def test_a_missing_or_retired_hook_file_exits_1(self):
+        hooks = self.home / ".claude/hooks"
+        victim = hooks / "guard-rm.sh"
+        data, mode = victim.read_bytes(), victim.stat().st_mode & 0o777
+        victim.unlink()
+        try:
+            rc, out = self.check("--element", "Hooks")
+        finally:
+            victim.write_bytes(data)
+            victim.chmod(mode)
+        self.assertEqual((rc, "copy     guard-rm.sh" in out), (1, True), out)
+
+        ledger = hooks / ".seed-hooks.json"
+        doc = json.loads(ledger.read_text())
+        self.broken(ledger, lambda p: p.write_text(json.dumps(dict(doc, files=doc["files"] + ["gone.py"]))))
+        (hooks / "gone.py").write_text("# retired\n")
+        self.addCleanup((hooks / "gone.py").unlink)
+        rc, out = self.check("--element", "Hooks")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("retired  gone.py", out)
+
+    def test_a_missing_prerequisite_exits_1(self):
+        terms = self.home / ".claude/private/identifier-terms.txt"
+        self.broken(terms, lambda p: p.unlink())
+        rc, out = self.check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("check: needs action: prerequisites", out)
+
+    def test_an_error_exits_3_never_1(self):
+        settings = self.home / ".claude/settings.json"
+        self.broken(settings, lambda p: p.write_text("{ not json"))
+        rc, out = self.check("--element", "Permissions and settings")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("does not parse", out)
+
+    def test_check_is_refused_on_apply(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as cm:
+            seed.main(["apply", "--check", "--home", str(self.home)])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("unrecognized arguments: --check", err.getvalue())
+
+
 class StationStateIsNeverLostSilently(unittest.TestCase):
     """Review fixes: whole-value writes name what they drop, deny lists only
     grow, a symlinked station file is written through, --key narrows a row,
@@ -392,29 +583,72 @@ class StationStateIsNeverLostSilently(unittest.TestCase):
         self.assertIn("autoUpdatesChannel", r.stdout)
         self.assertNotIn("SECRETVALUE", r.stdout)
 
+    def fake_repo(self, rows, files=()):
+        """A repo holding only a claude-code seed table, for rows the real seed does not carry."""
+        repo = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, repo)
+        (repo / "specs" / "claude-code").mkdir(parents=True)
+        (repo / "specs" / "claude-code" / "seed.json").write_text(
+            json.dumps({"schema": 1, "harness": "claude-code", "rows": rows}))
+        for rel in files:
+            (repo / rel).write_text("#!/bin/sh\nexit 0\n")
+        return repo
+
+    def run_in(self, repo, *args):
+        return subprocess.run([sys.executable, str(SCRIPT), *args, "--harness", "claude-code", "--force",
+                               "--repo", str(repo)], text=True, capture_output=True)
+
     def test_home_relative_fragment_values_land_absolute(self):
+        repo = self.fake_repo([{"element": "Settings", "shape": "FRAGMENT", "path": "~/.claude/settings.json",
+                                "format": "json", "keys": {"env": {"TOOL_DIR": "~/.tool/bin"}}}])
         home = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, home)
         (home / ".claude").mkdir()
         (home / ".claude" / "settings.json").write_text("{}")
-        r = run("apply", "--harness", "claude-code", "--force", "--key", "env", "--home", str(home))
+        r = self.run_in(repo, "apply", "--home", str(home))
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         env = json.loads((home / ".claude" / "settings.json").read_text())["env"]
-        self.assertEqual(env["CLAUDE_MEM_CHROMA_UVX_PATH"], str(home.resolve() / ".claude-mem" / "bin"))
-        r = run("plan", "--harness", "claude-code", "--force", "--key", "env", "--home", str(home))
+        self.assertEqual(env["TOOL_DIR"], str(home.resolve() / ".tool" / "bin"))
+        r = self.run_in(repo, "plan", "--home", str(home))
         self.assertIn("keys in parity", r.stdout)
 
-    def test_copy_mode_is_set_and_checked(self):
+    def test_unknown_element_is_a_usage_error_that_writes_nothing(self):
         home = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, home)
         (home / ".claude").mkdir()
-        el = "claude-mem uvx wrapper"
-        r = run("apply", "--harness", "claude-code", "--force", "--element", el, "--home", str(home))
+        # The label plan prints for a row with "also" is not its element name.
+        for harness in ("claude-code", "all"):
+            r = run("apply", "--harness", harness, "--element", "Rules", "--element", "Skills (also Subagents, Commands)",
+                    "--home", str(home))
+            self.assertEqual(r.returncode, 2, r.stderr + r.stdout)
+            self.assertIn("Skills (also Subagents, Commands)", r.stderr)
+            self.assertIn("valid for --harness", r.stderr)
+            self.assertEqual(r.stdout, "")
+        self.assertFalse((home / ".claude" / "CLAUDE.md").exists())   # the valid Rules row did not run either
+
+    def test_a_mistyped_harness_is_named_before_the_element(self):
+        r = run("plan", "--harness", "claud-code", "--element", "Rules", "--home", tempfile.mkdtemp())
+        self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
+        self.assertIn("unknown harness claud-code", r.stderr)
+
+    def test_element_from_another_harness_is_accepted_under_all(self):
+        home = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, home)
+        r = run("plan", "--harness", "all", "--element", "Rules", "--home", str(home))
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        w = home / ".claude-mem" / "bin" / "uvx"
+
+    def test_copy_mode_is_set_and_checked(self):
+        repo = self.fake_repo([{"element": "Tool", "shape": "COPY", "path": "~/.tool/bin/run",
+                                "source": "run.sh", "mode": "0755"}], files=["run.sh"])
+        home = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, home)
+        (home / ".claude").mkdir()
+        r = self.run_in(repo, "apply", "--home", str(home))
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        w = home / ".tool" / "bin" / "run"
         self.assertEqual(w.stat().st_mode & 0o777, 0o755)
         w.chmod(0o644)
-        r = run("plan", "--harness", "claude-code", "--force", "--element", el, "--home", str(home))
+        r = self.run_in(repo, "plan", "--home", str(home))
         self.assertIn("in parity but mode 0644, seed sets 0755", r.stdout)
-        run("apply", "--harness", "claude-code", "--force", "--element", el, "--home", str(home))
+        r = self.run_in(repo, "plan", "--check", "--home", str(home))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("check: needs action: Tool", r.stdout)
+        self.run_in(repo, "apply", "--home", str(home))
         self.assertEqual(w.stat().st_mode & 0o777, 0o755)
 
     def test_mode_outside_a_copy_row_is_refused(self):

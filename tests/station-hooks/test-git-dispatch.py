@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""End-to-end tests for the station git hook dispatcher (hooks/git/) and its installer.
+"""End-to-end tests for the station git hook dispatcher (hooks/dispatch) and its installer
+(hooks/install-git-hooks.sh).
 Run: python3 tests/station-hooks/test-git-dispatch.py
 
 Every repo here sets core.hooksPath in its own config and runs with git's global and
@@ -18,7 +19,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HOOKS = Path(__file__).resolve().parents[2] / "hooks" / "git"
+HOOKS = Path(__file__).resolve().parents[2] / "hooks"
 SECRET = "sk_live_" + "Ab3dEf6hIj9kLm2nOp5q"
 EMAIL = "someone" + "@" + "real-domain.io"
 
@@ -169,7 +170,7 @@ class TestCommit(DispatchCase):
         self.assertIn("content check did not run", r.stderr)
 
 
-MDKG = HOOKS.parents[1] / "skills" / "markdown-kg" / "scripts" / "markdown_kg.py"
+MDKG = HOOKS.parent / "skills" / "markdown-kg" / "scripts" / "markdown_kg.py"
 
 
 class TestDocsLinkCheck(DispatchCase):
@@ -265,7 +266,7 @@ class TestInstaller(unittest.TestCase):
         self.tmp.cleanup()
 
     def install(self, *args):
-        return subprocess.run(["sh", str(HOOKS / "install.sh"), *args], env=self.env,
+        return subprocess.run(["sh", str(HOOKS / "install-git-hooks.sh"), *args], env=self.env,
                               capture_output=True, text=True)
 
     def value(self):

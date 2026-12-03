@@ -150,7 +150,7 @@ because each one depends on the others:
 
 A spaced subsection inside a token section has no portable anchor; link its token section
 and name the subsection in text, as in "in
-[Troubleshooting](runbook.md#7-troubleshooting), under Connection errors". Notes that stay in the vault keep wikilinks. If it's unclear whether a note
+`[Troubleshooting](runbook.md#7-troubleshooting)`, under Connection errors". Notes that stay in the vault keep wikilinks. If it's unclear whether a note
 gets published, ask, or look for a repo `docs/` copy or a publishing step before choosing.
 
 **Embeds / transclusion**, `!` prefix. See [references/EMBEDS.md](references/EMBEDS.md):

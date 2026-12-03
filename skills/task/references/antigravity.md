@@ -16,7 +16,7 @@ called directly.
 
 ```
 task.py run antigravity --repo <path-in-repo> --allow <file> [--allow <file>...] --brief <file|->
-                        [--model gemini-4-argon] [--effort high] [--timeout 900] [--base HEAD]
+                        [--model gemini-4-carbon] [--effort high] [--timeout 900] [--base HEAD]
 task.py run antigravity --repo <path-in-repo> --read-only --brief <file|-> [--model ...]
 ```
 
@@ -32,13 +32,17 @@ task.py run antigravity --repo <path-in-repo> --read-only --brief <file|-> [--mo
   the brief so the model never needs a shell or a write: at agy 1.1.22 a headless
   tool denial ends the whole turn with an empty response, which the script reports
   as exit `4`; a pure read in plan mode works (probed 2026-10-10).
-- `--model` takes a model from `agy models`, bare (`gemini-4-argon`, the default)
-  with `--effort` (default `high`), or with its level suffix (`gemini-4-argon-high`),
+- `--model` takes a model from `agy models`, bare (`gemini-4-carbon`, the default)
+  with `--effort` (default `high`), or with its level suffix (`gemini-4-carbon-high`),
   in which case `--effort` is dropped: agy refuses a bare model without an effort
   and a level slug with one (probed 2026-10-10). At agy 1.4.2 `agy models` lists
   Gemini 4 Argon at `low`, `medium` and `high`, and both forms answered a read-only
   canary; `gemini-3.1-pro` is no longer listed and fails with exit `4` (probed
-  2026-10-19).
+  2026-10-19). On 2026-12-01 `agy models` no longer lists Argon; it lists Gemini 4
+  Neon (`low` to `xhigh`), Carbon (`low` to `high`) and Hydrogen (`low` to `xhigh`),
+  and the default moved to Carbon, which Google's models page calls "our strongest
+  reasoning model" (Argon is "our efficient Gemini 4 frontier reasoning model"; it
+  stays in Google's API but not in `agy models`).
 - **Write runs need a permission rule.** Headless agy auto-denies its own
   `write_file` tool unless `~/.gemini/antigravity-cli/settings.json` holds a
   `permissions.allow` rule for it. The script warns when no permissions block

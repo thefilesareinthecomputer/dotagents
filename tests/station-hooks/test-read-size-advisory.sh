@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 # Table-driven tests for the read-size-advisory PreToolUse hook.
-# Target: the repo's specs/claude-code/hooks/read-size-advisory.sh by default; HOOK_UNDER_TEST
+# Target: the repo's hooks/claude-code/read-size-advisory.sh, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST
 # points the run at a station copy such as ~/.claude/hooks/read-size-advisory.sh (per-machine, seeded from
 # SPEC-CLAUDE-CODE.md §8). Run: bash tests/station-hooks/test-read-size-advisory.sh
 # Exit 0 = all green; nonzero = failures listed.
 #
-# Contract: ADVISORY ONLY. Every path must resolve to "allow" (never block).
-# A "nudge" = allow + additionalContext; "silent" = no output (implicit allow).
+# Contract: ADVISORY ONLY. No path returns a permission decision, so the normal
+# permission flow decides; "allow" would skip the prompt.
+# A "nudge" = additionalContext with no decision; "silent" = no output.
 # It must fire ONLY on a whole-file Read of a file over the byte threshold.
 set -u
 
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-HOOK="${HOOK_UNDER_TEST:-$REPO/specs/claude-code/hooks/read-size-advisory.sh}"
+stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
+HOOK="${HOOK_UNDER_TEST:-$(python3 "$REPO/tests/hook_stage.py" --into "$stage" read-size-advisory.sh)}"
 [ -f "$HOOK" ] || { echo "FATAL: hook not found at $HOOK"; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq required"; exit 2; }
 
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" "$stage"' EXIT
 big="$tmp/big.txt"; small="$tmp/small.txt"
 # 120KB and 1KB - content is irrelevant, only size is read (via stat).
 head -c 122880 /dev/zero | tr '\0' 'x' > "$big"
@@ -31,9 +33,13 @@ outcome() {
   payload="$1"
   out="$(printf '%s' "$payload" | READ_ADVISORY_BYTES="${THRESH:-102400}" bash "$HOOK" 2>/dev/null)"
   [ -z "$out" ] && { echo "silent"; return; }
-  decision="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // "?"' 2>/dev/null)"
+  printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1 || { echo "MALFORMED"; return; }
+  # Any decision is a verdict, and "allow" skips the permission prompt.
+  if printf '%s' "$out" | jq -e '.hookSpecificOutput | objects | has("permissionDecision")' >/dev/null 2>&1; then
+    decision="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')"
+    echo "BLOCK($decision)"; return
+  fi
   ctx="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null)"
-  if [ "$decision" != "allow" ]; then echo "BLOCK($decision)"; return; fi
   [ -n "$ctx" ] && echo "nudge" || echo "silent"
 }
 

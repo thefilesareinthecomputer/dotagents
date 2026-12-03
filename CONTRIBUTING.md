@@ -48,7 +48,8 @@ remove an entry.
 ## Verification
 
 Say how you checked it. Per-skill suites live in `skills/<name>/tests/`, station
-hooks in `tests/station-hooks/`. A new or reworded `description` needs a trigger
+hooks in `tests/station-hooks/`. `python3 tests/run_all.py` runs every suite and
+must exit 0; `--only <name>` runs the ones your change touches. A new or reworded `description` needs a trigger
 eval run through skill-authoring's `scripts/trigger_eval.py` (or `trigger_ab.py`
 for a changed one); report recall and precision. Edits to `sync-skills.sh` need a `--dry-run` transcript.
 

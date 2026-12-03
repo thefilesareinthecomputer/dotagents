@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the cmon_nudge.py SessionStart/UserPromptSubmit hook.
-Target: the repo's specs/claude-code/hooks/cmon_nudge.py by default; HOOK_UNDER_TEST points
+Target: the repo's hooks/claude-code/cmon_nudge.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points
 the run at a station copy such as ~/.claude/hooks/cmon_nudge.py (seeded per SPEC-CLAUDE-CODE.md §8).
 Run: python3 tests/station-hooks/test-cmon-nudge.py   (or via unittest discover)
 
@@ -20,7 +20,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or Path(__file__).resolve().parents[2] / "specs" / "claude-code" / "hooks" / "cmon_nudge.py")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("cmon_nudge.py"))
 
 
 def row(kind: str, content, sidechain: bool = False) -> str:

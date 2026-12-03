@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the memory_pressure_gate.py hook.
-Target: the repo's hooks/memory_pressure_gate.py by default; HOOK_UNDER_TEST points
+Target: the repo's hooks/claude-code/memory_pressure_gate.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points
 the run at a station copy such as ~/.claude/hooks/memory_pressure_gate.py.
 Run: python3 tests/station-hooks/test-memory-pressure-gate.py   (or via unittest discover)
 
@@ -18,8 +18,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HOOK = Path(os.environ.get("HOOK_UNDER_TEST")
-            or Path(__file__).resolve().parents[2] / "hooks" / "memory_pressure_gate.py")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("memory_pressure_gate.py"))
 
 
 class GateCase(unittest.TestCase):

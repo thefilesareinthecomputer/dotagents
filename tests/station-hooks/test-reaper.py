@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the reaper.py SessionStart hook and its --report mode.
-Target: the repo's hooks/reaper.py by default; HOOK_UNDER_TEST points the run at a station
+Target: the repo's hooks/claude-code/reaper.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a station
 copy such as ~/.claude/hooks/reaper.py.
 Run: python3 tests/station-hooks/test-reaper.py   (or via unittest discover)
 
@@ -24,7 +24,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or Path(__file__).resolve().parents[2] / "hooks" / "reaper.py")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hook_stage import hook as stage_hook  # noqa: E402
+
+TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("reaper.py"))
 UID = os.getuid()
 HOME = str(Path.home())
 # Stand-in secrets in the detector's all-x placeholder form, written into LISTING below.

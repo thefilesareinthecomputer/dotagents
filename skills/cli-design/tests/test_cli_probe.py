@@ -176,6 +176,147 @@ class NoColor(unittest.TestCase):
         self.assertEqual(statuses(proc)["no-color"], "pass")
 
 
+class DocCommandLines(unittest.TestCase):
+    def lines(self, text, subs=()):
+        return list(cli_probe.doc_command_lines(text, "tool.py", subs))
+
+    def test_fenced_line_stops_at_pipe_redirect_and_comment(self):
+        got = self.lines("```\npython3 x/tool.py run --a | grep --b > f  # --c\n```\n")
+        self.assertEqual(len(got), 1)
+        self.assertTrue(got[0][2])
+        self.assertIn("--a", got[0][1])
+        self.assertNotIn("--b", got[0][1])
+        self.assertNotIn("--c", got[0][1])
+
+    def test_inline_span_names_the_program(self):
+        self.assertEqual(self.lines("Run `tool.py run --a` first.")[0][0], 1)
+
+    def test_a_similar_name_is_not_the_program(self):
+        self.assertEqual(self.lines("`mytool.py --a` and `tool.pyc --b`"), [])
+
+    def test_attached_separators_end_the_command(self):
+        for text in ("`tool.py --a; other --b`", "`tool.py --a|grep --b`",
+                     "`tool.py --a & other --b`", "`tool.py --a && other --b`"):
+            rest = self.lines(text)[0][1]
+            self.assertIn("--a", rest, text)
+            self.assertNotIn("--b", rest, text)
+
+    def test_a_long_whitespace_run_stays_fast(self):
+        import time
+        started = time.monotonic()
+        self.lines("```\ntool.py --a" + " " * 50000 + "x\n```\n")
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_a_placeholder_is_not_a_redirect(self):
+        rest = self.lines("`tool.py apply --element <row> --key K`")[0][1]
+        self.assertIn("--key", rest)
+
+    def test_tilde_fence_and_backslash_path(self):
+        got = self.lines("~~~\nscripts\\tool.py --a\n~~~\n")
+        self.assertEqual(len(got), 1)
+        self.assertIn("--a", got[0][1])
+
+    def test_doc_name_skips_trailing_flags_and_folders(self):
+        self.assertEqual(cli_probe.doc_name(["node", "bin/tool.js", "--verbose"]), "tool.js")
+        self.assertEqual(cli_probe.doc_name(["python3", "scripts\\tool.py"]), "tool.py")
+
+    def test_table_row_counts_only_for_a_named_subcommand(self):
+        row = "| `run [--a]` | runs |"
+        self.assertEqual(self.lines(row), [])
+        got = self.lines(row, subs=("run",))
+        self.assertEqual(len(got), 1)
+        self.assertFalse(got[0][2])
+
+
+class CheckDocUnits(unittest.TestCase):
+    def check(self, text, helps, name="tool.py"):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as handle:
+            handle.write(text)
+        self.addCleanup(os.remove, handle.name)
+        report = cli_probe.Report()
+        cli_probe.check_doc(report, handle.name, name, helps)
+        return report.results
+
+    def test_empty_help_skips_instead_of_failing_every_flag(self):
+        got = self.check("`tool.py --x`", [""])
+        self.assertEqual([r["status"] for r in got], ["skip"])
+
+    def test_an_unclosed_fence_warns(self):
+        got = self.check("```\ntool.py --a\n", ["usage: tool.py [--a]"])
+        self.assertIn("never closes", got[0]["detail"])
+        self.assertEqual(got[0]["status"], "warn")
+
+
+class SubChoicesUnit(unittest.TestCase):
+    def status(self, err, subs):
+        report = cli_probe.Report()
+        cli_probe.check_unknown_sub(report, cli_probe.Run([], 2, "", err, 0.1, False), subs)
+        return report.results[0]["status"]
+
+    def test_one_common_word_in_the_error_is_not_enough(self):
+        self.assertEqual(self.status("unknown command; see docs", ("see", "plan")), "warn")
+
+    def test_every_named_subcommand_listed_passes(self):
+        self.assertEqual(self.status("invalid choice (choose from 'see', 'plan')", ("see", "plan")), "pass")
+
+
+class DocsAndChoices(unittest.TestCase):
+    def probe(self, doc):
+        return run_probe("--json", "--sub", "list", "--doc", os.path.join(FIXTURES, doc),
+                         "--", *fixture("good_cli.py"))
+
+    def test_a_doc_that_matches_the_help_passes(self):
+        proc = self.probe("good_doc.md")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        results = json.loads(proc.stdout)["results"]
+        doc = [r for r in results if r["check"] == "doc-flags"]
+        self.assertEqual([r["status"] for r in doc], ["pass"])
+        self.assertIn("3 command lines", doc[0]["detail"])
+
+    def test_a_stale_flag_on_a_named_line_fails_and_on_a_row_warns(self):
+        proc = self.probe("stale_doc.md")
+        self.assertEqual(proc.returncode, 1)
+        doc = [r for r in json.loads(proc.stdout)["results"] if r["check"] == "doc-flags"]
+        self.assertEqual([r["status"] for r in doc], ["fail", "warn"], doc)
+        self.assertIn("--port at stale_doc.md:4", doc[0]["detail"])
+        self.assertIn("--tide-table at stale_doc.md:9", doc[1]["detail"])
+        self.assertIn("may belong to another program", doc[1]["detail"])
+
+    def test_a_doc_that_never_runs_the_program_warns(self):
+        proc = run_probe("--json", "--doc", os.path.join(FIXTURES, "good_doc.md"),
+                         "--", *fixture("tty_color_cli.py"))
+        self.assertEqual(statuses(proc)["doc-flags"], "warn")
+
+    def test_help_on_stderr_skips_the_doc_check(self):
+        proc = run_probe("--json", "--doc", os.path.join(FIXTURES, "good_doc.md"),
+                         "--", *fixture("bad_cli.py"))
+        self.assertEqual(statuses(proc)["doc-flags"], "skip")
+
+    def test_a_missing_doc_is_a_usage_error(self):
+        proc = run_probe("--doc", os.path.join(FIXTURES, "nope.md"), "--", *fixture("good_cli.py"))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--doc: no file at", proc.stderr)
+        self.assertEqual(proc.stdout, "")
+
+    def test_unknown_subcommand_lists_the_valid_ones(self):
+        self.assertEqual(statuses(self.probe("good_doc.md"))["sub-choices"], "pass")
+
+    def sub_choices(self, proc):
+        return next(r for r in json.loads(proc.stdout)["results"] if r["check"] == "sub-choices")
+
+    def test_unknown_subcommand_accepted_warns(self):
+        got = self.sub_choices(run_probe("--json", "--sub", "run", "--", *fixture("tty_color_cli.py")))
+        self.assertEqual(got["status"], "warn")
+        self.assertIn("exited 0", got["detail"])
+
+    def test_refusal_without_the_valid_names_warns(self):
+        # good_cli lists `list`, not the `dump` the caller asked about.
+        got = self.sub_choices(run_probe("--json", "--sub", "dump", "--", *fixture("good_cli.py")))
+        self.assertEqual(got["status"], "warn")
+        self.assertIn("without listing", got["detail"])
+
+
 class ProbeUsage(unittest.TestCase):
     def test_no_command_is_a_usage_error(self):
         proc = run_probe()

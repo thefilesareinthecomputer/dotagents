@@ -2,7 +2,7 @@
 """seed-hooks: write one harness's native hook wiring from the hook manifests.
 
 Reads the central manifest (hooks/manifest.json) plus the harness's own
-(specs/<harness>/hooks/manifest.json), copies the scripts of both folders flat
+(hooks/<harness>/manifest.json), copies the scripts of both folders flat
 into the harness's hooks folder, and merges the managed wiring entries into the
 harness's wiring file: Claude Code's settings.json `hooks` key, Codex's
 hooks.json. Diff first; nothing is written without `apply`. Only entries the
@@ -10,12 +10,14 @@ manifests name or a previous run installed are ever touched; anything the user
 added by hand stays in place.
 
 Commands
-  plan   --harness H [--home DIR]   diff the files and the wiring, list every skip and its reason
+  plan   --harness H [--home DIR] [--check]   diff the files and the wiring, list every skip and its reason
   apply  --harness H [--home DIR]   write the plan (codex refuses until its capture fixture exists)
   render --harness H                print the generated wiring object
   seed   --harness claude-code      rewrite the hooks key of the repository seed settings.json
 
---home DIR stands in for the user's home (tests and dry runs); --repo DIR for
+plan --check exits 1 when the station needs action (a file to copy or update, a wiring
+change with effect, a retired file to remove by hand, a missing requirement), 0 when it
+needs none, and 3 on an error. --home DIR stands in for the user's home (tests and dry runs); --repo DIR for
 this repository. Stdlib only.
 """
 from __future__ import annotations
@@ -39,6 +41,17 @@ LEDGER_NAME = ".seed-hooks.json"
 # any README beside the hooks are rules for agents editing the repo, not
 # station files.
 SKIP_FILES = {"manifest.json", "__pycache__", "tests", ".DS_Store", LEDGER_NAME}
+# The git hooks share hooks/ with the agent hooks (both bind every harness) but are used in
+# place through core.hooksPath, never seeded: the dispatcher, its installer, and one link
+# per githooks(5) name. A new link to the dispatcher must be listed here (a test checks).
+GIT_HOOK_FILES = frozenset({
+    "dispatch", "install-git-hooks.sh",
+    "applypatch-msg", "commit-msg", "fsmonitor-watchman", "p4-changelist", "p4-post-changelist",
+    "p4-pre-submit", "p4-prepare-changelist", "post-applypatch", "post-checkout", "post-commit",
+    "post-index-change", "post-merge", "post-receive", "post-rewrite", "post-update", "pre-applypatch",
+    "pre-auto-gc", "pre-commit", "pre-merge-commit", "pre-push", "pre-rebase", "pre-receive",
+    "prepare-commit-msg", "reference-transaction", "sendemail-validate", "update",
+})
 SKIP_SUFFIXES = {".md"}
 INTERPRETERS = {".sh": "bash", ".py": "python3"}
 CODEX_FIXTURE = "hooks/tests/fixtures/codex.json"
@@ -116,20 +129,45 @@ def seed_files(folder: Path) -> list[Path]:
         names = [p.name for p in folder.iterdir()]
     return sorted(folder / n for n in set(names)
                   if "/" not in n and (folder / n).is_file()
-                  and n not in SKIP_FILES and not n.startswith(".")
+                  and n not in SKIP_FILES and n not in GIT_HOOK_FILES and not n.startswith(".")
                   and Path(n).suffix not in SKIP_SUFFIXES)
 
 
-def load_seeds(repo: Path, harness: str) -> tuple[list[dict], list[Path]]:
-    central = read_manifest(repo / "hooks" / "manifest.json", None)
-    own = read_manifest(repo / "specs" / harness / "hooks" / "manifest.json", harness)
-    files = seed_files(repo / "hooks") + seed_files(repo / "specs" / harness / "hooks")
+def harness_folders(repo: Path) -> list[Path]:
+    """Every harness's own hook folder: a real (not linked) subfolder of hooks/ holding a
+    manifest.json. The root's tests folder has none, so they are
+    not harnesses; a linked folder is never one, so a link cannot pull files from elsewhere."""
+    root = repo / "hooks"
+    return sorted(p for p in root.iterdir()
+                  if p.is_dir() and not p.is_symlink() and (p / "manifest.json").is_file()) \
+        if root.is_dir() else []
+
+
+def check_one_home(repo: Path) -> None:
+    """A hook file exists once in hooks/: in the root (every harness) or in one harness's
+    folder, never both and never two harnesses' folders. Every folder lands flat in a
+    station folder, so a second copy would be a silent overwrite."""
     seen: dict[str, Path] = {}
-    for f in files:
-        if f.name in seen:
-            raise SeedError(f"duplicate basename {f.name} in {seen[f.name].parent} and {f.parent}; "
-                            "both folders land flat in one station folder")
-        seen[f.name] = f
+    for folder in [repo / "hooks", *harness_folders(repo)]:
+        for f in seed_files(folder):
+            if f.name in seen:
+                raise SeedError(f"{f.name} is in both {seen[f.name].parent} and {f.parent}; a hook "
+                                "lives in exactly one folder of hooks/ (hooks/AGENTS.md)")
+            seen[f.name] = f
+
+
+def load_seeds(repo: Path, harness: str) -> tuple[list[dict], list[Path]]:
+    """The root's hooks (for every harness whose tests they pass) plus hooks/<harness>/."""
+    own_dir = repo / "hooks" / harness
+    if own_dir.is_symlink():
+        raise SeedError(f"{own_dir} is a link; a harness's hooks live in a real folder of hooks/")
+    if seed_files(own_dir) and not (own_dir / "manifest.json").is_file():
+        raise SeedError(f"{own_dir} holds hook files but no manifest.json; add the manifest "
+                        "(hooks/AGENTS.md) so its files are checked and wired")
+    check_one_home(repo)
+    central = read_manifest(repo / "hooks" / "manifest.json", None)
+    own = read_manifest(repo / "hooks" / harness / "manifest.json", harness)
+    files = seed_files(repo / "hooks") + seed_files(repo / "hooks" / harness)
     return central + own, files
 
 
@@ -447,7 +485,9 @@ def cmd_plan(args, write: bool) -> int:
         if not (repo / CODEX_FIXTURE).is_file():
             print(f"  note     no capture fixture at {CODEX_FIXTURE}; apply refuses until the probe lands")
     if not write:
-        return 0
+        # --check: retired files and missing requirements need the user even when apply has nothing to write.
+        needs_action = changed or bool(fplan["retired"]) or bool(missing)
+        return 1 if getattr(args, "check", False) and needs_action else 0
     if harness == "codex" and not (repo / CODEX_FIXTURE).is_file():
         print("refused: codex apply needs the capture fixture first", file=sys.stderr)
         return 3
@@ -509,6 +549,9 @@ def main(argv=None) -> int:
         p.add_argument("--repo", default=str(REPO))
         if name in ("plan", "apply"):
             p.add_argument("--home", default="~")
+        if name == "plan":
+            p.add_argument("--check", action="store_true",
+                           help="exit 1 when the station needs action, 0 when it needs none, 3 on an error")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "plan":
@@ -520,7 +563,13 @@ def main(argv=None) -> int:
         return cmd_seed(args)
     except SeedError as e:
         print(f"seed-hooks: {e}", file=sys.stderr)
-        return 1
+        return 3 if getattr(args, "check", False) else 1
+    except Exception as e:
+        if not getattr(args, "check", False):
+            raise
+        # A traceback exits 1, which --check reserves for "needs action".
+        print(f"seed-hooks: {type(e).__name__}: {e}", file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":

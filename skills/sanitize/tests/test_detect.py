@@ -320,9 +320,176 @@ class TestMessages(unittest.TestCase):
         self.assertEqual(found, {"project_folder", "work_item"})
 
 
+def ip4(*octets):
+    return ".".join(str(o) for o in octets)
+
+
+def colons(*groups):
+    return ":".join(groups)
+
+
+def dot(*labels):
+    return ".".join(labels)
+
+
+class TestNetworkShapes(unittest.TestCase):
+    """Addresses, MACs and host names. Every value is joined at runtime (module docstring)."""
+
+    def test_a_public_ipv4_address_is_caught_and_a_port_is_not_part_of_the_finding(self):
+        public = ip4(52, 1, 2, 3)
+        self.assertEqual(classes(f"the box is at {public}."), ["ip_address"])
+        text = f"curl http://{public}:8080/x"
+        [hit] = detect.find(text)
+        self.assertEqual(text[hit.start:hit.end], public)
+        self.assertEqual(classes(f"tailnet node {ip4(100, 101, 7, 9)}"), ["ip_address"])
+        # after a percent escape it is still an address
+        for text in ("http%3A%2F%2F" + public, "x%2f" + public, "q%3D" + public, "a%20" + public, f"build {public}"):
+            self.assertEqual(classes(text), ["ip_address"], text)
+        # a host name that spells the address with dashes, any case
+        for name in ("-".join(("ec2", "52", "1", "2", "3")) + ".compute-1.amazonaws.com",
+                     "-".join(("EC2", "52", "1", "2", "3")) + ".compute-1.amazonaws.com",
+                     "-".join(("c", "73", "1", "2", "3")) + ".hsd1.ca.comcast.net",
+                     "-".join(("52", "1", "2", "3")) + ".static.example.net"):
+            self.assertEqual(classes(name), ["ip_address"], name)
+        self.assertEqual(classes("-".join(("ip", "10", "0", "0", "5")) + ".ec2.internal"), ["host", "private_ip"])
+        self.assertEqual(classes("-".join(("release", "1", "2", "3", "4")) + ".zip"), [])   # a file name
+
+    def test_addresses_that_say_nothing_about_a_network_pass(self):
+        for value in (ip4(127, 0, 0, 1) + ":11434", ip4(0, 0, 0, 0), ip4(192, 0, 2, 10), ip4(198, 51, 100, 7),
+                      ip4(203, 0, 113, 99), ip4(8, 8, 8, 8), ip4(1, 1, 1, 1), ip4(169, 254, 169, 254),
+                      ip4(255, 255, 255, 0), ip4(10, 0, 0, 0) + "/8", ip4(100, 64, 0, 0) + "/10",
+                      ip4(224, 0, 0, 251), ip4(100, 100, 100, 100)):
+            self.assertEqual(classes(f"see {value} here"), [], value)
+
+    def test_a_version_string_or_a_longer_dotted_number_is_not_an_address(self):
+        for text in ("release v" + ip4(4, 2, 1, 7), "version " + ip4(10, 0, 19041, 1), "version " + ip4(10, 2, 3, 4),
+                     "readability-lxml " + ip4(0, 8, 4, 1), "oid " + ip4(1, 3, 6, 1) + ".4.1", "x" + ip4(52, 2, 3, 4),
+                     "pkg_" + ip4(52, 2, 3, 4)):
+            self.assertEqual(classes(text), [], text)
+
+    def test_a_private_address_is_its_own_class(self):
+        self.assertEqual(classes("nas at " + ip4(192, 168, 1, 20)), ["private_ip"])
+        self.assertEqual(classes("vm at " + ip4(10, 0, 0, 5)), ["private_ip"])
+        self.assertEqual(classes("subnet " + ip4(10, 0, 20, 0) + "/24"), ["private_ip"])
+
+    def test_ipv6(self):
+        self.assertEqual(classes("peer " + colons("2a01", "5", "6", "7", "", "2")), ["ip_address"])
+        self.assertEqual(classes("peer " + colons("2a01", "", "1")), ["ip_address"])   # short, but global unicast
+        self.assertEqual(classes("ula " + colons("fd12", "3456", "789a", "", "1")), ["private_ip"])
+        # Tailscale's IPv6 range sits inside the private-use block but names one node
+        self.assertEqual(classes("node " + colons("fd7a", "115c", "a1e0", "", "1234")), ["ip_address"])
+        self.assertEqual(classes("node " + colons("fd7a", "115c", "a1e0", "ab12", "4843", "cd96", "6258", "b240")),
+                         ["ip_address"])
+        # a full link-local address keeps its interface id, often built from the MAC
+        self.assertEqual(classes("ll " + colons("fe80", "", "1c2b", "3dff", "fe4e", "5f60")), ["ip_address"])
+        for text in ("doc " + colons("2001", "db8", "", "1"), "lo " + colons("", "", "1"), "at 10:30:00 today",
+                     "a[1" + colons("", "") + "2]", "gw " + colons("fe80", "", "1"), "std" + colons("", "") + "vector"):
+            self.assertEqual(classes(text), [], text)
+
+    def test_mac_address(self):
+        self.assertEqual(classes("en0 " + colons("3c", "22", "fb", "12", "34", "56")), ["mac_address"])
+        self.assertEqual(classes("en0 " + "-".join(("3c", "22", "fb", "12", "34", "56"))), ["mac_address"])
+        self.assertEqual(classes("port " + dot("3c22", "fb12", "3457")), ["mac_address"])   # Cisco's form
+        for value in (colons(*["00"] * 6), colons(*["ff"] * 6), colons("00", "00", "5e", "00", "53", "01"),
+                      dot("2024", "0101", "1200"), dot("dead", "beef", "cafe")):
+            self.assertEqual(classes("mac " + value), [], value)
+
+    def test_names_in_a_private_namespace(self):
+        for value in (dot("joes-mbp", "local"), dot("kitchen-pi", "home", "arpa"), dot("builder", "tail1234", "ts", "net"),
+                      dot("office-nas2", "lan"), dot("Ledger-Box", "internal"), dot("jane-laptop", "corp", "internal"),
+                      dot("jane-laptop", "git", "lan"), dot("nas", "tail1234", "ts", "net")):
+            self.assertEqual(classes(f"reach {value} now"), ["host"], value)
+        # inside a URL, with or without a port and a path
+        for url in ("https://" + dot("box", "tail1234", "ts", "net") + "/x", "http://" + dot("nas-2", "lan") + ":8080",
+                    "ssh://" + dot("joes-mbp", "local") + ":22/repo"):
+            self.assertEqual(classes(url), ["host"], url)
+        # a git remote is also an email shape; the host still blocks
+        self.assertIn("host", classes("git" + AT + dot("box", "tail1234", "ts", "net") + ":r"))
+
+    def test_a_percent_encoded_host_is_found_and_never_crashes_the_detector(self):
+        from urllib.parse import quote
+        encoded = "u=" + quote("https://" + dot("box", "tail1234", "ts", "net") + "/", safe="").replace(".", "%2E")
+        self.assertIn("host", classes(encoded))
+        # a generic name after an encoded `//` passes, and no match starts inside the escape
+        self.assertEqual(classes("http%3A%2F%2F" + dot("db", "internal") + "%3A5432"), [])
+        self.assertEqual(classes("http%3A%2F%2F" + dot("office-nas2", "lan") + "%3A5432"), ["host"])
+        self.assertTrue(all(not detect.allowed(h, encoded) for h in detect.find(encoded, allow=False)
+                            if h.rule == "encoded"))
+        for text in ("reach nas.lan now", "db.internal:5432", "host.docker.internal", "model-runner.docker.internal",
+                     "api.default.svc.cluster.local", "threading.local() here", "settings.local.json",
+                     "~/.local/state/x", "printer.home.arpa", "the .local suffix"):
+            self.assertEqual(classes(text), [], text)
+
+    def test_the_machines_own_names_only_where_a_host_goes(self):
+        with mock.patch.object(detect, "MACHINE_NAMES_OVERRIDE", frozenset({"atlas"})):
+            for text in ("ssh atlas", "me" + AT + "atlas", "http://atlas:8080/", "atlas:22", "Host atlas",
+                         "HostName Atlas", dot("atlas", "local"), "scp f atlas:/tmp/x", "rsync -a atlas:~/x .",
+                         "Host: atlas", "host: atlas", "HOST=atlas", "--host atlas", "ssh -p 22 atlas",
+                         "ssh -i key -p 22 me" + AT + "atlas", '{"host": "atlas"}', 'host: "atlas"',
+                         "hostname: atlas", "HOSTNAME=atlas", "host:  atlas", "ProxyJump atlas",
+                         "ssh -oPort=22 atlas", "ssh -p22 atlas", "ssh -- atlas", "remote_host: atlas",
+                         "HOST_NAME=atlas"):
+                found = {(h.cls, h.rule) for h in detect.find(text)}
+                self.assertIn(("host", "machine"), found, text)
+            for text in ("the atlas of maps", "atlas-two:22", "atlases", "my.atlas:9", AT + "atlas",
+                         "'" + AT + "atlas/ui'", "ssh into the atlas room", "open atlas://settings",
+                         "the host is atlas", "hostatlas"):
+                self.assertEqual(classes(text), [], text)
+        with mock.patch.object(detect, "MACHINE_NAMES_OVERRIDE", frozenset()):
+            self.assertEqual(classes("ssh atlas"), [])
+
+    def test_machine_names_are_read_and_a_failed_read_is_said(self):
+        import io
+        detect._probed_machine_names.cache_clear()
+        self.addCleanup(detect._probed_machine_names.cache_clear)
+        darwin = (mock.patch.object(detect.sys, "platform", "darwin"),
+                  mock.patch.object(detect.os.path, "exists", return_value=True))
+        with darwin[0], darwin[1], mock.patch.object(detect.socket, "gethostname", return_value="Atlas-2.example.org"), \
+                mock.patch.object(detect.subprocess, "run",
+                                  side_effect=[mock.Mock(returncode=0, stdout="atlas-bonjour\n"),
+                                               detect.subprocess.TimeoutExpired("scutil", 2)]), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(detect._probed_machine_names(), frozenset({"atlas-2", "atlas-bonjour"}))
+        self.assertIn("could not read the machine's ComputerName (TimeoutExpired)", err.getvalue())
+        detect._probed_machine_names.cache_clear()
+        darwin = (mock.patch.object(detect.sys, "platform", "darwin"),
+                  mock.patch.object(detect.os.path, "exists", return_value=True))
+        with darwin[0], darwin[1], mock.patch.object(detect.socket, "gethostname", return_value="localhost"), \
+                mock.patch.object(detect.subprocess, "run",
+                                  side_effect=[mock.Mock(returncode=1, stdout=""),
+                                               mock.Mock(returncode=0, stdout="Some Person's Mac\n")]), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            # localhost, an unread name and a name that is not a host label are dropped
+            self.assertEqual(detect._probed_machine_names(), frozenset())
+        self.assertIn("could not read the machine's LocalHostName (exit 1)", err.getvalue())
+        self.assertIn("no usable machine name was found", err.getvalue())
+        # the scutil call decodes as UTF-8 whatever the locale, so a curly apostrophe cannot raise
+        detect._probed_machine_names.cache_clear()
+        with mock.patch.object(detect.sys, "platform", "darwin"), \
+                mock.patch.object(detect.os.path, "exists", return_value=True), \
+                mock.patch.object(detect.socket, "gethostname", return_value="atlas"), \
+                mock.patch.object(detect.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="atlas\n")) as run:
+            detect._probed_machine_names()
+        self.assertEqual({(c.kwargs["encoding"], c.kwargs["errors"]) for c in run.call_args_list}, {("utf-8", "replace")})
+
+    def test_commit_messages_carry_the_network_classes(self):
+        found = {h.cls for h in detect.find_message("deploy to " + ip4(52, 1, 2, 3) + " and " + dot("joes-mbp", "local"))}
+        self.assertEqual(found, {"ip_address", "host"})
+
+
 class TestSeverity(unittest.TestCase):
     def hit(self, cls, rule="shape"):
         return detect.Hit(0, 1, cls, rule)
+
+    def test_network_classes(self):
+        for cls in ("ip_address", "mac_address", "host"):
+            self.assertEqual(detect.severity("gate", self.hit(cls)), "block", cls)
+            self.assertEqual(detect.severity("gate", self.hit(cls), "skills/x/SKILL.md"), "block", cls)
+            self.assertEqual(detect.severity("gate", self.hit(cls), "tasks/plan.md"), "warn", cls)
+            self.assertEqual(detect.severity("publish", self.hit(cls)), "block", cls)
+            self.assertEqual(detect.severity("review", self.hit(cls)), "block", cls)
+        self.assertEqual(detect.severity("gate", self.hit("private_ip")), "warn")
+        self.assertIsNone(detect.severity("publish", self.hit("private_ip")))
 
     def test_gate(self):
         self.assertEqual(detect.severity("gate", self.hit("secret")), "block")

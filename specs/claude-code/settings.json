@@ -6,10 +6,8 @@
     "DISABLE_ERROR_REPORTING": "1",
     "DISABLE_FEEDBACK_COMMAND": "1",
     "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
-    "DISABLE_NON_ESSENTIAL_MODEL_CALLS": "1",
     "CLAUDE_MEM_TELEMETRY": "false",
-    "DO_NOT_TRACK": "1",
-    "CLAUDE_MEM_CHROMA_UVX_PATH": "~/.claude-mem/bin"
+    "DO_NOT_TRACK": "1"
   },
   "attribution": {
     "commit": "",
@@ -47,6 +45,7 @@
       "Bash(*task.py*antigravity*)",
       "Bash(*task.py*tryout*run*)",
       "Bash(*harness_bench.py*run*)",
+      "Bash(*lesson_entry.py*--write*)",
       "Bash(*task.py*apply*)",
       "Bash(git push*)",
       "Bash(git -C * push*)",
@@ -58,11 +57,8 @@
       "Read(**/.env.*)",
       "Edit(**/.env)",
       "Edit(**/.env.*)",
-      "Grep(**/.env)",
-      "Grep(**/.env.*)",
       "Read(~/.claude/private/**)",
       "Edit(~/.claude/private/**)",
-      "Grep(~/.claude/private/**)",
       "Read(/private/**)",
       "Edit(/private/**)",
       "Edit(~/.claude/state/**)",
@@ -88,11 +84,6 @@
           },
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/guard-private.sh",
-            "timeout": 10
-          },
-          {
-            "type": "command",
             "command": "bash ~/.claude/hooks/ask-clipboard-reads.sh",
             "timeout": 10
           },
@@ -104,6 +95,11 @@
           {
             "type": "command",
             "command": "python3 ~/.claude/hooks/background_guard.py",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/test_output_guard.py",
             "timeout": 5
           },
           {
@@ -129,7 +125,17 @@
         ]
       },
       {
-        "matcher": "Read|Write|Edit|MultiEdit|NotebookEdit|Update|Create|Bash|Grep|Glob",
+        "matcher": "Bash|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ~/.claude/hooks/guard-private.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Read|Write|Edit|MultiEdit|NotebookEdit|Bash|Grep|Glob",
         "hooks": [
           {
             "type": "command",
@@ -138,7 +144,7 @@
         ]
       },
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Update|Create",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
@@ -285,6 +291,11 @@
             "type": "command",
             "command": "python3 ~/.claude/hooks/plugin_update_check.py",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/seed_drift_check.py",
+            "timeout": 10
           }
         ]
       }
@@ -317,7 +328,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Update|Create",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",

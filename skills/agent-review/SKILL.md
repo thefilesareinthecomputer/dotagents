@@ -1,13 +1,13 @@
 ---
 name: agent-review
-description: One outside model reviews a fixed set of files read-only and hands its text back - `/agent-review <harness> [model] [effort]` with harness claude (Fable), codex (GPT-6 Astra), cursor (Grok 4.7), antigravity (Gemini 4 Argon) or ollama (a `:cloud` tag such as deepseek-v4.1-flash or glm-5.3-flash, files inlined). Claude shapes the ask with the user, proposes the file list, waits for approval, then runs one headless call with the cleaned files inlined and no tools, and summarizes the review. Use when the user wants a second opinion, a review, a critique or a take on specific files from one named harness or model - "ask codex to review", "get grok's take", "have deepseek look at the spec". The panel with blind ranking is agent-conference; an edit task for one harness is its *-task skill.
+description: One outside model reviews a fixed set of files read-only and hands its text back - `/agent-review <harness> [model] [effort]` with harness claude (Fable), codex (GPT-6 Astra), cursor (Grok 4.7), antigravity (Gemini 4 Carbon) or ollama (a `:cloud` tag such as deepseek-v4.1-flash or glm-5.3-flash, files inlined). Claude shapes the ask with the user, proposes the file list, waits for approval, then runs one headless call with the cleaned files inlined and no tools, and summarizes the review. Use when the user wants a second opinion, a review, a critique or a take on specific files from one named harness or model - "ask codex to review", "get grok's take", "have deepseek look at the spec". The panel with blind ranking is agent-conference; an edit task for one harness is its *-task skill.
 disable-model-invocation: true
 ---
 
 # agent-review
 
 Each run is one read-only review of files you name, by one harness on one model.
-The script stages those files, and nothing else, into a one-commit staging repo,
+The script stages those files, and nothing else, into a staging folder,
 each through the `sanitize` skill on the way. It then makes one headless call to
 the harness, started in an empty folder, with the clean files inlined into the
 prompt with line numbers, no tool granted by this script, and one turn. The model reads the files
@@ -49,7 +49,7 @@ about a minute, Cursor and Antigravity about four); keep the Mac awake
 (`caffeinate -i`) for a long one.
 
 - `--harness` picks the CLI. Default models: `claude-fable-5-2`, `gpt-6-astra`,
-  `grok-4.7`, `gemini-4-argon`. `--model` overrides with any model the harness
+  `grok-4.7`, `gemini-4-carbon`. `--model` overrides with any model the harness
   offers. `agent_review.py models` prints every harness's live list, read from
   the harness itself (`codex debug models`, `agent models`, `agy models`,
   Ollama's registered `:cloud` tags; Claude Code has none, so `--docs` reads
@@ -77,6 +77,10 @@ about a minute, Cursor and Antigravity about four); keep the Mac awake
   go to the other four vendors. `OLLAMA_HOST` is honored only when it is a
   loopback http address. The brief, the files and the reply must fit 80% of the
   tag's context window or the run refuses, naming the figure; nothing is truncated.
+  Calls to one tag take turns across runs (`turn_wait_s` in `run.json`), each with its
+  whole `--timeout` once its turn starts. The wait for the first byte is bounded only
+  by that timeout, since the daemon is silent while the model reads the prompt; once
+  bytes flow, 120 s of silence fails the call.
   A tag whose `/api/show` gives no context length still runs, with a stderr warning
   and `window_unknown: true` in `run.json`. A reply whose final chunk has a
   `done_reason` other than `stop` (such as `length`) is a cut answer: it is kept as
@@ -90,7 +94,7 @@ about a minute, Cursor and Antigravity about four); keep the Mac awake
   probed on macOS on 2026-10-10: `claude -p --effort`; Codex's
   `model_reasoning_effort` config key; a
   suffix on Cursor's model slug (`grok-4.7-xhigh`); and a suffix on the
-  Antigravity slug (`gemini-4-argon-high`), since `agy` lists leveled slugs
+  Antigravity slug (`gemini-4-carbon-high`), since `agy` lists leveled slugs
   only. Levels belong to a model, not a harness, and come from the harness's own
   listing: `codex debug models` (`supported_reasoning_levels` per slug), the level
   suffixes `agent models` and `agy models` list a base model with, and an Ollama
@@ -98,7 +102,7 @@ about a minute, Cursor and Antigravity about four); keep the Mac awake
   is passed through unchecked and `run.json` records `levels_source: unknown`.
   Where a listing exists, Codex and Cursor refuse a level it does not offer,
   naming the levels; Cursor and Codex drop a defaulted effort for a model that
-  lists no level. `models` prints each model's levels and their source. A model that already names its level (`gemini-4-argon-high`,
+  lists no level. `models` prints each model's levels and their source. A model that already names its level (`gemini-4-carbon-high`,
   `grok-4.7-xhigh`) drops the effort, because both CLIs refuse the pair. A level
   the Antigravity CLI does not list for that model falls to the nearest listed one, lower
   first, and is recorded. For
@@ -124,7 +128,7 @@ about a minute, Cursor and Antigravity about four); keep the Mac awake
   stages the bytes as they are and is recorded. The gate is a second line of
   defense behind the file list you approved; the sanitize skill's own SKILL.md
   says what its engine still misses.
-- `--out` names an empty run folder for the staging repo, the brief and `run.json`;
+- `--out` names an empty run folder for the staging folder, the brief and `run.json`;
   otherwise a new run lands under `~/.local/state/agent-review/<run-id>/`.
 - The review itself lands in the repo as
   `YYYY-MM-DD-review-<harness>-<model>-<topic>.md`, so several reviews of the same
@@ -148,7 +152,7 @@ another harness; `harnesses` prints which ones are installed.
 
 Output: the dated review file in `tasks/reviews/` (the harness's text), and in the
 run folder `brief.md` (what it was sent, with the file list and the no-tools note),
-`files.json`, `stage/` (the staging repo), `run.json` (harness, model, effort,
+`files.json`, `stage/` (the staged files), `run.json` (harness, model, effort,
 usage, timing, exit, the review path; never the text). An `ollama` run adds the
 tag's reasoning as `thinking-<tag>.md` in the run folder, never in the review, and
 its `usage` holds `prompt_eval_count`, `eval_count`, `total_duration`, the `think`
@@ -219,6 +223,76 @@ the tag's rate times those counts.
   `input_end_confirmed` in the result: `true` when it was there, `false` when it was not.
   A reply without it is kept, never failed; `false` means the model may not have read
   all of its input.
+
+## Library mode
+
+A caller (agent-conference's `--library`) can set `cfg["library"] = {"root", "deny_read"}`
+on a call. The seat then gets no inlined files. It works in `root`, its own folder,
+through `scripts/library.py` and nothing else. A single review has no library flag.
+
+- **Tools.** `list_files`, `search`, `outline` and `open` (kg queries over the
+  folder's own graph only; a lane above the folder is never searched), `read`
+  (numbered lines in pages, `next_start` when the file goes on) and `write`
+  (bare lowercase `.md` names into `_conference/work/` only, 256 KB a call,
+  1 MB in all). Each tool refuses an absolute path, `..`, a link, an unknown
+  argument and the reserved names `.kg`, `.kgignore`, `.calls.jsonl` and `.tmp`,
+  and says why. Other dot-named staged files, such as `.github/`, are readable.
+  - Each result is capped at 4% of the seat's window (500 to 6,000 tokens).
+  - No result shows where the folder sits on disk.
+  - Every call is logged to `.calls.jsonl` in the folder, which no tool can open.
+- **How each harness gets them.** Every CLI starts in a new empty folder outside
+  the library, so no staged file (`.claude/`, `.cursor/`, `AGENTS.md`) is ever
+  its project config. The server reaches the library through `--root`.
+  - `claude`: `--tools ""`, `--strict-mcp-config`, the library as its only MCP
+    server, `--allowedTools mcp__library__*`, up to 60 turns.
+  - `codex`: shell, exec, agents, images, browser, apps, plugins and web search are
+    switched off, and the library is its MCP server. Codex 0.172 still offers
+    three tools with no switch: its code-mode host (which carries the MCP calls),
+    `apply_patch` and its collaboration tools. They run under its read-only
+    sandbox and the profile below. Any completed tool item of its own is counted
+    in `usage.own_tool_items`.
+  - `cursor`: the workspace's `.cursor/mcp.json` and a `.cursor/cli.json` that
+    allows only `Mcp(library:*)` and denies `Shell`, `Read`, `Write` and `WebFetch`.
+    Cursor still offers Glob and Grep. The profile's home-folder deny leaves them
+    nothing of the user's to find.
+  - Codex, Cursor and Antigravity also run under a per-call Seatbelt profile. Before the CLI
+    starts, the profile is checked: the library must list, and the home folder,
+    `/private/tmp`, the session's temp folder and every denied folder must not.
+    - Writes are allowed only to the CLI's state (its loader names denied), the
+      empty start folder, and the library's `work/`, `.tmp/`, `.kg/` and call log,
+      never the staged files.
+    - Reads are denied across the home folder, `/Users`, `/private/tmp`,
+      `/private/var/folders` (every session's temp and cache), `/Volumes`,
+      `deny_read` and every other harness's state. They are then allowed again for the folder, the CLI's state
+      and install, the tool code and, for Cursor and Antigravity,
+      `~/Library/Keychains`, where their logins are kept. An allowed folder that is the home folder, or holds a denied
+      folder, refuses the call.
+    - `TMPDIR` is the folder's own `.tmp/`.
+  - `ollama`: a tool loop in this script. Each `/api/chat` turn carries the six
+    tools, each tool call runs in-process through `library.Library.call`, and the
+    result goes back as a `tool` message. The loop stops on a turn without a tool
+    call, at 60 turns or at the deadline. Thinking is not carried forward. Past
+    70% of the tag's window, the model is told once to write its reply now.
+  - `antigravity`: no MCP server, since agy loads extra tools only from saved
+    config. The six tools run as one command, `library.py call --root <folder>
+    --result-tokens <n> -- <tool> '<json>'`, with the same folder checks and call
+    log. `call` refuses a repeated or abbreviated option. The library is
+    its `--add-dir`. It keeps its own file tools, so the Seatbelt profile above
+    bounds it too. `--settings` sets Default mode, where a command without an
+    allow rule is refused (headless Auto mode would run it). The library call is
+    the one allowed command, with one rule per tool name after its `--`.
+    `read_file` and `write_file` may try any path except agy's state folder, the
+    call log and (for reads) `~/Library/Keychains`; Seatbelt refuses the rest. A headless
+    agy run ends at the first refused action, which fails the call and names it.
+    The profile also denies writes to agy's `config/`, `sandbox/`, built-in
+    skills and plugin marketplace cache. agy has no setting that removes its
+    scheduling, subagent and web-search tools; a scheduled task ends with the run. Its notes and reply go through its own
+    `write_file`, since a long text does not fit in a shell argument.
+- **The reply.** The answer is `_conference/work/reply.md`, ended by the
+  `INPUT-END` line. Without it, the final message is used, and
+  `library.reply_source` says which one. A reply written before a failed call
+  is not accepted, and the error names where it was kept. `library.tool_calls`,
+  `tools` and `refused_calls` come from the call log.
 
 ## Verification
 

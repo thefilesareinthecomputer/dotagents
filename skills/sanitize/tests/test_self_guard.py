@@ -30,8 +30,9 @@ class TestSelfGuard(unittest.TestCase):
         # The tests plant invented shapes on purpose, and this table names exactly which
         # file holds how many of each class; any hit beyond it, any term-list, ban or path
         # hit anywhere, and any skipped file is an offender.
-        expected = {"tests/test_terms.py": {"secret": 1, "email": 3, "phone": 1, "role_code": 2, "catalog": 1},
-                    "tests/test_modes.py": {"email": 3}}
+        # Reserved example-domain addresses and the engine's own `[SECRET]` marker are
+        # stand-ins every mode passes, so they are not in it.
+        expected = {"tests/test_terms.py": {"phone": 1, "role_code": 2, "catalog": 1}}
         offenders = []
         for entry in report["files_changed"]:
             classes = entry["classes"]

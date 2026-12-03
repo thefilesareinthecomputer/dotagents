@@ -13,7 +13,9 @@ class FakeOllama:
     def __init__(self, tags=("deepseek-v4.1-flash:cloud",), thinking=None, context=1048576,
                  reply="OK: the files say so.", thinking_text=None, status=200, model_in_reply=None,
                  fail_first=0, cut_stream=False, chunk_delay=0.0, framing="close", error_chunk=None,
-                 raw_lines=None, dribble=None, done_reason="stop", cut_first=0, echo_input_end=True):
+                 raw_lines=None, dribble=None, done_reason="stop", cut_first=0, echo_input_end=True, turns=None):
+        self.turns = turns                        # library mode: one entry per /api/chat call, each a reply string or
+                                                  # {"tool_calls": [...]}, or a callable(body) returning one; the last repeats
         self.tags = list(tags)
         self.thinking = thinking                  # the /api/show `thinking` block, or None to omit it
         self.context = context                    # model_info["<arch>.context_length"], or None to omit
@@ -82,7 +84,12 @@ class FakeOllama:
                         return
                     cut = fake.cut_stream or fake.chat_calls <= fake.cut_first
                     reply = fake.reply(body) if callable(fake.reply) else fake.reply
-                    if fake.echo_input_end and reply and fake.done_reason == "stop":
+                    tool_calls = None
+                    if fake.turns is not None:
+                        item = fake.turns[min(fake.chat_calls - fake.fail_first - 1, len(fake.turns) - 1)]
+                        item = item(body) if callable(item) else item
+                        tool_calls, reply = (item["tool_calls"], "") if isinstance(item, dict) else (None, item)
+                    if fake.echo_input_end and reply and fake.done_reason == "stop" and fake.turns is None:
                         # a model that read its whole input and finished repeats the INPUT-END line the prompt ends with
                         held = "\n".join(m.get("content", "") for m in body.get("messages", []))
                         nonce = re.findall(r"INPUT-END-[0-9a-f]{16}", held)
@@ -106,6 +113,9 @@ class FakeOllama:
                         half = max(1, len(fake.thinking_text) // 2)
                         for piece in (fake.thinking_text[:half], fake.thinking_text[half:]):
                             chunks.append({"model": model, "done": False, "message": {"role": "assistant", "content": "", "thinking": piece}})
+                    if tool_calls is not None:
+                        chunks.append({"model": model, "done": False,
+                                       "message": {"role": "assistant", "content": "", "tool_calls": tool_calls}})
                     for i in range(0, len(reply), 7):
                         chunks.append({"model": model, "done": False, "message": {"role": "assistant", "content": reply[i:i + 7]}})
                     lines = [(json.dumps(c) + "\n").encode() for c in chunks]

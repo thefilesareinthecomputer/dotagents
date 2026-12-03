@@ -2,6 +2,375 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-03 (9)
+
+### Changed
+
+- `agent-conference` SKILL.md: a "Choosing the panel" section lists `--light`, `--heavy`, `--all` and `--members` with an example of a hand-picked panel from either list.
+
+## 2026-12-03 (8)
+
+### Changed
+
+- `agent-conference` seat names: each seat is named for its exact model (the model ID, dots as hyphens, `:cloud` dropped). The Ollama presets are now `glm-5-3-flash`, `deepseek-v4-1-flash`, `kimi-k3-1-pro` and `mistral-large-4`; the family-only names `glm`, `deepseek`, `kimi` and `mistral` are refused with the name to use. A seats file may still name a seat anything. `references/seats.example.json` follows the rule. A seats file that lists an old preset name in `members` or `heavy` needs the new name. A run paused before the rename still resumes on the model it recorded.
+- `agent-conference`: a `--model` or `--effort` override naming a member that is not seated is refused (it was ignored without a word), with the new name when it is a retired one.
+
+## 2026-12-03 (7)
+
+### Changed
+
+- `AGENTS.md`: the rules are regrouped into TRUST, CODING, TONE AND OUTPUT, and SEARCH AND MEMORY, shortened, and the LESSONS section is removed.
+
+## 2026-12-03 (6)
+
+### Changed - action required on every machine
+
+- Git hooks: the dispatcher and its hook links moved from `hooks/git/` into `hooks/`, and `hooks/git/install.sh` is now `hooks/install-git-hooks.sh`. Until you run `sh ~/.agents/hooks/install-git-hooks.sh --force` on a machine, git there runs no hooks at all (its `core.hooksPath` names a folder that no longer exists), so commits and pushes skip the sanitize gate. `seed.py`'s prerequisite check says so and names the command. Details: `tasks/RELEASE-NOTES.md`.
+- `guard_git_bypass.py` refuses `install-git-hooks.sh --force` or `--uninstall` from an agent by any path, a relative call included.
+- `seed_hooks.py` never seeds the git hook files into a harness.
+
+## 2026-12-03 (5)
+
+### Changed
+
+- Hooks: a hook's folder is its scope, and each hook lives in exactly one folder. `hooks/` holds hooks generalized for every harness (none yet) and the shared helpers; `hooks/claude-code/` holds the 38 hooks bound to Claude Code, including the six that were in `specs/claude-code/hooks/`, which is gone. `seed_hooks.py` reads `hooks/<harness>/` and refuses a file name found in two folders. Station paths and wiring are unchanged: `seed_hooks.py plan --harness claude-code` reports nothing to apply.
+- Hook tests run a station-shaped copy staged by `tests/hook_stage.py`, so a hook is tested in the layout a station holds.
+
+### Added
+
+- Tests for `ask-before-claude-folder-edits.sh`, which had none.
+
+## 2026-12-03 (4)
+
+### Added
+
+- `sanitize` network shapes: public and Tailscale IP addresses (IPv4 and IPv6), MAC addresses, names under private namespaces (`.local`, `.lan`, `.internal`, `.home.arpa`, `.ts.net`, bare or in a URL) and this machine's own names in host positions now block in the commit gate, commit messages, PR text and the publish check; private-range addresses warn. Loopback, multicast, documentation ranges, version strings and all-generic service names pass, and a port alone is never a finding.
+- `sanitize_guard` hook: a web search, fetch or researcher brief holding a private host name or a MAC address is refused.
+
+### Changed
+
+- `app` tests: the non-local Ollama URL fixture uses a generic host name.
+
+## 2026-12-03 (3)
+
+### Changed
+
+- `agent-conference` probe: one probe covers a harness, not a model. For the Seatbelt-bounded harnesses (Codex, Cursor, Antigravity) it holds across patch releases of the CLI; Claude and Ollama keep exact-version matching. `probe` calls one seat per harness and skips a harness whose probe still holds; `--fresh` probes again. A record counts only with `passed: true` and a finite time not in the future. Earlier records still count.
+
+## 2026-12-03 (2)
+
+### Added
+
+- `ai-engineering` corpus: stack map section B.8, what Codex, Pi, Kimi Code, OpenCode, goose, Deep Agents and nod build around the loop, from source reads at pinned commits; a Kimi Code row in the harness table and the reference catalog.
+
+### Changed
+
+- `ai-engineering` corpus: GitHub metadata refreshed for every catalogued repo; six moved repos renamed to their new owners; Kimi CLI recorded as archived.
+
+## 2026-12-03
+
+### Fixed
+
+- `wrap-up` tests: the closeout lint credential test uses a non-documentation AWS key, since `sanitize` allows the vendor's published example key.
+
+## 2026-12-02 (8)
+
+### Changed
+
+- `agent-conference` probe gate: a probe counts for its harness, CLI version and model; edits to the library code no longer require a new probe. Records saved under the earlier key still count.
+
+## 2026-12-02 (7)
+
+### Action needed
+
+- Run `conference.py probe --all` again: the library code changed, so earlier probe records no longer match.
+
+### Added
+
+- `agent-review` library mode: an `antigravity` route. agy runs the six tools as one command, `library.py call`, under the Seatbelt profile, in Default mode with the library call as its only allowed command.
+- `library.py call --root <folder> <tool> '<json>'`: runs one library tool and prints its result.
+
+### Changed
+
+- `agent-conference`: an Antigravity seat runs in library mode like the other seats, and `probe` takes a single seat.
+- `agent-conference` probe records: the fingerprint covers the shared library code plus each harness's own route, so an edit to one harness's route re-probes only that harness.
+- `library.py call` refuses a repeated or abbreviated option.
+- `agent-review`: an agy run that ends on a refused action (`denied_actions`) fails and names the action.
+- `my-security-review-checklist` §9: a headless CLI that keeps a shell needs a command allowlist, and its headless start mode is checked.
+- `AGENTS.md`: a bug a test or review finds in the agent's own code is fixed and retested before it reports.
+
+### Action needed
+
+- Re-seed hooks: `seed_hooks.py apply --harness claude-code`.
+
+### Changed
+
+- `reject_bad_commit_message.py` also checks the title, subject, body and body file of `gh pr create`, `gh pr edit` and `gh pr merge`, since a PR title becomes the merge commit's message.
+- `agent-conference run`: a default run whose panel includes an Antigravity seat goes inline for every seat, with a note on stderr, instead of refusing. An explicit `--library` still refuses it.
+
+## 2026-12-02 (5)
+
+### Action needed
+
+- Run `conference.py probe --all` again: the library code changed, so earlier probe records no longer match.
+
+### Changed
+
+- `repo-device-sync`: check a PR title with the repo's message gate before `gh pr create`, since it becomes the merge commit's message.
+
+### Fixed
+
+- `agent-review` Ollama tool loop: a tag that ends a tool-call turn with `done_reason: "tool_calls"` is no longer treated as cut.
+
+## 2026-12-02 (4)
+
+### Action needed
+
+- Run `conference.py probe` with your panel before the next `run`, or pass `--inline`.
+
+### Changed
+
+- **Breaking:** `agent-conference run` uses library mode by default. `--inline` selects the older inlined path, and `--library` still names the default.
+- `agent-conference` library mode:
+  - Each brief carries a pointer manifest (file, lines, tokens, reason) instead of a bare path list, also saved as `_conference/manifest.md`.
+  - Seats are told to start from it and run about five targeted searches.
+  - Each seat's own stage notes are carried into its lightning-round library.
+
+## 2026-12-02 (3)
+
+### Action needed
+
+- Before the first `--library` run on a station, run `conference.py probe` with the panel you will seat. A probe record holds for 30 days, or until a CLI version changes.
+
+### Added
+
+- `agent-conference --library` (library mode): seats get no inlined files.
+  - Each model seat works in a private folder per stage. The folder holds a copy of the stage, the brief, its own blinded answers in stage 2 and a kg graph.
+  - The seat's only tools are list_files, search, outline, open, paged read, and write into its own work folder.
+  - Results are capped by the seat's window, so small-window seats read in pages and keep notes.
+  - The answer is `reply.md`. No seat can see another seat's answer, the reviews, the labels, the tally or the run records.
+  - Supported for claude, codex, cursor and Ollama seats. Antigravity is refused.
+- `conference.py probe`: the gate for library mode. One judged call per seat checks that the tools work and that a canary outside the seat's folder stays out of reach. It also checks the seat's Seatbelt profile.
+- `agent-review`: `scripts/library.py`, the tool server, used over MCP and in-process. Library routes are added for claude, codex and cursor, plus an Ollama tool loop.
+
+## 2026-12-02 (2)
+
+### Action needed
+
+- Re-seed hooks for the new `guard-rm.sh`: `seed_hooks.py apply --harness claude-code`.
+
+### Added
+
+- `agent-conference`: the round's seats can be given more of the code.
+  - A reviewer's `missing_context` is a request. The session chair searches the source tree and records each outcome in `amendments.json`.
+  - Additions inside the approved root are staged into the topic's `added/` folder, sanitized when the run sanitizes, and reach the seats.
+  - One outside the root needs the user's yes, given as `lightning --allow-outside <path>`.
+  - `added/` is read only as amendments built it: a link, or a file the amendments do not record, stops the round.
+  - A headless chair records its requests as `not_searched`.
+  - A round that would overflow a seat's window is refused before any call.
+
+### Changed
+
+- `guard-rm.sh`:
+  - A subagent's recursive, glob, bulk or folder delete outside the session scratchpad is denied, not asked.
+  - Deletes inside this session's scratchpad pass.
+  - `find -delete`, a forced `git clean`, `rsync --delete` and interpreter tree-deletes are guarded like `rm -r`.
+- **Breaking:** `agent-conference` with `--brainstorm`: the chair speaks last.
+  - A topic stops at `awaiting_checks`, and the chair writes `checks.md` first.
+  - The round runs on `lightning --run <dir>`. Each synthesis is written after it, from `chair-brief.md` plus `chair-addendum.md`.
+  - The seats see the chair's fact checks and no synthesis. `finalize` refuses before the round.
+  - A single-topic run folds the look-up list into its synthesis. Several topics end with one summary.
+  - A headless chair makes a checks call, then a synthesis call per topic.
+- `agent-review`: `stage_files` takes `stage_dir` and `merge_excerpts`, so files can be added to a stage later without losing its ranges.
+- `agent-review`: on Python 3.9 a stream timeout is reported as a timeout, not as a dropped connection.
+- `sanitize`: one stand-in rule (`detect.allowed`) binds every mode. Before, `filter`, `copy`, the verifier and `mask_secrets` each ran their own exceptions. Now:
+  - Reserved example-domain addresses (`example.com`, `.org`, `.net`, `.example`, `.test`, `.invalid`, `.localhost`) pass in every mode.
+  - So do template slots, vendors' documentation keys and the engine's own `[SECRET]` marker.
+  - A punctuated word after a key flag (`--api-key format:`) is prose, not a value. A bare word, or one with a digit, is still masked.
+  - The verifier no longer refuses a copy over its own marker.
+- `ai-engineering`: nod (n8n) is catalogued and source-read. Map B.7 covers its action gate, vault and owner-only memory, and the harness and memory doctrine gain its patterns. Harness² is re-read at a newer commit, and H.1 is corrected: no hard-coded default model, a finals-only selector, and an editable-file set that differs per executor.
+- `specs/HARNESS-ENGINEERING.md`: nod and Harness² join the reference reads, and the Permissions breakout gains an action-gate rule and a rule for keeping secrets out of the model's view.
+
+## 2026-12-02 (1)
+
+### Action needed
+
+- Update claude-mem to 17.0.0 or later before the next step; older versions still need the retired wrapper.
+- Remove `CLAUDE_MEM_CHROMA_UVX_PATH` from `env` in `~/.claude/settings.json` and from `~/.claude-mem/settings.json`, then delete `~/.claude-mem/bin/`.
+- Re-seed hooks: `seed.py apply --harness claude-code --element Hooks`.
+- Restart sessions, then restart the claude-mem worker.
+- Run `bash sync-skills.sh` to link the new `fast` skill.
+- A session chair writes `checks.md` before `synthesis.md` in every conference run; `finalize` refuses without it.
+
+### Added
+
+- `agent-conference bundle`: stages, indexes (`kg` graph inside the stage) and costs the files before approval, with a manifest; `run --manifest` runs on that stage. `bundle --refresh` re-stages an edited manifest.
+- `agent-conference`: stage-2 reviews list `missing_context`, and the chair sees it.
+- `agent-conference finalize --allow-name`, and a ready check reused within 10 minutes for the same panel (`run --fresh-check` asks again).
+
+- `fast`: re-reads the user's global rules and the session's instructions, then finishes the work heads-down at full speed under the repo's standards, speaking only for blockers. It fires on `/fast` or when the user urges speed or shows impatience, and the `worker` subagent preloads it.
+
+### Changed
+
+- `claude_mem_health.py`: reports a claude-mem older than 17.0.0, and leftovers of the retired uvx wrapper, in place of the wrapper checks.
+- `guard-private.sh`: the `~/.claude-mem/bin` refusal names the folder as retired and allows removing it.
+- `agent-conference`: each seat's record is written when its call ends; a line prints as each call finishes, with turn and lock waits split from the call time; a condense call prints when it starts and how long it took.
+- `agent-conference`: a review cut at an output cap is labeled by its cut kind on its stage line and in the tally, and its partial reaches the chair as findings without a ballot, never by its file path.
+- `agent-review`: a call whose reply was cut reports `cut` (`output_cap`, `text_cap`, `stopped`, `stream`) and `partial` (the kept text's path); the files of a run are sanitized in parallel.
+- `agent-conference` and `agent-review` test suites: the CLI and the conference's fake members run in-process, Ollama is a closed port, and fixed sleeps are replaced by waits on the event itself (agent-conference 129 s to 44 s, agent-review 99 s to 59 s, serial).
+- **Breaking:** `agent-conference`: every chair fact-checks before the synthesis. A headless chair replies under `## Fact checks` and `## Synthesis`; `finalize` and a headless run check every citation in the checks and the synthesis against the staged files and every P-label, and keep a refused synthesis unpublished.
+- `agent-review`: a stage is inlined once per change, Ollama's `/api/show` is asked once per tag per run, and a stage's `.kg/` is never sent to a model.
+
+### Removed
+
+- Claude Code seed: the `claude-mem uvx wrapper` row and `env.CLAUDE_MEM_CHROMA_UVX_PATH`. claude-mem 17.0.0 caps chroma-mcp's pydantic itself.
+
+## 2026-12-01 (11)
+
+### Action needed
+
+- Install the test output guard: `seed_hooks.py apply --harness claude-code`.
+
+### Added
+
+- `tests/run_all.py --failures-only`: prints only failing and skipped suites, every failing case by name and the last lines of each, and the totals; every suite's full output goes to a log whose path it prints. `--log FILE` writes that log on any run.
+- `test_output_guard.py`: a PreToolUse hook that refuses a test run (`run_all.py`, `unittest`, `pytest`) piped into `tail`, `grep`, `head` or another filter that can drop its failures, and names `--failures-only` or a log file instead.
+
+## 2026-12-01 (10)
+
+### Action needed
+
+- Re-seed hooks for the new drift notice wording: `seed_hooks.py apply --harness claude-code`.
+
+### Changed
+
+- `seed_drift_check.py`: work that only the user can do (a line marked "by hand") is no longer followed by the apply commands alone; the notice says apply never touches it.
+- Test suites for the `task` harnesses (codex, cursor, antigravity), `task`, `skill-authoring`, `markdown-kg` and `app`: git runs without the station's global config, timeout cases call the spawn function with a 1 s deadline, and the lopsided-tree counts in `markdown-kg` build their tree once per class.
+
+## 2026-12-01 (9)
+
+### Action needed
+
+- Install the seed drift notice: `seed_hooks.py apply --harness claude-code`, then `seed.py apply --harness claude-code`.
+- Run `bash sync-skills.sh` once; existing correct links now print `link ok`.
+
+### Added
+
+- `tests/run_all.py`: runs every suite in the repo (each `tests` folder and each station-hook test) in parallel or `--serial`, with a time per suite. A folder that finds no tests fails. `--only` selects suites; an exact name selects one.
+- `seed_drift_check.py`: a SessionStart hook that, once a day, runs `seed.py plan --check` and shows what the station needs from the agents checkout, or why the check could not run.
+- `seed.py plan --check` and `seed_hooks.py plan --check`: exit 1 when the station needs action (a write, a pointer to reconcile, a link, a hook to install or remove, a missing prerequisite), 0 when none, 3 on an error.
+- `seed.json` `retired_rules`: deny and ask rules the seed has dropped; `seed.py plan` names any a station still holds, for removal by hand. The Claude Code seed retires its three `Grep(...)` deny rules.
+
+### Changed
+
+- `guard-private.sh`: also refuses Grep and Glob calls whose path, pattern or glob names `~/.claude/private` or `~/.claude/state`.
+- `sync-skills.sh`: a correct existing link prints `link ok` and runs nothing, and an existing folder is not re-created, so a dry run on a station in parity runs no command.
+- Timing checks in `lib`, `code-kg`, `frontend-aesthetics` and the decision-hook draft measure CPU cost against a calibration workload, so suites running in parallel or another busy process cannot fail them.
+
+### Fixed
+
+- `code-kg`, `markdown-kg`: their extraction reconcile wrappers no longer reuse the shared `kg_core` function's name.
+- `obsidian` SKILL.md: an example link is shown as code, not as a link to a file that does not exist.
+
+## 2026-12-01 (8)
+
+### Action needed
+
+- Re-seed settings for the new ask rule: `seed.py apply --harness claude-code --element "Permissions and settings"`.
+
+### Added
+
+- Claude Code settings seed: an ask rule, `Bash(*lesson_entry.py*--write*)`, so the user approves each lesson written into AGENTS.md.
+- `repo` standard: what counts as a tested dependency bump, and a release at least monthly while updates wait on `develop`.
+
+### Fixed
+
+- `lesson_entry.py`: option prefixes are no longer accepted, so `--wri` cannot write past the ask rule.
+
+## 2026-12-01 (7)
+
+### Action needed
+
+- Run `bash sync-skills.sh` to link the new `lessons` skill.
+
+### Added
+
+- `lessons`: `/lessons` runs a two-sided postmortem of the session. A fresh reader names the agent's failures and what the user's steering contributed, with evidence, and proposes changes on both sides. On the user's yes, `lesson_entry.py` adds the lesson to the AGENTS.md LESSONS section, refusing text that would restructure the file or hide characters.
+
+## 2026-12-01 (6)
+
+### Action needed
+
+- Replace `--heavy` with `--all` in any script or note that meant the light and heavy panels together; `--heavy` now runs the heavy panel alone, with no error.
+
+### Changed
+
+- **Breaking:** `agent-conference` panels: `--light` (the default; `--standard` still works) seats the seats file's `members`, `--heavy` now seats only its `heavy` list, and `--all` seats both.
+
+## 2026-12-01 (5)
+
+### Action needed
+
+- Split your conference seats file into the standard panel (`members`) and the extra seats for `--heavy` (`heavy`); `conference.py seats` shows both.
+
+### Added
+
+- `agent-conference`: `--standard` (the default) seats the seats file's `members`; `--heavy` adds its `heavy` list. `--brainstorm` is the closing idea round (`--lightning` still works) and combines with either.
+- `agent-review`, `agent-conference`: `--file path:START-END[,START-END]` stages only those lines, shown with their real line numbers.
+- `agent-conference`: a size check before any member is called refuses a bundle whose worst case (every answer at `--stage1-max-words`) would overflow a seat's window, naming the seat and the cut.
+- `agent-conference`: the prompts hold that standing rules are challenged only with evidence that they block a settled outcome, never on taste, and that near-term practical changes come first.
+
+### Fixed
+
+- `agent-review`: two seats on one harness running in parallel no longer share one sandbox profile file.
+- `agent-review`: an Ollama call waits for its first byte until its own timeout, not 120 s; once bytes flow, 120 s of silence still fails it.
+- `agent-review`: calls to one Ollama model take turns across topics and runs (`turn_wait_s`), each with its whole timeout once its turn starts.
+
+## 2026-12-01 (4)
+
+### Action needed
+
+- Install the tests rule: `seed.py apply --harness claude-code --element "Path-scoped rules"`.
+- Re-seed hooks for the new `procguard.py`: `seed_hooks.py apply --harness claude-code`.
+
+### Added
+
+- `~/.claude/rules/tests.md`, a user-level path-scoped rule for test files: suites run in seconds, fixtures are shared, slow cases run in parallel, every check has a failing-input test. Seeded as the new `Path-scoped rules` row.
+- `AGENTS.md`: no silent failures, test suites designed for speed, and no placation.
+- `skill-authoring`: the test convention and completion gate require a suite wall time, no silent failure paths and a clean `cli_probe.py --doc` run; scripts target current Python and stay compatible with 3.9.
+
+### Changed
+
+- `procguard.py` (every copy): the watchdog waits on the child instead of sleeping a poll tick, so a guarded call returns as soon as its child exits.
+- `agent-review`, `task`: the Antigravity default model is `gemini-4-carbon`; `agy` no longer lists `gemini-4-argon`.
+- `agent-review`: an unknown context window says why and how to set it; the Claude models page address moved to `platform.claude.com`.
+- `agent-conference`: the stage line says why a window is unknown and that the size check was skipped.
+- `agent-conference`: a panel seats up to 26 members, one blind label each (was 10); each round's per-call size check still refuses a brief over 80% of a seat's window.
+- `agent-review`, `agent-conference`: the staging folder is a plain folder, not a one-commit git repo; nothing read the repo, and its commit ran the station's git hooks on every call.
+
+## 2026-12-01 (3)
+
+### Action needed
+
+- Re-seed hooks and settings: `seed_hooks.py apply --harness claude-code`, then `seed.py apply --harness claude-code --element "Permissions and settings"`.
+- Remove the `Grep(**/.env)`, `Grep(**/.env.*)` and `Grep(~/.claude/private/**)` deny rules from `~/.claude/settings.json` by hand; the seeder keeps station deny rules.
+
+### Fixed
+
+- `read-size-advisory.sh` and `memory-routing.sh`: a nudge no longer returns `permissionDecision: "allow"`, which skipped the permission prompt; it returns `additionalContext` alone. `memory-routing.sh` still denies past the cap.
+- `seed.py apply --element` with a name that matches no row exits 2 and lists the valid names; it used to apply nothing and exit 0.
+- `check_contrast.py`: a usage error points to `--help`.
+
+### Removed
+
+- Claude Code settings seed: the `DISABLE_NON_ESSENTIAL_MODEL_CALLS` env var, which Claude Code does not read, and the `Grep(...)` deny rules, which match nothing; `Read(...)` deny rules cover Grep and Glob.
+- Hook matchers and tool-name checks: `Update` and `Create`, transcript labels that never reach a hook.
+
+### Added
+
+- `cli-design`: rules for refusals that name the next step, invalid values that list the valid ones, selectors that match nothing, and a consistency section for help, docs and output.
+- `cli_probe.py --doc PATH`: checks that each long flag in a document's command lines appears in the help; `--sub` also checks that an unknown subcommand lists the valid ones.
+
 ## 2026-12-01 (2)
 
 ### Changed
