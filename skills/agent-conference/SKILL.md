@@ -106,7 +106,8 @@ is a full interview:
    The reliable way is `bundle`. The bundle folder goes in the driving repo's
    `tasks/reviews/<date>-<slug>/`, or in a temp folder (then `run` needs
    `--reviews-dir`); anywhere else is refused. It holds:
-   - `conference_stage/`: the files after sanitize, with a `kg` graph (`.kg/`, never
+   - `copies/`: every copy of the files the run makes, apart from what it writes.
+     `copies/stage/` holds the files after sanitize, with a `kg` graph (`.kg/`, never
      sent to a seat);
    - `index.md`: each file's sections or symbols with their lines, from the graph;
    - `manifest.json`: path, ranges or `whole`, lines, tokens, reason and the
@@ -118,7 +119,7 @@ is a full interview:
    `bundle` prints the tokens per file and per inline seat for stages 1 and 2, flags
    an inline set too big for the panel, and flags whole files over 300 lines as
    excerpt candidates. Query the staged graph
-   (`kg.py search <dir>/conference_stage "..."`), give every entry a reason, narrow
+   (`kg.py search <dir>/copies/stage "..."`), give every entry a reason, narrow
    ranges and mark the inline set in the manifest, run `bundle --refresh <dir>`, and
    show the user that report.
    Propose the complete file list, with its ranges and `intent.md`, and wait for the
@@ -166,7 +167,13 @@ python3 ~/.agents/skills/agent-conference/scripts/conference.py lightning --run 
 python3 ~/.agents/skills/agent-conference/scripts/conference.py tally --run <dir>       # from the stored ballots; prints what changed
 python3 ~/.agents/skills/agent-conference/scripts/conference.py finalize --run <dir>    # publish the session chair's synthesis.md
 python3 ~/.agents/skills/agent-conference/scripts/conference.py clean [--run <dir> | --older-than-days 14]
+python3 ~/.agents/skills/agent-conference/scripts/conference.py clean --run <run or bundle dir> --copies [--yes]
 ```
+
+**Last step of every run.** Once every topic is `done` and any round has finished, run `clean --run <dir> --copies`.
+It lists what the run's `copies/` folder holds (`stage/`, `inline/`, `library/`, `added/`) with their sizes.
+Show the user that list and the total, and ask. On yes, run it again with `--yes`: `copies/` goes, and the record and the published texts stay.
+It refuses while any part of the run is still open, and deletes nothing without `--yes`.
 
 Give the Bash call a timeout above three times `--timeout`, five times with
 `--brainstorm` and a headless chair, which makes a checks call, the round, a synthesis call
@@ -206,7 +213,7 @@ connections.
   written from the inline set.
 - **Library mode** sends no files inline, so material larger than the smallest
   seat's window still reaches every library seat. Each library seat gets a private
-  folder per stage, `<run>/library/<stage>/<seat>/`. It holds:
+  folder per stage, `<run>/copies/library/[<topic>/]<stage>/<seat>/`. It holds:
   - a copy of the stage;
   - the brief at `_conference/brief.md`;
   - the pointer manifest at `_conference/manifest.md` (each file's lines, size and
@@ -396,7 +403,7 @@ connections.
   and the published copies say `user`. No model is called again at a pause.
 - **You are the chair** (`--chair session`, the default). The run stops after
   `chair-brief.md` with status `awaiting_synthesis` (in `run.json` and on stdout). The brief
-  holds file names only: read the staged files in the run's `conference_stage/` folder (its path is in the
+  holds file names only: read the staged files in the run's `copies/stage/` folder (its path is in the
   brief) and cite file:line from them. First write `checks.md` in the run folder: the fact
   checks, one bullet per claim checked, each citing `path:line`, with no ruling or opinion
   (`references/checks.md`); every run needs at least one, and `finalize` refuses a missing,
@@ -427,7 +434,7 @@ connections.
   - **When it starts.** `lightning --run <dir>` starts it, once every topic is at `awaiting_checks` or `done`; `run` with a headless chair starts it itself after its checks calls. A topic still waiting for the user's text, or for a synthesis with no round run, holds it and is named. `lightning --run` first validates each `awaiting_checks` topic's `checks.md` and `amendments.json`, names every refusal and calls no seat. A headless chair whose checks are refused exits `3` and leaves the topic at `awaiting_checks`: fix `checks.md`, then run `lightning --run`.
   - **After the round.** Each topic gets `chair-addendum.md` (the seats' second thoughts and look-up items by S-label, what was added, the amendment outcomes, your accepted checks) and status `awaiting_synthesis`. Write `synthesis.md` from `chair-brief.md` and the addendum, without re-reading the panel, then `finalize` each topic. A single-topic run folds the look-up list into that synthesis, which must also name every S-label, and `finalize` publishes the round with it. A run with several topics ends with one summary (below). A headless chair writes each synthesis in one call from both files.
   - **Which topics it reads.** A topic at `awaiting_checks` or `done`; any other status is left out and named on stdout. A manual round after `finalize` goes straight to its summary.
-  - **Amendments.** A reviewer's `missing_context` list is its request. As session chair, search the source tree (`kg.py search <root>`, or plain reads) and write `amendments.json` (`references/amendments.md`): each request is `added`, `already_staged` (the seats have it; give its staged path and ranges, and the round tells them where), `merged`, `not_found` or `needs_approval`. A path inside the approved root is added on your word; one outside it only after the user says yes in chat, with `"user_approved": true` and the same path passed as `lightning --allow-outside <path>`. Additions go into `<topic run>/added/`, sanitized when the run sanitizes, and reach the seats under `## Added for this round`; a round whose briefs would overflow a seat's window is refused before any call. A headless chair has no tools for the source tree, so every request is recorded `not_searched`.
+  - **Amendments.** A reviewer's `missing_context` list is its request. As session chair, search the source tree (`kg.py search <root>`, or plain reads) and write `amendments.json` (`references/amendments.md`): each request is `added`, `already_staged` (the seats have it; give its staged path and ranges, and the round tells them where), `merged`, `not_found` or `needs_approval`. A path inside the approved root is added on your word; one outside it only after the user says yes in chat, with `"user_approved": true` and the same path passed as `lightning --allow-outside <path>`. Additions go into `<run>/copies/added/[<topic>/]`, sanitized when the run sanitizes, and reach the seats under `## Added for this round`; a round whose briefs would overflow a seat's window is refused before any call. A headless chair has no tools for the source tree, so every request is recorded `not_searched`.
   - **Who takes part.** Each model seat that answered makes one call over every topic. The user member is not asked. There is no ready check, so a lapsed login shows as a failed seat.
   - **What the call holds.** For each topic: the question, every answer under the chair's P-labels, the ballot grid in the same labels, and the chair's accepted fact checks (or the line `The chair wrote no fact checks.`), never a synthesis. It also holds the file names and the full intent record. It holds no file contents.
   - **What it asks.** What the seat would have raised outside the scope, as things to look up, and whether what it saw changed its view (`references/lightning.md`).
@@ -492,8 +499,9 @@ result is never read as a full one.
 
 ```
 <out>/
-  question.md  intent.md  files.json  conference_stage/ the question, sanitized intent record and a folder holding only the named files
-  conference_inline/  index.md  .gitignore   the inline set, the index (library seats), and the rule that keeps only the record in git
+  question.md  intent.md  files.json         the question, the sanitized intent record and the file list
+  copies/                                    every copy of the files: stage/, inline/, library/, added/; `clean --copies` removes it
+  index.md  .gitignore                       the index (library seats), and the rule that keeps only the record in git
   stage1/<member>-brief.md  <member>.md  <member>.json   each first opinion, what it was sent, and its run record
   stage1/<member>-fallback-brief.md          the inline retry's brief, only for a library call that failed
   stage1/<member>-condensed.md               the condensed text, only for an over-ceiling answer that passed the check
@@ -512,7 +520,7 @@ result is never read as a full one.
                                              seat, which the tally leaves out; published beside tally.md for
                                              analysis across runs; absent when no ballot counted
   chair-brief.md  synthesis.md  chair.json   the chair's input, output and run record
-  checks.md  amendments.json  added/         the chair's fact checks and amendment outcomes; the files added for the round
+  checks.md  amendments.json                 the chair's fact checks and amendment outcomes
   chair-addendum.md                          after the round: second thoughts, additions, outcomes, accepted checks
   lightning/                                 with the lightning round, at the run's top level: each seat's brief,
                                              reply and record, compiled.md, chair-brief.md (summary), synthesis.md,

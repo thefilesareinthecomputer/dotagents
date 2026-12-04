@@ -271,14 +271,14 @@ class TestStaging(Base):
     def test_only_named_files_are_staged_with_relative_paths(self):
         r = self.run_conference()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        stage = self.out / "conference_stage"
+        stage = self.out / "copies/stage"
         self.assertTrue((stage / "pkg" / "a.py").exists())
         self.assertTrue((stage / "notes.md").exists())
         self.assertFalse((stage / "secret.txt").exists())
         self.assertFalse((stage / ".git").exists())   # a plain folder: no commit runs the station's git hooks
         self.assertEqual(json.loads((self.out / "files.json").read_text()), ["pkg/a.py", "notes.md", "intent.md"])
         # an inline seat reads the inline set: every file but the intent record, which its brief carries
-        inline = self.out / "conference_inline"
+        inline = self.out / "copies/inline"
         self.assertEqual(sorted(p.relative_to(inline).as_posix() for p in inline.rglob("*") if p.is_file()),
                          ["notes.md", "pkg/a.py"])
         self.assertEqual((self.out / ".gitignore").read_text().splitlines()[1:],
@@ -286,10 +286,10 @@ class TestStaging(Base):
                           "!/run.json"])
         # git agrees: the record is kept, every copy and working file is ignored
         subprocess.run(["git", "init", "-q", str(self.out)], check=True, timeout=30)
-        ignored = subprocess.run(["git", "-C", str(self.out), "check-ignore", "--no-index", "conference_stage/pkg/a.py",
-                                  "conference_inline/notes.md", "stage1/codex-brief.md", "run.json", "intent.md"],
+        ignored = subprocess.run(["git", "-C", str(self.out), "check-ignore", "--no-index", "copies/stage/pkg/a.py",
+                                  "copies/inline/notes.md", "stage1/codex-brief.md", "run.json", "intent.md"],
                                  capture_output=True, text=True, timeout=30).stdout.split()
-        self.assertEqual(ignored, ["conference_stage/pkg/a.py", "conference_inline/notes.md", "stage1/codex-brief.md"])
+        self.assertEqual(ignored, ["copies/stage/pkg/a.py", "copies/inline/notes.md", "stage1/codex-brief.md"])
         for call in self.calls():
             if Path(call["brief"]).parent.name in ("stage1", "stage2"):   # the headless chair reads the full stage
                 self.assertEqual(Path(call["stage"]).resolve(), inline.resolve())
@@ -310,7 +310,7 @@ class TestStaging(Base):
         r = self.run_conference(files=[str(self.src / "notes.md"), str(self.question)], extra=["--root", str(self.src)])
         self.assertEqual(r.returncode, 2)
         self.assertIn("outside", r.stderr)
-        self.assertFalse((self.out / "conference_stage").exists())
+        self.assertFalse((self.out / "copies/stage").exists())
 
 
 class TestReviewPaths(Base):
@@ -320,6 +320,34 @@ class TestReviewPaths(Base):
         r = self.run_conference(responses, extra=extra)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         return r, json.loads((self.out / "run.json").read_text())
+
+    def test_a_finished_runs_copies_are_listed_then_removed_on_yes_and_the_record_stays(self):
+        r, run = self._full()
+        clean = [*RUN, "clean", "--run", str(self.out), "--copies"]
+        # an open run still reads its copies: refused, nothing removed
+        path = self.out / "run.json"
+        path.write_text(json.dumps(dict(run, status="waiting")))
+        r = run_cli(clean + ["--yes"], env=self.env)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("topic out is 'waiting'", r.stderr)
+        self.assertTrue((self.out / "copies/stage").is_dir())
+        path.write_text(json.dumps(run))
+        # listed with sizes, removed only on --yes
+        r = run_cli(clean, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"MB  copies/stage\n")
+        self.assertRegex(r.stdout, r"MB  copies/inline\n")
+        self.assertIn("nothing removed", r.stdout)
+        self.assertTrue((self.out / "copies/stage").is_dir())
+        r = run_cli(clean + ["--yes"], env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("removed copies/ (2 folder(s)", r.stdout)
+        self.assertFalse((self.out / "copies").exists())   # every copy was in one folder, apart from the record
+        for kept in ("run.json", "intent.md", "question.md", "tally.md", "synthesis.md", "stage1/codex.md"):
+            self.assertTrue((self.out / kept).is_file(), kept)
+        self.assertTrue(Path(run["reviews"]["synthesis"]).is_file())   # the published texts are untouched
+        r = run_cli(clean + ["--yes"], env=self.env)
+        self.assertIn("no copies left", r.stdout)
 
     def test_folder_and_synthesis_copy_land_beside_the_single_reviews(self):
         r, run = self._full()
@@ -454,18 +482,18 @@ class TestSanitizedStage(Base):
         responses["claude"]["chair"] = "synthesis"
         r = self.run_conference(responses)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        staged = (self.out / "conference_stage" / "pkg" / "a.py").read_text()
+        staged = (self.out / "copies/stage" / "pkg" / "a.py").read_text()
         self.assertIn("[SECRET]", staged)
         self.assertNotIn("PRIVATE KEY", staged)
-        self.assertEqual(list((self.out / "conference_stage").rglob("*.sanitize-report.json")), [])
+        self.assertEqual(list((self.out / "copies/stage").rglob("*.sanitize-report.json")), [])
         run = json.loads((self.out / "run.json").read_text())
         self.assertEqual((run["sanitize"]["on"], run["sanitize"]["removed"].get("secret")), (True, 1))
         for name in ("stage1/codex-brief.md", "stage2/glm-5-3-flash-brief.md", "chair-brief.md"):
             self.assertIn("redactions, not as defects", (self.out / name).read_text(), name)
         for call in self.calls():
-            self.assertIn(Path(call["stage"]).resolve(), ((self.out / "conference_stage").resolve(),
-                                                          (self.out / "conference_inline").resolve()))
-        self.assertIn("[SECRET]", (self.out / "conference_inline" / "pkg" / "a.py").read_text())
+            self.assertIn(Path(call["stage"]).resolve(), ((self.out / "copies/stage").resolve(),
+                                                          (self.out / "copies/inline").resolve()))
+        self.assertIn("[SECRET]", (self.out / "copies/inline" / "pkg" / "a.py").read_text())
 
     def test_a_protected_term_refuses_before_any_member_runs(self):
         (self.src / "notes.md").write_text("# notes\nzorbulate\n")
@@ -938,14 +966,14 @@ class TestTopics(Base):
         r = self.run_topics()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         # the intent record is staged on its own, so the root stays the review files' folder
-        self.assertTrue((self.out / "conference_stage" / "a.py").exists())
-        self.assertTrue((self.out / "conference_stage" / "intent.md").exists())
+        self.assertTrue((self.out / "copies/stage" / "a.py").exists())
+        self.assertTrue((self.out / "copies/stage" / "intent.md").exists())
         for topic, text in (("ux", "UX question"), ("hardening", "Hardening question")):
             t = self.out / "topics" / topic
             self.assertIn(text, (t / "question.md").read_text())
             for name in ("blinding.json", "tally.json", "synthesis.md", "run.json"):
                 self.assertTrue((t / name).exists(), f"{topic}/{name}")
-            self.assertFalse((t / "conference_stage").exists())  # one staged copy serves every topic
+            self.assertFalse((t / "copies/stage").exists())  # one staged copy serves every topic
             self.assertIn(text, (t / "stage1" / "codex-brief.md").read_text())
             self.assertRegex(r.stdout, rf"(?m)^\[{topic}\]\s+stage 1 codex")
             self.assertTrue(list(self.rd.glob(f"*-conference-{topic}/synthesis.md")), topic)
@@ -1009,7 +1037,7 @@ class TestTopics(Base):
         r = self.run_topics(responses, extra=["--members", "claude,codex,user"])
         self.assertEqual(r.returncode, 5, r.stderr + r.stdout)
         topic = self.out / "topics" / "ux"
-        self.assertIn(str(self.out / "conference_stage"), (topic / "stage1" / "user-brief.md").read_text())
+        self.assertIn(str(self.out / "copies/stage"), (topic / "stage1" / "user-brief.md").read_text())
         (topic / "stage1" / "user.md").write_text(TestUserMember.ANSWER)
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(responses))
         r = run_cli([*RUN, "resume", "--run", str(topic)], env=env, text=True,
@@ -1332,7 +1360,7 @@ class TestUserMember(Base):
         self.assertEqual(run["members"]["user"]["runner"], "user")
         brief = (self.out / "stage1" / "user-brief.md").read_text()
         self.assertIn("How to answer", brief)
-        self.assertIn(str(self.out / "conference_stage"), brief)
+        self.assertIn(str(self.out / "copies/stage"), brief)
         self.assertNotIn("{{", brief)
         self.assertEqual(len(self.calls()), 2)           # two model members at stage 1, nothing else yet
 
@@ -1982,7 +2010,7 @@ class TestBundle(Base):
         man = json.loads((self.bdir / "manifest.json").read_text())
         self.assertEqual(run["status"], "bundled")
         self.assertEqual(man["graph"], ["code-kg", "markdown-kg"])
-        self.assertTrue((self.bdir / "conference_stage" / ".kg").is_dir())
+        self.assertTrue((self.bdir / "copies/stage" / ".kg").is_dir())
         self.assertEqual([e["path"] for e in man["entries"]], ["pkg/a.py", "notes.md", "pkg/long.py", "intent.md"])
         self.assertEqual(next(e for e in man["entries"] if e["path"] == "intent.md")["reason"], "intent record")
         cf = conference_module()
@@ -1999,7 +2027,7 @@ class TestBundle(Base):
         self.assertIn("excerpt candidates (whole files over 300 lines): pkg/long.py (320 lines)", r.stdout)
         self.assertNotIn("a.py (", r.stdout.split("excerpt candidates", 1)[1])
         graphs = subprocess.run([sys.executable, str(HERE.parents[1] / "kg" / "scripts" / "kg.py"), "graphs",
-                                 str(self.bdir / "conference_stage")], text=True, capture_output=True, timeout=60)
+                                 str(self.bdir / "copies/stage")], text=True, capture_output=True, timeout=60)
         self.assertRegex(graphs.stdout, r"(?m)^code\s+code-kg")
         self.assertIn("markdown-kg", graphs.stdout)
 
@@ -2040,7 +2068,7 @@ class TestBundle(Base):
         self.manifest(**{"pkg/a.py": {"ranges": [[2, 2]], "reason": "the return value"}})
         r = run_cli([*RUN, "bundle", "--refresh", str(self.bdir), *self.PANEL], env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertEqual(json.loads((self.bdir / "conference_stage" / ".excerpts.json").read_text()), {"pkg/a.py": [[2, 2]]})
+        self.assertEqual(json.loads((self.bdir / "copies/stage" / ".excerpts.json").read_text()), {"pkg/a.py": [[2, 2]]})
         man = json.loads((self.bdir / "manifest.json").read_text())
         self.assertEqual(next(e for e in man["entries"] if e["path"] == "pkg/a.py")["reason"], "the return value")
         self.assertIn("(the return value)", r.stdout)
@@ -2049,18 +2077,18 @@ class TestBundle(Base):
     def test_run_manifest_refuses_a_stage_changed_after_bundle_and_trusts_no_setting_in_run_json(self):
         self.assertEqual(self.bundle().returncode, 0)
         self.manifest()
-        staged = self.bdir / "conference_stage" / "pkg" / "a.py"
+        staged = self.bdir / "copies/stage" / "pkg" / "a.py"
         original = staged.read_text()
         staged.write_text(original + "UNSCANNED = 1\n")
         r = self.run_manifest()
         self.assertEqual(r.returncode, 2)
         self.assertIn("pkg/a.py: changed since bundle staged it", r.stderr)
         staged.write_text(original)
-        (self.bdir / "conference_stage" / "pkg" / "link.py").symlink_to(self.src / "secret.txt")
+        (self.bdir / "copies/stage" / "pkg" / "link.py").symlink_to(self.src / "secret.txt")
         r = self.run_manifest()
         self.assertEqual(r.returncode, 2)
         self.assertIn("is a link; a stage holds only the files bundle wrote", r.stderr)
-        (self.bdir / "conference_stage" / "pkg" / "link.py").unlink()
+        (self.bdir / "copies/stage" / "pkg" / "link.py").unlink()
         # run.json sits in the edited folder: its settings are never taken
         run_path = self.bdir / "run.json"
         run = json.loads(run_path.read_text())
@@ -2101,7 +2129,7 @@ class TestSessionChair(Base):
     def test_the_session_chair_reads_the_staged_files_and_the_run_awaits_its_synthesis(self):
         r, run = self.session_run()
         brief = (self.out / "chair-brief.md").read_text()
-        self.assertIn(str((self.out / "conference_stage").resolve()), brief)
+        self.assertIn(str((self.out / "copies/stage").resolve()), brief)
         self.assertIn("read them there", brief)
         self.assertNotIn("Do not use any tool", brief)
         self.assertEqual(run["status"], "awaiting_synthesis")
@@ -2298,7 +2326,7 @@ class TestCondense(Base):
         self.go({"stage1": long_answer(3500)})
         call = self.condense_calls()[0]
         self.assertEqual(call["stage_files"], [])
-        self.assertNotEqual(call["stage"], str((self.out / "conference_stage").resolve()))
+        self.assertNotEqual(call["stage"], str((self.out / "copies/stage").resolve()))
         self.assertNotIn("pkg/a.py", call["brief_text"])
         self.assertNotIn("# Files", call["brief_text"])
         self.assertIn("F1 F2", call["brief_text"])
@@ -2938,14 +2966,14 @@ class TestLightning(Base):
         planted_dir = self.tmp / "creds"
         planted_dir.mkdir()
         (planted_dir / "key.txt").write_text("PLANTED-VALUE\n")
-        (self.out / "added").symlink_to(planted_dir, target_is_directory=True)
+        (self.out / "copies" / "added").symlink_to(planted_dir, target_is_directory=True)
         r = self.lightning(responses)
         self.assertEqual(r.returncode, 2, r.stderr + r.stdout)
         self.assertIn("added", r.stderr)
         self.assertFalse(any("PLANTED-VALUE" in c["full_brief"] for c in self.round_calls()))
-        (self.out / "added").unlink()
-        (self.out / "added").mkdir()
-        (self.out / "added" / "stray.txt").write_text("PLANTED-VALUE\n")
+        (self.out / "copies" / "added").unlink()
+        (self.out / "copies" / "added").mkdir()
+        (self.out / "copies" / "added" / "stray.txt").write_text("PLANTED-VALUE\n")
         r = self.lightning(responses)
         self.assertEqual(r.returncode, 2, r.stderr + r.stdout)
         self.assertIn("stray.txt", r.stderr)
@@ -3249,10 +3277,10 @@ class TestLightning(Base):
                    self.req(self.REQUESTS[1], "added", path=str(self.src / "pkg" / "other.py"), ranges=[[2, 3]]))
         r = self.lightning(self.PAIR_RESPONSES)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        added = self.out / "added"
+        added = self.out / "copies" / "added"
         self.assertEqual(json.loads((added / ".excerpts.json").read_text()),
                          {"pkg/util.py": [[1, 4]], "pkg/other.py": [[2, 3]]})   # the second keeps the first
-        self.assertFalse((self.out / "conference_stage" / "pkg" / "util.py").exists())     # never the shared stage
+        self.assertFalse((self.out / "copies/stage" / "pkg" / "util.py").exists())     # never the shared stage
         for c in self.round_calls():
             brief = c["full_brief"]
             self.assertIn("## pkg/other.py (lines 2-3 of 3)", brief)
@@ -3285,7 +3313,7 @@ class TestLightning(Base):
         self.assertEqual(r.returncode, 2)
         self.assertIn("\"the retry policy\" could not be added", r.stderr)
         self.assertIn("protected term", r.stderr)
-        self.assertFalse((self.out / "added").exists())
+        self.assertFalse((self.out / "copies" / "added").exists())
         self.assertEqual(self.round_calls(), [])
 
     def test_a_path_outside_the_root_needs_the_users_yes_and_is_staged_as_outside_n(self):
@@ -3312,7 +3340,7 @@ class TestLightning(Base):
         self.assertEqual(self.round_calls(), [])
         ok = self.lightning(self.PAIR_RESPONSES, extra=["--allow-outside", str(elsewhere / "ext.py")])
         self.assertEqual(ok.returncode, 0, ok.stderr + ok.stdout)
-        self.assertEqual((self.out / "added" / "outside" / "1-ext.py").read_text(), "e = 1\n")
+        self.assertEqual((self.out / "copies" / "added" / "outside" / "1-ext.py").read_text(), "e = 1\n")
         # a request nothing matched is listed, not dropped
         run = self.run_json()
         self.assertEqual([e["outcome"] for e in run["amendments"]], ["added", "not_found"])
@@ -3325,7 +3353,7 @@ class TestLightning(Base):
         r = self.lightning(self.PAIR_RESPONSES)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertIn("waits for the user's approval and is not added", r.stdout)
-        self.assertFalse((self.out / "added").exists())
+        self.assertFalse((self.out / "copies" / "added").exists())
         self.assertNotIn("## Added for this round", self.round_calls()[0]["full_brief"])
         self.assertIn("needs_approval", (self.out / "chair-addendum.md").read_text())
 
@@ -3426,12 +3454,12 @@ class TestInlineSetAndFallbackRules(unittest.TestCase):
 
     def test_the_inline_stage_holds_the_chosen_files_and_their_ranges_only(self):
         cf = load_module()
-        stage = self.tmp / "conference_stage"
+        stage = self.tmp / "copies/stage"
         (stage / "pkg").mkdir(parents=True)
         for rel in ("pkg/a.py", "pkg/b.py", "intent.md"):
             (stage / rel).write_text("x = 1\ny = 2\n")
         (stage / cf.ar.EXCERPTS_FILE).write_text(json.dumps({"pkg/a.py": [[2, 2]], "pkg/b.py": [[1, 1]]}))
-        dest = cf.make_inline_stage(stage, self.tmp / "conference_inline", ["pkg/a.py"], "intent.md")
+        dest = cf.make_inline_stage(stage, self.tmp / "copies/inline", ["pkg/a.py"], "intent.md")
         self.assertEqual(cf.inline_listing(dest), ["pkg/a.py"])
         self.assertEqual(json.loads((dest / cf.ar.EXCERPTS_FILE).read_text()), {"pkg/a.py": [[2, 2]]})
         self.assertEqual(cf.inline_listing(cf.make_inline_stage(stage, dest, None, "intent.md")),
@@ -3504,8 +3532,8 @@ class TestLibraryMode(Base):
         self.assertIn("inline seats: antigravity (antigravity) read the inline set in their prompt", r.stderr)
         lib = json.loads((self.out / "run.json").read_text())["library"]
         self.assertEqual((lib["on"], lib["seats"], lib["inline"]), (True, ["claude"], ["a.py"]))
-        self.assertTrue((self.out / "library" / "stage1" / "claude").is_dir())
-        self.assertFalse((self.out / "library" / "stage1" / "antigravity").exists())
+        self.assertTrue((self.out / "copies" / "library" / "stage1" / "claude").is_dir())
+        self.assertFalse((self.out / "copies" / "library" / "stage1" / "antigravity").exists())
         agy = (self.out / "stage1" / "antigravity-brief.md").read_text()
         self.assertIn("before you name anything as missing", agy)   # the inline note
         self.assertNotIn("they are in your library", agy)
@@ -3513,9 +3541,9 @@ class TestLibraryMode(Base):
         claude = (self.out / "stage1" / "claude-brief.md").read_text()
         self.assertIn("they are in your library", claude)
         self.assertIn("# The user's intent record", claude)          # every brief carries the intent record
-        self.assertTrue((self.out / "library" / "stage1" / "claude" / "_conference" / "index.md").is_file())
+        self.assertTrue((self.out / "copies" / "library" / "stage1" / "claude" / "_conference" / "index.md").is_file())
         stages = {c["member"]: Path(c["stage"]).name for c in self.calls() if Path(c["brief"]).parent.name == "stage1"}
-        self.assertEqual(stages["antigravity"], "conference_inline")
+        self.assertEqual(stages["antigravity"], "inline")
         # the chair learns which answer was written from the inline set
         chair = (self.out / "chair-brief.md").read_text()
         self.assertEqual(chair.count("Written from the inline set (1 of 1 files) in its prompt, with no library."), 1)
@@ -3570,13 +3598,13 @@ class TestLibraryMode(Base):
         responses = {m: {"stage2": "ABC"} for m in ("claude", "codex")}
         r = self.run_conference(responses, extra=["--members", "claude,codex,user", "--library", "--chair", "session"])
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
-        self.assertEqual(sorted(p.name for p in (self.out / "library" / "stage1").iterdir()), ["claude", "codex"])
+        self.assertEqual(sorted(p.name for p in (self.out / "copies" / "library" / "stage1").iterdir()), ["claude", "codex"])
         self.assertIn("The clean copies of the files are under", (self.out / "stage1" / "user-brief.md").read_text())
         (self.out / "stage1" / "user.md").write_text(TestUserMember.ANSWER)
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(responses))
         r = run_cli([*RUN, "resume", "--run", str(self.out)], env=env, text=True, capture_output=True)
         self.assertEqual(r.returncode, 5, r.stdout + r.stderr)      # paused again for the user's review
-        lib2 = self.out / "library" / "stage2"
+        lib2 = self.out / "copies" / "library" / "stage2"
         self.assertEqual(sorted(p.name for p in lib2.iterdir()), ["claude", "codex"])
         self.assertEqual(len(list((lib2 / "claude" / "_conference" / "answers").iterdir())), 3)
 
@@ -3656,7 +3684,7 @@ class TestLibraryMode(Base):
             self.assertNotIn("they are in your library", brief)
         self.assertTrue(run["stage2"]["claude"]["parsed"]["valid"])
         retries = [c for c in self.calls() if Path(c["brief"]).name == "claude-fallback-brief.md"]
-        self.assertEqual({Path(c["stage"]).name for c in retries}, {"conference_inline"})
+        self.assertEqual({Path(c["stage"]).name for c in retries}, {"inline"})
         self.assertEqual(len(retries), 2)
         self.assertEqual((self.out / "chair-brief.md").read_text().count(
             "Written inline from the inline set (2 of 2 files) after this seat's library call failed"), 1)
@@ -3673,7 +3701,7 @@ class TestLibraryMode(Base):
         self.assertIn(str(self.tmp / "state"), run["library"]["deny_read"])
         self.assertIn(str(self.src), run["library"]["deny_read"])
         for m in self.LIB:
-            lib1 = self.out / "library" / "stage1" / m
+            lib1 = self.out / "copies" / "library" / "stage1" / m
             # stage 1: the staged files, the brief and an empty work folder besides the reply; no one else's answer
             files1 = sorted(p.relative_to(lib1).as_posix() for p in lib1.rglob("*") if p.is_file()
                             and not p.relative_to(lib1).parts[0].startswith("."))
@@ -3695,7 +3723,7 @@ class TestLibraryMode(Base):
             self.assertIn("they are in your library", brief)
             self.assertNotIn("# File contents", brief)
             # stage 2: this reviewer's answers under its own labels, and no run record of any kind
-            lib2 = self.out / "library" / "stage2" / m
+            lib2 = self.out / "copies" / "library" / "stage2" / m
             names = sorted(p.name for p in (lib2 / "_conference" / "answers").iterdir())
             self.assertEqual(names, ["A.md", "B.md", "C.md"])
             labels = json.loads((self.out / "blinding.json").read_text())[m]["labels"]
@@ -3706,7 +3734,7 @@ class TestLibraryMode(Base):
             # stage 2 gets none of the seat's stage-1 notes: they could unblind its own answer
             self.assertFalse((lib2 / "_conference" / "notes").exists())
             # the lightning round gets the seat's own notes from both stages, and no other seat's
-            carried = self.out / "lightning" / "library" / m / "_conference" / "notes"
+            carried = self.out / "copies" / "library" / "_lightning" / m / "_conference" / "notes"
             self.assertEqual(sorted(p.name for p in carried.iterdir()), ["1-q-stage1-notes.md", "1-q-stage2-notes.md"])
             texts = " ".join(p.read_text() for p in carried.iterdir())
             self.assertIn(f"NOTES-{m}", texts)
@@ -3716,7 +3744,7 @@ class TestLibraryMode(Base):
             self.assertEqual((rec["text"], rec["library"]["reply_source"]), (f"Answer {m.upper()}-X1 at pkg/a.py:1.", "file"))
             self.assertTrue(json.loads((self.out / "stage2" / f"{m}.json").read_text())["parsed"]["valid"])
             # the lightning round: each topic is a file in the seat's own library
-            self.assertTrue((self.out / "lightning" / "library" / m / "_conference" / "topics" / "1.md").is_file())
+            self.assertTrue((self.out / "copies" / "library" / "_lightning" / m / "_conference" / "topics" / "1.md").is_file())
 
     def test_the_manifest_keeps_one_row_per_file_whatever_the_reason_holds(self):
         cf = conference_module()
@@ -3905,7 +3933,7 @@ class TestLibraryMode(Base):
         responses = {"claude": {"stage2": "invalid", "repair": "AB"}, "codex": {"stage2": "AB"}}
         r = self.run_conference(responses, extra=["--members", "claude,codex", "--library", "--chair", "session"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        repair = self.out / "library" / "repair" / "claude"
+        repair = self.out / "copies" / "library" / "repair" / "claude"
         self.assertTrue((repair / "_conference" / "brief.md").read_text().startswith("# Ranking block"))
         self.assertEqual(sorted(p.name for p in repair.iterdir() if not p.name.startswith(".")), ["_conference"])
         self.assertTrue(json.loads((self.out / "stage2" / "claude.json").read_text())["parsed"]["repaired"])

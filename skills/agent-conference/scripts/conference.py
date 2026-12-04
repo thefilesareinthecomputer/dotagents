@@ -696,7 +696,7 @@ def topic_stage(out: Path) -> Path:
 
 def topic_stage_dirs(out: Path) -> list[Path]:
     """Where a topic's citations resolve: its staged files, and what the chair added for the round."""
-    added = out / ADDED
+    added = copies_dir(out, ADDED)
     return [topic_stage(out)] + ([added] if added.is_dir() and not added.is_symlink() else [])
 
 
@@ -827,7 +827,7 @@ def stage1(question: str, rels: list[str], cfgs: dict, stage: Path, out: Path, t
     run_cfgs = dict(plain)
     if lib_names:
         run_cfgs.update(library_cfgs({n: cfgs[n] for n in lib_names}, briefs, stage,
-                                     out / LIBRARY_DIR / "stage1", lib))
+                                     copies_dir(out, LIBRARY_DIR) / "stage1", lib))
     stages = {n: seat_stage(cfgs, n, lib, stage) for n in cfgs}
     return _fan_out(run_cfgs, briefs, stage, timeout, out / "stage1", done, stages, fallback if lib else None)
 
@@ -1002,7 +1002,7 @@ def stage2(question: str, rels: list[str], cfgs: dict, answers: dict, stage: Pat
     models = dict(plain)
     lib_names = [m for m in models if on_library(lib, cfgs, m)]
     if lib_names:
-        models.update(library_cfgs({m: models[m] for m in lib_names}, briefs, stage, out / LIBRARY_DIR / "stage2",
+        models.update(library_cfgs({m: models[m] for m in lib_names}, briefs, stage, copies_dir(out, LIBRARY_DIR) / "stage2",
                                    lib, shelves))
     results: dict = {}
     first: dict = {}   # a library review that failed, kept while its inline retry runs
@@ -1044,7 +1044,7 @@ def stage2(question: str, rels: list[str], cfgs: dict, answers: dict, stage: Pat
                     # the repair carries the review alone: an empty stage, so no file set rides along. In
                     # library mode it runs in a library of its own holding only that brief, so the call is
                     # held to the same bounds as the review, never inline beside the run's records.
-                    rcfg = (library_cfgs({m: plain[m]}, {m: brief}, None, out / LIBRARY_DIR / "repair", lib)[m]
+                    rcfg = (library_cfgs({m: plain[m]}, {m: brief}, None, copies_dir(out, LIBRARY_DIR) / "repair", lib)[m]
                             if m in lib_names and not res.get("fallback") else plain[m])
                     pending[pool.submit(ar.run_harness, rcfg, brief, empty, min(timeout, REPAIR_TIMEOUT), work)] = (m, "repair")
                 else:
@@ -1999,8 +1999,12 @@ LIBRARY_TOOL_NOTE = (
     "as missing, check the manifest and the index: what they list is in your library.")
 INLINE_FILES_NOTE = ("Everything staged for you is in this message, after the brief: before you name anything as "
                      "missing, check the file list below.")
-STAGE_DIR = "conference_stage"     # a bundle's or run's sanitized copies of the files
-INLINE_DIR = "conference_inline"   # the inline set, for seats that read the files in their prompt
+# Every copy of the reviewed files a run makes sits under one folder at the run's top, apart from
+# everything the run writes, so `clean --copies` removes that one folder and nothing else.
+COPIES = "copies"
+STAGE_DIR = f"{COPIES}/stage"      # the sanitized copies of the files
+INLINE_DIR = f"{COPIES}/inline"    # the inline set, for seats that read the files in their prompt
+OLD_STAGE_NAMES = ("stage", "conference_stage")   # where runs kept the stage before copies/
 INDEX_FILE = "index.md"
 INDEX_DEPTH = 2                    # H1 and H2 of a note, a file's classes and their methods
 INDEX_ITEMS_PER_FILE = 40
@@ -2067,17 +2071,27 @@ def on_library(lib: dict | None, cfgs: dict, name: str) -> bool:
     return name in lib["seats"] if "seats" in lib else True
 
 
+def run_top(out: Path) -> Path:
+    """The run's top folder: a topic of a several-topic run sits two levels below it, by layout."""
+    return out.parent.parent if out.parent.name == "topics" else out
+
+
+def copies_dir(out: Path, kind: str) -> Path:
+    """Where a run keeps one kind of copy (`library`, `added`): under the top's copies/, then by
+    topic for a several-topic run. Paths come from the layout, never from run.json."""
+    top = run_top(out)
+    return top / COPIES / kind / (out.name if out != top else "")
+
+
 def run_stage(out: Path) -> Path:
-    """The staged files a run folder reads: its own conference_stage/, or the shared one of a
-    several-topic run two levels up. A folder from before the rename is refused with the fix."""
-    bases = [out] + ([out.parent.parent] if out.parent.name == "topics" else [])
-    for base in bases:
-        if (base / STAGE_DIR).is_dir():
-            return base / STAGE_DIR
-        if (base / "stage").is_dir() and not (base / "stage").is_symlink():
-            raise ConferenceError(f"{base} keeps its staged files in stage/, the name used before "
-                                  f"{STAGE_DIR}/; rename that folder to {STAGE_DIR} and run the command again")
-    return out / STAGE_DIR
+    """The staged files a run folder reads: the copies/stage/ of its top folder, which every topic
+    of a several-topic run shares. A folder from before copies/ is refused with the fix."""
+    top = run_top(out)
+    for old in OLD_STAGE_NAMES:
+        if (top / old).is_dir() and not (top / old).is_symlink() and not (top / STAGE_DIR).is_dir():
+            raise ConferenceError(f"{top} keeps its staged files in {old}/, from before copies/; move that folder "
+                                  f"to {STAGE_DIR} and run the command again")
+    return top / STAGE_DIR
 
 
 def staged_file(stage: Path, rel: str) -> Path:
@@ -2180,7 +2194,7 @@ def carried_notes(included: dict, seat: str) -> dict[str, str]:
     # numbered as the topic files are (topics/1.md), so two topics whose slugs match never share a name
     for i, (t, mat) in enumerate(included.items(), 1):
         for stage in ("stage1", "stage2"):
-            work = mat["out"] / LIBRARY_DIR / stage / seat / LIBRARY_CONF / "work"
+            work = copies_dir(mat["out"], LIBRARY_DIR) / stage / seat / LIBRARY_CONF / "work"
             if work.is_symlink() or not work.is_dir():
                 continue
             for p in sorted(work.glob("*.md")):
@@ -4109,7 +4123,7 @@ def added_text(f: Path) -> str:
     added/ is read only as amendments built it: a linked folder, any link inside it, or a file
     run.json's amendments do not record as staged stops the round, because a topic that is not
     re-staged (status done) would otherwise send whatever sits there to every seat."""
-    d = f / ADDED
+    d = copies_dir(f, ADDED)
     if not d.exists() and not d.is_symlink():
         return ""
     fix = f"remove {d} (amendments rebuild it), then run conference.py lightning again"
@@ -4154,7 +4168,7 @@ def apply_amendments(run_root: Path, t: str, f: Path, run: dict, planned: dict) 
     they reach no other topic's seats. The folder is rebuilt from amendments.json each time, so a
     rerun after a refusal leaves no stale file. Records every request's outcome in run.json and
     the additions in the bundle's manifest, when the run has one."""
-    added = f / ADDED
+    added = copies_dir(f, ADDED)
     if added.exists():
         shutil.rmtree(added)
     sanitize = bool((run.get("sanitize") or {}).get("on"))
@@ -4330,7 +4344,7 @@ def lightning_round(root: Path, allow_outside: tuple = ()) -> int:
         seat_cfgs = {m: cfgs[m] for m in seats}
         if lib:
             seat_cfgs.update(library_cfgs({m: cfgs[m] for m in lib["seats"]}, briefs, topic_stage(first["out"]),
-                                          lroot / LIBRARY_DIR, lib, shelves))
+                                          copies_dir(root, LIBRARY_DIR) / f"_{LIGHTNING}", lib, shelves))
         results = _fan_out(seat_cfgs, briefs, empty, timeout, lroot, done)
     # the chair names the seats by fresh S-labels, as it named the answers by P-labels
     order = [m for m in seats if results[m].get("text")]
@@ -4635,8 +4649,86 @@ def publish_lightning(root: Path, state: dict, text: str, results: dict) -> str 
     return str(rdir / (stem + ".md"))
 
 
+def run_copies(root: Path) -> list[Path]:
+    """The kinds of copy a run holds under its one copies/ folder (stage, inline, library, added).
+    A link there is refused: the folder holds only what the run wrote."""
+    base = root / COPIES
+    if base.is_symlink():
+        raise ConferenceError(f"{base} is a link; a run's copies are a plain folder. Remove the link by hand")
+    if base.exists() and not base.is_dir():
+        raise ConferenceError(f"{base} is a file, not the run's copies folder; remove it by hand")
+    if not base.is_dir():
+        return []
+    for p in base.iterdir():
+        if p.is_symlink():
+            raise ConferenceError(f"{p} is a link; a run's copies are plain folders. Remove the link by hand")
+    return sorted(base.iterdir())
+
+
+def folder_bytes(p: Path) -> int:
+    return sum((Path(dp) / f).lstat().st_size for dp, _, fs in os.walk(p, followlinks=False) for f in fs)
+
+
+def open_parts(root: Path) -> list[str]:
+    """What of a run still reads its copies: a topic not done, or a round not finished."""
+    run = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    # a several-topic run's topics sit under topics/<slug>/, by layout, never by a path from run.json
+    names = list(run["topics"]) if "topics" in run else []
+    bad = [t for t in names if not TOPIC_RE.match(str(t))]
+    if bad:
+        raise ConferenceError(f"run.json names topics that are not plain slugs ({', '.join(map(repr, bad))}); "
+                              "nothing was removed")
+    topics = ({t: root / "topics" / t for t in names} if names else {"": root})
+    out = []
+    for t, f in topics.items():
+        status = json.loads((f / "run.json").read_text(encoding="utf-8")).get("status") if (f / "run.json").is_file() else None
+        if status != "done":
+            out.append(f"topic {t or root.name} is {status!r}")
+    state = round_state(root)
+    if state and state.get("status") not in ("done", "failed"):
+        out.append(f"the lightning round is {state.get('status')!r}")
+    return out
+
+
+def clean_copies(target: Path, yes: bool) -> int:
+    """The end-of-run step: list the run's copies with their sizes; with --yes, delete them and keep
+    the record (run.json, the briefs, answers, reviews, tally, synthesis, manifest, index, intent)."""
+    if not (target / "run.json").is_file():
+        raise ConferenceError(f"{target} holds no run.json; name a conference run or bundle folder")
+    still = open_parts(target)
+    if still:
+        raise ConferenceError("the run still reads its copies, so nothing was removed: " + "; ".join(still)
+                              + ". Finish it (resume, finalize, lightning), then clean again")
+    copies = run_copies(target)
+    if not copies:
+        print(f"{target}: no copies left; nothing to remove")
+        return EXIT_OK
+    sizes = {p: folder_bytes(p) for p in copies}
+    total = sum(sizes.values())
+    for p in copies:
+        print(f"  {sizes[p] / 1e6:>9,.1f} MB  {p.relative_to(target)}")
+    print(f"  {total / 1e6:>9,.1f} MB  total in {len(copies)} folder(s) under {target}")
+    if not yes:
+        print("nothing removed; the record and the published texts stay either way. Run again with --yes "
+              "after the user agrees")
+        return EXIT_OK
+    base = target / COPIES   # one folder holds every copy, so one removal takes them all
+    shutil.rmtree(base, ignore_errors=True)
+    if base.exists():
+        raise ConferenceError(f"could not remove all of {base}; remove it by hand", EXIT_FAILED)
+    print(f"removed {base.relative_to(target)}/ ({len(copies)} folder(s), {total / 1e6:,.1f} MB); kept the record "
+          f"in {target}")
+    return EXIT_OK
+
+
 def cmd_clean(a: argparse.Namespace) -> int:
     sdir = state_dir()
+    if a.copies:
+        if not a.run:
+            raise ConferenceError("--copies needs --run <run or bundle folder>")
+        return clean_copies(Path(a.run).expanduser().resolve(), bool(a.yes))
+    if a.yes:
+        raise ConferenceError("--yes goes with --copies; clean --run and --older-than-days remove state-folder runs as before")
     if a.run:
         target = Path(a.run).expanduser().resolve()
         if target.parent != sdir or not (target / "run.json").exists():
@@ -4793,9 +4885,13 @@ def main(argv: list[str] | None = None) -> int:
                          "An amendment outside the root is added only when its path is named here")
     li.set_defaults(fn=cmd_lightning)
     t.set_defaults(fn=cmd_tally)
-    c = sub.add_parser("clean")
+    c = sub.add_parser("clean", help="remove state-folder runs, or with --copies a finished run's copies of the files")
     c.add_argument("--run")
     c.add_argument("--older-than-days", default=14)
+    c.add_argument("--copies", action="store_true",
+                   help="list a finished run's copies (stage, inline set, libraries, additions) and their size; "
+                        "the run may sit anywhere, such as a repo's tasks/reviews/")
+    c.add_argument("--yes", action="store_true", help="with --copies: delete them, after the user agrees")
     c.set_defaults(fn=cmd_clean)
     a = ap.parse_args(ar.take_terms_file(list(sys.argv[1:] if argv is None else argv)))
     ar.procguard.install_signal_handlers()
