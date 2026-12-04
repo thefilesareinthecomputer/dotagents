@@ -6,6 +6,9 @@
     {"element": "Subagents", "shape": "N/A", "note": "pi's extension model is TypeScript in-process"},
     {"element": "Commands", "shape": "N/A", "note": "no command tree; the portable route is a skill"},
     {"element": "Remote control", "shape": "FRAGMENT", "path": "~/.zshrc", "format": "profile",
-     "keys": {"PI_TELEMETRY": 0}}
+     "keys": {"PI_TELEMETRY": 0, "PI_OFFLINE": 1}},
+    {"element": "Settings", "shape": "FRAGMENT", "path": "~/.pi/agent/settings.json", "format": "json",
+     "keys": {"selfUpdateCommand": ["brew", "upgrade", "pi-coding-agent"], "enableAnalytics": false,
+              "cacheWarming": "off"}}
   ]
 }
