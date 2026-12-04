@@ -59,6 +59,7 @@ class TestScanSource(unittest.TestCase):
             "    marker = secrets.token_hex(5)\n"
             "def get_password():\n"
             "    return SECRET\n"
+            "value = get_password()\n"
         )
         hits = cl.scan_source(src)
         self.assertEqual(hits, [
@@ -68,8 +69,14 @@ class TestScanSource(unittest.TestCase):
             (6, "variable", "secret"),
             (7, "attribute", "api_key"),
             (8, "keyword", "auth_token"),
-            (10, "definition", "get_password"),
+            (12, "variable", "get_password"),
         ])
+
+    def test_definitions_alone_are_not_reported(self):
+        src = ("class TestSecrets:\n"
+               "    def test_secret_blocks_the_commit(self):\n"
+               "        pass\n")
+        self.assertEqual(cl.scan_source(src), [])
 
     def test_module_names_are_skipped(self):
         src = "import secrets\nfrom secrets import token_hex\nx = secrets.token_bytes(4) + token_hex(2)\n"

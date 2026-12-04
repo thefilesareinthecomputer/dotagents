@@ -2,6 +2,12 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-03 (11)
+
+### Fixed
+
+- `codeql_lessons.py names` no longer lists function and class definitions; a call to a secret-named function is still listed. Definitions never reach print, logs or files, and they were the bulk of its noise.
+
 ## 2026-12-03 (10)
 
 ### Added

@@ -68,7 +68,7 @@ or destructive file ops as Critical until proven otherwise.
 
 The repository a change is published to may run CodeQL code scanning, where a new high alert can block a protected merge. Review for its rules before the push, not after. The script is `skills/my-security-review-checklist/scripts/codeql_lessons.py` (run from the repo root, like 4a).
 
-- [ ] **Names.** `python3 .../codeql_lessons.py names <path>...` over the changed `.py` files or folders. Each line is `file:line  kind  name`: a variable, attribute, parameter, definition, keyword argument or string key whose name CodeQL may treat as a secret. It is this script's approximation of CodeQL's name heuristic, with no flow analysis, so a clean run is not a clean CodeQL run.
+- [ ] **Names.** `python3 .../codeql_lessons.py names <path>...` over the changed `.py` files or folders. Each line is `file:line  kind  name`: a variable (a called function included), attribute, parameter, keyword argument or string key whose name CodeQL may treat as a secret. It is this script's approximation of CodeQL's name heuristic, with no flow analysis, so a clean run is not a clean CodeQL run.
   - A name for a value that is not a secret (a canary path, a test fixture): rename it for what it is, such as `outside` rather than `secret`, and rate it **[Important]** when it reaches print, logging or a file write, since CodeQL will flag it there.
   - A real secret that reaches print, logging or a file write: **[Critical]**.
   - A `key` or `keyword` hit fixed by an outside API or data format stays; say so in the report.
