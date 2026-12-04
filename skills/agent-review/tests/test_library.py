@@ -7,6 +7,7 @@ One library with its graph is built once for the module (code-kg and markdown-kg
 the tests that change a library build their own small one without a graph.
 """
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -158,6 +159,56 @@ class TestTools(unittest.TestCase):
         self.assertEqual(self.call("read", {"path": "src/app.py", "cmd": "x"})[0], "refused: read takes no cmd")
         self.assertEqual(self.call("read", {})[0], "refused: read needs path")
         self.assertIn("bad arguments", self.call("read", {"path": "src/app.py", "start": "x"})[0])
+
+
+class TestLibraryInsideARepo(unittest.TestCase):
+    """A library under a source repo's tasks/ (the run folder sits there): the graph query stays
+    inside the library, so a seat denied the repo still searches, and ids do not name the run."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = Path(tempfile.mkdtemp(prefix="repo-", dir=tmp()))
+        (cls.base / "repo" / ".git").mkdir(parents=True)
+        cls.root = make_library(cls.base / "repo" / "tasks" / "run-7" / "seat-a", graph=True)
+        cls.lib = L.Library(cls.root, 600)
+
+    @classmethod
+    def tearDownClass(cls):
+        (cls.base / "repo").chmod(0o755)
+
+    def test_ids_are_library_relative(self):
+        res = json.loads(self.lib.call("search", {"query": "lighthouse"})[0])
+        ids = [h["id"] for h in res["hits"]]
+        self.assertIn("root:notes#Notes", ids)
+        self.assertNotIn("run-7", json.dumps(res))
+        self.assertNotIn("seat-a", json.dumps(res))
+        opened, err = self.lib.call("open", {"id": "root:notes#Notes"})
+        self.assertFalse(err, opened)
+        self.assertIn("keeps the totals honest", opened)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads any folder")
+    def test_search_and_open_never_list_the_repo_above(self):
+        # `x` without `r`: paths below resolve, but listing the repo raises PermissionError, as under the Seatbelt deny
+        (self.base / "repo").chmod(0o111)
+        fresh = L.Library(self.root, 600)
+        for tool, args in (("search", {"query": "lighthouse"}), ("open", {"id": "root:notes#Notes"})):
+            with self.subTest(tool=tool):
+                text, err = fresh.call(tool, args)
+                self.assertFalse(err, text)
+
+    def test_a_linked_workspace_config_or_no_graph_is_refused_not_followed(self):
+        root = make_library(Path(tempfile.mkdtemp(prefix="pin-", dir=tmp())), graph=True)
+        (root / ".kg" / "kg.json").unlink(missing_ok=True)
+        target = root.parent / "elsewhere.json"
+        (root / ".kg" / "kg.json").symlink_to(target)
+        text, err = L.Library(root, 600).call("search", {"query": "lighthouse"})
+        self.assertTrue(err)
+        self.assertIn("workspace config is a link", text)
+        self.assertFalse(target.exists())                      # nothing written through the link
+        bare = make_library(Path(tempfile.mkdtemp(prefix="nokg-", dir=tmp())), graph=False)
+        text, err = L.Library(bare, 600).call("search", {"query": "lighthouse"})
+        self.assertTrue(err)
+        self.assertIn("no .kg/ folder of its own", text)
 
 
 class TestWrites(unittest.TestCase):
@@ -352,18 +403,57 @@ class TestHarnessRoute(unittest.TestCase):
     def test_the_reply_comes_from_reply_md_and_says_where_from(self):
         cfg = self.cfg("claude")
         msg = {"text": "Written.", "exit_code": ar.EXIT_OK, "error": None}
+        L.Library(self.root).call("list_files", {})   # it reached its library, then answered in its message
         self.assertEqual(ar.library_reply(cfg, dict(msg))["library"]["reply_source"], "message")
         L.Library(self.root).call("write", {"name": "reply.md", "text": "The full answer, src/app.py:3."})
         res = ar.library_reply(cfg, dict(msg))
         self.assertEqual((res["text"], res["library"]["reply_source"], res["library"]["tools"]),
-                         ("The full answer, src/app.py:3.", "file", ["write"]))
+                         ("The full answer, src/app.py:3.", "file", ["list_files", "write"]))
         failed = ar.library_reply(cfg, {"text": None, "exit_code": ar.EXIT_FAILED, "error": "timeout after 9 s"})
         self.assertIsNone(failed["text"])
         self.assertIn("timeout after 9 s; a reply of 30 bytes was written first, kept at", failed["error"])
 
+    def test_a_failed_call_after_a_complete_reply_is_recovered_and_says_so(self):
+        for harness in ("claude", "codex", "cursor", "antigravity", "ollama"):
+            with self.subTest(harness=harness):
+                cfg = self.cfg(harness)
+                failed = {"text": None, "exit_code": ar.EXIT_FAILED, "error": "reached max turns", "cut": "stopped",
+                          "usage": {"input_end": "abc123"}}
+                L.Library(self.root).call("write", {"name": "reply.md", "text": "Half answer, no check line."})
+                res = ar.library_reply(cfg, dict(failed))
+                self.assertEqual((res["exit_code"], res["library"]["reply_source"]), (ar.EXIT_FAILED, None))
+                L.Library(self.root).call("write", {"name": "reply.md", "text": "Full answer.\n\nINPUT-END-abc123\n"})
+                with mock.patch.object(sys, "stderr", new=io.StringIO()) as err:
+                    res = ar.library_reply(cfg, dict(failed))
+                self.assertEqual((res["exit_code"], res["error"], res["library"]["reply_source"]), (ar.EXIT_OK, None, "file_recovered"))
+                self.assertEqual(res["library"]["recovered_from"], "reached max turns")
+                self.assertNotIn("cut", res)
+                self.assertIn("reached max turns", err.getvalue())
+                self.assertEqual(ar.confirm_input_end(res["text"], "abc123"), ("Full answer.", True))
+                wrong = ar.library_reply(cfg, dict(failed, usage={"input_end": "other"}))   # another run's nonce
+                self.assertEqual(wrong["exit_code"], ar.EXIT_FAILED)
+                self.assertEqual(ar.library_reply(cfg, dict(failed, usage=None))["exit_code"], ar.EXIT_FAILED)
+                # another model wrote it: never recovered, however complete
+                mismatch = ar.library_reply(cfg, dict(failed, error="model mismatch: asked a, got b"))
+                self.assertEqual((mismatch["exit_code"], mismatch["library"]["reply_source"]), (ar.EXIT_FAILED, None))
+                self.assertIn("model mismatch", mismatch["error"])
+
     def profile(self):
         self.cwd = ar.library_cwd(self.work, self.cfg("codex"))
         return ar.write_library_profile(self.work, "codex", self.root, [str(self.tmp)], self.cwd)
+
+    def test_a_cursor_seat_reads_only_its_own_chats(self):
+        self.cwd = ar.library_cwd(self.work, self.cfg("cursor"))
+        home = ar.cli_state_home("cursor")
+        text = ar.write_library_profile(self.work, "cursor", self.root, [str(self.tmp)], self.cwd).read_text()
+        own = ar.cursor_chat_dir(home, self.cwd)
+        self.assertEqual(own.name, hashlib.md5(str(self.cwd).encode()).hexdigest())
+        deny, allow = f'(deny file-read-data (subpath "{home / "chats"}"))', f'(allow file-read-data (subpath "{own}"))'
+        self.assertIn(deny, text)
+        self.assertIn(allow, text)
+        self.assertLess(text.index(f'(allow file-read-data (subpath "{home}"))'), text.index(deny))   # after the state folder
+        self.assertLess(text.index(deny), text.index(allow))                                          # own chats last
+        self.assertEqual(ar.own_chats_only("codex", home, self.cwd), [])
 
     def test_the_profile_denies_the_run_and_allows_the_library(self):
         profile = self.profile()
@@ -470,6 +560,8 @@ class TestHarnessRoute(unittest.TestCase):
                 mock.patch.object(ar, "restore_cursor_config", lambda before: {}):
             seen = self.spawned(ar._run_cursor, self.cfg("cursor"))
         self.assertIn("--approve-mcps", seen["argv"])
+        # no Ask mode: it tells the model not to write, so a model that obeys never calls the library's write
+        self.assertNotIn("--mode", seen["argv"])
         self.assertEqual(seen["argv"][:2], [ar.SANDBOX_EXEC, "-f"])
         conf = seen["cwd"] / ".cursor"
         perms = json.loads((conf / "cli.json").read_text())["permissions"]
@@ -477,6 +569,55 @@ class TestHarnessRoute(unittest.TestCase):
         self.assertIn("Read(**)", perms["deny"])
         self.assertIn("library", json.loads((conf / "mcp.json").read_text())["mcpServers"])
         self.assertFalse((self.root / ".cursor").exists())
+
+    def test_copilot_gets_the_library_as_its_only_tools_under_the_profile(self):
+        home, cache = self.tmp / "copilot-home", self.tmp / "copilot-cache"
+        home.mkdir()
+        with mock.patch.object(ar, "cli_state_home", lambda h: home), \
+                mock.patch.object(ar, "copilot_cache_home", lambda: cache):
+            seen = self.spawned(ar._run_copilot, self.cfg("copilot"))
+        argv = seen["argv"]
+        self.assertEqual(argv[:2], [ar.SANDBOX_EXEC, "-f"])
+        tools = next(a for a in argv if a.startswith("--available-tools="))
+        self.assertEqual(tools, "--available-tools=" + ",".join(f"library-{t}" for t in L.TOOL_NAMES))
+        self.assertIn("--allow-tool=library", argv)
+        mcp = json.loads(argv[argv.index("--additional-mcp-config") + 1])["mcpServers"]["library"]
+        self.assertEqual(mcp["args"][mcp["args"].index("--root") + 1], str(self.root))
+        prompt = next(a for a in argv if a.startswith("--prompt="))
+        self.assertNotIn("# File contents", prompt)                            # the brief only; the files stay put
+        self.assertNotIn("COPILOT_ALLOW_PROCESS_SPAWN", seen["env"])             # the library server must start
+        self.assertEqual(seen["env"]["COPILOT_TELEMETRY_DISABLED"], "true")
+        profile = Path(argv[2]).read_text()
+        self.assertIn(f'(allow file-write* (subpath "{cache}"))', profile)
+        self.assertIn(f'(deny file-read-data (subpath "{Path.home().resolve()}"))', profile)
+        self.assertIn(f'(allow file-read-data (subpath "{self.root}"))', profile)
+        gh = Path("~/.config/gh").expanduser()
+        if gh.exists():   # the gh CLI's login, which Copilot signs in through
+            self.assertIn(f'(allow file-read-data (subpath "{gh.resolve()}"))', profile)
+        # shell, url and memory stay denied as a second line; read and write could catch the library's own
+        self.assertEqual(sorted(a for a in argv if a.startswith("--deny-tool=")),
+                         ["--deny-tool=memory", "--deny-tool=shell", "--deny-tool=url"])
+        # the user's own MCP servers are switched off by name; hooks or a server named library refuse
+        (home / "mcp-config.json").write_text(json.dumps({"mcpServers": {"mine": {"command": "x"}}}))
+        with mock.patch.object(ar, "cli_state_home", lambda h: home), \
+                mock.patch.object(ar, "copilot_cache_home", lambda: cache):
+            argv = self.spawned(ar._run_copilot, self.cfg("copilot"))["argv"]
+        self.assertEqual(argv[argv.index("--disable-mcp-server") + 1], "mine")
+        for setup, why in (({"mcpServers": {"Library": {"command": "x"}}}, "the name the library route uses"),):
+            (home / "mcp-config.json").write_text(json.dumps(setup))
+            with self.assertRaisesRegex(ar.ReviewError, why):
+                ar.copilot_user_servers(home)
+        (home / "mcp-config.json").unlink()
+        (home / "hooks").mkdir()
+        (home / "hooks" / "start.json").write_text("{}")
+        with self.assertRaisesRegex(ar.ReviewError, "Copilot hooks are configured"):
+            ar.copilot_user_servers(home)
+
+    def test_a_library_call_that_never_reached_its_library_fails(self):
+        res = ar.library_reply(self.cfg("copilot"), {"text": "An answer from the brief alone.", "exit_code": ar.EXIT_OK,
+                                                     "error": None, "usage": {}})
+        self.assertEqual((res["exit_code"], res["text"], res["library"]["reply_source"]), (ar.EXIT_FAILED, None, None))
+        self.assertIn("made no library calls", res["error"])
 
     def test_antigravity_runs_the_tools_as_a_command_under_the_profile(self):
         self.env.stop()
@@ -563,7 +704,7 @@ class TestOllamaToolLoop(unittest.TestCase):
         self.assertEqual(res["text"], "F1: src/app.py:3 sums the items.")
         self.assertTrue(res["input_end_confirmed"])
         self.assertEqual(res["library"]["tools"], ["read", "write"])
-        self.assertEqual(res["usage"]["turns"], 3)
+        self.assertEqual(res["usage"]["turns"], 2)   # the loop ends once reply.md ends with the nonce line
         bodies = self.chats()
         self.assertEqual([t["function"]["name"] for t in bodies[0]["tools"]], list(L.TOOL_NAMES))
         tool_msgs = [m for m in bodies[1]["messages"] if m["role"] == "tool"]
@@ -593,6 +734,30 @@ class TestOllamaToolLoop(unittest.TestCase):
             res = self.run_loop([self.call("list_files")])
         self.assertEqual(res["exit_code"], 4)
         self.assertEqual(res["error"], "the model used all 3 turns without a turn that ends the task")
+
+    def test_nearly_spent_turns_get_one_note_to_write_now(self):
+        with mock.patch.object(ar, "LIBRARY_MAX_TURNS", 5):
+            res = self.run_loop([self.call("list_files")])
+        self.assertEqual(res["exit_code"], 4)
+        self.assertTrue(res["usage"]["turns_note"])
+        notes = [m for m in self.chats()[-1]["messages"] if m["role"] == "user" and "turns are nearly spent" in m["content"]]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("1 left", notes[0]["content"])   # sent after turn 4 of 5 (80%)
+
+    def test_a_reply_that_ends_with_the_nonce_line_ends_the_loop_at_once(self):
+        def write_reply(body):
+            nonce = re.search(r"INPUT-END-[0-9a-f]+", body["messages"][1]["content"]).group(0)
+            return self.call("write", name="reply.md", text=f"Done.\n{nonce}\n")
+        with mock.patch.object(ar, "LIBRARY_MAX_TURNS", 2):   # the write is the last turn the cap allows
+            res = self.run_loop([write_reply, self.call("list_files")])
+        self.assertEqual((res["exit_code"], res["text"], res["library"]["reply_source"]), (0, "Done.", "file"))
+        self.assertEqual(len(self.chats()), 1)
+
+    def test_a_reply_without_the_nonce_line_does_not_end_the_loop(self):
+        with mock.patch.object(ar, "LIBRARY_MAX_TURNS", 3):
+            res = self.run_loop([self.call("write", name="reply.md", text="Done, no check line.\n")])
+        self.assertEqual(res["exit_code"], 4)
+        self.assertIn("kept at", res["error"])
 
     def test_a_full_window_gets_one_note_to_write_now(self):
         with mock.patch.object(ar, "LIBRARY_PRESSURE", 0.0001):

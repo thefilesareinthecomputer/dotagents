@@ -10,6 +10,7 @@ or null means the repair fails too), "chair": text,
 "condense": text (the answer to a condense brief; absent, a short text holding every F-ID in the brief),
 "lightning": text (a seat's lightning-round reply), "lightning_chair": text (the round's summary),
 "fail": bool, "fail_when": "<text>", "offline": "<the CLI's error>",
+"library_fail": "<error>" (every library call fails with it, after writing `library_notes`; an inline call answers),
 "wait_for": "<path>" (a stage-1 answer waits until that file exists, 30 s at most, then fails),
 "stage2_wait_for": "<path>" (the same for a stage-2 review),
 "usage_extra": {...} (merged into the reported usage, such as turn_wait_s or cli_config.lock_wait_s),
@@ -120,6 +121,11 @@ def respond(harness, brief_path, stage, model, effort):
             return {"text": None, "usage": None, "model": model, "exit_code": 4, "error": spec["offline"]}
         return {"text": "READY", "usage": {"input_tokens": 30, "output_tokens": 1}, "model": model,
                 "exit_code": 0, "error": None}
+    if spec.get("library_fail") and library_root(stage):
+        # a library call that ends early, after writing its notes; the inline retry has no library
+        if spec.get("library_notes"):
+            library_module().Library(Path(stage)).call("write", {"name": "notes.md", "text": spec["library_notes"]})
+        return {"text": None, "usage": None, "model": model, "exit_code": 4, "error": spec["library_fail"]}
     if spec.get("fail") or (spec.get("fail_when") and spec["fail_when"] in brief):
         return {"text": None, "usage": None, "model": model, "exit_code": 4, "error": "fake failure"}
     usage = {"input_tokens": 100, "output_tokens": 20, **(spec.get("usage_extra") or {})}

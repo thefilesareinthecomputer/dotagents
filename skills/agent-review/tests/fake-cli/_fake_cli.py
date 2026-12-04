@@ -108,6 +108,20 @@ def main(name: str) -> int:
     elif name == "agent":
         print(json.dumps({"type": "result", "subtype": "error" if fail else "success", "is_error": bool(fail),
                           "result": "fake failure" if fail else text, "usage": {"inputTokens": 100, "outputTokens": 20}}))
+    elif name == "copilot":
+        # `--silent`: the answer alone on stdout. The usage file is HAND-WRITTEN from the key names `copilot help
+        # billing` lists (totalNanoAiu, totalPremiumRequestCost, modelMetrics, agentMetrics); the inner shape is a guess.
+        if fail:
+            print("error: fake failure", file=sys.stderr)
+            return 1
+        if "--usage-output-file" in sys.argv and not spec.get("no_usage"):
+            model = sys.argv[sys.argv.index("--model") + 1]
+            used = spec.get("usage_models", [model])
+            Path(sys.argv[sys.argv.index("--usage-output-file") + 1]).write_text(json.dumps({
+                "totalNanoAiu": 1500000000, "totalPremiumRequestCost": 1,
+                "modelMetrics": {m: {"inputTokens": 100, "outputTokens": 20} for m in used},
+                "agentMetrics": {"main": {"invocationCount": 1}}}))
+        print(text)
     elif name == "agy":
         # on failure the real CLI leaves `response` empty and puts the message in `error`
         out = {"status": "ERROR" if fail else "SUCCESS", "response": "" if fail else text,

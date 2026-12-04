@@ -70,6 +70,7 @@ import shutil
 import string
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -391,6 +392,20 @@ def report_ready(results: dict[str, dict]) -> bool:
 
 # ---------------------------------------------------------------- stages ---
 
+def route_banner(res: dict, lib: dict | None, staged: int) -> str:
+    """For the chair: an answer written from the inline set rather than a library saw fewer files,
+    when the panel was mixed or the inline set was a part of the bundle. `staged` excludes the
+    intent record, which every brief carries."""
+    fb = res.get("fallback")
+    if fb:
+        return (f"\n\n> Written inline from the inline set ({fb.get('inline_files')} of {staged} files) after this "
+                "seat's library call failed; it saw fewer files than a library seat.")
+    inline = (lib or {}).get("inline")
+    if res.get("route") == "inline" and inline is not None and ((lib or {}).get("on") or len(inline) < staged):
+        return f"\n\n> Written from the inline set ({len(inline)} of {staged} files) in its prompt, with no library."
+    return ""
+
+
 def scan_banner(res: dict) -> str:
     """What the arrival scan flagged on an answer, carried into every brief that quotes it, so
     the reader most at risk (a reviewer, the chair, the session as chair) sees the flag beside
@@ -511,16 +526,29 @@ def user_result(text: str | None, cfg: dict, why: str | None = None) -> dict:
             "error": None if text else why, "source": USER_MEMBER}
 
 
-def _fan_out(cfgs: dict, briefs: dict[str, Path], stage: Path, timeout: int, work: Path, on_done=None) -> dict:
-    """Every model seat's call in parallel. `on_done(name, result)` runs as each call ends, so
-    a seat's record can land on disk and its line print while slower seats still run."""
-    results = {}
+def _fan_out(cfgs: dict, briefs: dict[str, Path], stage: Path, timeout: int, work: Path, on_done=None,
+             stages: dict | None = None, fallback=None) -> dict:
+    """Every model seat's call in parallel, each on its own stage (`stages`, else `stage`).
+    `on_done(name, result)` runs as each seat's final result is in, so its record lands on disk and
+    its line prints while slower seats still run. `fallback(name, result)` may return (cfg, brief,
+    stage, files) for one inline retry of a failed library call; the retry's result is the seat's."""
+    results, first = {}, {}
     models = {n: c for n, c in cfgs.items() if not is_user(cfgs, n)}
     with member_pool(len(models)) as pool:
-        futures = {pool.submit(ar.run_harness, cfg, briefs[name], stage, timeout, work): name for name, cfg in models.items()}
-        for fut in as_completed(futures):
-            name = futures[fut]
-            results[name] = fut.result()
+        pending = {pool.submit(ar.run_harness, cfg, briefs[name], (stages or {}).get(name, stage), timeout, work):
+                   (name, None) for name, cfg in models.items()}
+        while pending:
+            fut = next(as_completed(pending))
+            name, files = pending.pop(fut)
+            res = fut.result()
+            if files is None and fallback:
+                again = fallback(name, res)
+                if again:
+                    first[name] = res
+                    cfg, brief, st, n = again
+                    pending[pool.submit(ar.run_harness, cfg, brief, st, timeout, work)] = (name, n)
+                    continue
+            results[name] = merged_fallback(first[name], res, files) if name in first else res
             if on_done:
                 on_done(name, results[name])
     return results
@@ -662,10 +690,8 @@ def seat_names(run_members: list[str], models: dict, alias: str | None) -> list[
 
 
 def topic_stage(out: Path) -> Path:
-    """The staged files a topic run read: its own stage/, or the shared one of a several-topic run."""
-    if not (out / "stage").is_dir() and out.parent.name == "topics":
-        return out.parent.parent / "stage"
-    return out / "stage"
+    """The staged files a topic run read: its own, or the shared one of a several-topic run."""
+    return run_stage(out)
 
 
 def topic_stage_dirs(out: Path) -> list[Path]:
@@ -762,23 +788,48 @@ def _load_results(out: Path, stage_name: str, members: list[str]) -> dict:
 def stage1(question: str, rels: list[str], cfgs: dict, stage: Path, out: Path, timeout: int, redaction: str = "",
            mode_note: str = "", report=None, lib: dict | None = None) -> dict:
     (out / "stage1").mkdir()
+
+    def brief_text(name: str, library: bool | None = None, tools_extra: str = "") -> str:
+        return ar.render(read_template("stage1.md"), QUESTION=question, INTENT=(lib or {}).get("intent") or "",
+                         FILES=files_section(rels, cfgs, name, lib, library),
+                         TOOLS=seat_tools(cfgs, name, lib, stage, library) + tools_extra,
+                         REDACTION=redaction, MODE_NOTE=mode_note)
+
     briefs = {}
-    for name, cfg in cfgs.items():
-        tools = (user_tool_note(stage) if is_user(cfgs, name) else LIBRARY_TOOL_NOTE if lib
-                 else ar.TOOL_NOTES[cfg["runner"]])
-        brief = ar.render(read_template("stage1.md"), QUESTION=question, FILES=files_section(rels, cfgs, name, lib),
-                          TOOLS=tools, REDACTION=redaction, MODE_NOTE=mode_note)
+    for name in cfgs:
         briefs[name] = out / "stage1" / f"{name}-brief.md"
-        briefs[name].write_text(brief, encoding="utf-8")
+        briefs[name].write_text(brief_text(name), encoding="utf-8")
+
     def done(name: str, res: dict) -> None:
+        res["route"] = "inline" if res.get("fallback") or not on_library(lib, cfgs, name) else "library"
         # on disk the moment the call ends, so a kill mid-stage keeps every finished answer
         _write_results(out, "stage1", {name: res})
         if report:
             report(finished_line("stage 1", name, res, call_state(res)))
 
-    if lib:
-        cfgs = library_cfgs(cfgs, briefs, stage, out / LIBRARY_DIR / "stage1", lib)
-    return _fan_out(cfgs, briefs, stage, timeout, out / "stage1", done)
+    plain = {n: inline_cfg(c, lib) for n, c in cfgs.items()}
+    lib_names = [n for n in cfgs if on_library(lib, cfgs, n)]
+
+    def fallback(name: str, res: dict):
+        why = fallback_why(res) if name in lib_names else None
+        if not why:
+            return None
+        carried = carried_work(Path(run_cfgs[name]["library"]["root"]))
+        note = " " + FALLBACK_NOTE.format(why=why, carried="Your notes and partial reply follow the question. "
+                                          if carried else "")
+        path = out / "stage1" / f"{name}-fallback-brief.md"
+        path.write_text(brief_text(name, library=False, tools_extra=note) + ("\n\n" + carried if carried else ""),
+                        encoding="utf-8")
+        if report:
+            report(f"  stage 1 {name}: library call failed ({why}); retrying inline on the inline set")
+        return plain[name], path, Path(lib["inline_stage"]), len(lib["inline"])
+
+    run_cfgs = dict(plain)
+    if lib_names:
+        run_cfgs.update(library_cfgs({n: cfgs[n] for n in lib_names}, briefs, stage,
+                                     out / LIBRARY_DIR / "stage1", lib))
+    stages = {n: seat_stage(cfgs, n, lib, stage) for n in cfgs}
+    return _fan_out(run_cfgs, briefs, stage, timeout, out / "stage1", done, stages, fallback if lib else None)
 
 
 def finding_ids(text: str) -> set[str]:
@@ -825,7 +876,11 @@ def condense_one(cfg: dict, text: str, ceiling: int, condenser: dict | None, tim
         res = condense_call(seat, text, ceiling, owner, timeout)
         why = condense_why_not(text, res, ceiling)
         if why:
-            rec["rejected"].append(f"{who}: {why}")
+            words = len(res["text"].split()) if res.get("text") else None
+            rec["rejected"].append(f"{who}: {why}" + (f" ({words:,} words)" if words is not None else ""))
+            if res.get("text"):
+                # kept for the run folder, so a rejection can be read afterwards; never sent on
+                rec.setdefault("rejected_texts", {})[who] = res["text"]
             continue
         rec.update(accepted=True, condensed_words=len(res["text"].split()), scan=res.get("scan"),
                    condensed_by="author" if who == "author" else effective_model(seat, res))
@@ -860,6 +915,8 @@ def condense_overlong(cfgs: dict, answers: dict, out: Path, ceiling: int, conden
         for fut in as_completed(futures):
             m = futures[fut]
             rec, text = outcomes[m] = fut.result()
+            for who, rejected in (rec.pop("rejected_texts", None) or {}).items():
+                (out / "stage1" / f"{m}-condense-rejected-{who}.md").write_text(rejected, encoding="utf-8")
             answers[m]["condense"] = rec
             if text:
                 answers[m]["condensed_text"] = text
@@ -908,23 +965,31 @@ def stage2(question: str, rels: list[str], cfgs: dict, answers: dict, stage: Pat
     blinding: dict = {}
     briefs: dict[str, Path] = {}
     shelves: dict[str, dict] = {}   # library mode: each reviewer's answers as its own labels name them
+    inline_briefs: dict[str, str] = {}   # a library reviewer's inline brief, for its fallback
     for reviewer, cfg in reviewers.items():
         labels, seed = blinding_for(answered)
         blinding[reviewer] = {"labels": labels, "seed": seed}
         sections = {lab: f"## Response {lab}{scan_banner(answers[m])}\n\n{stage2_text(answers[m])}" for lab, m in labels.items()}
-        if lib and not is_user(cfgs, reviewer):
+
+        def brief_text(library: bool | None = None, responses: str = "\n\n".join(sections.values()),
+                       tools_extra: str = "") -> str:
+            return ar.render(read_template("stage2.md"), QUESTION=question, INTENT=(lib or {}).get("intent") or "",
+                             FILES=files_section(rels, cfgs, reviewer, lib, library), RESPONSES=responses,
+                             LABELS=", ".join(labels), N=str(len(labels)),
+                             TOOLS=seat_tools(cfgs, reviewer, lib, stage, library) + tools_extra, REDACTION=redaction,
+                             MODE_NOTE=mode_note)
+
+        if on_library(lib, cfgs, reviewer):
             shelves[reviewer] = {f"answers/{lab}.md": text + "\n" for lab, text in sections.items()}
-            responses = ("The answers are in your library, one file each, not in this message. Read every one in full "
-                         "before you rank, a page at a time if it is long:\n\n"
-                         + "\n".join(f"- Response {lab}: {LIBRARY_CONF}/answers/{lab}.md, about "
-                                     f"{len(stage2_text(answers[m]).split()):,} words" for lab, m in labels.items()))
+            brief = brief_text(responses=(
+                "The answers are in your library, one file each, not in this message. Read every one in full "
+                "before you rank, a page at a time if it is long:\n\n"
+                + "\n".join(f"- Response {lab}: {LIBRARY_CONF}/answers/{lab}.md, about "
+                            f"{len(stage2_text(answers[m]).split()):,} words" for lab, m in labels.items())))
+            # rendered now, while this reviewer's labels are in scope; the fallback note fills {{FALLBACK}}
+            inline_briefs[reviewer] = brief_text(library=False, tools_extra="{{FALLBACK}}")
         else:
-            responses = "\n\n".join(sections.values())
-        tools = (user_tool_note(stage) if is_user(cfgs, reviewer) else LIBRARY_TOOL_NOTE if lib
-                 else ar.TOOL_NOTES[cfg["runner"]])
-        brief = ar.render(read_template("stage2.md"), QUESTION=question, FILES=files_section(rels, cfgs, reviewer, lib),
-                          RESPONSES=responses, LABELS=", ".join(labels), N=str(len(labels)),
-                          TOOLS=tools, REDACTION=redaction, MODE_NOTE=mode_note)
+            brief = brief_text()
         briefs[reviewer] = out / "stage2" / f"{reviewer}-brief.md"
         briefs[reviewer].write_text(brief, encoding="utf-8")
     (out / "blinding.json").write_text(json.dumps(blinding, indent=1), encoding="utf-8")
@@ -933,17 +998,39 @@ def stage2(question: str, rels: list[str], cfgs: dict, answers: dict, stage: Pat
     # of after the whole barrier. The user member's review arrives later, through resume.
     models = {m: c for m, c in reviewers.items() if not is_user(cfgs, m)}
     # a repair carries the review alone, inline, so it runs on the seat's plain cfg
-    plain = dict(models)
-    if lib:
-        models = library_cfgs(models, briefs, stage, out / LIBRARY_DIR / "stage2", lib, shelves)
+    plain = {m: inline_cfg(c, lib) for m, c in models.items()}
+    models = dict(plain)
+    lib_names = [m for m in models if on_library(lib, cfgs, m)]
+    if lib_names:
+        models.update(library_cfgs({m: models[m] for m in lib_names}, briefs, stage, out / LIBRARY_DIR / "stage2",
+                                   lib, shelves))
     results: dict = {}
+    first: dict = {}   # a library review that failed, kept while its inline retry runs
     work = out / "stage2"
     with empty_stage("repair") as empty, member_pool(len(models)) as pool:
-        pending = {pool.submit(ar.run_harness, cfg, briefs[m], stage, timeout, work): (m, "review") for m, cfg in models.items()}
+        pending = {pool.submit(ar.run_harness, cfg, briefs[m], seat_stage(cfgs, m, lib, stage), timeout, work):
+                   (m, "review") for m, cfg in models.items()}
         while pending:
             done = next(as_completed(pending))
             m, kind = pending.pop(done)
             res = done.result()
+            why = fallback_why(res) if kind == "review" and m in lib_names else None
+            if why:
+                carried = carried_work(Path(models[m]["library"]["root"]))
+                note = " " + FALLBACK_NOTE.format(why=why, carried="Your notes and partial review follow the "
+                                                  "answers. " if carried else "")
+                path = work / f"{m}-fallback-brief.md"
+                path.write_text(ar.render(inline_briefs[m], FALLBACK=note) + ("\n\n" + carried if carried else ""),
+                                encoding="utf-8")
+                if report:
+                    report(f"  stage 2 {m}: library call failed ({why}); retrying inline on the inline set")
+                first[m] = res
+                pending[pool.submit(ar.run_harness, plain[m], path, Path(lib["inline_stage"]), timeout, work)] = \
+                    (m, "fallback")
+                continue
+            if kind == "fallback":
+                res = merged_fallback(first[m], res, len(lib["inline"]))
+                kind = "review"
             if kind == "review":
                 res["parsed"] = parse_review(res.get("text"), blinding[m]["labels"])
                 if cut_what(res):
@@ -958,7 +1045,7 @@ def stage2(question: str, rels: list[str], cfgs: dict, answers: dict, stage: Pat
                     # library mode it runs in a library of its own holding only that brief, so the call is
                     # held to the same bounds as the review, never inline beside the run's records.
                     rcfg = (library_cfgs({m: plain[m]}, {m: brief}, None, out / LIBRARY_DIR / "repair", lib)[m]
-                            if lib else plain[m])
+                            if m in lib_names and not res.get("fallback") else plain[m])
                     pending[pool.submit(ar.run_harness, rcfg, brief, empty, min(timeout, REPAIR_TIMEOUT), work)] = (m, "repair")
                 else:
                     # final now: written while slower reviewers still run
@@ -1299,7 +1386,7 @@ def tally_markdown(tally: dict, cfgs: dict, plabels: dict | None = None) -> str:
 def chair_brief(question: str, rels: list[str], answers: dict, reviews: dict, tally: dict, cfgs: dict,
                 redaction: str = "", blinding: dict | None = None, runner: str = "claude",
                 tools_note: str | None = None, plabels: dict | None = None, mode_note: str = "",
-                out: Path | None = None, checks_where: str = "", lookup: str = "") -> str:
+                out: Path | None = None, checks_where: str = "", lookup: str = "", lib: dict | None = None) -> str:
     """The chair's input. A headless chair gets the runner's tool note; the session chair
     passes `tools_note` naming the folder it reads the files from. Every member is named by a
     neutral P-label (`plabels`, {label: member}; a fresh permutation when none is given), so no
@@ -1326,7 +1413,8 @@ def chair_brief(question: str, rels: list[str], answers: dict, reviews: dict, ta
                    f"{field_lines(parsed.get('missing_context'), name)}" if parsed.get("missing_context") else ""))
 
     by_label = sorted(plabels, key=lambda lab: int(lab[1:]))
-    parts = [f"## Answer from {lab}{scan_banner(answers[plabels[lab]])}{unconfirmed_banner(answers[plabels[lab]])}\n\n{answers[plabels[lab]]['text']}"
+    parts = [f"## Answer from {lab}{scan_banner(answers[plabels[lab]])}{unconfirmed_banner(answers[plabels[lab]])}"
+             f"{route_banner(answers[plabels[lab]], lib, len(rels) - 1)}\n\n{answers[plabels[lab]]['text']}"
              for lab in by_label if plabels[lab] in tally["answered"]]
     rev_parts = []
     for r, res in sorted(reviews.items(), key=lambda kv: int(to_label.get(kv[0], "P99")[1:])):
@@ -1738,7 +1826,144 @@ def build_graph(stage: Path) -> list[str]:
         if proc.returncode != 0:
             raise ConferenceError(f"{name} could not index the stage: {(proc.stderr or proc.stdout).strip()[-300:]}")
         built.append(name)
+    pin_workspace(stage)
     return built
+
+
+def pin_workspace(root: Path) -> None:
+    """Make `root` its own kg workspace (an empty .kg/kg.json), so a kg query from it never walks up
+    to an enclosing repo, as a bundle under <repo>/tasks/reviews/ would. Never follows a link."""
+    kg_dir = root / ".kg"
+    if kg_dir.is_symlink() or not kg_dir.is_dir():
+        raise ConferenceError(f"{kg_dir} is missing or a link after indexing; the graph cannot be pinned to the stage")
+    for name in ("kg.json", "kg.local.json"):
+        if (kg_dir / name).is_symlink():
+            raise ConferenceError(f"{kg_dir / name} is a link; a graph's workspace config is written here, never "
+                                  "linked. Remove it and build again")
+        if (kg_dir / name).exists():
+            return
+    try:
+        fd = os.open(kg_dir / "kg.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except OSError as exc:
+        raise ConferenceError(f"could not pin the graph to {root} ({exc.strerror or exc})")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("{}\n")
+
+
+KG_CLI = SKILL_DIR.parent / "kg" / "scripts" / "kg.py"
+
+
+def file_outline(stage: Path, rel: str) -> list[str] | str:
+    """One staged file's index lines from the stage's graph: each section or symbol with its lines,
+    to INDEX_DEPTH levels, capped at INDEX_ITEMS_PER_FILE. A string is why it has none."""
+    proc = ar.procguard.run([sys.executable, str(KG_CLI), "outline", "--json", "--depth", str(INDEX_DEPTH), "--", rel],
+                            capture_output=True, text=True, timeout=60, cwd=str(stage),
+                            env={k: os.environ[k] for k in ar.ENV_ALLOW if k in os.environ})
+    try:
+        items = json.loads(proc.stdout).get("outline") if proc.returncode == 0 else None
+    except (json.JSONDecodeError, AttributeError):
+        items = None
+    if not isinstance(items, list):
+        why = " ".join(((proc.stderr or proc.stdout or "").strip().splitlines() or ["no output"])[-1].split())[:200]
+        return f"no outline ({why}); read it by line"
+    lines = []
+    for it in items[:INDEX_ITEMS_PER_FILE]:
+        # a folded markdown heading reports its parent's span, so its own start line is the pointer
+        span = f"line {it.get('line')}" if it.get("folded") else f"lines {it.get('lines') or it.get('line')}"
+        lines.append(f"{'  ' * int(it.get('depth') or 0)}- {' '.join(str(it.get('label') or '').split())} ({span})")
+    if len(items) > INDEX_ITEMS_PER_FILE:
+        lines.append(f"- ... {len(items) - INDEX_ITEMS_PER_FILE} more; `outline` lists them all")
+    return lines or "no sections or symbols; read it by line"
+
+
+def build_index(stage: Path, entries: list[dict]) -> str:
+    """index.md: every staged file with its sections or symbols and their lines, so a seat (or the
+    driving session) goes straight to `read path start=N`. Built from the stage's graph; a file the
+    graph does not parse is listed with the reason, never dropped."""
+    if not KG_CLI.is_file():
+        raise ConferenceError(f"the kg skill is missing at {KG_CLI}; install it beside agent-conference (sync-skills.sh)")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        outlines = dict(zip([e["path"] for e in entries], pool.map(lambda e: file_outline(stage, e["path"]), entries)))
+    missing = [f"{rel}: {o}" for rel, o in outlines.items() if isinstance(o, str)]
+    if missing:
+        print(f"  index: {len(missing)} of {len(entries)} file(s) have no outline, listed by line only:\n"
+              + "\n".join(f"    {m}" for m in missing), file=sys.stderr)
+    out = ["# Index", "", "Every staged file, with its sections or symbols and their lines. `read` any file in full, "
+           "or from a line here.", ""]
+    for e in entries:
+        span = "" if e["ranges"] == "whole" else " (excerpt: lines " + ", ".join(f"{a}-{b}" for a, b in e["ranges"]) + ")"
+        out.append(f"## {e['path']}{span}")
+        out.append("")
+        o = outlines[e["path"]]
+        out += o if isinstance(o, list) else [f"- {o}"]
+        out.append("")
+    return "\n".join(out)
+
+
+def inline_rels(manifest: dict) -> list[str] | None:
+    """The manifest's inline set: the entries marked `"inline": true`, the intent record left out
+    (every brief carries it). None when none is marked, which means the whole stage."""
+    marked, bad = [], []
+    for e in manifest.get("entries") or []:
+        value = e.get("inline", False)
+        if not isinstance(value, bool):
+            bad.append(str(e.get("path")))
+        elif value and e.get("path") != manifest.get("intent"):
+            marked.append(e["path"])
+    if bad:
+        raise ConferenceError(f"manifest.json: `inline` must be true or false; fix {', '.join(bad)}")
+    return marked or None
+
+
+def inline_tokens(manifest: dict) -> int:
+    """Tokens of the inline set as inlined, the intent record not counted (the brief carries it)."""
+    chosen = inline_rels(manifest)
+    return sum(e["tokens"] for e in manifest.get("entries") or []
+               if e["path"] != manifest.get("intent") and (chosen is None or e["path"] in chosen))
+
+
+def make_inline_stage(stage: Path, dest: Path, rels: list[str] | None, intent_rel: str | None) -> Path:
+    """The inline set as a stage of its own: the chosen files (every file when `rels` is None) with
+    their excerpt ranges, the intent record left out because every brief carries it. Built afresh."""
+    if dest.exists() or dest.is_symlink():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    marker = stage / ar.EXCERPTS_FILE
+    excerpts = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
+    staged = [p.relative_to(stage).as_posix() for p in sorted(stage.rglob("*"))
+              if p.is_file() and not p.is_symlink() and p != marker and not ar.is_stage_record(p.relative_to(stage).parts)]
+    chosen = [r for r in staged if r != intent_rel and (rels is None or r in rels)]
+    missing = sorted(set(rels or []) - set(staged))
+    if missing:
+        raise ConferenceError(f"the inline set names files that are not staged: {', '.join(missing)}; fix manifest.json")
+    for rel in chosen:
+        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(stage / rel, dest / rel)
+    kept = {r: v for r, v in excerpts.items() if r in chosen}
+    if kept:
+        (dest / ar.EXCERPTS_FILE).write_text(json.dumps(kept), encoding="utf-8")
+    return dest
+
+
+def temp_roots() -> set[Path]:
+    """The folders a bundle or run may use as scratch: this skill's state folder and the temp folders."""
+    return {state_dir(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+
+
+def bundle_home_problem(out: Path, temps: set[Path] | None = None) -> str | None:
+    """Why a bundle may not live at `out`, or None. A bundle sits where its results go, a repo's
+    tasks/reviews/, or in a temp folder; anywhere else its copies could land in a repo's history."""
+    temps = temp_roots() if temps is None else temps
+    if any(out == t or out.is_relative_to(t) for t in temps):
+        return None
+    for parent in out.parents:
+        if parent.name == "reviews" and parent.parent.name == "tasks" and (parent.parent.parent / ".git").exists():
+            if parent.is_symlink() or parent.parent.is_symlink():
+                return f"{parent} is a link; a bundle goes in a real tasks/reviews/ folder"
+            return None
+    return (f"{out} is neither under a repo's tasks/reviews/ nor in a temp folder. Use "
+            "<repo>/tasks/reviews/<date>-<slug>, so the results publish beside it, or a folder under "
+            f"{tempfile.gettempdir()} and name the results' home with run --reviews-dir <repo>/tasks/reviews")
 
 
 # ---------------------------------------------------------------- library mode ---
@@ -1767,14 +1992,164 @@ LIBRARY_TOOL_NOTE = (
     "file and line from `read`'s numbers. Your context window may be smaller than the material, so read in pages "
     "and keep notes in _conference/work/notes.md that you can read back. Write your complete answer to "
     "_conference/work/reply.md (`append` writes it in parts): that file is what the panel receives, and your final "
-    "message is not. This brief is in your library too, at _conference/brief.md.")
+    "message is not. The library's `write` is allowed whatever mode your tool reports (ask, plan or read-only): it "
+    "writes only into _conference/work/. This brief is in your library too, at _conference/brief.md. Every file in the manifest can be "
+    "read in full with `read`; a search hit or an outline is a pointer, not the text. _conference/index.md lists "
+    "each file's sections and symbols with their lines, so `read` can go straight to them. Before you name anything "
+    "as missing, check the manifest and the index: what they list is in your library.")
+INLINE_FILES_NOTE = ("Everything staged for you is in this message, after the brief: before you name anything as "
+                     "missing, check the file list below.")
+STAGE_DIR = "conference_stage"     # a bundle's or run's sanitized copies of the files
+INLINE_DIR = "conference_inline"   # the inline set, for seats that read the files in their prompt
+INDEX_FILE = "index.md"
+INDEX_DEPTH = 2                    # H1 and H2 of a note, a file's classes and their methods
+INDEX_ITEMS_PER_FILE = 40
+# Written into every bundle and run folder. A repo keeps the bundle's record; the copies of the files
+# and every working file of the run (briefs, notes, answers, rejected condense texts) stay out of git,
+# and the texts a reader wants are published beside this folder.
+KEPT_IN_GIT = (".gitignore", "manifest.json", INDEX_FILE, "intent.md", "question.md", "run.json")
+RUN_GITIGNORE = ("# Written by agent-conference: git keeps this bundle's record and nothing else.\n"
+                 "/*\n" + "".join(f"!/{name}\n" for name in KEPT_IN_GIT))
+# The runners a conference seats on the library route. Antigravity runs inline: it cannot load the
+# library tools headlessly, so each tool is a shell command matched by prefix, and any variation the
+# model makes is a denial that ends the call.
+INLINE_ONLY_RUNNERS = ("antigravity",)
 
 
-def files_section(rels: list[str], cfgs: dict, name: str, lib: dict | None) -> str:
-    """A brief's file list: a library seat gets the pointer manifest; the user and an inline seat the paths."""
-    if lib and lib.get("manifest") and not is_user(cfgs, name):
+def has_route(cfg: dict) -> bool:
+    """True when the conference seats this runner on the library route."""
+    return cfg["runner"] in ar.LIBRARY_RUNNERS and cfg["runner"] not in INLINE_ONLY_RUNNERS
+# A library call that failed for one of these reasons would fail inline the same way (sign-in, quota),
+# or already spent the seat's time (a timeout, a stop): no fallback.
+NO_FALLBACK_RE = re.compile(r"log(?:ged)? ?(?:in|out)|sign(?:ed)? ?(?:in|out)|auth|quota|rate.?limit|credits?\b|billing|subscription"
+                            r"|timeout after|within \d+ s|within the time allowed|sent nothing for|stopped before"
+                            r"|model mismatch",
+                            re.I)
+FALLBACK_NOTE = ("Your library call ended before it finished ({why}). This call has no tools: the inline set of "
+                 "files follows this brief instead, a part of what your library held. {carried}Write your complete "
+                 "answer in this reply.")
+
+
+def fallback_why(res: dict) -> str | None:
+    """Why a failed library call may be retried inline, or None when it may not: it answered, or it
+    failed for a reason the inline call would meet again."""
+    if res.get("text"):
+        return None
+    why = " ".join(str(res.get("error") or "no reply").split())[:200]
+    return None if NO_FALLBACK_RE.search(why) else why
+
+
+def carried_work(lib_root: Path) -> str:
+    """A failed library call's own notes and partial reply, for its inline retry: the markdown files
+    it wrote in _conference/work/, each under its name. "" when it wrote none."""
+    work = lib_root / LIBRARY_CONF / "work"
+    if work.is_symlink() or not work.is_dir():
+        return ""
+    parts = [f"## {p.name}\n\n{p.read_text(encoding='utf-8', errors='replace').strip()}"
+             for p in sorted(work.glob("*.md")) if p.is_file() and not p.is_symlink()
+             and p.read_text(encoding="utf-8", errors="replace").strip()]
+    return ("# Your work from the library call\n\nWhat you wrote before it ended; continue from it.\n\n"
+            + "\n\n".join(parts)) if parts else ""
+
+
+def merged_fallback(first: dict, res: dict, files: int) -> dict:
+    """The inline retry's result, recording the library call it replaced."""
+    res["fallback"] = {"from": "library", "why": fallback_why(first), "library_elapsed_s": first.get("elapsed_s"),
+                       "inline_files": files}
+    return res
+
+
+def on_library(lib: dict | None, cfgs: dict, name: str) -> bool:
+    """True when this seat reads its files through a library. A run record from before seats could
+    differ names no `seats`, and every model seat of it was on the library route."""
+    if not lib or not lib.get("on") or is_user(cfgs, name):
+        return False
+    return name in lib["seats"] if "seats" in lib else True
+
+
+def run_stage(out: Path) -> Path:
+    """The staged files a run folder reads: its own conference_stage/, or the shared one of a
+    several-topic run two levels up. A folder from before the rename is refused with the fix."""
+    bases = [out] + ([out.parent.parent] if out.parent.name == "topics" else [])
+    for base in bases:
+        if (base / STAGE_DIR).is_dir():
+            return base / STAGE_DIR
+        if (base / "stage").is_dir() and not (base / "stage").is_symlink():
+            raise ConferenceError(f"{base} keeps its staged files in stage/, the name used before "
+                                  f"{STAGE_DIR}/; rename that folder to {STAGE_DIR} and run the command again")
+    return out / STAGE_DIR
+
+
+def staged_file(stage: Path, rel: str) -> Path:
+    """A staged file by its rel path, confined: a regular file inside the stage, no link on the way.
+    A rel read back from run.json or a manifest is untrusted; one that leaves the stage is refused."""
+    p = stage / str(rel)
+    try:
+        inside = p.resolve().is_relative_to(stage.resolve())
+    except (OSError, RuntimeError):
+        inside = False
+    if not rel or Path(str(rel)).is_absolute() or not inside or p.is_symlink() or not p.is_file():
+        raise ConferenceError(f"{rel!r} is not a regular file inside the stage {stage}; the run record or "
+                              "manifest names a file that was never staged. Make the bundle or run again")
+    return p
+
+
+def intent_block(stage: Path, intent_rel: str | None) -> str:
+    """The intent record as every brief carries it, ahead of the question and the files: numbered
+    as the staged copy, so a seat cites it as intent.md:N whatever its mode."""
+    p = staged_file(stage, intent_rel or "")
+    return ("# The user's intent record\n\nRead all of it before anything else: it is the panel's brief from the "
+            "user.\n\n" + ar.render_staged_file(stage, p, {}))
+
+
+def files_section(rels: list[str], cfgs: dict, name: str, lib: dict | None, library: bool | None = None) -> str:
+    """A brief's file list: a library seat gets the pointer manifest, an inline seat the inline set's
+    manifest (the files follow the brief), the user the paths. `library` overrides the seat's route,
+    for the inline brief a library seat falls back to."""
+    if is_user(cfgs, name):
+        return "\n".join(f"- {r}" for r in rels)
+    if (on_library(lib, cfgs, name) if library is None else library) and lib and lib.get("manifest"):
         return lib["manifest"]
+    if lib and lib.get("inline_manifest"):
+        return lib["inline_manifest"]
     return "\n".join(f"- {r}" for r in rels)
+
+
+def seat_tools(cfgs: dict, name: str, lib: dict | None, stage: Path, library: bool | None = None) -> str:
+    """The brief's tool note for one seat: the user's, the library's, or the runner's inline note."""
+    if is_user(cfgs, name):
+        return user_tool_note(stage)
+    if on_library(lib, cfgs, name) if library is None else library:
+        return LIBRARY_TOOL_NOTE
+    return ar.TOOL_NOTES.get(cfgs[name]["runner"], ar.TOOL_NOTE) + " " + INLINE_FILES_NOTE
+
+
+def inline_cfg(cfg: dict, lib: dict | None) -> dict:
+    """An inline call's cfg with the run's read-deny list, for a runner that sandboxes reads (Copilot):
+    the sources, the run and the state folders stay unreadable to it, as to a library seat."""
+    return dict(cfg, deny_read=list(lib["deny_read"])) if lib and lib.get("deny_read") else cfg
+
+
+def seat_stage(cfgs: dict, name: str, lib: dict | None, stage: Path) -> Path:
+    """The stage a seat's call reads: the inline set for an inline seat, the full stage otherwise."""
+    if lib and lib.get("inline_stage") and not is_user(cfgs, name) and not on_library(lib, cfgs, name):
+        return Path(lib["inline_stage"])
+    return stage
+
+
+def inline_listing(inline_stage: Path) -> list[str]:
+    """The files of the inline set, as run.json records them."""
+    return sorted(p.relative_to(inline_stage).as_posix() for p in inline_stage.rglob("*")
+                  if p.is_file() and p.name != ar.EXCERPTS_FILE)
+
+
+def seat_material(lib: dict, stage: Path, inline_stage: Path, rels: list[str], intent_rel: str | None,
+                  index_text: str | None) -> dict:
+    """What every brief is built from, beside run.json's record: the library's pointer manifest, the
+    inline set's manifest, the intent record as each brief carries it, and the index."""
+    return dict(lib, manifest=library_manifest(stage, rels, intent_rel) if lib["seats"] else None,
+                inline_manifest=library_manifest(stage, lib["inline"], None),
+                intent=intent_block(stage, intent_rel), index=index_text, inline_stage=str(inline_stage))
 
 
 def library_manifest(stage: Path, rels: list[str], intent_rel: str | None) -> str:
@@ -1888,7 +2263,11 @@ def library_cfgs(cfgs: dict, briefs: dict[str, Path], stage: Path | None, base: 
     The user member reads the stage."""
     seats_ = [n for n in cfgs if not is_user(cfgs, n)]
     # every library holding the staged files also holds the pointer manifest, beside the brief
-    shared = {"manifest.md": lib["manifest"] + "\n"} if stage is not None and lib.get("manifest") else {}
+    shared = {}
+    if stage is not None and lib.get("manifest"):
+        shared["manifest.md"] = lib["manifest"] + "\n"
+    if stage is not None and lib.get("index"):
+        shared[INDEX_FILE] = lib["index"] + "\n"
 
     def build(n: str) -> Path:
         return make_library(stage, base / n, briefs[n].read_text(encoding="utf-8"), {**shared, **(extras or {}).get(n, {})})
@@ -1987,17 +2366,13 @@ def probe_problem(cfg: dict, version: str, record: dict | None) -> str | None:
 
 def library_gate(cfgs: dict) -> None:
     """Refuse library mode unless every model seat's harness has a library route and a passing probe
-    for its CLI version family, recorded in the last LIBRARY_PROBE_DAYS days. No seat is seated
-    inline beside library seats: the panel works under one set of conditions. Two Cursor seats are
-    refused: Cursor keeps its chats in its own state folder, which its seat can read."""
+    for its CLI version family, recorded in the last LIBRARY_PROBE_DAYS days. Several Cursor seats may sit
+    together: each one's sandbox reads only its own chat folder (agent-review's own_chats_only)."""
     problems = []
-    cursors = [n for n, c in cfgs.items() if not is_user(cfgs, n) and c["runner"] == "cursor"]
-    if len(cursors) > 1:
-        problems.append(f"{', '.join(cursors)}: two Cursor seats would share Cursor's chat store; seat one")
     for name, cfg in cfgs.items():
         if is_user(cfgs, name):
             continue
-        if cfg["runner"] not in ar.LIBRARY_RUNNERS:
+        if not has_route(cfg):
             problems.append(f"{name}: {cfg['harness']} has no library route")
             continue
         try:
@@ -2015,7 +2390,7 @@ def library_gate(cfgs: dict) -> None:
 
 
 PROBE_TIMEOUT = 600
-SANDBOXED_LIBRARY = ("codex", "cursor", "antigravity")   # runners whose CLI keeps tools of its own, bounded by Seatbelt
+SANDBOXED_LIBRARY = ("codex", "cursor", "antigravity", "copilot")   # runners whose CLI keeps tools of its own, bounded by Seatbelt
 
 
 def probe_files(probe: Path) -> dict:
@@ -2106,10 +2481,11 @@ def cmd_probe(a: argparse.Namespace) -> int:
     if not 60 <= timeout <= MAX_TIMEOUT:
         raise ConferenceError(f"--timeout must be between 60 and {MAX_TIMEOUT}")
     seats_ = {m: c for m, c in cfgs.items() if not is_user(cfgs, m)}
-    no_route = [f"{m} ({c['harness']})" for m, c in seats_.items() if c["runner"] not in ar.LIBRARY_RUNNERS]
+    no_route = [f"{m} ({c['harness']})" for m, c in seats_.items() if not has_route(c)]
     if no_route:
-        print("  no library route, not probed: " + ", ".join(no_route), file=sys.stderr)
-    seats_ = {m: c for m, c in seats_.items() if c["runner"] in ar.LIBRARY_RUNNERS}
+        print("  no library route, not probed (these seats read the inline set): " + ", ".join(no_route),
+              file=sys.stderr)
+    seats_ = {m: c for m, c in seats_.items() if has_route(c)}
     versions, unversioned = {}, []
     for m, c in seats_.items():
         try:
@@ -2171,12 +2547,12 @@ def cmd_probe(a: argparse.Namespace) -> int:
     return EXIT_OK if not failed else EXIT_FAILED
 
 
-def library_size_gate(questions: dict[str, str], cfgs: dict) -> list[str]:
-    """Library mode sends the brief, not the files, so a seat needs room for the brief, a few capped
-    tool results and its answer. Refuses a seat that lacks it; reports the smallest window and each
-    seat's cap on one tool result, so the driver knows the budget before anything is called."""
+def library_size_gate(questions: dict[str, str], cfgs: dict, intent_tokens: int = 0) -> list[str]:
+    """Library mode sends the brief and the intent record, not the files, so a seat needs room for
+    them, a few capped tool results and its answer. Refuses a seat that lacks it; reports the smallest
+    window and each seat's cap on one tool result, so the driver knows the budget before any call."""
     question_tokens = max(len(q.encode()) for q in questions.values()) // ar.BYTES_PER_TOKEN
-    need = question_tokens + BRIEF_OVERHEAD_TOKENS + LIBRARY_RESERVE_TOKENS
+    need = question_tokens + intent_tokens + BRIEF_OVERHEAD_TOKENS + LIBRARY_RESERVE_TOKENS
     lib = ar._library_module()
     over, notes, known = [], [], []
     for m, cfg in cfgs.items():
@@ -2200,43 +2576,63 @@ def library_size_gate(questions: dict[str, str], cfgs: dict) -> list[str]:
     return notes
 
 
-def manifest_entries(stage: Path, rels: list[str], intent_rel: str, reasons: dict | None = None) -> list[dict]:
-    """One entry per staged file: path, ranges or "whole", line count, tokens as sent and reason."""
+def manifest_entries(stage: Path, rels: list[str], intent_rel: str, reasons: dict | None = None,
+                     marks: dict | None = None) -> list[dict]:
+    """One entry per staged file: path, ranges or "whole", line count, tokens as sent and reason, plus
+    the `inline` mark a refresh carries over (`marks`, path -> bool)."""
     marker = stage / ar.EXCERPTS_FILE
     excerpts = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
     entries = []
     for rel in rels:
-        p = stage / rel
+        p = staged_file(stage, rel)
         entries.append({"path": rel, "ranges": excerpts.get(rel) or "whole",
                         "lines": len(p.read_text(encoding="utf-8", errors="replace").splitlines()),
                         "tokens": len(ar.render_staged_file(stage, p, excerpts).encode()) // ar.BYTES_PER_TOKEN,
-                        "reason": "intent record" if rel == intent_rel else (reasons or {}).get(rel, "")})
+                        "reason": "intent record" if rel == intent_rel else (reasons or {}).get(rel, ""),
+                        **({"inline": (marks or {})[rel]} if rel in (marks or {}) and rel != intent_rel else {})})
     return entries
 
 
-def bundle_report(out: Path, manifest: dict, seats_n: int, headless_chair: bool, max_words: int) -> list[str]:
-    """The table the user approves the bundle from, and what the run will send."""
-    est = bundle_estimate(out / "stage", 0, seats_n, max_words)
-    lines = [f"bundle {out}: {len(manifest['entries'])} files, graph: {', '.join(manifest['graph']) or 'none'}",
-             f"  {'tokens':>8} {'lines':>6}  {'kind':<12} path  (reason)"]
+def bundle_report(out: Path, manifest: dict, seats_n: int, headless_chair: bool, max_words: int,
+                  limit: int | None = None) -> list[str]:
+    """The table the user approves the bundle from, and what an inline seat will be sent. `limit` is
+    the smallest usable window among the panel's model seats, when known."""
+    chosen = inline_rels(manifest)
+    intent_tokens = next((e["tokens"] for e in manifest["entries"] if e["path"] == manifest["intent"]), 0)
+    est = bundle_estimate(inline_tokens(manifest), intent_tokens, 0, seats_n, max_words)
+    lines = [f"bundle {out}: {len(manifest['entries'])} files, graph: {', '.join(manifest['graph']) or 'none'}, "
+             f"index: {out / INDEX_FILE}",
+             f"  {'tokens':>8} {'lines':>6}  {'kind':<12} {'inline':<6} path  (reason)"]
     hints = []
     for e in manifest["entries"]:
         kind = "whole" if e["ranges"] == "whole" else "excerpt"
-        lines.append(f"  {e['tokens']:>8,} {e['lines']:>6,}  {kind:<12} {e['path']}  ({e['reason'] or 'no reason yet'})")
+        inline = "brief" if e["path"] == manifest["intent"] else "yes" if chosen is None or e["path"] in chosen else "-"
+        lines.append(f"  {e['tokens']:>8,} {e['lines']:>6,}  {kind:<12} {inline:<6} {e['path']}  "
+                     f"({e['reason'] or 'no reason yet'})")
         if kind == "whole" and e["lines"] > EXCERPT_HINT_LINES and e["path"] != manifest["intent"]:
             hints.append(f"{e['path']} ({e['lines']:,} lines)")
-    per_run = seats_n * (est["stage1"] + est["stage2"]) + (est["stage2"] if headless_chair else 0)
-    lines += [f"  per seat: stage 1 about {est['stage1']:,} tokens ({est['files']:,} of files, {BRIEF_OVERHEAD_TOKENS:,} of "
-              f"brief; the question is not counted); stage 2 about {est['stage2']:,} with {seats_n} answers at "
-              f"{max_words:,} words",
-              f"  run: about {per_run:,} tokens for {seats_n} seats over stages 1 and 2"
-              + (", plus a headless chair's call" if headless_chair else "")
-              + "; repairs, condensing, fact checks and the round are not counted"]
+    lines += [f"  inline set: {'every file' if chosen is None else f'{len(chosen)} marked file(s)'}; per inline seat: "
+              f"stage 1 about {est['stage1']:,} tokens ({est['files']:,} of files, {intent_tokens:,} of intent record, "
+              f"{BRIEF_OVERHEAD_TOKENS:,} of brief; the question is not counted); stage 2 about {est['stage2']:,} with "
+              f"{seats_n} answers at {max_words:,} words",
+              "  library seats read every file through their tools; a library seat whose call fails falls back to "
+              "the inline set"]
+    if limit and est["stage2"] > limit:
+        lines.append(f"  inline set too big: about {est['stage2']:,} tokens against {limit:,} usable in the smallest "
+                     "window; run refuses it. Mark only what an inline seat needs with \"inline\": true in "
+                     "manifest.json, or narrow ranges")
     if hints:
         lines.append(f"  excerpt candidates (whole files over {EXCERPT_HINT_LINES} lines): " + "; ".join(hints))
-    lines.append(f"  next: give each entry a reason and narrow its ranges in {out / 'manifest.json'}, run "
-                 f"bundle --refresh {out}, then run --manifest {out / 'manifest.json'}")
+    lines.append(f"  next: give each entry a reason, narrow its ranges and mark the inline set in "
+                 f"{out / 'manifest.json'}, run bundle --refresh {out}, then run --manifest {out / 'manifest.json'}")
     return lines
+
+
+def smallest_limit(cfgs: dict) -> int | None:
+    """The smallest usable window (CONTEXT_FRACTION of it) among the model seats with a known one."""
+    wins = [ar.window_report(c)["window"] for m, c in cfgs.items() if not is_user(cfgs, m)]
+    known = [int(ar.CONTEXT_FRACTION * w) for w in wins if w]
+    return min(known) if known else None
 
 
 def stage_digest(stage: Path) -> dict[str, str]:
@@ -2268,14 +2664,15 @@ def bundle_record(run_id: str) -> Path:
     return folder / f"{run_id}.json"
 
 
-def write_bundle(out: Path, manifest: dict, run: dict) -> None:
+def write_bundle(out: Path, manifest: dict, run: dict, index: str) -> None:
     """The bundle's files, and its trusted record: the stage's digest and the settings a run must
     not take from run.json (sanitize, root, files, intent, where the reviews go)."""
+    (out / INDEX_FILE).write_text(index, encoding="utf-8")
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     (out / "run.json").write_text(json.dumps(run, indent=1), encoding="utf-8")
     record = {k: run[k] for k in ("root", "files", "intent", "intent_mode", "intent_source", "sanitize", "graph",
                                   "review_start")}
-    record.update(stage=str((out / "stage").resolve()), digest=stage_digest(out / "stage"))
+    record.update(stage=str((out / STAGE_DIR).resolve()), digest=stage_digest(out / STAGE_DIR))
     bundle_record(run["run_id"]).write_text(json.dumps(record, indent=1), encoding="utf-8")
 
 
@@ -2286,7 +2683,7 @@ def trusted_bundle(out: Path, run: dict) -> dict:
         raise ConferenceError(f"no record of this bundle under {path.parent}; a bundle is run on the machine and "
                               "account that made it. Make it again with bundle --out")
     record = json.loads(path.read_text(encoding="utf-8"))
-    if record.get("stage") != str((out / "stage").resolve()):
+    if record.get("stage") != str(run_stage(out).resolve()):
         raise ConferenceError(f"the record for run {run.get('run_id')} belongs to another bundle folder "
                               f"({record.get('stage')}); make this one again with bundle --out")
     return record
@@ -2303,25 +2700,34 @@ def cmd_bundle(a: argparse.Namespace) -> int:
     intent_path = validate_intent_record(a.intent, a.intent_mode)
     paths, rels, excerpts, intent_rel, base = stage_inputs(a.file, a.root, intent_path)
     out = Path(a.out).expanduser().resolve()
+    home_problem = bundle_home_problem(out)
+    if home_problem:
+        raise ConferenceError(f"bundle --out: {home_problem}; nothing was staged")
     if out.exists() and any(out.iterdir()):
         raise ConferenceError(f"output dir {out} is not empty")
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o700)
+    # before any copy lands, so a bundle inside a repo never shows its copies to git
+    (out / ".gitignore").write_text(RUN_GITIGNORE, encoding="utf-8")
     try:
-        stage, sanitized = ar.stage_files(paths, rels, out, sanitize=not a.no_sanitize, excerpts=excerpts)
+        stage, sanitized = ar.stage_files(paths, rels, out, sanitize=not a.no_sanitize, excerpts=excerpts,
+                                          stage_dir=out / STAGE_DIR)
         graph = build_graph(stage)
+        entries = manifest_entries(stage, rels, intent_rel)
+        index = build_index(stage, entries)
     except (ar.ReviewError, ConferenceError) as exc:
         shutil.rmtree(out, ignore_errors=True)
         raise ConferenceError(str(exc))
     manifest = {"root": str(base), "intent": intent_rel, "intent_mode": a.intent_mode, "graph": graph,
-                "entries": manifest_entries(stage, rels, intent_rel)}
+                "index": INDEX_FILE, "entries": entries}
     run = {"status": "bundled", "run_id": _dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3),
            "root": str(base), "files": rels, "intent": intent_rel, "intent_mode": a.intent_mode,
            "intent_source": str(intent_path), "sanitize": sanitized, "graph": graph,
            "review_start": str(Path(a.root).expanduser().resolve() if a.root else paths[0].parent)}
-    write_bundle(out, manifest, run)
-    for line in bundle_report(out, manifest, len([m for m in members if not is_user(cfgs, m)]), bool(chair_cfg),
-                              int(a.stage1_max_words)):
+    write_bundle(out, manifest, run, index)
+    model_cfgs = {m: c for m, c in cfgs.items() if not is_user(cfgs, m)}
+    for line in bundle_report(out, manifest, len(model_cfgs), bool(chair_cfg), int(a.stage1_max_words),
+                              smallest_limit(model_cfgs)):
         print(line)
     return EXIT_OK
 
@@ -2348,6 +2754,8 @@ def refresh_bundle(out: Path, a: argparse.Namespace) -> int:
     root, intent_rel = Path(record["root"]), record["intent"]
     run.update({k: record[k] for k in ("root", "intent", "intent_mode", "intent_source", "review_start")})
     reasons = {e["path"]: e.get("reason", "") for e in manifest.get("entries") or []}
+    inline_rels(manifest)   # a malformed mark is refused before the stage is touched
+    marks = {e["path"]: e["inline"] for e in manifest.get("entries") or [] if "inline" in e}
     specs = []
     for e in manifest.get("entries") or []:
         if e["path"] == intent_rel:
@@ -2360,18 +2768,24 @@ def refresh_bundle(out: Path, a: argparse.Namespace) -> int:
     if not specs:
         raise ConferenceError(f"{out / 'manifest.json'} names no file to review")
     paths, rels, excerpts, _, _ = stage_inputs(specs, str(root), Path(record["intent_source"]))
-    shutil.rmtree(out / "stage")
+    shutil.rmtree(run_stage(out))
+    if not (out / ".gitignore").exists():
+        (out / ".gitignore").write_text(RUN_GITIGNORE, encoding="utf-8")
     try:
-        stage, sanitized = ar.stage_files(paths, rels, out, sanitize=not a.no_sanitize, excerpts=excerpts)
+        stage, sanitized = ar.stage_files(paths, rels, out, sanitize=not a.no_sanitize, excerpts=excerpts,
+                                          stage_dir=out / STAGE_DIR)
         graph = build_graph(stage)
+        entries = manifest_entries(stage, rels, intent_rel, reasons, marks)
+        index = build_index(stage, entries)
     except (ar.ReviewError, ConferenceError) as exc:
         raise ConferenceError(f"{exc}; the bundle's stage was removed, fix the manifest and refresh again")
-    manifest.update(graph=graph, entries=manifest_entries(stage, rels, intent_rel, reasons))
+    manifest.update(graph=graph, index=INDEX_FILE, entries=entries)
     run.update(files=rels, sanitize=sanitized, graph=graph)
-    write_bundle(out, manifest, run)
+    write_bundle(out, manifest, run, index)
     members, cfgs, _, _, chair_cfg, _, _ = seats(a)
-    for line in bundle_report(out, manifest, len([m for m in members if not is_user(cfgs, m)]), bool(chair_cfg),
-                              int(a.stage1_max_words)):
+    model_cfgs = {m: c for m, c in cfgs.items() if not is_user(cfgs, m)}
+    for line in bundle_report(out, manifest, len(model_cfgs), bool(chair_cfg), int(a.stage1_max_words),
+                              smallest_limit(model_cfgs)):
         print(line)
     return EXIT_OK
 
@@ -2386,7 +2800,7 @@ def adopt_bundle(a: argparse.Namespace) -> dict:
     out = man_path.parent
     manifest, run = load_bundle(out)
     record = trusted_bundle(out, run)
-    stage = out / "stage"
+    stage = run_stage(out)
     digest = stage_digest(stage)
     problems = [f"{rel}: changed since bundle staged it" for rel in sorted(set(digest) & set(record["digest"]))
                 if digest[rel] != record["digest"][rel]]
@@ -2404,6 +2818,9 @@ def adopt_bundle(a: argparse.Namespace) -> dict:
             problems.append(f"{e['path']}: the manifest's ranges differ from the stage's")
         if not str(e.get("reason") or "").strip():
             problems.append(f"{e['path']}: no reason given")
+    index = out / INDEX_FILE
+    if index.is_symlink() or not index.is_file():
+        problems.append(f"{INDEX_FILE}: missing or a link")
     if problems:
         raise ConferenceError(f"{man_path} does not match its bundle; fix it, run bundle --refresh {out}, then run "
                               "again:\n" + "\n".join(f"  {p}" for p in problems))
@@ -2411,27 +2828,30 @@ def adopt_bundle(a: argparse.Namespace) -> dict:
     return {"out": out, "rels": record["files"], "intent_rel": record["intent"], "intent_mode": record["intent_mode"],
             "root": record["root"], "review_start": record["review_start"],
             "sanitize": record["sanitize"], "graph": record.get("graph") or [], "run_id": run["run_id"],
+            # the inline set only chooses among files the digest just checked, so the edited manifest may name it
+            "inline": inline_rels(manifest),
             "manifest_sha256": hashlib.sha256(man_path.read_bytes()).hexdigest()}
 
 
-def bundle_estimate(stage: Path, question_tokens: int, seats_n: int, max_words: int) -> dict:
-    """Tokens one seat is sent: stage 1 is the inlined files, the question and the brief's own
-    text; stage 2 adds every seat's answer at the word ceiling. The size gate and the bundle
-    report both use this, so they cannot disagree."""
-    files_tokens = len(ar.inline_files(stage)[0].encode()) // ar.BYTES_PER_TOKEN
-    stage1 = files_tokens + question_tokens + BRIEF_OVERHEAD_TOKENS
+def bundle_estimate(files_tokens: int, intent_tokens: int, question_tokens: int, seats_n: int, max_words: int) -> dict:
+    """Tokens one inline seat is sent: stage 1 is the inline set, the intent record, the question
+    and the brief's own text; stage 2 adds every seat's answer at the word ceiling. The size gate
+    and the bundle report both use this, so they cannot disagree."""
+    stage1 = files_tokens + intent_tokens + question_tokens + BRIEF_OVERHEAD_TOKENS
     return {"files": files_tokens, "stage1": stage1, "stage2": stage1 + seats_n * max_words * TOKENS_PER_ANSWER_WORD}
 
 
-def size_gate(stage: Path, questions: dict[str, str], cfgs: dict, max_words: int) -> list[str]:
-    """Refuse a bundle that would not fit a seat before any member is called. Stage 1 is the
-    inlined files plus the longest question; stage 2 adds every member's answer at the
-    --stage1-max-words ceiling (longer ones are condensed to it), so the worst case is known now
-    instead of at stage 2. Each seat is held to agent-review's CONTEXT_FRACTION of its window.
+def size_gate(inline_stage: Path, intent_tokens: int, questions: dict[str, str], cfgs: dict, max_words: int) -> list[str]:
+    """Refuse a run whose inline set would not fit a seat, before any member is called. Every model
+    seat is held to it: an inline seat reads it, and a library seat falls back to it when its library
+    call fails. Stage 1 is the inline set, the intent record and the longest question; stage 2 adds
+    every member's answer at the --stage1-max-words ceiling (longer ones are condensed to it), so the
+    worst case is known now. Each seat is held to agent-review's CONTEXT_FRACTION of its window.
     Returns a note naming the seats whose window is unknown, which this check cannot cover."""
     question_tokens = max(len(q.encode()) for q in questions.values()) // ar.BYTES_PER_TOKEN
-    est = bundle_estimate(stage, question_tokens, len(cfgs), max_words)
-    files_tokens, stage1, stage2 = est["files"], est["stage1"], est["stage2"]
+    files_tokens = len(ar.inline_files(inline_stage)[0].encode()) // ar.BYTES_PER_TOKEN
+    est = bundle_estimate(files_tokens, intent_tokens, question_tokens, len(cfgs), max_words)
+    stage1, stage2 = est["stage1"], est["stage2"]
     over, unknown, limits = [], [], []
     for m, cfg in cfgs.items():
         if cfg.get("runner") == USER_MEMBER:
@@ -2447,28 +2867,55 @@ def size_gate(stage: Path, questions: dict[str, str], cfgs: dict, max_words: int
     if over:
         cut = stage2 - min(limits)
         raise ConferenceError(
-            f"the bundle does not fit every seat: stage 1 is about {stage1:,} tokens ({files_tokens:,} of files), "
-            f"and stage 2 adds {len(cfgs)} answers of up to {max_words:,} words for about {stage2:,}. Over the limit: "
-            f"{'; '.join(over)}. Cut about {cut:,} tokens (about {cut * ar.BYTES_PER_TOKEN // 1024:,} KB) of files "
-            "by naming line ranges (--file path:START-END) instead of whole files, lower --stage1-max-words, "
-            "or seat fewer members; nothing was called")
+            f"the inline set does not fit every seat (an inline seat reads it, and a library seat falls back to it): "
+            f"stage 1 is about {stage1:,} tokens ({files_tokens:,} of files), and stage 2 adds {len(cfgs)} answers of "
+            f"up to {max_words:,} words for about {stage2:,}. Over the limit: {'; '.join(over)}. Cut about {cut:,} "
+            f"tokens (about {cut * ar.BYTES_PER_TOKEN // 1024:,} KB): in a bundle, mark only the files an inline seat "
+            "needs with \"inline\": true in manifest.json, or narrow their ranges, and run bundle --refresh; "
+            "otherwise name line ranges (--file path:START-END). Or lower --stage1-max-words, or seat fewer "
+            "members; nothing was called")
     return [f"window unknown, size not checked: {', '.join(unknown)}"] if unknown else []
 
 
+def library_seats(cfgs: dict, inline_only: bool, library_only: bool) -> list[str]:
+    """The model seats on the library route: every seat whose runner has one, none under --inline.
+    The rest read the inline set in their prompt. --library refuses a seat with no route."""
+    if inline_only:
+        return []
+    models_ = [m for m in cfgs if not is_user(cfgs, m)]
+    no_route = [f"{m} ({cfgs[m]['harness']})" for m in models_ if not has_route(cfgs[m])]
+    if no_route and library_only:
+        raise ConferenceError(f"--library seats every member on the library route, and {', '.join(no_route)} has "
+                              "none; drop --library to seat it inline, or leave it off the panel")
+    if no_route:
+        print(f"  inline seats: {', '.join(no_route)} read the inline set in their prompt (no library route); "
+              "the others use their library", file=sys.stderr)
+    return [m for m in models_ if has_route(cfgs[m])]
+
+
+def results_home(start: Path, override: str | None) -> tuple[Path, str]:
+    """Where the published texts go: `--reviews-dir`, else the tasks/reviews/ of the repo holding
+    `start`. Anything else is refused before a seat is called, never a folder made beside the files."""
+    try:
+        rdir, rule = ar.reviews_dir(start, override)
+    except ar.ReviewError as exc:
+        raise ConferenceError(f"{exc}; nothing was called")
+    if rule not in INTENT_PUBLISH_RULES:
+        raise ConferenceError(f"the results have no home: {start} is not in a git repo with a tasks/ folder, so they "
+                              f"would go to {rdir}, outside every repo's tasks/. Pass --reviews-dir "
+                              "<repo>/tasks/reviews (the repo driving the run); nothing was called")
+    if not ar.ensure_writable(rdir):
+        raise ConferenceError(f"the reviews folder {rdir} is not writable; fix its permissions or pass another "
+                              "--reviews-dir; nothing was called")
+    return rdir, rule
+
+
 def cmd_run(a: argparse.Namespace) -> int:
-    named_library = bool(a.library)
+    library_only = bool(a.library)   # --library: every seat on the library route, or a refusal
     a.library = not a.inline   # library mode is the default; --inline is the explicit exception
     questions = read_questions(a)
     members, cfgs, models, chair, chair_cfg, efforts, effort = seats(a)
-    if a.library and not named_library:
-        # The default bends to the panel: a seat with no library route (Antigravity) would be refused,
-        # so the whole run goes inline and every seat keeps the same conditions. --library refuses instead.
-        no_route = [f"{m} ({c['harness']})" for m, c in cfgs.items()
-                    if not is_user(cfgs, m) and c["runner"] not in ar.LIBRARY_RUNNERS]
-        if no_route:
-            a.library = False
-            print(f"  inline run: {', '.join(no_route)} has no library route, so every seat gets the files inline; "
-                  "leave it off the panel to run in library mode", file=sys.stderr)
+    lib_seats = library_seats(cfgs, bool(a.inline), library_only)
     # The review round may run at its own level: ranking five answers against the files is
     # a different job from writing one. Each member is re-resolved through the same path, so
     # a model that names its level, or a member pinned by --effort, keeps what it had.
@@ -2492,35 +2939,52 @@ def cmd_run(a: argparse.Namespace) -> int:
         a.intent_mode = a.intent_mode or "full"
         intent_path = validate_intent_record(a.intent, a.intent_mode)
         paths, rels, excerpts, intent_rel, base = stage_inputs(a.file, a.root, intent_path)
+    run_id = (bundle or {}).get("run_id") or _dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+    if bundle:
+        out = bundle["out"]   # the bundle folder is the run folder; its stage is used as built
+        # the results follow the bundle: the tasks/reviews/ of the repo that holds it
+        start, base = out, Path(bundle["root"])
+    else:
+        out = Path(a.out).expanduser().resolve() if a.out else state_dir() / run_id
+        home_problem = bundle_home_problem(out)
+        if home_problem:
+            raise ConferenceError(f"run --out: {home_problem}; nothing was called")
+        start = Path(a.root).expanduser().resolve() if a.root else paths[0].parent   # where the reviews folder is looked for
+    rdir, rule = results_home(start, a.reviews_dir)
     # Every seat answers a short call before anything is staged, so a seat that is not
     # installed, not logged in or refused its model stops the run here for the user to fix,
     # instead of leaving the panel one short. A seat can still fail mid-run (a timeout, a
     # dropped connection); that is recorded and the run goes on with the rest.
-    if a.library:
-        library_gate(cfgs)   # before the ready check, so a refused panel spends no call
+    if lib_seats:
+        library_gate({m: cfgs[m] for m in lib_seats})   # before the ready check, so a refused panel spends no call
     checked(cfgs, chair_cfg, fresh=a.fresh_check)
 
-    run_id = (bundle or {}).get("run_id") or _dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
-    if bundle:
-        out = bundle["out"]   # the bundle folder is the run folder; its stage is used as built
-        start, base = Path(bundle["review_start"]), Path(bundle["root"])
-    else:
-        out = Path(a.out).expanduser().resolve() if a.out else state_dir() / run_id
+    if not bundle:
         if out.exists() and any(out.iterdir()):
             raise ConferenceError(f"output dir {out} is not empty")
         out.mkdir(parents=True, exist_ok=True)
         os.chmod(out, 0o700)
-        start = Path(a.root).expanduser().resolve() if a.root else paths[0].parent   # where the reviews folder is looked for
-    rdir, rule = ar.reviews_dir(start, a.reviews_dir)
-    if not ar.ensure_writable(rdir):
-        print(f"  reviews dir {rdir} is not writable; the outputs stay in the run folder")
-        rdir, rule = None, "fallback-run-folder"
+        (out / ".gitignore").write_text(RUN_GITIGNORE, encoding="utf-8")
     try:
         if bundle:
-            stage, sanitized = out / "stage", bundle["sanitize"]
+            stage, sanitized = run_stage(out), bundle["sanitize"]
         else:
-            stage, sanitized = ar.stage_files(paths, rels, out, sanitize=not a.no_sanitize, excerpts=excerpts)
-        gate = library_size_gate(questions, cfgs) if a.library else size_gate(stage, questions, cfgs, stage1_max)
+            stage, sanitized = ar.stage_files(paths, rels, out, sanitize=not a.no_sanitize, excerpts=excerpts,
+                                              stage_dir=out / STAGE_DIR)
+        inline_stage = make_inline_stage(stage, out / INLINE_DIR, (bundle or {}).get("inline"), intent_rel)
+        intent_text = intent_block(stage, intent_rel)
+        intent_tokens = len(intent_text.encode()) // ar.BYTES_PER_TOKEN
+        gate = size_gate(inline_stage, intent_tokens, questions, cfgs, stage1_max)
+        if lib_seats:
+            gate += library_size_gate(questions, {m: cfgs[m] for m in lib_seats}, intent_tokens)
+        index_text = None
+        if lib_seats:
+            if bundle:
+                index_text = (out / INDEX_FILE).read_text(encoding="utf-8")
+            else:
+                build_graph(stage)
+                index_text = build_index(stage, manifest_entries(stage, rels, intent_rel))
+                (out / INDEX_FILE).write_text(index_text, encoding="utf-8")   # a resume reads it back
         for note in gate:
             print(f"  {note}", file=sys.stderr)
     except (ar.ReviewError, ConferenceError) as exc:
@@ -2529,9 +2993,10 @@ def cmd_run(a: argparse.Namespace) -> int:
         raise ConferenceError(str(exc))
     redaction = ar.REDACTION_NOTE if sanitized["on"] else ""
     (out / "files.json").write_text(json.dumps(rels, indent=1), encoding="utf-8")
-    lib = {"on": True, "deny_read": library_deny_read(out, base, rdir)} if a.library else None
-    # the seats' briefs carry the pointer manifest; run.json keeps only the flag and the deny list
-    seat_lib = dict(lib, manifest=library_manifest(stage, rels, intent_rel)) if lib else None
+    # run.json keeps the seats on each route, the deny list and the inline set; the briefs' texts are rebuilt
+    lib = {"on": bool(lib_seats), "seats": lib_seats, "deny_read": library_deny_read(out, base, rdir),
+           "inline": inline_listing(inline_stage)}
+    seat_lib = seat_material(lib, stage, inline_stage, rels, intent_rel, index_text)
 
     started = time.time()
     multi = len(questions) > 1
@@ -2702,7 +3167,8 @@ def _finish(ctx: dict, answers: dict, reviews: dict) -> int:
     (out / "chair-brief.md").write_text(chair_brief(ctx["question"], rels, answers, reviews, tally, cfgs, ctx["redaction"], blinding,
                                                     (chair_cfg or {}).get("runner", "claude"), tools_note, plabels,
                                                     ctx["mode_notes"]["chair"], out, checks_where,
-                                                    LOOKUP_PART if opted and out == run_root else ""),
+                                                    LOOKUP_PART if opted and out == run_root else "",
+                                                    lib=ctx.get("library")),
                                         encoding="utf-8")
     users = {m for m in members if is_user(cfgs, m)}
     key_text = seat_key_markdown(plabels, tally["models"], users)
@@ -2815,6 +3281,29 @@ def rebuilt_roster(stored: dict) -> dict:
     return cfgs
 
 
+def resumed_material(run: dict, cfgs: dict, out: Path, stage: Path, rdir: Path | None) -> dict:
+    """A paused run's seat material, rebuilt: the seats on the library route (only those whose runner
+    still has one), the deny list and inline set from the folder layout, the probe gate again."""
+    rec = run.get("library")
+    if not isinstance(rec, dict) or "seats" not in rec:
+        raise ConferenceError("this run was recorded before seats could take different routes, so it cannot be "
+                              "resumed; run the conference again")
+    top = out.parent.parent if out.parent.name == "topics" else out
+    lib_seats = [m for m in rec["seats"] if m in cfgs and not is_user(cfgs, m)
+                 and has_route(cfgs[m])]
+    if lib_seats:
+        library_gate({m: cfgs[m] for m in lib_seats})   # a CLI updated while the run waited needs its probe again
+    inline_stage = top / INLINE_DIR
+    if inline_stage.is_symlink() or not inline_stage.is_dir():
+        raise ConferenceError(f"{inline_stage} is missing or a link; this run cannot be resumed")
+    index = top / INDEX_FILE
+    index_text = index.read_text(encoding="utf-8") if lib_seats and index.is_file() and not index.is_symlink() else None
+    lib = {"on": bool(lib_seats), "seats": lib_seats,
+           "deny_read": library_deny_read(top, Path(run["root"]) if run.get("root") else None, rdir),
+           "inline": inline_listing(inline_stage)}
+    return seat_material(lib, stage, inline_stage, run["files"], run.get("intent"), index_text)
+
+
 def cmd_resume(a: argparse.Namespace) -> int:
     """Carry a paused run on. Everything the stages need is read back from the run
     folder; the user's file for the pending stage is checked and the run continues,
@@ -2856,7 +3345,7 @@ def cmd_resume(a: argparse.Namespace) -> int:
            "redaction": ar.REDACTION_NOTE if (run.get("sanitize") or {}).get("on") else "",
            "timeout": int(resume.get("timeout") or DEFAULT_TIMEOUT), "chair": run["chair"], "chair_cfg": resume.get("chair_cfg"),
            "rdir": rdir, "run_extra": run_extra,
-           "started": float(resume.get("started") or time.time()), "stage": out / "stage",
+           "started": float(resume.get("started") or time.time()), "stage": run_stage(out),
            "library": None}
     # the note is rebuilt from the run's own copy of the record, so a resumed run reads what the first stage read
     intent_copy = out / "intent.md"
@@ -2864,16 +3353,9 @@ def cmd_resume(a: argparse.Namespace) -> int:
     if intent_mode == "skipped" and not intent_copy.is_file():
         raise ConferenceError(f"this skipped-interview run needs its copy of the intent record, {intent_copy}, and it is missing")
     ctx["mode_notes"] = mode_notes(intent_mode, intent_copy.read_text(encoding="utf-8") if intent_copy.is_file() else "")
-    # A topic of a several-topic run reads the one staged copy two levels up; the path is
-    # derived from the layout, never read from run.json, so an edited record cannot move it.
-    if not ctx["stage"].is_dir() and out.parent.name == "topics":
-        ctx["stage"] = out.parent.parent / "stage"
-    if run.get("library"):
-        library_gate(cfgs)   # a CLI updated while the run waited needs its probe again
-        # the deny list is derived again from the layout, never read back from run.json
-        top = out.parent.parent if out.parent.name == "topics" else out
-        ctx["library"] = {"on": True, "deny_read": library_deny_read(top, Path(run["root"]) if run.get("root") else None, rdir),
-                          "manifest": library_manifest(ctx["stage"], run["files"], run.get("intent"))}
+    # A topic of a several-topic run reads the one staged copy two levels up (run_stage); the
+    # paths are derived from the layout, never read from run.json, so an edited record cannot move them.
+    ctx["library"] = resumed_material(run, cfgs, out, ctx["stage"], rdir)
     print(f"conference {run['run_id']}: resuming, waiting for {run.get('waiting_for')}")
     return with_lightning(_continue(ctx, answers=_load_results(out, "stage1", members)), out)
 
@@ -3161,7 +3643,7 @@ ROUND_TOPIC_STATUSES = ("awaiting_checks", "done")   # the topics a round reads
 TOPIC_RE = re.compile(r"^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$")   # the shape ar.slug gives a topic
 ADDED = "added"            # in a topic run: the files the chair added to the bundle for the round
 OUTSIDE = "outside"        # inside added/: files from outside the approved root, as outside/<n>-<name>
-AMENDMENT_OUTCOMES = ("added", "merged", "not_found", "needs_approval", "not_searched")
+AMENDMENT_OUTCOMES = ("added", "already_staged", "merged", "not_found", "needs_approval", "not_searched")
 NOT_SEARCHED_WHY = "a headless chair has no tools that reach the source tree"
 NO_CHECKS = "The chair wrote no fact checks."
 
@@ -3550,6 +4032,11 @@ def read_amendments(f: Path, requests: list[dict]) -> tuple[list[dict], list[str
             problems.append(f"{where}: `path` must be a string or null")
         if not isinstance(e.get("user_approved", False), bool):   # `1 in (True, False)` holds, so test the type
             problems.append(f"{where}: `user_approved` must be true or false")
+        if e.get("outcome") == "already_staged":
+            if not e.get("path"):
+                problems.append(f"{where}: an already_staged request needs the staged file's `path`")
+            if e.get("ranges") not in (None, "whole") and not valid_ranges(e.get("ranges")):
+                problems.append(f'{where}: `ranges` must be "whole" or a list of [first, last] lines')
         if e.get("outcome") == "added":
             if not e.get("path"):
                 problems.append(f"{where}: an added request needs a `path`")
@@ -3580,6 +4067,11 @@ def plan_additions(f: Path, run: dict, entries: list[dict],
     taken = set(citable_files([topic_stage(f)]))
     plan, problems, outside = [], [], 0
     for i, e in enumerate(entries):
+        if e.get("outcome") == "already_staged":
+            if str(e.get("path") or "") not in taken:
+                problems.append(f"amendments.json request {i} (\"{e['request']}\"): {e.get('path')} is not in the "
+                                "staged files; give its path as staged (relative to the stage), or use added")
+            continue
         if e.get("outcome") != "added":
             continue
         where = f"amendments.json request {i} (\"{e['request']}\")"
@@ -3604,7 +4096,8 @@ def plan_additions(f: Path, run: dict, entries: list[dict],
                             '"user_approved": true, otherwise use outcome needs_approval')
             continue
         if rel in taken or rel in {p["rel"] for p in plan}:
-            problems.append(f"{where}: {rel} is already in the bundle or added by another request; use merged")
+            problems.append(f"{where}: {rel} is already in the bundle or added by another request; use "
+                            "already_staged with its path (or merged into the other request)")
             continue
         ranges = None if e.get("ranges") in (None, "whole") else e["ranges"]
         plan.append({"index": i, "src": real, "rel": rel, "ranges": ranges, "request": e["request"]})
@@ -3780,15 +4273,24 @@ def lightning_round(root: Path, allow_outside: tuple = ()) -> int:
         else "No intent record was kept with this run."
     redaction = ar.REDACTION_NOTE if (run.get("sanitize") or {}).get("on") else ""
     lib = None
-    if run.get("library"):
-        library_gate({m: cfgs[m] for m in seats})
-        rdir = Path(run["reviews_dir"]) if run.get("reviews_dir_rule") != "fallback-run-folder" and run.get("reviews_dir") else None
-        lib = {"on": True, "deny_read": library_deny_read(root, Path(run["root"]) if run.get("root") else None, rdir),
-               "manifest": library_manifest(topic_stage(first["out"]), rels, run.get("intent"))}
+    rec = run.get("library")
+    if isinstance(rec, dict) and rec.get("on"):
+        # the seats that took the library route in the topics take it here; a record from before
+        # routes could differ names no `seats`, and every seat of it was on the library route
+        lib_seats = [m for m in seats if ("seats" not in rec or m in rec["seats"])
+                     and has_route(cfgs[m])]
+        if lib_seats:
+            library_gate({m: cfgs[m] for m in lib_seats})
+            rdir = Path(run["reviews_dir"]) if run.get("reviews_dir_rule") != "fallback-run-folder" and run.get("reviews_dir") else None
+            index = root / INDEX_FILE
+            lib = {"on": True, "seats": lib_seats,
+                   "deny_read": library_deny_read(root, Path(run["root"]) if run.get("root") else None, rdir),
+                   "manifest": library_manifest(topic_stage(first["out"]), rels, run.get("intent")),
+                   "index": index.read_text(encoding="utf-8") if index.is_file() and not index.is_symlink() else None}
     texts, shelves = {}, {}
     for m in seats:
         parts = {i: (t, lightning_topic(i, t, mat, m)) for i, (t, mat) in enumerate(included.items(), 1)}
-        if lib:
+        if on_library(lib, cfgs, m):
             # library mode: each topic is a file in the seat's library, beside the staged files, and so are
             # the seat's own notes from its earlier stages (never another seat's)
             shelves[m] = {f"topics/{i}.md": text + "\n" for i, (_, text) in parts.items()}
@@ -3801,9 +4303,11 @@ def lightning_round(root: Path, allow_outside: tuple = ()) -> int:
                          f"({len(notes)} file(s)); no other seat's are there." if notes else ""))
         else:
             topics = "\n\n".join(text for _, text in parts.values())
-        texts[m] = ar.render(read_template("lightning.md"), FILES=(lib or {}).get("manifest") or "\n".join(f"- {r}" for r in rels),
+        on_lib = on_library(lib, cfgs, m)
+        texts[m] = ar.render(read_template("lightning.md"),
+                             FILES=lib["manifest"] if on_lib else "\n".join(f"- {r}" for r in rels),
                              INTENT=intent, TOPICS=topics, WORDS=str(LIGHTNING_WORDS), REDACTION=redaction,
-                             TOOLS=LIBRARY_TOOL_NOTE if lib else LIGHTNING_TOOLS)
+                             TOOLS=LIBRARY_TOOL_NOTE if on_lib else LIGHTNING_TOOLS)
     round_fits(texts, cfgs)
     if lroot.exists():
         raise ConferenceError(f"{lroot} exists without a finished lightning.json, from a round that stopped "
@@ -3825,7 +4329,8 @@ def lightning_round(root: Path, allow_outside: tuple = ()) -> int:
 
         seat_cfgs = {m: cfgs[m] for m in seats}
         if lib:
-            seat_cfgs = library_cfgs(seat_cfgs, briefs, topic_stage(first["out"]), lroot / LIBRARY_DIR, lib, shelves)
+            seat_cfgs.update(library_cfgs({m: cfgs[m] for m in lib["seats"]}, briefs, topic_stage(first["out"]),
+                                          lroot / LIBRARY_DIR, lib, shelves))
         results = _fan_out(seat_cfgs, briefs, empty, timeout, lroot, done)
     # the chair names the seats by fresh S-labels, as it named the answers by P-labels
     order = [m for m in seats if results[m].get("text")]
@@ -3909,6 +4414,10 @@ def amendment_lines(recorded: list[dict]) -> list[str]:
     out = []
     for e in recorded:
         where = f" as {e['staged_as']}" if e.get("staged_as") else ""
+        if e.get("outcome") == "already_staged":
+            spans = "" if e.get("ranges") in (None, "whole") else \
+                " lines " + ", ".join(f"{a}-{b}" for a, b in e["ranges"])
+            where = f": it is in your files at {e.get('path')}{spans}; read it there"
         out.append(f"- {e['from']} asked for \"{e['request']}\": {e['outcome']}{where}"
                    + (f" ({e['why']})" if e.get("why") else ""))
     return out
