@@ -5,7 +5,7 @@
     python3 codeql_lessons.py alerts --repo OWNER/NAME [--state open|fixed|dismissed|all]
 
 `names` reads Python files (or folders of them) and lists every variable, parameter,
-attribute, function, keyword argument and string key whose name reads as a secret
+attribute, called function, keyword argument and string key whose name reads as a secret
 (secret, password, credential, api key, private key, auth token). CodeQL's clear-text logging
 and storage queries treat such a name as sensitive data wherever it flows into print,
 logging or a file write, so each line is a candidate: rename a value that is not a secret,
@@ -90,8 +90,8 @@ def scan_source(text: str, filename: str = "<string>") -> list[tuple[int, str, s
             add("attribute", node.attr, line)
         elif isinstance(node, ast.arg):
             add("parameter", node.arg, line)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            add("definition", node.name, line)
+        # Function and class definitions are not reported: CodeQL reads a function's name as
+        # sensitive where it is called, and the call's name is a variable or attribute above.
         elif isinstance(node, ast.keyword) and node.arg:
             add("keyword", node.arg, getattr(node, "lineno", line) or line)
         elif isinstance(node, ast.Subscript):
