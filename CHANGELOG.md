@@ -2,6 +2,16 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-03 (16)
+
+### Action needed
+
+- Seed pi: `python3 skills/agent-cc-configs-sync/scripts/seed.py apply --harness pi`, then open a new shell.
+
+### Added
+
+- pi station seed: `PI_OFFLINE=1` in `~/.zshrc`, which stops pi's start-up requests to pi.dev; `selfUpdateCommand` (`brew upgrade pi-coding-agent`), `enableAnalytics: false` and `cacheWarming: "off"` in `~/.pi/agent/settings.json`. `SPEC-PI.md` gains install, update and model notes.
+
 ## 2026-12-03 (15)
 
 ### Action needed

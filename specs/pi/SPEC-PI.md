@@ -137,7 +137,20 @@ is the machine-readable copy that `seed.py` reads.
 | Skills | `NATIVE` | reads `~/.agents/skills/` | doc-derived; discovery from the real home not yet observed, since the bench runs pi under a fake home |
 | Subagents | `N/A` | - | pi's extension model is TypeScript in-process |
 | Commands | `N/A` | - | no command tree; the portable route is a skill |
-| Remote control | `FRAGMENT` | `~/.zshrc` | one line, `export PI_TELEMETRY=0`, which turns install telemetry off (invariant 7); the seed assumes zsh, the macOS default |
+| Remote control | `FRAGMENT` | `~/.zshrc` | `export PI_OFFLINE=1` stops pi's automatic requests to pi.dev at start, the latest-version check and the model-catalog refresh (invariant 7); the station's daily harness check covers pi's version instead, and `pi update --models` refreshes the catalog by hand. `export PI_TELEMETRY=0` turned install telemetry off up to 1.6; 1.7.0 removed both the telemetry and the variable (pi's CHANGELOG), so it stays only for an older install. The seed assumes zsh, the macOS default |
+| Settings | `FRAGMENT` | `~/.pi/agent/settings.json` | `selfUpdateCommand: ["brew", "upgrade", "pi-coding-agent"]`, so a bare `pi update` updates pi through Homebrew. Without it, `pi update` installed a newer pi through npm into Homebrew's own folder, past Homebrew's record and onto a Node it could not start on (laptop, 2026-12-03). `pi update --models` and `--extensions` are unaffected. The setting is read only from this agent-folder file (pi 1.7.0, `docs/settings.md`). `enableAnalytics: false` (already the default) and `cacheWarming: "off"`: the default `"idle"` keeps sending requests to a hosted provider for up to 30 minutes after a run to keep its prompt cache warm |
+
+## Install, update, models
+
+Checked against pi 1.7.0's own docs on the laptop, 2026-12-03.
+
+- **Install:** `brew install pi-coding-agent`. pi 1.1.0 onward declares Node 22.19 or newer.
+- **Update pi:** `brew upgrade pi-coding-agent`. With the seeded `selfUpdateCommand`, a bare `pi update` runs that same command.
+- **Other updates:** `pi update --models` refreshes the model catalog; `pi update --extensions` updates installed pi packages. Neither touches pi itself.
+- **Hosted models:** about 35 built-in providers, each signed in with an API key in its environment variable or with `/login` (`docs/providers.md`): Anthropic, OpenAI, Google Gemini, GitHub Copilot, xAI, OpenRouter, DeepSeek, Mistral, Moonshot, Hugging Face and others.
+- **Local models:** pi runs no model itself. It has a client for the llama.cpp router, which is installed and started separately (`llama serve`) and serves GGUF files (`docs/llama-cpp.md`). Ollama, LM Studio, vLLM and SGLang are OpenAI-compatible providers declared in `~/.pi/agent/models.json` (`docs/models.md`); the model's file format (GGUF, MLX) is the server's business, not pi's.
+- **The developer role:** OpenAI's newer convention sends the system prompt as a `developer` message, and Ollama's `/v1` drops those, so a model behind it never sees pi's system prompt (probed with pi 1.1.0, 2026-10-13). In pi 1.7.0, `compat.supportsDeveloperRole` defaults to true only for `api.openai.com` (`docs/models-configuration.md`), so a local endpoint already gets a `system` message; the tryout bench still sets it to `false` explicitly, which is harmless.
+- **Listing:** `pi --list-models [search]` lists only models with credentials or a `models.json` entry, so with neither it prints "No models available".
 
 ## Station config
 
