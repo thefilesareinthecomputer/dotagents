@@ -1,6 +1,6 @@
 ---
 name: agent-review
-description: One outside model reviews a fixed set of files read-only and hands its text back - `/agent-review <harness> [model] [effort]` with harness claude (Fable), codex (GPT-6 Astra), cursor (Grok 4.7), antigravity (Gemini 4 Carbon) or ollama (a `:cloud` tag such as deepseek-v4.1-flash or glm-5.3-flash, files inlined). Claude shapes the ask with the user, proposes the file list, waits for approval, then runs one headless call with the cleaned files inlined and no tools, and summarizes the review. Use when the user wants a second opinion, a review, a critique or a take on specific files from one named harness or model - "ask codex to review", "get grok's take", "have deepseek look at the spec". The panel with blind ranking is agent-conference; an edit task for one harness is its *-task skill.
+description: One outside model reviews a fixed set of files read-only and hands its text back - `/agent-review <harness> [model] [effort]` with harness claude (Fable), codex (GPT-6 Astra), cursor (Grok 4.7), antigravity (Gemini 4 Carbon), copilot (Kimi K3) or ollama (a `:cloud` tag such as deepseek-v4.1-flash or glm-5.3-flash, files inlined). Claude shapes the ask with the user, proposes the file list, waits for approval, then runs one headless call with the cleaned files inlined and no tools, and summarizes the review. Use when the user wants a second opinion, a review, a critique or a take on specific files from one named harness or model - "ask codex to review", "get grok's take", "have deepseek look at the spec". The panel with blind ranking is agent-conference; an edit task for one harness is its *-task skill.
 disable-model-invocation: true
 ---
 
@@ -37,7 +37,7 @@ Where `docs/`, `tasks/` and `kb/` each fit is in the `repo` skill's `references/
 
 ```
 python3 ~/.agents/skills/agent-review/scripts/agent_review.py run \
-    --harness claude|codex|cursor|antigravity|ollama [--model NAME] [--effort LEVEL] [--allow-cloud] [--fallback-model NAME] \
+    --harness claude|codex|cursor|antigravity|copilot|ollama [--model NAME] [--effort LEVEL] [--allow-cloud] [--fallback-model NAME] \
     --brief <file|-> --file <path> [--file <path>...] [--root <dir>] [--out <dir>] \
     [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--timeout 1500]
 python3 ~/.agents/skills/agent-review/scripts/agent_review.py harnesses
@@ -49,7 +49,7 @@ about a minute, Cursor and Antigravity about four); keep the Mac awake
 (`caffeinate -i`) for a long one.
 
 - `--harness` picks the CLI. Default models: `claude-fable-5-2`, `gpt-6-astra`,
-  `grok-4.7`, `gemini-4-carbon`. `--model` overrides with any model the harness
+  `grok-4.7`, `gemini-4-carbon`, and `kimi-k3` for `copilot`. `--model` overrides with any model the harness
   offers. `agent_review.py models` prints every harness's live list, read from
   the harness itself (`codex debug models`, `agent models`, `agy models`,
   Ollama's registered `:cloud` tags; Claude Code has none, so `--docs` reads
@@ -167,14 +167,36 @@ the tag's rate times those counts.
   empty folder under the run, so a tool call it makes anyway finds nothing there.
 - **Writes.** No write reaches your repo or the staged files. `claude -p` runs with
   every tool removed and one turn, so it cannot write. `codex exec` runs in its
-  own read-only sandbox. Cursor's ask mode and Antigravity's plan mode are not
-  read-only for files, so both run under a sandbox-exec profile written per run
+  own read-only sandbox. Cursor (ask mode inline; agent mode in library mode, since a
+  model in ask mode may refuse the library's own `write`, with its built-ins denied by
+  the workspace permissions) and Antigravity's plan mode are not read-only for files,
+  so both run under a sandbox-exec profile written per run
   that denies every write except the CLI's own state folder, the empty folder and
   the user's temp tree, with the loader names under the state folder denied;
   Cursor's config file is allowed because its CLI rewrites it at startup, and is
   restored byte for byte after the run (`cli_config` in `run.json`). Ollama has no
   tools at all. A missing `/usr/bin/sandbox-exec` makes those two harnesses
   unavailable (exit `3`).
+- **Copilot** (`copilot`, GitHub Copilot CLI). Inline: `--silent --prompt=<text>` with the
+  tool kinds shell, write, read, url and memory denied and no MCP server. Library mode: the
+  library server added for the call (`--additional-mcp-config`), the model offered only
+  `library-<tool>` (`--available-tools`, which removes every built-in) and those allowed
+  (`--allow-tool=library`), under the library profile like Cursor's. The level is passed as
+  `--reasoning-effort` (`none` to `max`; which a model takes is the CLI's to say). Telemetry, session sync and auto-update are off per
+  call by flag and environment. It runs under a sandbox-exec profile like Cursor's, with
+  the sources, the run folders and the other CLIs' state also unreadable; the loader
+  names under `~/.copilot` (agents, skills, hooks, extensions, plugins, MCP and provider
+  files, saved approvals) are write-denied, `settings.json` is restored after the call, and
+  a `config.json` change is reported in `cli_config`. The call refuses when `settings.json`
+  sets `continueOnAutoMode`, which would switch models on a rate limit. The model that
+  answered comes from the usage file (`model_effective`); any other model fails the call
+  (`usage.model_mismatch`), and a missing usage file leaves it unverified, on stderr. The
+  sources stay unreadable only when the caller passes them (`deny_read`, as agent-conference
+  does). The prompt travels on argv, so it is capped at 800 KB. The context window
+  is unknown unless the seat sets `window`. The CLI offers no way to skip saving the session
+  under `~/.copilot/session-state` (its id is in `usage.session_id`). The library tool
+  naming and `--available-tools` were checked live (CLI 1.0.120); the runner itself needs a
+  passing `agent-conference probe` before a conference seats it on the library route.
 - **Reads.** Only `claude` and `ollama` have no way to read anything. Codex, Cursor
   and Antigravity keep their file-reading tools and can read what you can read;
   the note tells them not to, which is a convention, not a control. An injected
@@ -244,7 +266,7 @@ through `scripts/library.py` and nothing else. A single review has no library fl
   the library, so no staged file (`.claude/`, `.cursor/`, `AGENTS.md`) is ever
   its project config. The server reaches the library through `--root`.
   - `claude`: `--tools ""`, `--strict-mcp-config`, the library as its only MCP
-    server, `--allowedTools mcp__library__*`, up to 60 turns.
+    server, `--allowedTools mcp__library__*`, up to 75 turns.
   - `codex`: shell, exec, agents, images, browser, apps, plugins and web search are
     switched off, and the library is its MCP server. Codex 0.172 still offers
     three tools with no switch: its code-mode host (which carries the MCP calls),
@@ -271,8 +293,9 @@ through `scripts/library.py` and nothing else. A single review has no library fl
   - `ollama`: a tool loop in this script. Each `/api/chat` turn carries the six
     tools, each tool call runs in-process through `library.Library.call`, and the
     result goes back as a `tool` message. The loop stops on a turn without a tool
-    call, at 60 turns or at the deadline. Thinking is not carried forward. Past
-    70% of the tag's window, the model is told once to write its reply now.
+    call, once `reply.md` ends with the `INPUT-END` line, at 75 turns or at the
+    deadline. Thinking is not carried forward. Past 70% of the tag's window, or
+    after 80% of the turns, the model is told once to write its reply now.
   - `antigravity`: no MCP server, since agy loads extra tools only from saved
     config. The six tools run as one command, `library.py call --root <folder>
     --result-tokens <n> -- <tool> '<json>'`, with the same folder checks and call
@@ -290,8 +313,11 @@ through `scripts/library.py` and nothing else. A single review has no library fl
     `write_file`, since a long text does not fit in a shell argument.
 - **The reply.** The answer is `_conference/work/reply.md`, ended by the
   `INPUT-END` line. Without it, the final message is used, and
-  `library.reply_source` says which one. A reply written before a failed call
-  is not accepted, and the error names where it was kept. `library.tool_calls`,
+  `library.reply_source` says which one. A call that fails (turn cap, CLI
+  error) after `reply.md` was finished, ending with the `INPUT-END` line, is
+  recovered: `reply_source` is `file_recovered`, `library.recovered_from` names
+  the error and stderr says so. An unfinished reply is not accepted, and the
+  error names where it was kept. `library.tool_calls`,
   `tools` and `refused_calls` come from the call log.
 
 ## Verification

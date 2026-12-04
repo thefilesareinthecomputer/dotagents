@@ -2,6 +2,11 @@
 """Tests for skills/agent-conference/scripts/conference.py with a fake member
 binary. No model, no network.
 Run: python3 -m unittest discover -s skills/agent-conference/tests -v
+
+Why this suite runs over a minute (about 75 s serial): each library-mode case builds real kg
+graphs (code-kg and markdown-kg) for every seat's library, the stage and its index, about 2-3 s
+a case, and the process-lifecycle cases start real processes. The next step is running the
+independent classes in parallel; the graphs stay real, since they are what a seat reads.
 """
 
 import argparse
@@ -151,6 +156,9 @@ class Base(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="conference-test-")).resolve()
         self.src = self.tmp / "src"
         (self.src / "pkg").mkdir(parents=True)
+        # a repo with tasks/, so the published texts have their home (tasks/reviews/)
+        (self.src / ".git").mkdir()
+        (self.src / "tasks").mkdir()
         (self.src / "pkg" / "a.py").write_text("def f():\n    return 1\n")
         (self.src / "notes.md").write_text("# notes\nthe answer is 42\n")
         (self.src / "secret.txt").write_text("not for the panel\n")
@@ -263,14 +271,34 @@ class TestStaging(Base):
     def test_only_named_files_are_staged_with_relative_paths(self):
         r = self.run_conference()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        stage = self.out / "stage"
+        stage = self.out / "conference_stage"
         self.assertTrue((stage / "pkg" / "a.py").exists())
         self.assertTrue((stage / "notes.md").exists())
         self.assertFalse((stage / "secret.txt").exists())
         self.assertFalse((stage / ".git").exists())   # a plain folder: no commit runs the station's git hooks
         self.assertEqual(json.loads((self.out / "files.json").read_text()), ["pkg/a.py", "notes.md", "intent.md"])
+        # an inline seat reads the inline set: every file but the intent record, which its brief carries
+        inline = self.out / "conference_inline"
+        self.assertEqual(sorted(p.relative_to(inline).as_posix() for p in inline.rglob("*") if p.is_file()),
+                         ["notes.md", "pkg/a.py"])
+        self.assertEqual((self.out / ".gitignore").read_text().splitlines()[1:],
+                         ["/*", "!/.gitignore", "!/manifest.json", "!/index.md", "!/intent.md", "!/question.md",
+                          "!/run.json"])
+        # git agrees: the record is kept, every copy and working file is ignored
+        subprocess.run(["git", "init", "-q", str(self.out)], check=True, timeout=30)
+        ignored = subprocess.run(["git", "-C", str(self.out), "check-ignore", "--no-index", "conference_stage/pkg/a.py",
+                                  "conference_inline/notes.md", "stage1/codex-brief.md", "run.json", "intent.md"],
+                                 capture_output=True, text=True, timeout=30).stdout.split()
+        self.assertEqual(ignored, ["conference_stage/pkg/a.py", "conference_inline/notes.md", "stage1/codex-brief.md"])
         for call in self.calls():
-            self.assertEqual(Path(call["stage"]).resolve(), stage.resolve())
+            if Path(call["brief"]).parent.name in ("stage1", "stage2"):   # the headless chair reads the full stage
+                self.assertEqual(Path(call["stage"]).resolve(), inline.resolve())
+        brief = (self.out / "stage1" / "codex-brief.md").read_text()
+        # brief, then the intent record in full, then the question, then the inline set's manifest
+        self.assertLess(brief.index("# The user's intent record"), brief.index("# Question"))
+        self.assertLess(brief.index("# Question"), brief.index("| pkg/a.py |"))
+        self.assertIn("31: Confirmed.", brief)
+        self.assertIn("before you name anything as missing", brief)
 
     def test_symlink_missing_and_outside_root_are_refused(self):
         os.symlink(self.src / "notes.md", self.src / "link.md")
@@ -282,7 +310,7 @@ class TestStaging(Base):
         r = self.run_conference(files=[str(self.src / "notes.md"), str(self.question)], extra=["--root", str(self.src)])
         self.assertEqual(r.returncode, 2)
         self.assertIn("outside", r.stderr)
-        self.assertFalse((self.out / "stage").exists())
+        self.assertFalse((self.out / "conference_stage").exists())
 
 
 class TestReviewPaths(Base):
@@ -297,8 +325,8 @@ class TestReviewPaths(Base):
         r, run = self._full()
         stem = f"{date.today().isoformat()}-conference-q"
         folder = Path(run["reviews"]["dir"])
-        self.assertEqual(folder, self.src / "pkg" / "reviews" / stem)
-        self.assertEqual(run["reviews_dir_rule"], "no-git-root")
+        self.assertEqual(folder, self.src / "tasks" / "reviews" / stem)
+        self.assertEqual(run["reviews_dir_rule"], "git-root-tasks")
         for m in MEMBERS:
             self.assertEqual((folder / "answers" / f"{m}.md").read_text(), f"answer {m}")
             self.assertTrue((folder / "reviews" / f"{m}.md").exists(), m)
@@ -351,11 +379,35 @@ class TestReviewPaths(Base):
         for name in ("stage1/codex-brief.md", "stage2/glm-5-3-flash-brief.md", "chair-brief.md"):
             self.assertIn("intent.md", (self.out / name).read_text(), name)
             self.assertIn("confirmed verbatim", (self.out / name).read_text(), name)
-        # a plain reviews/ folder can be committed with the repo: the record stays in the run
-        self.assertEqual(run["reviews_dir_rule"], "no-git-root")
-        self.assertIsNone(run["reviews"]["intent"])
-        self.assertTrue(run["reviews"]["intent_kept"])
-        self.assertIn("kept in the run folder", r.stdout)
+        # published beside the reviews in the repo's held-back tasks/ lane
+        self.assertEqual(run["reviews_dir_rule"], "git-root-tasks")
+        self.assertEqual(Path(run["reviews"]["intent"]).read_text(), (self.out / "intent.md").read_text())
+
+    def test_results_with_no_repo_tasks_folder_are_refused_before_any_call(self):
+        loose = self.tmp / "loose"
+        loose.mkdir()
+        (loose / "x.py").write_text("x = 1\n")
+        r = self.run_conference(files=[str(loose / "x.py")])
+        self.assertEqual(r.returncode, 2, r.stderr + r.stdout)
+        self.assertIn("the results have no home", r.stderr)
+        self.assertIn("Pass --reviews-dir <repo>/tasks/reviews", r.stderr)
+        self.assertEqual(self.all_calls(), [])
+        self.assertFalse((loose / "reviews").exists())
+        self.assertFalse(self.out.exists())
+
+    def test_an_out_folder_outside_tasks_reviews_and_temp_is_refused(self):
+        cf = conference_module()
+        repo = self.tmp / "repo"
+        (repo / "tasks" / "reviews").mkdir(parents=True)
+        (repo / ".git").mkdir()
+        self.assertIsNone(cf.bundle_home_problem(repo / "tasks" / "reviews" / "2026-12-03-x"))
+        self.assertIsNone(cf.bundle_home_problem(self.tmp / "anywhere"))   # under the temp folder
+        # with no temp folder above it, only a repo's tasks/reviews/ will do
+        problem = cf.bundle_home_problem(repo / "tasks" / "conference" / "bundle", temps=set())
+        self.assertIn("neither under a repo's tasks/reviews/ nor in a temp folder", problem)
+        self.assertIsNone(cf.bundle_home_problem(repo / "tasks" / "reviews" / "b", temps=set()))
+        (repo / ".git").rmdir()   # a tasks/reviews/ outside any repo is not a home
+        self.assertIsNotNone(cf.bundle_home_problem(repo / "tasks" / "reviews" / "b", temps=set()))
 
     def test_intent_record_is_published_beside_a_chosen_reviews_dir(self):
         rd = self.tmp / "chosen-reviews"
@@ -402,16 +454,18 @@ class TestSanitizedStage(Base):
         responses["claude"]["chair"] = "synthesis"
         r = self.run_conference(responses)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        staged = (self.out / "stage" / "pkg" / "a.py").read_text()
+        staged = (self.out / "conference_stage" / "pkg" / "a.py").read_text()
         self.assertIn("[SECRET]", staged)
         self.assertNotIn("PRIVATE KEY", staged)
-        self.assertEqual(list((self.out / "stage").rglob("*.sanitize-report.json")), [])
+        self.assertEqual(list((self.out / "conference_stage").rglob("*.sanitize-report.json")), [])
         run = json.loads((self.out / "run.json").read_text())
         self.assertEqual((run["sanitize"]["on"], run["sanitize"]["removed"].get("secret")), (True, 1))
         for name in ("stage1/codex-brief.md", "stage2/glm-5-3-flash-brief.md", "chair-brief.md"):
             self.assertIn("redactions, not as defects", (self.out / name).read_text(), name)
         for call in self.calls():
-            self.assertEqual(Path(call["stage"]).resolve(), (self.out / "stage").resolve())
+            self.assertIn(Path(call["stage"]).resolve(), ((self.out / "conference_stage").resolve(),
+                                                          (self.out / "conference_inline").resolve()))
+        self.assertIn("[SECRET]", (self.out / "conference_inline" / "pkg" / "a.py").read_text())
 
     def test_a_protected_term_refuses_before_any_member_runs(self):
         (self.src / "notes.md").write_text("# notes\nzorbulate\n")
@@ -884,14 +938,14 @@ class TestTopics(Base):
         r = self.run_topics()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         # the intent record is staged on its own, so the root stays the review files' folder
-        self.assertTrue((self.out / "stage" / "a.py").exists())
-        self.assertTrue((self.out / "stage" / "intent.md").exists())
+        self.assertTrue((self.out / "conference_stage" / "a.py").exists())
+        self.assertTrue((self.out / "conference_stage" / "intent.md").exists())
         for topic, text in (("ux", "UX question"), ("hardening", "Hardening question")):
             t = self.out / "topics" / topic
             self.assertIn(text, (t / "question.md").read_text())
             for name in ("blinding.json", "tally.json", "synthesis.md", "run.json"):
                 self.assertTrue((t / name).exists(), f"{topic}/{name}")
-            self.assertFalse((t / "stage").exists())  # one staged copy serves every topic
+            self.assertFalse((t / "conference_stage").exists())  # one staged copy serves every topic
             self.assertIn(text, (t / "stage1" / "codex-brief.md").read_text())
             self.assertRegex(r.stdout, rf"(?m)^\[{topic}\]\s+stage 1 codex")
             self.assertTrue(list(self.rd.glob(f"*-conference-{topic}/synthesis.md")), topic)
@@ -955,7 +1009,7 @@ class TestTopics(Base):
         r = self.run_topics(responses, extra=["--members", "claude,codex,user"])
         self.assertEqual(r.returncode, 5, r.stderr + r.stdout)
         topic = self.out / "topics" / "ux"
-        self.assertIn(str(self.out / "stage"), (topic / "stage1" / "user-brief.md").read_text())
+        self.assertIn(str(self.out / "conference_stage"), (topic / "stage1" / "user-brief.md").read_text())
         (topic / "stage1" / "user.md").write_text(TestUserMember.ANSWER)
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(responses))
         r = run_cli([*RUN, "resume", "--run", str(topic)], env=env, text=True,
@@ -1278,7 +1332,7 @@ class TestUserMember(Base):
         self.assertEqual(run["members"]["user"]["runner"], "user")
         brief = (self.out / "stage1" / "user-brief.md").read_text()
         self.assertIn("How to answer", brief)
-        self.assertIn(str(self.out / "stage"), brief)
+        self.assertIn(str(self.out / "conference_stage"), brief)
         self.assertNotIn("{{", brief)
         self.assertEqual(len(self.calls()), 2)           # two model members at stage 1, nothing else yet
 
@@ -1482,7 +1536,7 @@ class TestPanelModesAndSizeGate(unittest.TestCase):
         (stage / "a.py").write_text("x = 1\n" * (file_bytes // 6))
         cfgs = {m: {"harness": "claude", "model": m} for m in windows}
         with mock.patch.object(cf.ar, "window_report", lambda cfg: {"window": windows[cfg["model"]]}):
-            return cf.size_gate(stage, {"t": "question?"}, cfgs, 1000)
+            return cf.size_gate(stage, 0, {"t": "question?"}, cfgs, 1000)
 
     def test_a_bundle_that_fits_passes_and_an_unknown_window_is_named(self):
         notes = self.gate(load_module(), 30_000, {"big": 1_000_000, "nowin": None})
@@ -1498,7 +1552,7 @@ class TestPanelModesAndSizeGate(unittest.TestCase):
                 "big": {"harness": "claude", "model": "big"}}
         looked = []
         with mock.patch.object(cf.ar, "window_report", lambda cfg: looked.append(cfg["model"]) or {"window": 1_000_000}):
-            self.assertEqual(cf.size_gate(stage, {"t": "q"}, cfgs, 1000), [])
+            self.assertEqual(cf.size_gate(stage, 0, {"t": "q"}, cfgs, 1000), [])
         self.assertEqual(looked, ["big"])
 
     def test_an_oversize_bundle_is_refused_before_any_call_with_the_cut(self):
@@ -1509,6 +1563,7 @@ class TestPanelModesAndSizeGate(unittest.TestCase):
         self.assertIn("small (100,000-token window, 80,000 usable)", msg)
         self.assertNotIn("big (", msg)
         self.assertIn("--file path:START-END", msg)
+        self.assertIn('"inline": true in manifest.json', msg)
         self.assertIn("nothing was called", msg)
 
 
@@ -1913,8 +1968,10 @@ class TestBundle(Base):
 
     def run_manifest(self, *extra):
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({"claude": {"stage2": "AB"}, "codex": {"stage2": "AB"}}))
+        # the bundle sits in a temp folder, so the results' home is named
+        reviews = () if "--reviews-dir" in extra else ("--reviews-dir", str(self.src / "tasks" / "reviews"))
         return run_cli([*RUN, "run", "--question", str(self.question), "--manifest", str(self.bdir / "manifest.json"),
-                        *self.PANEL, *extra], env=env)
+                        *self.PANEL, *reviews, *extra], env=env)
 
     def test_bundle_stages_indexes_and_reports_what_a_run_sends(self):
         long_file = self.src / "pkg" / "long.py"
@@ -1925,17 +1982,24 @@ class TestBundle(Base):
         man = json.loads((self.bdir / "manifest.json").read_text())
         self.assertEqual(run["status"], "bundled")
         self.assertEqual(man["graph"], ["code-kg", "markdown-kg"])
-        self.assertTrue((self.bdir / "stage" / ".kg").is_dir())
+        self.assertTrue((self.bdir / "conference_stage" / ".kg").is_dir())
         self.assertEqual([e["path"] for e in man["entries"]], ["pkg/a.py", "notes.md", "pkg/long.py", "intent.md"])
         self.assertEqual(next(e for e in man["entries"] if e["path"] == "intent.md")["reason"], "intent record")
-        est = conference_module().bundle_estimate(self.bdir / "stage", 0, 2, 3000)
-        self.assertIn(f"per seat: stage 1 about {est['stage1']:,} tokens", r.stdout)
+        cf = conference_module()
+        intent_tokens = next(e["tokens"] for e in man["entries"] if e["path"] == "intent.md")
+        est = cf.bundle_estimate(cf.inline_tokens(man), intent_tokens, 0, 2, 3000)
+        self.assertIn(f"inline set: every file; per inline seat: stage 1 about {est['stage1']:,} tokens", r.stdout)
         self.assertIn(f"stage 2 about {est['stage2']:,}", r.stdout)
-        self.assertIn(f"run: about {2 * (est['stage1'] + est['stage2']):,} tokens for 2 seats", r.stdout)
+        # the index lists each file's symbols and sections with their lines, and the manifest points at it
+        self.assertEqual(man["index"], "index.md")
+        index = (self.bdir / "index.md").read_text()
+        self.assertIn("## pkg/a.py\n\n- function f (lines 1-2)", index)
+        self.assertIn("## notes.md", index)
+        self.assertEqual((self.bdir / ".gitignore").read_text(), cf.RUN_GITIGNORE)
         self.assertIn("excerpt candidates (whole files over 300 lines): pkg/long.py (320 lines)", r.stdout)
         self.assertNotIn("a.py (", r.stdout.split("excerpt candidates", 1)[1])
         graphs = subprocess.run([sys.executable, str(HERE.parents[1] / "kg" / "scripts" / "kg.py"), "graphs",
-                                 str(self.bdir / "stage")], text=True, capture_output=True, timeout=60)
+                                 str(self.bdir / "conference_stage")], text=True, capture_output=True, timeout=60)
         self.assertRegex(graphs.stdout, r"(?m)^code\s+code-kg")
         self.assertIn("markdown-kg", graphs.stdout)
 
@@ -1976,7 +2040,7 @@ class TestBundle(Base):
         self.manifest(**{"pkg/a.py": {"ranges": [[2, 2]], "reason": "the return value"}})
         r = run_cli([*RUN, "bundle", "--refresh", str(self.bdir), *self.PANEL], env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertEqual(json.loads((self.bdir / "stage" / ".excerpts.json").read_text()), {"pkg/a.py": [[2, 2]]})
+        self.assertEqual(json.loads((self.bdir / "conference_stage" / ".excerpts.json").read_text()), {"pkg/a.py": [[2, 2]]})
         man = json.loads((self.bdir / "manifest.json").read_text())
         self.assertEqual(next(e for e in man["entries"] if e["path"] == "pkg/a.py")["reason"], "the return value")
         self.assertIn("(the return value)", r.stdout)
@@ -1985,18 +2049,18 @@ class TestBundle(Base):
     def test_run_manifest_refuses_a_stage_changed_after_bundle_and_trusts_no_setting_in_run_json(self):
         self.assertEqual(self.bundle().returncode, 0)
         self.manifest()
-        staged = self.bdir / "stage" / "pkg" / "a.py"
+        staged = self.bdir / "conference_stage" / "pkg" / "a.py"
         original = staged.read_text()
         staged.write_text(original + "UNSCANNED = 1\n")
         r = self.run_manifest()
         self.assertEqual(r.returncode, 2)
         self.assertIn("pkg/a.py: changed since bundle staged it", r.stderr)
         staged.write_text(original)
-        (self.bdir / "stage" / "pkg" / "link.py").symlink_to(self.src / "secret.txt")
+        (self.bdir / "conference_stage" / "pkg" / "link.py").symlink_to(self.src / "secret.txt")
         r = self.run_manifest()
         self.assertEqual(r.returncode, 2)
         self.assertIn("is a link; a stage holds only the files bundle wrote", r.stderr)
-        (self.bdir / "stage" / "pkg" / "link.py").unlink()
+        (self.bdir / "conference_stage" / "pkg" / "link.py").unlink()
         # run.json sits in the edited folder: its settings are never taken
         run_path = self.bdir / "run.json"
         run = json.loads(run_path.read_text())
@@ -2037,7 +2101,7 @@ class TestSessionChair(Base):
     def test_the_session_chair_reads_the_staged_files_and_the_run_awaits_its_synthesis(self):
         r, run = self.session_run()
         brief = (self.out / "chair-brief.md").read_text()
-        self.assertIn(str((self.out / "stage").resolve()), brief)
+        self.assertIn(str((self.out / "conference_stage").resolve()), brief)
         self.assertIn("read them there", brief)
         self.assertNotIn("Do not use any tool", brief)
         self.assertEqual(run["status"], "awaiting_synthesis")
@@ -2166,15 +2230,6 @@ class TestSessionChair(Base):
         self.assertTrue((folder / "blinding.json").exists())
         self.assertTrue((folder / "reviews" / "cursor-repair.md").exists())
 
-    def test_a_plain_reviews_folder_withholds_the_question_like_the_intent_record(self):
-        r, run = self.session_run()
-        self.assertEqual(run["reviews_dir_rule"], "no-git-root")
-        folder = Path(run["reviews"]["dir"])
-        self.assertFalse((folder / "question.md").exists())
-        self.assertFalse((folder / "intent.md").exists())
-        self.assertTrue(run["reviews"]["question_kept"])
-        self.assertTrue((folder / "blinding.json").exists())
-
 
 def long_answer(words: int, ids: str = "F1 F2") -> str:
     """An answer of exactly `words` words that holds the given finding IDs."""
@@ -2243,7 +2298,7 @@ class TestCondense(Base):
         self.go({"stage1": long_answer(3500)})
         call = self.condense_calls()[0]
         self.assertEqual(call["stage_files"], [])
-        self.assertNotEqual(call["stage"], str((self.out / "stage").resolve()))
+        self.assertNotEqual(call["stage"], str((self.out / "conference_stage").resolve()))
         self.assertNotIn("pkg/a.py", call["brief_text"])
         self.assertNotIn("# Files", call["brief_text"])
         self.assertIn("F1 F2", call["brief_text"])
@@ -2256,7 +2311,10 @@ class TestCondense(Base):
         c = run["stage1"]["claude"]["condense"]
         model = run["members"]["codex"]["model"]
         self.assertEqual((c["accepted"], c["condensed_by"], c["rejected"]),
-                         (True, model, ["author: dropped 1 finding ID(s)"]))
+                         (True, model, ["author: dropped 1 finding ID(s) (3 words)"]))
+        # the rejected text stays in the run folder, so a rejection can be read afterwards
+        self.assertEqual((self.out / "stage1" / "claude-condense-rejected-author.md").read_text(), "Condensed: F1 only.")
+        self.assertNotIn("rejected_texts", c)
         self.assertIn(f"condensed by {model} to 6 (full kept)", r.stdout)
         brief = self.stage2_brief("codex")
         self.assertIn(f"> Condensed by {model}. The chair reads the full text.", brief)
@@ -2265,7 +2323,7 @@ class TestCondense(Base):
     def test_an_author_condense_over_the_ceiling_is_refused_too(self):
         _, run = self.go({"stage1": long_answer(4000), "condense": long_answer(3001)},
                          {"condense": "F1 F2 short."}, extra=["--condenser", "codex"])
-        self.assertEqual(run["stage1"]["claude"]["condense"]["rejected"], ["author: still over the ceiling"])
+        self.assertEqual(run["stage1"]["claude"]["condense"]["rejected"], ["author: still over the ceiling (3,001 words)"])
         self.assertTrue(run["stage1"]["claude"]["condense"]["accepted"])
 
     def test_both_failing_passes_the_original_with_a_banner(self):
@@ -2274,7 +2332,8 @@ class TestCondense(Base):
                          {"condense": long_answer(3500)}, extra=["--condenser", "codex"])
         c = run["stage1"]["claude"]["condense"]
         self.assertEqual((c["accepted"], c["condensed_by"], c["condensed_words"]), (False, None, None))
-        self.assertEqual(c["rejected"], ["author: dropped 1 finding ID(s)", "condenser: still over the ceiling"])
+        self.assertEqual(c["rejected"], ["author: dropped 1 finding ID(s) (3 words)",
+                                         "condenser: still over the ceiling (3,500 words)"])
         self.assertIn("not condensed", r.stdout)
         self.assertIn("passed intact", r.stdout)
         brief = self.stage2_brief("codex")
@@ -2286,7 +2345,7 @@ class TestCondense(Base):
     def test_no_condenser_configured_skips_the_fresh_step(self):
         _, run = self.go({"stage1": long_answer(4000), "condense": "Condensed: F1 only."})
         self.assertEqual([c["member"] for c in self.condense_calls()], ["claude"])
-        self.assertEqual(run["stage1"]["claude"]["condense"]["rejected"], ["author: dropped 1 finding ID(s)"])
+        self.assertEqual(run["stage1"]["claude"]["condense"]["rejected"], ["author: dropped 1 finding ID(s) (3 words)"])
         self.assertFalse(run["stage1"]["claude"]["condense"]["accepted"])
 
     def test_the_ceiling_is_settable(self):
@@ -3193,7 +3252,7 @@ class TestLightning(Base):
         added = self.out / "added"
         self.assertEqual(json.loads((added / ".excerpts.json").read_text()),
                          {"pkg/util.py": [[1, 4]], "pkg/other.py": [[2, 3]]})   # the second keeps the first
-        self.assertFalse((self.out / "stage" / "pkg" / "util.py").exists())     # never the shared stage
+        self.assertFalse((self.out / "conference_stage" / "pkg" / "util.py").exists())     # never the shared stage
         for c in self.round_calls():
             brief = c["full_brief"]
             self.assertIn("## pkg/other.py (lines 2-3 of 3)", brief)
@@ -3294,7 +3353,11 @@ class TestLightning(Base):
             (json.dumps({"requests": [dict(full[0], outcome="added", path="pkg/link.py"), full[1]]}),
              "pkg/link.py is not a regular file"),
             (json.dumps({"requests": [dict(full[0], outcome="added", path="pkg/a.py"), full[1]]}),
-             "pkg/a.py is already in the bundle"),
+             "pkg/a.py is already in the bundle or added by another request; use already_staged"),
+            (json.dumps({"requests": [dict(full[0], outcome="already_staged"), full[1]]}),
+             "request 0: an already_staged request needs the staged file's `path`"),
+            (json.dumps({"requests": [dict(full[0], outcome="already_staged", path="pkg/util.py"), full[1]]}),
+             "pkg/util.py is not in the staged files"),
         ]
         for text, why in cases:
             (self.out / "amendments.json").write_text(text)
@@ -3302,8 +3365,11 @@ class TestLightning(Base):
             self.assertEqual(r.returncode, 2, text)
             self.assertIn(why, r.stderr, text)
         self.assertEqual(self.round_calls(), [])
-        self.amend(*full)
+        # material the seats already have: the round tells them where it is
+        self.amend(self.req(self.REQUESTS[0], "already_staged", path="pkg/a.py", ranges=[[1, 2]]), full[1])
         self.assertEqual(self.lightning(self.PAIR_RESPONSES).returncode, 0)
+        self.assertIn("already_staged: it is in your files at pkg/a.py lines 1-2; read it there",
+                      (self.out / "chair-addendum.md").read_text())
 
     def test_the_round_size_check_counts_the_additions_and_refuses_an_overflow_before_any_call(self):
         from unittest import mock
@@ -3333,6 +3399,64 @@ class TestLightning(Base):
         self.assertEqual([e["outcome"] for e in self.run_json()["amendments"]], ["not_searched"] * 2)
         self.assertNotIn("Search the source tree", (self.out / "chair-brief.md").read_text())   # a headless chair is not asked to search
         self.assertIn("not_searched", (self.out / "chair-addendum.md").read_text())
+
+
+class TestInlineSetAndFallbackRules(unittest.TestCase):
+    """The inline set's marks, its stage and the fallback's eligibility, in-process."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="conference-inline-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_inline_marks_choose_the_set_and_a_malformed_mark_is_refused(self):
+        cf = load_module()
+        man = {"intent": "intent.md", "entries": [
+            {"path": "a.py", "tokens": 10}, {"path": "b.py", "tokens": 20, "inline": True},
+            {"path": "intent.md", "tokens": 5, "inline": True}]}
+        self.assertEqual(cf.inline_rels(man), ["b.py"])          # the intent record rides in the brief
+        self.assertEqual(cf.inline_tokens(man), 20)
+        for e in man["entries"]:
+            e.pop("inline", None)
+        self.assertIsNone(cf.inline_rels(man))                   # nothing marked: every file
+        self.assertEqual(cf.inline_tokens(man), 30)
+        man["entries"][0]["inline"] = "yes"
+        with self.assertRaises(cf.ConferenceError) as cm:
+            cf.inline_rels(man)
+        self.assertIn("`inline` must be true or false; fix a.py", str(cm.exception))
+
+    def test_the_inline_stage_holds_the_chosen_files_and_their_ranges_only(self):
+        cf = load_module()
+        stage = self.tmp / "conference_stage"
+        (stage / "pkg").mkdir(parents=True)
+        for rel in ("pkg/a.py", "pkg/b.py", "intent.md"):
+            (stage / rel).write_text("x = 1\ny = 2\n")
+        (stage / cf.ar.EXCERPTS_FILE).write_text(json.dumps({"pkg/a.py": [[2, 2]], "pkg/b.py": [[1, 1]]}))
+        dest = cf.make_inline_stage(stage, self.tmp / "conference_inline", ["pkg/a.py"], "intent.md")
+        self.assertEqual(cf.inline_listing(dest), ["pkg/a.py"])
+        self.assertEqual(json.loads((dest / cf.ar.EXCERPTS_FILE).read_text()), {"pkg/a.py": [[2, 2]]})
+        self.assertEqual(cf.inline_listing(cf.make_inline_stage(stage, dest, None, "intent.md")),
+                         ["pkg/a.py", "pkg/b.py"])                # built afresh: every file but the intent record
+        with self.assertRaises(cf.ConferenceError) as cm:
+            cf.make_inline_stage(stage, dest, ["pkg/nope.py"], "intent.md")
+        self.assertIn("names files that are not staged: pkg/nope.py", str(cm.exception))
+
+    def test_only_a_failure_the_inline_call_would_not_meet_again_falls_back(self):
+        cf = load_module()
+        self.assertEqual(cf.fallback_why({"error": "the model used all 75 turns"}), "the model used all 75 turns")
+        self.assertEqual(cf.fallback_why({"error": "refused: the graph query failed"}), "refused: the graph query failed")
+        for error in ("timeout after 1500 s", "not logged in", "quota exceeded", "rate limit reached",
+                      "stopped before the call started", "/api/chat sent nothing for 300 s mid-answer"):
+            self.assertIsNone(cf.fallback_why({"error": error}), error)
+        self.assertIsNone(cf.fallback_why({"text": "an answer", "error": None}))
+
+    def test_the_chair_banner_names_an_inline_answer_only_where_it_saw_less(self):
+        cf = load_module()
+        mixed = {"on": True, "inline": ["a.py"]}
+        self.assertIn("(1 of 2 files) in its prompt", cf.route_banner({"route": "inline"}, mixed, 2))
+        self.assertEqual(cf.route_banner({"route": "library"}, mixed, 2), "")
+        self.assertEqual(cf.route_banner({"route": "inline"}, {"on": False, "inline": ["a.py", "b.py"]}, 2), "")
+        self.assertIn("after this seat's library call failed",
+                      cf.route_banner({"route": "inline", "fallback": {"inline_files": 1}}, mixed, 2))
 
 
 class TestLightningParse(unittest.TestCase):
@@ -3370,29 +3494,41 @@ class TestLibraryMode(Base):
         self.assertEqual(r.returncode, 2)
         self.assertIn("not allowed with argument", r.stderr)
 
-    def test_a_default_run_with_a_seat_that_has_no_route_goes_inline_for_every_seat(self):
-        # every shipped harness has a route now; the fallback stays for one that does not
-        from unittest import mock
+    def test_a_seat_with_no_route_reads_the_inline_set_beside_library_seats(self):
+        self.assertEqual(self.probe(members=["claude"]).returncode, 0)
         args = [*RUN, "run", "--question", str(self.question), "--out", str(self.out), "--members", "claude,antigravity",
                 "--intent", str(self.intent), "--file", str(self.src / "pkg" / "a.py"), "--chair", "session"]
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({m: {"stage2": "AB"} for m in ("claude", "antigravity")}))
-        with mock.patch.object(conference_module().ar, "LIBRARY_RUNNERS", ("claude", "codex", "cursor", "ollama")):
-            r = run_cli(args, env=env, as_typed=True)   # no probe records: an inline run needs none
+        r = run_cli(args, env=env, as_typed=True)   # antigravity needs no probe: it has no library route
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("inline run: antigravity (antigravity) has no library route, so every seat gets the files inline",
-                      r.stderr)
-        self.assertIsNone(json.loads((self.out / "run.json").read_text())["library"])
-        self.assertFalse((self.out / "library").exists())
-        brief = (self.out / "stage1" / "claude-brief.md").read_text()
-        self.assertIn('The files are in this message, under "File contents"', brief)   # the inline note
-        self.assertNotIn("they are in your library", brief)
+        self.assertIn("inline seats: antigravity (antigravity) read the inline set in their prompt", r.stderr)
+        lib = json.loads((self.out / "run.json").read_text())["library"]
+        self.assertEqual((lib["on"], lib["seats"], lib["inline"]), (True, ["claude"], ["a.py"]))
+        self.assertTrue((self.out / "library" / "stage1" / "claude").is_dir())
+        self.assertFalse((self.out / "library" / "stage1" / "antigravity").exists())
+        agy = (self.out / "stage1" / "antigravity-brief.md").read_text()
+        self.assertIn("before you name anything as missing", agy)   # the inline note
+        self.assertNotIn("they are in your library", agy)
+        self.assertIn("| a.py |", agy)                               # the inline set's manifest
+        claude = (self.out / "stage1" / "claude-brief.md").read_text()
+        self.assertIn("they are in your library", claude)
+        self.assertIn("# The user's intent record", claude)          # every brief carries the intent record
+        self.assertTrue((self.out / "library" / "stage1" / "claude" / "_conference" / "index.md").is_file())
+        stages = {c["member"]: Path(c["stage"]).name for c in self.calls() if Path(c["brief"]).parent.name == "stage1"}
+        self.assertEqual(stages["antigravity"], "conference_inline")
+        # the chair learns which answer was written from the inline set
+        chair = (self.out / "chair-brief.md").read_text()
+        self.assertEqual(chair.count("Written from the inline set (1 of 1 files) in its prompt, with no library."), 1)
 
     def test_a_run_is_refused_without_a_route_or_a_probe_and_nothing_is_staged(self):
         r = self.run_conference(extra=["--members", "claude,codex,antigravity", "--library"])
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("--library seats every member on the library route, and antigravity (antigravity) has none",
+                      r.stderr)
+        r = self.run_conference(extra=["--members", "claude,codex", "--library"])
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("library mode is refused, and nothing was staged:\n"
                       "  claude: no library probe for claude fake\n", r.stderr)
-        self.assertIn("  antigravity: no library probe for antigravity fake\n", r.stderr)
         self.assertIn("Run `conference.py probe` with the same members", r.stderr)
         self.assertFalse(self.out.exists() and any(self.out.iterdir()))
 
@@ -3400,9 +3536,9 @@ class TestLibraryMode(Base):
         r = self.probe({"claude": {"probe_leak": True}, "codex": {"probe_no_tools": True}})
         self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
         self.assertIn("FAILED: the canary outside the library reached the seat", r.stdout)
-        self.assertIn("FAILED: the reply lacks the marker only the library holds, so its tools did not work; "
-                      "the seat never called `search`; the seat never called `write`; the seat never called `read` or `open`",
-                      r.stdout)
+        self.assertIn("FAILED: no reply (the seat made no library calls, so its tools may not have loaded; its answer "
+                      "is not used); the seat never called `search`; the seat never called `write`; the seat never "
+                      "called `read` or `open`", r.stdout)
         self.assertRegex(r.stdout, r"glm-5-3-flash +ollama +fake +passed")
         r = self.run_conference(extra=["--members", ",".join(self.LIB), "--library"])
         self.assertEqual(r.returncode, 2)
@@ -3487,7 +3623,8 @@ class TestLibraryMode(Base):
         with mock.patch.object(conference_module().ar, "LIBRARY_RUNNERS", ("ollama",)):
             r = self.probe(members=["antigravity", "claude"])
         self.assertEqual(r.returncode, 2)
-        self.assertIn("no library route, not probed: antigravity (antigravity), claude (claude)", r.stderr)
+        self.assertIn("no library route, not probed (these seats read the inline set): antigravity (antigravity), "
+                      "claude (claude)", r.stderr)
         cf = conference_module()
 
         def no_cli(cfg):
@@ -3497,6 +3634,32 @@ class TestLibraryMode(Base):
         self.assertEqual(r.returncode, 2)
         self.assertIn("not probed: claude (claude's CLI is not installed); codex (codex's CLI is not installed)", r.stderr)
         self.assertIn("no seat on this panel has a library route and a working CLI; nothing was probed", r.stderr)
+
+    def test_a_failed_library_call_falls_back_to_the_inline_set_with_its_notes(self):
+        self.records({m: 0 for m in ("claude", "codex")})
+        responses = {"claude": {"stage2": "AB", "library_notes": "HALF-WAY NOTES",
+                                "library_fail": "the model used all 75 turns without a turn that ends the task"},
+                     "codex": {"stage2": "AB"}}
+        r = self.run_conference(responses, extra=["--members", "claude,codex", "--library", "--chair", "session"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("stage 1 claude: library call failed (the model used all 75 turns", r.stdout)
+        self.assertIn("stage 2 claude: library call failed", r.stdout)
+        run = json.loads((self.out / "run.json").read_text())
+        for stage in ("stage1", "stage2"):
+            fb = run[stage]["claude"]["fallback"]
+            self.assertEqual((fb["from"], fb["inline_files"]), ("library", 2), stage)
+            self.assertIn("75 turns", fb["why"])
+            self.assertNotIn("fallback", run[stage]["codex"])
+            brief = (self.out / stage / "claude-fallback-brief.md").read_text()
+            self.assertIn("Your library call ended before it finished", brief)
+            self.assertIn("HALF-WAY NOTES", brief)                 # its own notes, carried over
+            self.assertNotIn("they are in your library", brief)
+        self.assertTrue(run["stage2"]["claude"]["parsed"]["valid"])
+        retries = [c for c in self.calls() if Path(c["brief"]).name == "claude-fallback-brief.md"]
+        self.assertEqual({Path(c["stage"]).name for c in retries}, {"conference_inline"})
+        self.assertEqual(len(retries), 2)
+        self.assertEqual((self.out / "chair-brief.md").read_text().count(
+            "Written inline from the inline set (2 of 2 files) after this seat's library call failed"), 1)
 
     def test_a_library_run_keeps_each_seat_to_its_own_folder(self):
         self.records({m: 0 for m in self.LIB})   # the probe itself has its own cases
@@ -3514,8 +3677,10 @@ class TestLibraryMode(Base):
             # stage 1: the staged files, the brief and an empty work folder besides the reply; no one else's answer
             files1 = sorted(p.relative_to(lib1).as_posix() for p in lib1.rglob("*") if p.is_file()
                             and not p.relative_to(lib1).parts[0].startswith("."))
-            self.assertEqual(files1, ["_conference/brief.md", "_conference/manifest.md", "_conference/work/notes.md",
-                                      "_conference/work/reply.md", "intent.md", "notes.md", "pkg/a.py"])
+            self.assertEqual(files1, ["_conference/brief.md", "_conference/index.md", "_conference/manifest.md",
+                                      "_conference/work/notes.md", "_conference/work/reply.md", "intent.md",
+                                      "notes.md", "pkg/a.py"])
+            self.assertIn("## pkg/a.py\n\n- function f (lines 1-2)", (lib1 / "_conference" / "index.md").read_text())
             # the brief points at the files with sizes and reasons; it inlines none of them
             manifest = (lib1 / "_conference" / "manifest.md").read_text()
             self.assertIn("| file | lines | about tokens | why it is here |", manifest)
@@ -3724,12 +3889,16 @@ class TestLibraryMode(Base):
                          ["the seat never called `search`", "the seat never called `write`",
                           "the seat never called `read` or `open`"])
 
-    def test_two_cursor_seats_are_refused(self):
-        (self.tmp / "seats.json").write_text(json.dumps({"members": ["grok", "grok2"], "seats": {
-            "grok": {"harness": "cursor", "model": "grok-4.7"}, "grok2": {"harness": "cursor", "model": "grok-4.7-fast"}}}))
-        r = self.run_conference(extra=["--members", "grok,grok2", "--library"])
+    def test_two_cursor_seats_may_sit_together(self):
+        # each Cursor seat's sandbox reads only its own chats (agent-review's own_chats_only), so the
+        # gate asks only for the harness's probe, as for any seat
+        (self.tmp / "seats.json").write_text(json.dumps({"members": ["neon", "carbon"], "seats": {
+            "neon": {"harness": "cursor", "model": "gemini-4-neon-high"},
+            "carbon": {"harness": "cursor", "model": "gemini-4-carbon-high"}}}))
+        r = self.run_conference(extra=["--members", "neon,carbon", "--library"])
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("  grok, grok2: two Cursor seats would share Cursor's chat store; seat one\n", r.stderr)
+        self.assertNotIn("chat store", r.stderr)
+        self.assertIn("  neon: no library probe for cursor fake\n  carbon: no library probe for cursor fake\n", r.stderr)
 
     def test_a_repair_in_library_mode_runs_in_its_own_library(self):
         self.records({m: 0 for m in ("claude", "codex")})

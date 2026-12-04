@@ -875,13 +875,25 @@ def cmd_tasks(a) -> int:
 
 
 # Where each harness's releases are published: ("brew", formula), ("npm", package) on its
-# `latest` dist-tag, or ("pypi", package). Alpha and beta tracks are never followed.
+# `latest` dist-tag, ("pypi", package), or ("github", owner/repo) for its latest release,
+# which GitHub never marks on a draft or prerelease. Alpha and beta tracks are never followed. The
+# first four are the bench's; the rest are the harnesses the station's skills drive.
+# Each harness's own package registry is the source, whatever installed it locally.
 RELEASES = {
     "goose": ("brew", "block-goose-cli", "goose"),
     "pi": ("brew", "pi-coding-agent", "pi"),
     "dsh": ("npm", "@deepseek-ai/dsh", "dsh"),
     "deepagents-code": ("pypi", "deepagents-code", "dcode|deepagents"),
+    "claude-code": ("npm", "@anthropic-ai/claude-code", "claude"),
+    "codex": ("npm", "@openai/codex", "codex"),
+    "copilot": ("npm", "@github/copilot", "copilot"),
+    "ollama": ("github", "ollama/ollama", "ollama"),
 }
+
+# Commands the skills run by name, and the install each must resolve into. Cursor publishes
+# no version registry, so its check is this one: `agent` must still be the Cursor CLI (an
+# update can repoint it at another vendor's CLI, which the Cursor seats would then run).
+BINDINGS = (("agent", "/cursor-agent/versions/", "the Cursor CLI"),)
 
 
 VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,39}$")
@@ -897,6 +909,8 @@ def latest_release(kind: str, name: str) -> str | None:
 def _latest_release(kind: str, name: str):
     import urllib.parse
     import urllib.request
+    # Any malformed reply (wrong JSON shape included) means "unknown", never a crash: one
+    # registry's bad answer must not stop the other checks.
     try:
         if kind == "brew":
             out = subprocess.run(["brew", "info", "--json=v2", name], capture_output=True, text=True, timeout=30)
@@ -904,11 +918,19 @@ def _latest_release(kind: str, name: str):
         if kind == "npm":
             url = f"https://registry.npmjs.org/-/package/{urllib.parse.quote(name, safe='@')}/dist-tags"
             with urllib.request.urlopen(url, timeout=8) as r:
-                return json.load(r).get("latest")
+                return json.load(r)["latest"]
         if kind == "pypi":
             with urllib.request.urlopen(f"https://pypi.org/pypi/{urllib.parse.quote(name)}/json", timeout=8) as r:
                 return json.load(r)["info"]["version"]
-    except (OSError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired):
+        if kind == "github":
+            owner, _, repo = name.partition("/")
+            if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", name) or repo.startswith("."):
+                return None
+            with urllib.request.urlopen(f"https://api.github.com/repos/{owner}/{repo}/releases/latest",
+                                        timeout=8) as r:
+                tag = json.load(r)["tag_name"]
+            return tag[1:] if isinstance(tag, str) and tag.startswith("v") else tag
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.TimeoutExpired):
         return None
     return None
 
@@ -926,22 +948,87 @@ def installed_version(binary: str) -> str | None:
     return found[-1] if found else None
 
 
+def _version_key(v: str):
+    """(1, 2, 336) for '1.2.336'; None when a part is not a plain number."""
+    parts = re.split(r"[.]", v.split("-")[0].split("+")[0])
+    return tuple(int(p) for p in parts) if all(p.isdigit() for p in parts) else None
+
+
+def is_newer(latest: str, have: str) -> bool:
+    """True when the published release is ahead of the installed one. A build that updates
+    itself past the registry is not behind; a version that does not parse compares by
+    inequality, so an unusual scheme still reports."""
+    lk, hk = _version_key(latest), _version_key(have)
+    if lk is None or hk is None:
+        return latest != have
+    return lk > hk
+
+
+def shown_path(path: str, limit: int = 120) -> str:
+    """A local path as it may appear in the session-start notice, which reaches the model:
+    the home folder as ~, every non-printable character (newlines included) as ?, capped.
+    The path is chosen by whoever repointed the command, so it is treated as untrusted."""
+    home = os.path.expanduser("~")
+    if home and (path == home or path.startswith(home + os.sep)):
+        path = "~" + path[len(home):]
+    path = "".join(c if c.isprintable() else "?" for c in path)
+    return path if len(path) <= limit else path[: limit - 3] + "..."
+
+
+def binding_problems() -> list[str]:
+    out = []
+    for command, marker, what in BINDINGS:
+        path = shutil.which(command)
+        if path:
+            real = os.path.realpath(path)
+            if marker not in real:
+                out.append(f"`{command}` no longer runs {what} (it resolves to {shown_path(real)})")
+    return out
+
+
 def cmd_versions(a) -> int:
-    """Installed harness versions against their latest published releases. With
-    --quiet, prints only the harnesses that have something newer, and nothing else."""
-    newer = []
-    for name, (kind, pkg, binary) in RELEASES.items():
-        have = installed_version(binary)
-        if have is None and a.quiet:
-            continue
-        latest = latest_release(kind, pkg)
+    """Installed harness versions against their latest published releases, and the
+    commands the skills run by name. With --quiet, prints at most one line, holding
+    everything that needs attention: updates, releases it could not read, and repointed
+    commands (the session-start hook forwards one line)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def look(item):
+        name, (kind, pkg, binary) = item
+        try:
+            have = installed_version(binary)
+            latest = latest_release(kind, pkg) if have is not None or not a.quiet else None
+        except Exception:  # one harness's failure is reported as unknown, never stops the rest
+            have, latest = None, None
+        return name, kind, pkg, have, latest
+
+    with ThreadPoolExecutor(max_workers=len(RELEASES)) as pool:
+        rows = list(pool.map(look, RELEASES.items()))
+    newer, unknown = [], []
+    for name, kind, pkg, have, latest in rows:
         if not a.quiet:
             print(f"{name:16} installed {have or '-':14} latest {latest or 'unknown':14} ({kind} {pkg})")
-        if have and latest and have != latest:
+        if have and latest and is_newer(latest, have):
             newer.append(f"{name} {have} -> {latest}")
-    if a.quiet and newer:
-        print("harness updates available: " + "; ".join(newer)
-              + ". Re-run the egress audit before upgrading, and keep each version pinned for the bench.")
+        elif have and not latest:
+            unknown.append(name)
+    problems = binding_problems()
+    if not a.quiet:
+        for command, marker, what in BINDINGS:
+            if not any(p.startswith(f"`{command}`") for p in problems):
+                print(f"{command:16} runs {what}" if shutil.which(command) else f"{command:16} not installed")
+        for p in problems:
+            print(f"harness check: {p}; reinstall it or point the command back.")
+        return 0
+    parts = []
+    if newer:
+        parts.append("harness updates available: " + "; ".join(newer)
+                     + ". Re-run the egress audit before upgrading, and keep each version pinned for the bench.")
+    if unknown:
+        parts.append("could not read the latest release for " + ", ".join(unknown) + ".")
+    parts.extend(f"Harness check: {p}; reinstall it or point the command back." for p in problems)
+    if parts:
+        print(" ".join(parts))
     return 0
 
 

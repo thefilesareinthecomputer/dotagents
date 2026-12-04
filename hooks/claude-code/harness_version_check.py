@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""SessionStart hook: tell the user, once a day, when an agent harness the bench uses
-has a newer release.
+"""SessionStart hook: tell the user, once a day, when an agent harness the station runs
+has a newer release, or when a command the skills run has been repointed.
 
 Fires only in the repository that holds the task skill's tryout bench (the session's
 CLAUDE_PROJECT_DIR must be that repository's root, found from the skill's own path, so
@@ -9,10 +9,11 @@ alone. Runs only at session startup and only if it has not run yet on the curren
 date: the first thing it does is compare the date in its stamp file with today and
 exit silently when they match, so every later session that day costs one file read
 and no network call. Otherwise it writes today's date to the stamp, then runs
-the bench's `versions --quiet` (`task.py tryout versions`), which compares the installed goose, pi, dsh and
-deepagents-code against their latest published releases (Homebrew, npm's `latest`
-tag, PyPI; alpha and beta tracks are never followed) and prints a line only when
-something is newer.
+the bench's `versions --quiet` (`task.py tryout versions`), which compares the installed goose, pi, dsh,
+deepagents-code, Claude Code, Codex, Copilot and Ollama against their latest published
+releases (Homebrew, npm's `latest` tag, PyPI, GitHub's latest release; alpha and beta
+tracks are never followed), checks that `agent` still runs the Cursor CLI, and prints a
+line only when something needs attention.
 
 The line goes to the user as a systemMessage and to the model as additionalContext.
 It never upgrades anything. A missing bench, a timeout or a network failure is

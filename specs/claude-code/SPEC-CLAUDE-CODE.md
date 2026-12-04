@@ -934,7 +934,8 @@ Script: [`hooks/claude-code/cmon_nudge.py`](../../hooks/claude-code/cmon_nudge.p
 ### `harness_version_check.py`
 
 SessionStart (matcher `startup` only) - advisory, never blocks. It tells the user once a
-day when an agent harness the bench uses has a newer release. It fires only in the
+day when an agent harness the station runs has a newer release, or when a command the
+skills run by name has been repointed. It fires only in the
 repository that holds the `task` skill's tryout bench: the session's `CLAUDE_PROJECT_DIR`
 must equal that repository's root, which the hook derives from the bench script's own path. In any
 other project it exits at once without touching the stamp. The user wants the hook in
@@ -945,9 +946,17 @@ match, so every session after the first that day costs one file read and no netw
 call. On the first session of the day it writes the stamp, then runs the bench's
 `versions --quiet` (`harness_bench.py versions --quiet`), with a 12-second limit
 (`HARNESS_VERSION_TIMEOUT`). That command compares the installed goose,
-pi, dsh and deepagents-code against their latest published release (Homebrew, npm's
-`latest` tag, PyPI), never follows alpha or beta tracks, accepts only well-formed
-version strings, and prints one line only when something is newer. The hook passes that
+pi, dsh, deepagents-code, Claude Code, Codex, Copilot and Ollama against their latest
+published release (Homebrew, npm's `latest` tag, PyPI, GitHub's latest release), never
+follows alpha or beta tracks, accepts only well-formed version strings, and counts a
+release as newer only when its version is higher, so a build that updated itself past
+the registry is not reported. Cursor publishes no registry, so its check is that `agent`
+still resolves into the Cursor CLI's install (`BINDINGS`): an update once repointed it at
+another vendor's CLI, which the Cursor seats would then have run; the path it reports has
+the home folder shown as `~`, non-printable characters replaced and its length capped. A
+registry it cannot read is named ("could not read the latest release for ..."), and one
+harness's failure never stops the others. It prints at most one line, holding updates,
+unreadable releases and repointed commands together. The hook passes that
 line to the user as a `systemMessage` and to the model as `additionalContext`, with
 non-printable characters stripped and the length capped. It never upgrades: an upgrade
 is the user's call, followed by a re-run of the egress audit and a new pinned version

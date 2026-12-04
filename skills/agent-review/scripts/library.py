@@ -122,6 +122,7 @@ class Library:
         self.root = root.resolve()
         self.cap = max(MIN_RESULT_TOKENS, int(result_tokens))
         self._lanes: list[str] | None = None
+        self._pinned = False
 
     # ---------------------------------------------------------- paths ---
     def _rel_parts(self, raw: object) -> list[str]:
@@ -260,9 +261,37 @@ class Library:
         return {"path": f"{WORK}/{name}", "bytes": size, "appended": bool(append)}
 
     # ------------------------------------------------------------ kg ---
+    def _pin_workspace(self) -> None:
+        """Make the library its own kg workspace root. Without a workspace config in the root's .kg/,
+        kg walks up to the nearest .git (a library under a source repo's tasks/ finds that repo), lists
+        that repo's folders and labels the notes lane with the run's path. The first fails for a seat
+        sandboxed away from the repo and the second shows the seat the run folder; an empty kg.json
+        stops the walk at the library root."""
+        if self._pinned:
+            return
+        kg_dir = self.root / ".kg"
+        if kg_dir.is_symlink() or not kg_dir.is_dir():
+            raise ToolError("the graph query cannot start: the library has no .kg/ folder of its own, so the graph "
+                            "would look outside the library; use `read` and `outline` instead")
+        names = ("kg.json", "kg.local.json")
+        if any((kg_dir / n).is_symlink() for n in names):
+            raise ToolError("the graph query cannot start: the library's workspace config is a link; "
+                            "use `read` and `outline` instead")
+        if not any((kg_dir / n).exists() for n in names):
+            try:
+                # O_EXCL and O_NOFOLLOW: never written through a link planted under .kg/
+                fd = os.open(kg_dir / "kg.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write("{}\n")
+            except OSError as exc:
+                raise ToolError(f"the graph query cannot start: .kg/kg.json cannot be written "
+                                f"({exc.strerror}); without it the graph would look outside the library")
+        self._pinned = True
+
     def _kg(self, *args: str) -> dict:
         if not KG_CLI.is_file():
             raise ToolError(f"the kg engine is missing at {KG_CLI}")
+        self._pin_workspace()
         env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
         try:
             # procguard: exempt - a read-only kg query bounded by KG_TIMEOUT_S

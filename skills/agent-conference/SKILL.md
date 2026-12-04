@@ -92,22 +92,35 @@ is a full interview:
    (code-kg `symbols`, `read <file:A-B>`, `related`), docs and research by heading
    (markdown-kg `sections`). Pass an excerpt as `--file path:START-END[,START-END]`;
    members see only those lines, numbered as in the whole file, so they still cite
-   `path:line`. Whole files are for files short enough to read whole. In library
-   mode only the brief has to fit a seat's window, so the size check is the brief
-   plus a working reserve. With `--inline`, the check builds the worst case (stage 1,
-   then stage 2 with every answer at `--stage1-max-words`) and refuses a bundle that
-   would overflow any seat's window, naming the seat and the cut needed. A headless
-   chair and an inline brainstorm round read more and are checked at their own call,
-   as every call is.
+   `path:line`. Whole files are for files short enough to read whole.
+   Every run has two sets: the library (every staged file, read through tools) and
+   the inline set (files in the prompt). With no entry marked, the inline set is every
+   file; mark entries `"inline": true` in `manifest.json` to choose a smaller set. The
+   inline set must fit every model seat, since a library seat falls back to it, so the
+   size check builds its worst case (stage 1, then stage 2 with every answer at
+   `--stage1-max-words`) and refuses a run that would overflow any seat's window,
+   naming the seat and the cut needed. A headless chair and an inline brainstorm
+   round read more and are checked at their own call, as every call is.
    Each file's `reason` in the bundle manifest reaches the seats: their brief's
    manifest lists every staged file with its lines, size and why it is there.
-   The reliable way is `bundle`: it stages the candidate files through sanitize into
-   `<dir>/stage/`, builds a `kg` graph there (`.kg/`, never sent to a seat), writes
-   `manifest.json` (path, ranges or `whole`, lines, tokens, reason per file) and prints
-   the tokens per file, per seat for stages 1 and 2, and for the run, flagging whole
-   files over 300 lines as excerpt candidates. Query the staged graph
-   (`kg.py search <dir>/stage "..."`), give every entry a reason, narrow ranges in the
-   manifest, run `bundle --refresh <dir>`, and show the user that report.
+   The reliable way is `bundle`. The bundle folder goes in the driving repo's
+   `tasks/reviews/<date>-<slug>/`, or in a temp folder (then `run` needs
+   `--reviews-dir`); anywhere else is refused. It holds:
+   - `conference_stage/`: the files after sanitize, with a `kg` graph (`.kg/`, never
+     sent to a seat);
+   - `index.md`: each file's sections or symbols with their lines, from the graph;
+   - `manifest.json`: path, ranges or `whole`, lines, tokens, reason and the
+     `inline` mark per file, pointing at `index.md`;
+   - `.gitignore`, under which git keeps only the record (`manifest.json`, `index.md`,
+     `intent.md`, `question.md`, `run.json`); the copies and the run's working files
+     stay out, and the texts a reader wants are published beside the folder.
+
+   `bundle` prints the tokens per file and per inline seat for stages 1 and 2, flags
+   an inline set too big for the panel, and flags whole files over 300 lines as
+   excerpt candidates. Query the staged graph
+   (`kg.py search <dir>/conference_stage "..."`), give every entry a reason, narrow
+   ranges and mark the inline set in the manifest, run `bundle --refresh <dir>`, and
+   show the user that report.
    Propose the complete file list, with its ranges and `intent.md`, and wait for the
    user's approval. `run --manifest <dir>/manifest.json` then runs in the bundle folder on
    the stage as built: it refuses an entry without a reason or a manifest that differs from
@@ -175,21 +188,29 @@ connections.
   It is validated (a regular file under the size cap) and staged on its own as
   `intent.md`, so a record in the session scratch folder never widens the other
   files' common root. It is sanitized on the same path as every other file and
-  preserved as `intent.md` in the run. It is published beside the reviews only
-  under `tasks/reviews/` or a chosen `--reviews-dir`; under a plain
-  `<root>/reviews/`, which git could commit, it stays in the run folder and the
-  `intent` line on stdout says where. The record must contain the template's
+  preserved as `intent.md` in the run. Every brief carries it in full, numbered,
+  after the brief's own text and before the question and the manifest. The
+  published texts go to `--reviews-dir`, else the `tasks/reviews/` of the repo
+  holding the bundle (or, without a bundle, the files); with neither, `run` refuses
+  before any call. The record must contain the template's
   verbatim, driving-agent interpretation, collateral and confirmation sections.
   It may also appear in `--file`; the conference records it once. Its
   north-star section is the conflict-resolution anchor for every stage.
-- **Library mode is the default** (`--library` names it; `--inline` is the older
-  path). No files are inlined, so material larger than the smallest seat's window
-  still reaches every seat. Each model seat gets a private folder per stage,
-  `<run>/library/<stage>/<seat>/`. It holds:
+- **Each seat takes its own route.** A seat whose harness has a library route uses
+  its library; the rest (Antigravity) read the inline set in their prompt,
+  and stderr names them. `--inline` puts every seat inline; `--library` refuses a
+  seat with no route. A library call that fails (the turn cap, a refused command,
+  a blocked search; not a sign-in, quota or timeout failure) is retried once inline
+  on the inline set, with the seat's own notes and partial reply. `run.json`
+  records the retry under `fallback`, and the chair's brief marks every answer
+  written from the inline set.
+- **Library mode** sends no files inline, so material larger than the smallest
+  seat's window still reaches every library seat. Each library seat gets a private
+  folder per stage, `<run>/library/<stage>/<seat>/`. It holds:
   - a copy of the stage;
   - the brief at `_conference/brief.md`;
   - the pointer manifest at `_conference/manifest.md` (each file's lines, size and
-    reason), which is also in the brief;
+    reason), which is also in the brief, and the index at `_conference/index.md`;
   - in stage 2, that reviewer's answers under its own labels
     (`_conference/answers/A.md`, ...);
   - a kg graph over all of it;
@@ -208,11 +229,11 @@ connections.
   - No other seat's answer or review, and no tally, label, seat key or run record,
     is in any seat's folder. The lightning round puts each topic in a file the
     same way.
-  - Supported: claude, codex, cursor, antigravity and Ollama seats. Antigravity
-    runs the six tools as a command, with no MCP server (agent-review's SKILL.md,
-    "Library mode"). A seat with no route sends the whole default run inline, and
-    says so on stderr. A library panel with two Cursor seats is refused (Cursor
-    keeps its chats in a state folder its seat can read).
+  - Routes: claude, codex, cursor, copilot and Ollama seats. Antigravity seats run inline:
+    their CLI cannot load the tools headlessly, so every variation a model made on
+    the tool command was a denial that ended the call. A library panel with two
+    Cursor seats is refused (Cursor keeps its chats in a state folder its seat can
+    read).
   - Every seat's harness needs a passing `probe` from the last 30 days for its CLI
     version. The probe tests the harness's library route and sandbox, which no model
     changes, so one pass covers every model on that harness; a new model or an edit to
@@ -235,9 +256,9 @@ connections.
     them to the seat's folder, and the probe fails a Codex seat that uses one.
     An Antigravity seat passes on the marker, reply file and canary checks
     instead of the tool-call count, since it may read with its own tools.
-  - The size check becomes the brief plus a 16,000-token working reserve per
-    seat. Its first stderr line names the smallest window and each seat's
-    result cap.
+  - A library seat also needs room for the brief, the intent record and a
+    16,000-token working reserve. The check's first stderr line names the smallest
+    window and each seat's result cap.
 - `--intent-mode` defaults to `full`. `expedited` means `/interview-me` ran on a
   shorter set of questions at the user's request; `skipped` means the record
   reconstructs commander's intent from approved context without an interview.
@@ -375,7 +396,7 @@ connections.
   and the published copies say `user`. No model is called again at a pause.
 - **You are the chair** (`--chair session`, the default). The run stops after
   `chair-brief.md` with status `awaiting_synthesis` (in `run.json` and on stdout). The brief
-  holds file names only: read the staged files in the run's `stage/` folder (its path is in the
+  holds file names only: read the staged files in the run's `conference_stage/` folder (its path is in the
   brief) and cite file:line from them. First write `checks.md` in the run folder: the fact
   checks, one bullet per claim checked, each citing `path:line`, with no ruling or opinion
   (`references/checks.md`); every run needs at least one, and `finalize` refuses a missing,
@@ -406,7 +427,7 @@ connections.
   - **When it starts.** `lightning --run <dir>` starts it, once every topic is at `awaiting_checks` or `done`; `run` with a headless chair starts it itself after its checks calls. A topic still waiting for the user's text, or for a synthesis with no round run, holds it and is named. `lightning --run` first validates each `awaiting_checks` topic's `checks.md` and `amendments.json`, names every refusal and calls no seat. A headless chair whose checks are refused exits `3` and leaves the topic at `awaiting_checks`: fix `checks.md`, then run `lightning --run`.
   - **After the round.** Each topic gets `chair-addendum.md` (the seats' second thoughts and look-up items by S-label, what was added, the amendment outcomes, your accepted checks) and status `awaiting_synthesis`. Write `synthesis.md` from `chair-brief.md` and the addendum, without re-reading the panel, then `finalize` each topic. A single-topic run folds the look-up list into that synthesis, which must also name every S-label, and `finalize` publishes the round with it. A run with several topics ends with one summary (below). A headless chair writes each synthesis in one call from both files.
   - **Which topics it reads.** A topic at `awaiting_checks` or `done`; any other status is left out and named on stdout. A manual round after `finalize` goes straight to its summary.
-  - **Amendments.** A reviewer's `missing_context` list is its request. As session chair, search the source tree (`kg.py search <root>`, or plain reads) and write `amendments.json` (`references/amendments.md`): each request is `added`, `merged`, `not_found` or `needs_approval`. A path inside the approved root is added on your word; one outside it only after the user says yes in chat, with `"user_approved": true` and the same path passed as `lightning --allow-outside <path>`. Additions go into `<topic run>/added/`, sanitized when the run sanitizes, and reach the seats under `## Added for this round`; a round whose briefs would overflow a seat's window is refused before any call. A headless chair has no tools for the source tree, so every request is recorded `not_searched`.
+  - **Amendments.** A reviewer's `missing_context` list is its request. As session chair, search the source tree (`kg.py search <root>`, or plain reads) and write `amendments.json` (`references/amendments.md`): each request is `added`, `already_staged` (the seats have it; give its staged path and ranges, and the round tells them where), `merged`, `not_found` or `needs_approval`. A path inside the approved root is added on your word; one outside it only after the user says yes in chat, with `"user_approved": true` and the same path passed as `lightning --allow-outside <path>`. Additions go into `<topic run>/added/`, sanitized when the run sanitizes, and reach the seats under `## Added for this round`; a round whose briefs would overflow a seat's window is refused before any call. A headless chair has no tools for the source tree, so every request is recorded `not_searched`.
   - **Who takes part.** Each model seat that answered makes one call over every topic. The user member is not asked. There is no ready check, so a lapsed login shows as a failed seat.
   - **What the call holds.** For each topic: the question, every answer under the chair's P-labels, the ballot grid in the same labels, and the chair's accepted fact checks (or the line `The chair wrote no fact checks.`), never a synthesis. It also holds the file names and the full intent record. It holds no file contents.
   - **What it asks.** What the seat would have raised outside the scope, as things to look up, and whether what it saw changed its view (`references/lightning.md`).
@@ -471,9 +492,12 @@ result is never read as a full one.
 
 ```
 <out>/
-  question.md  intent.md  files.json  stage/ the question, sanitized intent record and a folder holding only the named files
+  question.md  intent.md  files.json  conference_stage/ the question, sanitized intent record and a folder holding only the named files
+  conference_inline/  index.md  .gitignore   the inline set, the index (library seats), and the rule that keeps only the record in git
   stage1/<member>-brief.md  <member>.md  <member>.json   each first opinion, what it was sent, and its run record
+  stage1/<member>-fallback-brief.md          the inline retry's brief, only for a library call that failed
   stage1/<member>-condensed.md               the condensed text, only for an over-ceiling answer that passed the check
+  stage1/<member>-condense-rejected-<who>.md a condense reply that was refused, kept to read; never sent on
   chair-labels.json                          the P-label key behind the chair brief; read it last
   stage2/<member>-brief.md  <member>.md  <member>.json   what each reviewer saw, said, and how it parsed
   stage2/<member>-repair-brief.md  <member>-repair.md   the second call, when a review lost its ranking block

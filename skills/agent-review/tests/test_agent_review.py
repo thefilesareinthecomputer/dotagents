@@ -903,6 +903,16 @@ class TestJsonBlocks(unittest.TestCase):
         self.assertIsNone(ar.extract_json_block(None))
         self.assertEqual(len(ar.extract_json_blocks(text)), 2)
 
+    def test_a_stray_closing_brace_after_the_object_is_tolerated_but_other_junk_is_not(self):
+        body = '{"missing_context": ["a", "b"], "ranking": ["A", "E", "B", "D", "C"]}'
+        for tail in ("\n}", " ]}\n", ""):
+            with self.subTest(tail=tail):
+                got = ar.extract_json_block(f"Review.\n```json\n{body}{tail}\n```\n", key="ranking")
+                self.assertEqual(got["ranking"], ["A", "E", "B", "D", "C"])
+        for tail in ('\n{"x": 1}', "\nnot json", ', "late": 1'):
+            with self.subTest(tail=tail):
+                self.assertEqual(ar.extract_json_blocks(f"```json\n{body}{tail}\n```\n"), [])
+
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -1045,14 +1055,106 @@ class TestSanitizedStage(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class TestCopilotUnits(unittest.TestCase):
+    """In-process checks of the Copilot pieces. The usage-file samples are HAND-WRITTEN from the key names
+    `copilot help billing` documents (totalNanoAiu, totalPremiumRequestCost, modelMetrics, agentMetrics); the
+    shape inside each metric is a guess, and no recorded Copilot output exists yet."""
+
+    def test_row_and_effort_validation(self):
+        cfg = ar.resolve("copilot", None, None)
+        self.assertEqual((cfg["model"], cfg["effort"], cfg["bin"], cfg["inline_limit"], cfg["reads_files"]),
+                         ("kimi-k3", "high", "copilot", 800_000, False))
+        self.assertEqual(ar.resolve("copilot", "mai-code-2", "xhigh")["effort"], "xhigh")
+        with self.assertRaisesRegex(ar.ReviewError, "copilot's --reasoning-effort takes none, minimal, low"):
+            ar.resolve("copilot", "kimi-k3", "ultra")
+        self.assertIn("copilot", ar.TOOL_NOTES)
+        self.assertIn("copilot", ar.LIBRARY_RUNNERS)   # --available-tools leaves only the library's tools
+
+    def test_window_is_unknown_with_a_reason(self):
+        got = ar.settle_window(ar.resolve("copilot", None, None))
+        self.assertEqual((got["window"], got["window_source"]), (None, "unknown"))
+        self.assertIn("GitHub Copilot CLI reports no context window", got["window_why"])
+
+    def test_argv_and_env_are_pinned(self):
+        from unittest import mock
+        cfg = ar.resolve("copilot", "kimi-k3", "none")
+        with mock.patch.object(ar, "cli_path", return_value="/x/copilot"):
+            argv = ar.copilot_argv(cfg, "-- a prompt that starts like a flag", Path("/t/u.json"), "sid")
+        self.assertEqual(argv[:6], ["/x/copilot", "--prompt=-- a prompt that starts like a flag", "--silent", "--model",
+                                    "kimi-k3", "--reasoning-effort"])
+        self.assertEqual(argv[6], "none")
+        self.assertEqual(argv[-4:], ["--session-id", "sid", "--usage-output-file", "/t/u.json"])
+        self.assertNotIn("--reasoning-effort", ar.copilot_argv(dict(cfg, effort=None), "p", Path("/t/u.json"), "sid"))
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "t", "COPILOT_MODEL": "m", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://o"}):
+            env = ar.copilot_env(Path("/h"), Path("/c"))
+        self.assertEqual({k: v for k, v in env.items() if k.startswith(("COPILOT_", "NO_COLOR"))}, {
+            "COPILOT_TELEMETRY_DISABLED": "true", "COPILOT_INSTALLATION_TELEMETRY": "false", "COPILOT_AUTO_UPDATE": "false",
+            "COPILOT_ALLOW_PROCESS_SPAWN": "0", "COPILOT_DISABLE_LOGIN_SHELL_ENV": "1",
+            "COPILOT_DISABLE_DESKTOP_NOTIFICATIONS": "1", "COPILOT_PLUGIN_DIR_ONLY": "true", "COPILOT_MCP_TOOL_CACHE": "false",
+            "COPILOT_TASK_WAIT_TIMEOUT_SECONDS": "0", "COPILOT_HOME": "/h", "COPILOT_CACHE_HOME": "/c"} | {"NO_COLOR": "1"})
+        for leaked in ("GH_TOKEN", "OTEL_EXPORTER_OTLP_ENDPOINT"):
+            self.assertNotIn(leaked, env)
+
+    def test_usage_parsing(self):
+        got = ar.parse_copilot_usage(json.dumps({"totalNanoAiu": 5, "totalPremiumRequestCost": 1,
+                                                 "modelMetrics": {"kimi-k3": {"inputTokens": 1}}, "agentMetrics": {"main": {}}}),
+                                     "kimi-k3")
+        self.assertEqual((got["models_used"], got["totalNanoAiu"], "model_mismatch" in got), (["kimi-k3"], 5, False))
+        got = ar.parse_copilot_usage(json.dumps({"modelMetrics": [{"model": "Kimi K3"}]}), "kimi-k3")   # list form, spelling drift
+        self.assertEqual((got["models_used"], "model_mismatch" in got), (["Kimi K3"], False))
+        got = ar.parse_copilot_usage(json.dumps({"modelMetrics": {"other": {}}}), "kimi-k3")
+        self.assertEqual(got["model_mismatch"], {"asked": "kimi-k3", "got": ["other"]})
+        got = ar.parse_copilot_usage(json.dumps({"modelMetrics": {"kimi-k3-mini": {}}}), "kimi-k3")   # a prefix is not a match
+        self.assertEqual(got["model_mismatch"], {"asked": "kimi-k3", "got": ["kimi-k3-mini"]})
+        self.assertEqual(ar.parse_copilot_usage("{}", "kimi-k3")["models_used"], [])
+        for bad in ("not json", "[1]"):
+            with self.assertRaises(ValueError):
+                ar.parse_copilot_usage(bad, "kimi-k3")
+
+    def test_settings_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            ar.copilot_settings_check(home)                                   # no file: default false
+            (home / "settings.json").write_text('{"continueOnAutoMode": false, "memory": false}')
+            ar.copilot_settings_check(home)
+            for off in ('{"continueOnAutoMode": "false"}', '{"continueOnAutoMode": 0}', "[]"):
+                (home / "settings.json").write_text(off)
+                ar.copilot_settings_check(home)
+            for bad, why in (('{"continueOnAutoMode": true}', "sets continueOnAutoMode"),
+                             ('{"continueOnAutoMode": "True"}', "sets continueOnAutoMode"),
+                             ('{"continueOnAutoMode": 1}', "sets continueOnAutoMode"),
+                             ('{"continueOnAutoMode": "yes"}', "sets continueOnAutoMode"),
+                             ("{not json", "is not plain JSON")):
+                (home / "settings.json").write_text(bad)
+                with self.assertRaisesRegex(ar.ReviewError, why):
+                    ar.copilot_settings_check(home)
+
+    def test_a_linked_settings_file_is_reported_not_replaced(self):
+        with tempfile.TemporaryDirectory() as d:
+            real, link = Path(d) / "dotfiles-settings.json", Path(d) / "settings.json"
+            real.write_text("after")
+            link.symlink_to(real)
+            import io
+            from unittest import mock
+            with mock.patch.object(sys, "stderr", new=io.StringIO()) as err:
+                got = ar.restore_file(link, b"before")
+            self.assertEqual((got["restored"], got["changed_by_run"], link.is_symlink(), real.read_text()),
+                             (False, True, True, "after"))
+            self.assertIn("is a link and the run changed what it points at", err.getvalue())
+
+
 class TestOneShotRunners(Base):
     """The real runners against fake CLIs in tests/fake-cli/: argv, stdin, cwd and parsing."""
-    CLI = {"claude": "claude", "codex": "codex", "cursor": "agent", "antigravity": "agy"}
+    CLI = {"claude": "claude", "codex": "codex", "cursor": "agent", "antigravity": "agy", "copilot": "copilot"}
 
     def setUp(self):
         super().setUp()
         self.env = {k: v for k, v in self.env.items() if k != "AGENT_REVIEW_FAKE_BIN"}
         self.env["AGENT_REVIEW_CLI_DIR"] = str(HERE / "fake-cli")
+        self.copilot_home = self.tmp / "dot-copilot"
+        self.copilot_home.mkdir()
+        self.env["AGENT_REVIEW_COPILOT_HOME"] = str(self.copilot_home)
+        self.env["AGENT_REVIEW_COPILOT_CACHE"] = str(self.tmp / "copilot-cache")
         self.cursor_home = self.tmp / "dot-cursor"
         self.cursor_home.mkdir()
         self.gemini_home = self.tmp / "dot-gemini"
@@ -1228,6 +1330,112 @@ class TestOneShotRunners(Base):
         cli_config = json.loads((self.out / "run.json").read_text())["usage"]["cli_config"]
         self.assertGreaterEqual(cli_config["lock_wait_s"], HELD_AFTER_BLOCK_S - 0.1)
         self.assertEqual(cli_config["call_timeout_s"], 300)
+
+    def copilot_call(self):
+        return [c for c in self.calls() if c["cli"] == "copilot"][-1]
+
+    def test_copilot_call_argv_stdin_cwd_and_record(self):
+        if not Path("/usr/bin/sandbox-exec").exists():
+            self.skipTest("no sandbox-exec on this host")
+        r = self.run_one("copilot", extra=["--effort", "low"])
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        call = self.copilot_call()
+        argv = call["argv"]
+        run = json.loads((self.out / "run.json").read_text())
+        usage_file = str((self.out / "cwd-copilot" / "usage.json").resolve())
+        # the prompt rides on --prompt=, first, and nowhere else; stdin is empty
+        self.assertTrue(argv[0].startswith("--prompt="))
+        self.assertIn("Is f correct?", argv[0])
+        self.assertIn("## a.py\n\n```\n1: def f():\n2:     return 1\n```", argv[0])
+        self.assertEqual(call["stdin"], "")
+        self.assertEqual(argv[1:], [
+            "--silent", "--model", "kimi-k3", "--reasoning-effort", "low",
+            "--deny-tool=shell", "--deny-tool=write", "--deny-tool=read", "--deny-tool=url", "--deny-tool=memory",
+            "--disable-builtin-mcps", "--no-ask-user", "--no-custom-instructions", "--no-experimental",
+            "--disallow-temp-dir", "--disable-client-telemetry", "--sync-session=off", "--no-auto-update",
+            "--output-format", "text", "--stream", "off", "--no-color", "--log-level", "none",
+            "--session-id", run["usage"]["session_id"], "--usage-output-file", usage_file])
+        for bad in ("--allow-all", "--allow-all-tools", "--yolo", "--allow-tool", "--autopilot", "--share", "--share-gist",
+                    "--resume", "--continue", "--enable-memory", "--add-dir", "--allow-all-paths", "--allow-all-urls"):
+            self.assertNotIn(bad, argv)
+        for name in ("COPILOT_TELEMETRY_DISABLED", "COPILOT_AUTO_UPDATE", "COPILOT_HOME", "COPILOT_CACHE_HOME"):
+            self.assertIn(name, call["env"])
+        cwd = Path(call["cwd"]).resolve()
+        self.assertEqual(cwd, (self.out / "cwd-copilot").resolve())
+        self.assertEqual(list(cwd.iterdir()), [], "the usage file is moved out of the cwd")
+        self.assertTrue((self.out / "copilot-copilot-usage.json").is_file())
+        self.assertEqual((run["model"], run["effort"], run["model_effective"], run["model_verified"]),
+                         ("kimi-k3", "low", "kimi-k3", True))
+        self.assertEqual(run["usage"]["models_used"], ["kimi-k3"])
+        self.assertEqual(run["usage"]["totalNanoAiu"], 1500000000)
+        self.assertEqual(run["usage"]["files_inlined"], 2)
+        self.assertEqual(call["write_outside"], "denied")
+        self.assertIn("Review from copilot", Path(run["review"]).read_text())
+
+    def test_copilot_profile_denies_loader_names_and_reads_of_sources_and_run_folders(self):
+        if not Path("/usr/bin/sandbox-exec").exists():
+            self.skipTest("no sandbox-exec on this host")
+        r = self.run_one("copilot")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        profile = (self.out / "sandbox-cwd-copilot.sb").read_text()
+        home = self.copilot_home.resolve()
+        self.assertIn("(deny file-write*)", profile)
+        self.assertIn(f'(allow file-write* (subpath "{home}"))', profile)
+        self.assertIn(f'(allow file-write* (subpath "{(self.tmp / "copilot-cache").resolve()}"))', profile)
+        for name in ("agents", "skills", "hooks", "extensions", "installed-plugins", "mcp-config.json", "providers.json",
+                     "permissions-config.json", "copilot-instructions.md", "instructions"):
+            self.assertIn(f'(deny file-write* (subpath "{home / name}"))', profile)
+        for name in ("settings.json", "config.json"):
+            self.assertNotIn(f'"{home / name}"', profile)
+        stage, work, cwd = (self.out / "stage").resolve(), self.out.resolve(), (self.out / "cwd-copilot").resolve()
+        self.assertIn(f'(deny file-read-data (subpath "{stage}"))', profile)
+        self.assertIn(f'(deny file-read-data (subpath "{work}"))', profile)
+        # the call's own cwd is readable again, after the denies
+        allow = f'(allow file-read-data (subpath "{cwd}"))'
+        self.assertGreater(profile.index(allow), profile.index(f'(deny file-read-data (subpath "{work}"))'))
+
+    def test_copilot_settings_are_restored_and_config_json_change_is_reported(self):
+        if not Path("/usr/bin/sandbox-exec").exists():
+            self.skipTest("no sandbox-exec on this host")
+        settings = self.copilot_home / "settings.json"
+        settings.write_text('{"memory": false}\n')
+        before = settings.read_bytes()
+        (self.copilot_home / "config.json").write_text("{}\n")
+        r = self.run_one("copilot", responses={"write_config": str(settings)})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(settings.read_bytes(), before)
+        cli_config = json.loads((self.out / "run.json").read_text())["usage"]["cli_config"]
+        self.assertEqual(cli_config["settings"], {"existed": True, "changed_by_run": True, "restored": True})
+        self.assertEqual(cli_config["config"], {"existed": True, "changed_by_run": False, "restored": False})
+
+    def test_copilot_refuses_when_settings_switch_models_on_rate_limit(self):
+        (self.copilot_home / "settings.json").write_text('{"continueOnAutoMode": true}\n')
+        r = self.run_one("copilot")
+        self.assertEqual(r.returncode, 4, r.stderr + r.stdout)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertIn("continueOnAutoMode", run["error"])
+        self.assertIn("copilot config continueOnAutoMode false", run["error"])
+        self.assertEqual([c for c in self.calls() if c["cli"] == "copilot"], [])
+
+    def test_copilot_refuses_an_answer_from_a_model_it_was_not_asked_for(self):
+        r = self.run_one("copilot", responses={"usage_models": ["auto-pick-1"]})
+        self.assertNotEqual(r.returncode, 0, r.stderr + r.stdout)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual(run["error"], "model mismatch: asked kimi-k3, got ['auto-pick-1']")
+        self.assertEqual(run["usage"]["model_mismatch"], {"asked": "kimi-k3", "got": ["auto-pick-1"]})
+
+    def test_copilot_without_a_usage_file_succeeds_unverified_and_says_so(self):
+        r = self.run_one("copilot", responses={"no_usage": True})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["model_effective"], run["model_verified"]), ("kimi-k3", False))
+        self.assertEqual(run["usage"]["usage_file_error"], "the CLI wrote no usage file")
+        self.assertIn("the model that answered is unverified", r.stderr)
+
+    def test_copilot_failure_records_the_clis_stderr(self):
+        r = self.run_one("copilot", responses={"fail": True})
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("error: fake failure", json.loads((self.out / "run.json").read_text())["error"])
 
     def test_review_output_never_follows_a_link(self):
         # a dangling symlink planted at the predictable review name is refused, not written through

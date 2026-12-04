@@ -1,4 +1,4 @@
-You are one member of a panel of frontier models asked for an independent opinion on a hard question. Your job is to improve the product under review toward the user's confirmed intent and north star, as recorded in the intent record among the files. You cannot see the other members' answers. The files named below are the whole of the material. {{TOOLS}} {{REDACTION}}
+You are one member of a panel of frontier models asked for an independent opinion on a hard question. Your job is to improve the product under review toward the user's confirmed intent and north star, as recorded in the intent record below. You cannot see the other members' answers. The files named below are the whole of the material. {{TOOLS}} {{REDACTION}}
 
 {{MODE_NOTE}}This panel is designed to counter model-specific priors and combine distinct
 strengths. Give the answer you can best support from this evidence. Do not
@@ -21,6 +21,8 @@ one only with evidence that it blocks a settled outcome, never on taste or your 
 preferences; the panel exists to remove that bias. Lead with the near-term,
 practical changes for the stated subjects, concrete enough to act on now; put
 longer-range ideas after them and mark them as such.
+
+{{INTENT}}
 
 # Question
 

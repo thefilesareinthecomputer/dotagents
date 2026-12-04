@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent-review: one harness, one model, one read-only review of a fixed set of files.
 
-  agent_review.py run --harness claude|codex|cursor|antigravity|ollama [--model NAME] [--effort LEVEL]
+  agent_review.py run --harness claude|codex|cursor|antigravity|copilot|ollama [--model NAME] [--effort LEVEL]
                       [--allow-cloud] [--fallback-model NAME] --brief <file|-> --file <path> [--file ...]
                       [--root <dir>] [--out <dir>] [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--timeout 1500]
   agent_review.py harnesses          print the table: runner, default model, how effort is passed,
@@ -32,6 +32,8 @@ forms:
   cursor      `agent -p --mode ask`, prompt on stdin; the level is a suffix of the model slug
   antigravity  `agy --print --mode plan`, prompt on argv only, so capped by bytes; the level is a suffix of the
                model slug, checked against `agy models` at run time (nearest listed level or family member substituted)
+  copilot      `copilot --silent --prompt=<text>` with every tool kind denied; telemetry, session sync and auto-update
+               off per call; the level is `--reasoning-effort`; prompt on argv only, so capped by bytes
   ollama       one POST to the local daemon's /api/chat; `:cloud` tags only, behind --allow-cloud;
                `think` from the tag's /api/show map
 """
@@ -58,6 +60,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import uuid
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -84,6 +87,7 @@ TIMEOUTS = (TimeoutError, socket.timeout)
 # inline (None: no limit beyond the window) and `reads_files` whether it can be told to read
 # a prompt file from its working folder. One shared step (routed_prompt) applies both to
 # every runner: over the limit, a harness that reads files gets prompt.md, any other refuses.
+COPILOT_INLINE_LIMIT = 800_000
 HARNESSES = {
     # A row holds no effort levels: they belong to a model, and settle_levels reads them from the
     # harness's own listing (none for claude, whose levels are therefore unknown).
@@ -98,12 +102,19 @@ HARNESSES = {
     "antigravity": {"runner": "antigravity", "bin": "agy", "model": "gemini-4-carbon",
                     "inline_limit": 180_000, "reads_files": True,   # agy truncates argv prompts silently past about 187 KB
                     "label": "Antigravity CLI"},
+    # `copilot --prompt` takes the prompt on argv (no stdin form is documented), so the row caps it under macOS's
+    # 1 MiB ARG_MAX (argv plus environment); a file route would need the CLI's read tool, which is denied.
+    "copilot": {"runner": "copilot", "bin": "copilot", "model": "kimi-k3",
+                "inline_limit": COPILOT_INLINE_LIMIT, "reads_files": False, "label": "GitHub Copilot CLI"},
     # No default model: the user names a `:cloud` tag, and the call is one request to the
     # local daemon's /api/chat. Effort maps onto the tag's own `think` values and the window
     # comes from /api/show, both read at run time.
     "ollama": {"runner": "ollama", "bin": None, "model": None,
                "inline_limit": None, "reads_files": False, "label": "Ollama cloud tag"},
 }
+# `copilot --help`: --reasoning-effort <level>, "supported levels depend on the model". No offline listing gives a
+# model's levels, so they stay unknown and the CLI refuses a level its model lacks.
+COPILOT_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 OLLAMA_DEFAULT_HOST = "http://127.0.0.1:11434"
 # The first character is alphanumeric, so a value never reads as a flag in argv.
 OLLAMA_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:cloud\Z")
@@ -125,7 +136,7 @@ TOOL_NOTE = ("The files are in this message, under \"File contents\", each in a 
              "path with every line prefixed by its line number. Read them there and cite file and line "
              "from those blocks. Do not use any tool, run any command, read any file or fetch anything: "
              "nothing outside this message is part of the review, and your working directory is empty.")
-TOOL_NOTES = {name: TOOL_NOTE for name in ("claude", "codex", "cursor", "antigravity", "ollama")}
+TOOL_NOTES = {name: TOOL_NOTE for name in ("claude", "codex", "cursor", "antigravity", "copilot", "ollama")}
 DEFAULT_TIMEOUT = 1500
 MAX_TIMEOUT = 1800
 MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -407,6 +418,9 @@ def resolve(harness: str, model: str | None, effort: str | None, allow_cloud: bo
         effort = effort or DEFAULT_EFFORT
         if not TOKEN_RE.match(effort):
             raise ReviewError(f"effort must be a plain word, not {effort!r}")
+        if harness == "copilot" and effort not in COPILOT_EFFORTS:
+            raise ReviewError(f"copilot's --reasoning-effort takes {', '.join(COPILOT_EFFORTS)}, not {effort!r}; "
+                              "which of them a model supports is the CLI's to say")
         cfg["effort"] = effort
     return cfg
 
@@ -842,6 +856,18 @@ CLI_STATE = {
                                   "config", "sandbox", "antigravity-cli/builtin", "antigravity-cli/cache/marketplaces")),
 }
 CURSOR_CLI_CONFIG = "cli-config.json"
+# Copilot's state folder is $COPILOT_HOME (`copilot help config`, "Files and directories"). Denied under it, by
+# name: personal agents, skills, hooks and extensions, installed plugins, MCP servers, the custom-provider file,
+# saved permission approvals and the personal instruction files. settings.json (user settings) and config.json
+# (sign-in, trusted folders) stay writable and are checked around the call instead (see copilot_guard).
+CLI_STATE["copilot"] = ("~/.copilot", ("agents", "skills", "hooks", "extensions", "installed-plugins", "mcp-config.json",
+                                       "providers.json", "permissions-config.json", "copilot-instructions.md",
+                                       "instructions"))
+COPILOT_SETTINGS = "settings.json"
+COPILOT_CONFIG = "config.json"
+COPILOT_LOCK = "agent-review-settings.lock"
+# Copilot's cache folder (`copilot help environment`, COPILOT_CACHE_HOME): macOS default, writable for its caches.
+COPILOT_CACHE_DEFAULT = "~/Library/Caches/copilot"
 
 
 def _sb_path(p: Path) -> str:
@@ -874,18 +900,26 @@ def user_temp_root() -> Path:
     return tmp.parent
 
 
-def write_sandbox_profile(work: Path, harness: str, cwd: Path) -> Path:
+def write_sandbox_profile(work: Path, harness: str, cwd: Path, extra_write: tuple[Path, ...] = (),
+                          deny_read: tuple[Path, ...] = ()) -> Path:
     """A Seatbelt profile for a CLI whose read-only mode is not read-only for files: deny
-    every write, then allow the CLI's state folder, the run's empty cwd, the user's temp
-    tree and the terminal devices, then deny the loader names under the state folder.
-    Reads and the network stay open, since the CLI needs its vendor."""
+    every write, then allow the CLI's state folder, `extra_write` (its cache), the run's empty cwd,
+    the user's temp tree and the terminal devices, then deny the loader names under the state folder.
+    Reads and the network stay open, since the CLI needs its vendor, except `deny_read`: each
+    existing folder there (the sources, the run folders, other CLIs' state) is denied for file
+    reads, then the call's own cwd is allowed again, since a later rule wins."""
     home = cli_state_home(harness)
     lines = ["(version 1)", "(allow default)", "(deny file-write*)"]
-    for p in (home, cwd, user_temp_root()):
+    for p in (home, *extra_write, cwd, user_temp_root()):
         lines.append(f'(allow file-write* (subpath "{_sb_path(p)}"))')
     lines.append('(allow file-write* (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$"))')
     for name in CLI_STATE[harness][1]:
         lines.append(f'(deny file-write* (subpath "{_sb_path(home / name)}"))')
+    denied = [Path(d).resolve() for d in deny_read if Path(d).exists()]
+    for d in denied:
+        lines.append(f'(deny file-read-data (subpath "{_sb_path(d)}"))')
+    if denied:
+        lines.append(f'(allow file-read-data (subpath "{_sb_path(cwd)}"))')
     # One profile per call: `cwd` is the seat's own folder (cwd-<member>), so two seats on one
     # harness running in parallel never share a file, and a reader never sees a half-written one.
     profile = work / f"sandbox-{cwd.name}.sb"
@@ -910,20 +944,29 @@ def snapshot_cursor_config() -> bytes | None:
 
 
 def restore_cursor_config(before: bytes | None) -> dict:
-    """Put Cursor's config back exactly as it was and say whether the run changed it. The
-    replacement is written through a fresh temp file from mkstemp, so a link planted at a
-    predictable name inside the CLI's folder is never followed."""
-    path = cli_state_home("cursor") / CURSOR_CLI_CONFIG
+    """Put Cursor's config back exactly as it was and say whether the run changed it."""
+    return restore_file(cli_state_home("cursor") / CURSOR_CLI_CONFIG, before)
+
+
+def restore_file(path: Path, before: bytes | None, restore: bool = True) -> dict:
+    """Put a CLI's file back exactly as `before` (None: absent) and say whether the run changed it;
+    with `restore=False` only report. The replacement is written through a fresh temp file from
+    mkstemp, so a link planted at a predictable name inside the CLI's folder is never followed."""
     try:
         after = path.read_bytes()
     except OSError:
         after = None
     changed = after != before
-    if changed:
+    if changed and restore and path.is_symlink():
+        # a link the user keeps (a dotfiles setup) is never replaced by a plain file; say so instead
+        print(f"agent-review: {path} is a link and the run changed what it points at; it was not restored, "
+              "so check that file", file=sys.stderr)
+        return {"existed": before is not None, "changed_by_run": True, "restored": False, "link": True}
+    if changed and restore:
         if before is None:
             path.unlink(missing_ok=True)
         else:
-            fd, tmp = tempfile.mkstemp(prefix=CURSOR_CLI_CONFIG + ".", dir=str(path.parent))
+            fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
             try:
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(before)
@@ -931,7 +974,66 @@ def restore_cursor_config(before: bytes | None) -> dict:
                 os.replace(tmp, path)
             finally:
                 Path(tmp).unlink(missing_ok=True)
-    return {"existed": before is not None, "changed_by_run": changed, "restored": changed}
+    return {"existed": before is not None, "changed_by_run": changed, "restored": changed and restore}
+
+
+def copilot_settings_check(home: Path) -> None:
+    """Refuse a call that could change the model behind the seat's back. Copilot's `continueOnAutoMode`
+    setting (`copilot help config`) switches to auto mode when rate-limited, and no flag turns it off for
+    one run, so settings.json is read first: on, or unreadable, refuses with the fix."""
+    path = home / COPILOT_SETTINGS
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return   # no user settings: the setting is at its default, false
+    except OSError as exc:
+        raise ReviewError(f"cannot read {path} to check continueOnAutoMode: {exc}; fix its permissions", EXIT_FAILED)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise ReviewError(f"{path} is not plain JSON, so continueOnAutoMode cannot be checked; fix the file or run "
+                          "`copilot config continueOnAutoMode false`", EXIT_FAILED)
+    value = data.get("continueOnAutoMode") if isinstance(data, dict) else None
+    # any value that reads as on counts: true, "true", 1, "yes"
+    if value not in (None, False, 0, "") and str(value).strip().lower() not in ("false", "0", "no", "off"):
+        raise ReviewError(f"{path} sets continueOnAutoMode, which makes Copilot switch to auto mode when rate-limited "
+                          "and answer with another model; run `copilot config continueOnAutoMode false`", EXIT_FAILED)
+
+
+def copilot_user_servers(home: Path) -> list[str]:
+    """For a library call, which spawns processes: the user's own MCP servers in mcp-config.json, to be
+    switched off by name (`--disable-mcp-server`), since --additional-mcp-config adds to that file. Refuses
+    a call while hooks are configured (they would run beside the seat, under its profile), when a user
+    server is named like the library's, or when the file cannot be read."""
+    hooks_dir = home / "hooks"
+    hook_files = sorted(p.name for p in hooks_dir.glob("*.json")) if hooks_dir.is_dir() else []
+    settings = home / COPILOT_SETTINGS
+    try:
+        data = json.loads(settings.read_bytes()) if settings.is_file() else {}
+    except (OSError, ValueError) as exc:
+        raise ReviewError(f"cannot read {settings} to check for hooks ({exc}); fix the file", EXIT_FAILED)
+    if hook_files or (isinstance(data, dict) and data.get("hooks")):
+        where = ", ".join([f"{hooks_dir}/{n}" for n in hook_files] + ([f"{settings} (hooks)"] if data.get("hooks") else []))
+        raise ReviewError(f"Copilot hooks are configured ({where}); a library call would run them beside the seat. "
+                          "Move them aside for the run, or seat this Copilot member inline", EXIT_FAILED)
+    path = home / "mcp-config.json"
+    if not path.exists():
+        return []
+    try:
+        servers = json.loads(path.read_bytes()).get("mcpServers") or {}
+    except (OSError, ValueError, AttributeError) as exc:
+        raise ReviewError(f"cannot read {path} to switch its servers off for a library call ({exc}); fix the file",
+                          EXIT_FAILED)
+    names = [str(n) for n in servers]
+    if any(n.casefold() == COPILOT_LIBRARY_SERVER for n in names):
+        raise ReviewError(f"{path} defines a server named {COPILOT_LIBRARY_SERVER!r}, the name the library route uses; "
+                          "rename it", EXIT_FAILED)
+    return names
+
+
+def copilot_cache_home() -> Path:
+    override = os.environ.get("AGENT_REVIEW_COPILOT_CACHE") if test_mode() else None
+    return Path(override or os.path.expanduser(COPILOT_CACHE_DEFAULT)).resolve()
 
 
 CURSOR_LOCK = "cli-config.lock"
@@ -1003,6 +1105,13 @@ class CursorConfigLock(TurnLock):
         super().__init__(cli_state_home("cursor") / CURSOR_LOCK, wait, "Cursor's config lock")
 
 
+class CopilotConfigLock(TurnLock):
+    """One Copilot call at a time per user, so the settings snapshot and restore cannot interleave."""
+
+    def __init__(self, timeout: float):
+        super().__init__(cli_state_home("copilot") / COPILOT_LOCK, timeout, "Copilot's settings lock")
+
+
 def empty_cwd(work: Path, cfg: dict) -> Path:
     """The folder the CLI is started in. It is empty, so a tool call finds nothing, except on
     agy's file route, where it holds only prompt.md. It must be a real folder directly under
@@ -1054,7 +1163,7 @@ def routed_prompt(cfg: dict, brief_path: Path, stage: Path, work: Path | None, w
 # their own (Codex, Cursor, Antigravity) also run under a Seatbelt profile that denies reading the run's
 # other folders, the sources, the state folders and the other harnesses' state. Antigravity runs the
 # tools as a command (`library.py call`): its CLI loads extra tools only from saved config.
-LIBRARY_RUNNERS = ("claude", "codex", "cursor", "antigravity", "ollama")
+LIBRARY_RUNNERS = ("claude", "codex", "cursor", "antigravity", "ollama", "copilot")
 # agy loads extra tools only from its saved config, so its seat runs the library tools as a command instead.
 AGY_LIBRARY_NOTE = (
     "Your library's six tools are one shell command. Run it as: {call} <tool> '<json arguments>'. The tools are "
@@ -1063,8 +1172,9 @@ AGY_LIBRARY_NOTE = (
     "Use this command for every search and read; its paths are relative to the library. Write your notes and your "
     "reply with your own write_file tool, to {notes} and {reply}: that folder is the only place you can write, and "
     "a long text does not fit in a shell argument.")
-LIBRARY_MAX_TURNS = 60
-LIBRARY_PRESSURE = 0.7     # of an Ollama tag's window: past it, the loop asks for the reply now
+LIBRARY_MAX_TURNS = 75
+LIBRARY_TURNS_WARN = 0.8   # of LIBRARY_MAX_TURNS: past it, the Ollama loop asks for the reply now
+LIBRARY_PRESSURE = 0.7    # of an Ollama tag's window: past it, the loop asks for the reply now
 LIBRARY_INPUT_END = ("\n# End-of-input check\n\nThe last line of {reply} must be exactly INPUT-END-{nonce} and nothing "
                      "else. It confirms you read this whole brief, and it is removed before your answer is used.\n")
 LIBRARY_SYSTEM = ("You work only through the library tools: list_files, search, outline, open, read and write. "
@@ -1072,6 +1182,9 @@ LIBRARY_SYSTEM = ("You work only through the library tools: list_files, search, 
                   "folder when the material is larger than you can hold.")
 LIBRARY_PRESSURE_NOTE = ("Your context is nearly full. Write your complete answer to {reply} now with the write tool "
                          "(use append for parts), then reply with one line saying it is written.")
+LIBRARY_TURNS_NOTE = ("Your turns are nearly spent ({left} left). Write your complete answer to {reply} now with the "
+                      "write tool (use append for parts), end it with the end-of-input line, then reply with one "
+                      "line saying it is written.")
 # Codex keeps code mode's host (it carries the MCP calls), and in 0.172 still lists apply_patch and the
 # collaboration tools; the read-only sandbox and the Seatbelt read-deny bound them, and the probe checks it.
 CODEX_LIBRARY_OFF = ("shell_tool", "unified_exec", "goals", "multi_agent", "view_image", "sleep_tool",
@@ -1082,10 +1195,14 @@ CLI_STATE.setdefault("codex", ("~/.codex", ("config.toml", "AGENTS.md", "AGENTS.
 # The codex JSONL items that are not a tool of the CLI's own; any other completed item in a library
 # call (a command, a file change, a web search) is counted under `own_tool_items`.
 CODEX_PLAIN_ITEMS = ("agent_message", "reasoning", "mcp_tool_call", "error", "todo_list")
-HARNESS_HOMES = {"claude": "~/.claude", "codex": "~/.codex", "cursor": "~/.cursor", "antigravity": "~/.gemini"}
+HARNESS_HOMES = {"claude": "~/.claude", "codex": "~/.codex", "cursor": "~/.cursor", "antigravity": "~/.gemini",
+                 "copilot": "~/.copilot"}
 # What a CLI reads under the home folder besides its state and install, found by the probe: Cursor's
 # login is in the user's keychain, whose files the Security framework opens in the CLI's own process.
-LIBRARY_READ_EXTRA = {"cursor": ("~/Library/Keychains",), "antigravity": ("~/Library/Keychains",)}
+LIBRARY_READ_EXTRA = {"cursor": ("~/Library/Keychains",), "antigravity": ("~/Library/Keychains",),
+                      # Copilot signs in through the gh CLI's login when it holds no token of its own
+                      # (probe, 2026-12-03: "Run 'gh auth login'" with ~/.config/gh unreadable)
+                      "copilot": ("~/Library/Keychains", "~/.config/gh")}
 # Shared places outside the home folder where another session's files can sit: every user's folder,
 # the system temp, the per-user temp and cache trees (a chair's scratch is there), and mounted volumes.
 LIBRARY_DENY_SHARED = ("/Users", "/private/tmp", "/private/var/folders", "/Volumes")
@@ -1158,7 +1275,26 @@ def library_cwd(work: Path, cfg: dict) -> Path:
     return d
 
 
-def write_library_profile(work: Path, harness: str, root: Path, deny_read: list[str], cwd: Path) -> Path:
+def cursor_chat_dir(home: Path, cwd: Path | str) -> Path:
+    """Cursor keeps each chat under chats/<md5 of the call's working folder>/<chat id>/ (checked against
+    every chat's meta.json `cwd` on the desktop, 2026-12-03)."""
+    return home / "chats" / hashlib.md5(str(cwd).encode()).hexdigest()
+
+
+def own_chats_only(harness: str, home: Path, cwd: Path) -> list[str]:
+    """Seatbelt rules after the state folder is allowed: a Cursor seat reads no chat but its own, so two
+    Cursor seats on one panel cannot read each other's. Its own folder is named for its cwd, which is
+    unique to the call; both spellings of the cwd (as given and resolved) are allowed."""
+    if harness != "cursor":
+        return []
+    rules = [f'(deny file-read-data (subpath "{_sb_path(home / "chats")}"))']
+    for spelling in sorted({str(cwd), os.path.realpath(cwd)}):
+        rules.append(f'(allow file-read-data (subpath "{_sb_path(cursor_chat_dir(home, spelling))}"))')
+    return rules
+
+
+def write_library_profile(work: Path, harness: str, root: Path, deny_read: list[str], cwd: Path,
+                          extra_write: tuple = ()) -> Path:
     """The library seat's Seatbelt profile.
     Writes: only the CLI's state (its loader names denied), the call's empty cwd, and in the library
     the work folder, the temp folder, the graph and the call log; never the staged files.
@@ -1170,7 +1306,7 @@ def write_library_profile(work: Path, harness: str, root: Path, deny_read: list[
     home = cli_state_home(harness)
     lib = _library_module()
     lines = ["(version 1)", "(allow default)", "(deny file-write*)"]
-    for p in (home, cwd, root / lib.WORK, root / lib.TMP, root / ".kg"):
+    for p in (home, cwd, root / lib.WORK, root / lib.TMP, root / ".kg", *extra_write):
         lines.append(f'(allow file-write* (subpath "{_sb_path(p)}"))')
     lines.append(f'(allow file-write* (literal "{_sb_path(root / lib.CALL_LOG)}"))')
     # /dev/ptmx: a CLI that runs commands in a pseudo-terminal (agy's run_command) opens one per command
@@ -1189,7 +1325,8 @@ def write_library_profile(work: Path, harness: str, root: Path, deny_read: list[
     install = cli_path(HARNESSES[harness]["bin"])
     install_dir = [Path(os.path.realpath(install)).parent] if install else []
     extra = [Path(os.path.expanduser(p)) for p in LIBRARY_READ_EXTRA.get(harness, ())]
-    for p in [root, cwd, home, *library_tool_code(), *install_dir, *extra]:
+    # a folder the CLI may write (Copilot's cache) it must also read back
+    for p in [root, cwd, home, *library_tool_code(), *install_dir, *extra, *[Path(x) for x in extra_write]]:
         if not p.exists():
             continue
         p = p.resolve()
@@ -1197,6 +1334,7 @@ def write_library_profile(work: Path, harness: str, root: Path, deny_read: list[
             raise ReviewError(f"the library profile would allow reading {p}, which is or holds a denied folder; "
                               "refusing to run the seat", EXIT_FAILED)
         lines.append(f'(allow file-read-data (subpath "{_sb_path(p)}"))')
+    lines += own_chats_only(harness, home, cwd)
     profile = work / f"sandbox-library-{slug(root.name)}.sb"
     fd, tmp = tempfile.mkstemp(dir=work, prefix=f".{profile.name}.", suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
@@ -1229,8 +1367,30 @@ def library_env(root: Path, claude: bool = False) -> dict[str, str]:
     return dict(child_env(claude=claude), TMPDIR=str(tmp) + "/")
 
 
+def reply_complete(root: Path, nonce: str | None) -> str | None:
+    """The text of reply.md when it is a regular file whose last non-empty line is the end-of-input
+    line for `nonce`: the seat finished writing. None otherwise, and always without a nonce."""
+    if not nonce:
+        return None
+    reply = Path(root) / _library_module().REPLY
+    try:
+        if reply.is_symlink() or not reply.is_file():
+            return None
+        text = reply.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    lines = text.rstrip().splitlines()
+    return text if lines and lines[-1].strip() == f"INPUT-END-{nonce}" else None
+
+
+# A failure that says the reply cannot be trusted, however complete: another model wrote it.
+NO_RECOVERY_RE = re.compile(r"model mismatch", re.I)
+
+
 def library_reply(cfg: dict, res: dict) -> dict:
     """The seat's answer: _conference/work/reply.md when written, else the final message, named as such.
+    A call that failed (turn cap, a CLI error) after the seat finished reply.md, ended by the
+    end-of-input line, is recovered as reply_source "file_recovered" with the original error named.
     The tool calls the seat made are counted from the library's call log."""
     lib = _library_module()
     root = Path(cfg["library"]["root"])
@@ -1238,6 +1398,15 @@ def library_reply(cfg: dict, res: dict) -> dict:
     res["library"] = {"root": str(root), "tool_calls": len(calls),
                       "tools": sorted({c.get("tool") for c in calls if isinstance(c.get("tool"), str)}),
                       "refused_calls": sum(1 for c in calls if not c.get("ok"))}
+    if not calls:
+        # Copilot runs on, tool-less, when its tool names match nothing; a seat that never reached its
+        # library answered from the brief alone, which is not a review of the files
+        why = "the seat made no library calls, so its tools may not have loaded; its answer is not used"
+        print(f"agent-review: {why}", file=sys.stderr)
+        res["library"]["reply_source"] = None
+        res.update(text=None, exit_code=EXIT_FAILED,
+                   error=why + (f" ({str(res['error'])[:200]})" if res.get("error") else ""))
+        return res
     reply = root / lib.REPLY
     text = None
     if reply.is_file() and not reply.is_symlink():
@@ -1245,6 +1414,15 @@ def library_reply(cfg: dict, res: dict) -> dict:
     if text and text.strip() and res.get("exit_code") == EXIT_OK:
         res["library"]["reply_source"] = "file"
         res.update(text=text, error=None)
+    elif (text and text.strip() and reply_complete(root, (res.get("usage") or {}).get("input_end"))
+          and not NO_RECOVERY_RE.search(str(res.get("error") or ""))):
+        was = str(res.get("error") or f"exit code {res.get('exit_code')}")[:300]
+        res["library"]["reply_source"] = "file_recovered"
+        res["library"]["recovered_from"] = was
+        res.update(text=text, error=None, exit_code=EXIT_OK)
+        res.pop("cut", None)
+        print(f"agent-review: the call ended in an error ({was[:200]}) after {lib.REPLY} was completed; "
+              "the finished reply is used", file=sys.stderr)
     elif text and text.strip():
         # the call failed after the seat wrote a reply: not accepted, since it may be half-written
         res["library"]["reply_source"] = None
@@ -1410,15 +1588,18 @@ def cursor_slug(cfg: dict) -> str:
 
 
 def _run_cursor(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
-    """The Cursor agent CLI in print mode and ask mode, the prompt on stdin, one JSON
-    result; the level rides on the model slug. Ask mode still writes files, so the call runs
-    under a Seatbelt write-deny profile, and Cursor's config file is restored afterwards."""
+    """The Cursor agent CLI in print mode, the prompt on stdin, one JSON result; the level rides on
+    the model slug. An inline call runs in ask mode; a library call does not (see below). Either may
+    write files, so the call runs under a Seatbelt write-deny profile, and Cursor's config file is
+    restored afterwards."""
     model = cursor_slug(cfg)
     env = None
     if cfg.get("library"):
         # The library server is the workspace's MCP server, and the workspace's permissions deny
         # Cursor's own reads, writes and shell; the workspace is the call's own empty folder, outside
-        # the library. The Seatbelt profile bounds whatever Cursor's ask mode still reaches.
+        # the library. The Seatbelt profile bounds whatever else Cursor reaches. No --mode ask here:
+        # Ask mode tells the model it may not write, and a model that obeys it (Gemini 4 Neon,
+        # 2026-12-03 probe) never calls the library's own write tool, so its reply never lands.
         root = library_root(cfg)
         prompt, meta = library_prompt(cfg, brief_path)
         cwd = library_cwd(work, cfg)
@@ -1431,9 +1612,10 @@ def _run_cursor(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             "allow": ["Mcp(library:*)"], "deny": ["Shell(*)", "Read(**)", "Write(**)", "WebFetch(*)"]}}).encode())
         deny = cfg["library"].get("deny_read") or []
         profile = write_library_profile(work, "cursor", root, deny, cwd)
-        profile_holds(profile, root, deny)
+        # every other chat stays unreadable, so a second Cursor seat on the panel never sees this one's
+        profile_holds(profile, root, [*deny, str(cli_state_home("cursor") / "chats")])
         argv = sandboxed([cli_path("agent"), "-p", "--output-format", "json", "--model", model, "--trust",
-                          "--workspace", str(cwd), "--mode", "ask", "--approve-mcps"], profile)
+                          "--workspace", str(cwd), "--approve-mcps"], profile)
         env = library_env(root)
     else:
         prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
@@ -1467,6 +1649,193 @@ def _run_cursor(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
     elif not data.get("result"):
         error = "the reply had no content"
     return {"text": None if error else data.get("result"), "usage": dict(data.get("usage") or {}, **meta), "model_reported": None,
+            "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error[:500] if error else None}
+
+
+# Copilot, one call. Each switch below is from `copilot --help`, `copilot help config|environment|
+# permissions|sessions|mcp`. Checked live (CLI 1.0.120, 2026-12-03): the library route, with tools named
+# `library-<tool>` and `--available-tools` leaving no other tool, passes the conference probe.
+#   --prompt=<text> --silent        non-interactive; stdout is the agent response only. (`--output-format json` is
+#                                   JSONL whose event shape no help topic documents, so it is not parsed.)
+#   --model, --reasoning-effort     the seat's model and level (levels: COPILOT_EFFORTS)
+#   --deny-tool=<kind>              "Deny rules win over every allow"; kinds from `help permissions`. Nothing is
+#                                   allowed, and a -p run denies any request no allow rule approves.
+#   --disable-builtin-mcps          the built-in GitHub MCP server is off; no other MCP server is passed
+#   --no-ask-user --no-custom-instructions --no-experimental --disallow-temp-dir
+#   --disable-client-telemetry      "Copilot-owned GitHub and Entra telemetry"; env COPILOT_TELEMETRY_DISABLED too
+#   --sync-session=off              account history sync off for this run; no --share, --share-gist or /remote
+#   --no-auto-update                env COPILOT_AUTO_UPDATE=false also stops the plugin updates
+#   --stream off --no-color --log-level none
+#   --session-id <uuid>             a new session per call, never a resume; the id is in the record
+#   --usage-output-file <file>      documented JSON: totalNanoAiu, totalPremiumRequestCost, modelMetrics, agentMetrics
+COPILOT_DENY_TOOLS = ("shell", "write", "read", "url", "memory")
+COPILOT_ENV = {
+    "COPILOT_TELEMETRY_DISABLED": "true",         # `help environment`: like --disable-client-telemetry, process-wide
+    "COPILOT_INSTALLATION_TELEMETRY": "false",    # documented default off; set so a feature flag cannot turn it on
+    "COPILOT_AUTO_UPDATE": "false",
+    "COPILOT_ALLOW_PROCESS_SPAWN": "0",           # no shell, Git or sandboxed command can start
+    "COPILOT_DISABLE_LOGIN_SHELL_ENV": "1",       # no `bash -l` to read the login environment
+    "COPILOT_DISABLE_DESKTOP_NOTIFICATIONS": "1",
+    "COPILOT_PLUGIN_DIR_ONLY": "true",            # no automatic plugin discovery; none is passed
+    "COPILOT_MCP_TOOL_CACHE": "false",
+    "COPILOT_TASK_WAIT_TIMEOUT_SECONDS": "0",     # exit at once, never wait on background work
+    "NO_COLOR": "1",
+}
+
+
+def copilot_argv(cfg: dict, prompt: str, usage_file: Path, session_id: str) -> list[str]:
+    argv = [cli_path("copilot"), f"--prompt={prompt}", "--silent", "--model", cfg["model"]]
+    if cfg["effort"]:
+        argv += ["--reasoning-effort", cfg["effort"]]
+    for kind in COPILOT_DENY_TOOLS:
+        argv.append(f"--deny-tool={kind}")
+    return argv + ["--disable-builtin-mcps", "--no-ask-user", "--no-custom-instructions", "--no-experimental",
+                   "--disallow-temp-dir", "--disable-client-telemetry", "--sync-session=off", "--no-auto-update",
+                   "--output-format", "text", "--stream", "off", "--no-color", "--log-level", "none",
+                   "--session-id", session_id, "--usage-output-file", str(usage_file)]
+
+
+COPILOT_LIBRARY_SERVER = "library"
+
+
+COPILOT_LIBRARY_KEEP_DENY = ("shell", "url", "memory")   # cannot match a server named `library`
+
+
+def copilot_library_argv(cfg: dict, prompt: str, usage_file: Path, session_id: str, server: list[str],
+                         user_servers: list[str] = ()) -> list[str]:
+    """A library call: the inline call's switches, with the library server added for this call
+    (`--additional-mcp-config`, nothing saved), the user's own servers switched off by name, the model
+    offered only the library's tools (`--available-tools`, as `library-<tool>`), and those allowed
+    without a prompt (`--allow-tool`). The deny rules for shell, url and memory stay as a second line;
+    `read` and `write` are left off, since a kind rule could also catch the library's own tools."""
+    lib = _library_module()
+    mcp = {"mcpServers": {COPILOT_LIBRARY_SERVER: {"type": "local", "command": server[0], "args": server[1:],
+                                                   "tools": ["*"]}}}
+    tools = ",".join(f"{COPILOT_LIBRARY_SERVER}-{t}" for t in lib.TOOL_NAMES)
+    argv = [a for a in copilot_argv(cfg, prompt, usage_file, session_id)
+            if not a.startswith("--deny-tool=") or a.split("=", 1)[1] in COPILOT_LIBRARY_KEEP_DENY]
+    for name in user_servers:
+        argv += ["--disable-mcp-server", name]
+    return argv + ["--additional-mcp-config", json.dumps(mcp), f"--available-tools={tools}",
+                   f"--allow-tool={COPILOT_LIBRARY_SERVER}"]
+
+
+def copilot_env(home: Path, cache: Path, spawn: bool = False) -> dict[str, str]:
+    """child_env plus the per-call switches; COPILOT_HOME and COPILOT_CACHE_HOME are set to the folders the
+    Seatbelt profile was written for, so the CLI and the profile never disagree about where its state is.
+    `spawn` (library mode) drops COPILOT_ALLOW_PROCESS_SPAWN=0, which could stop the library's own MCP
+    server from starting. The CLI could then also start the user's MCP servers and hooks; the library
+    call switches every user server off by name and refuses while hooks are configured
+    (copilot_user_servers), and the model is offered the library's six tools only."""
+    env = dict(child_env(), **COPILOT_ENV, COPILOT_HOME=str(home), COPILOT_CACHE_HOME=str(cache))
+    if spawn:
+        env.pop("COPILOT_ALLOW_PROCESS_SPAWN", None)
+    return env
+
+
+def _norm_model(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def parse_copilot_usage(raw: str, model: str) -> dict:
+    """The usage file `--usage-output-file` writes: `totalNanoAiu`, `totalPremiumRequestCost`,
+    `modelMetrics`, `agentMetrics` (key names from `copilot help billing`; the inner shape of the metrics is
+    not documented, so they are kept as given). The models used are read from `modelMetrics`, as its keys
+    (an object) or each entry's `model` (a list). Raises ValueError on a file that is not that JSON."""
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("the usage file is not a JSON object")
+    metrics = data.get("modelMetrics")
+    if isinstance(metrics, dict):
+        used = [str(k) for k in metrics]
+    elif isinstance(metrics, list):
+        used = [str(m["model"]) for m in metrics if isinstance(m, dict) and m.get("model")]
+    else:
+        used = []
+    usage = {k: data[k] for k in ("totalNanoAiu", "totalPremiumRequestCost", "modelMetrics", "agentMetrics") if k in data}
+    usage["models_used"] = used
+    asked = _norm_model(model)
+    # exact after normalizing case and punctuation: a prefix would let `x` pass as `x-mini`
+    if used and not any(_norm_model(u) == asked for u in used):
+        usage["model_mismatch"] = {"asked": model, "got": used}
+    return usage
+
+
+def _run_copilot(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
+    """GitHub Copilot CLI, one non-interactive call: every tool kind denied, telemetry, session sync and
+    auto-update off, no MCP server, the prompt on argv (capped by the row's inline_limit), the answer on
+    stdout. Runs under the Seatbelt profile (state folder writable minus its loader names, sources and run
+    folders unreadable); settings.json is restored afterwards and the call refuses when it sets
+    `continueOnAutoMode`. The model actually used is read from the usage file."""
+    home, cache = cli_state_home("copilot"), copilot_cache_home()
+    session_id = str(uuid.uuid4())
+    if cfg.get("library"):
+        # The library server is the one MCP server, added for this call only, and --available-tools
+        # offers the model its six tools and nothing else: a bogus name there leaves no tool at all,
+        # built-ins included (live check, CLI 1.0.120, 2026-12-03). Copilot names an MCP tool
+        # `<server>-<tool>`. The library profile bounds the CLI's reads and writes.
+        root = library_root(cfg)
+        prompt, meta = library_prompt(cfg, brief_path)
+        cwd = library_cwd(work, cfg)
+        usage_file = cwd / "usage.json"
+        deny = cfg["library"].get("deny_read") or []
+        user_servers = copilot_user_servers(home)
+        cache.mkdir(parents=True, exist_ok=True)   # the profile allows reading it back only if it exists
+        profile = write_library_profile(work, "copilot", root, deny, cwd, extra_write=(cache,))
+        profile_holds(profile, root, deny)
+        argv = sandboxed(copilot_library_argv(cfg, prompt, usage_file, session_id,
+                                              library_server_argv(cfg, root), user_servers), profile)
+        env = dict(copilot_env(home, cache, spawn=True), TMPDIR=library_env(root)["TMPDIR"])
+    else:
+        prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
+        usage_file = cwd / "usage.json"
+        deny = (stage, work, *[Path(x) for x in cfg.get("deny_read") or []],
+                *[Path(os.path.expanduser(h)) for n, h in HARNESS_HOMES.items() if n != "copilot"])
+        profile = write_sandbox_profile(work, "copilot", cwd, extra_write=(cache,), deny_read=deny)
+        argv = sandboxed(copilot_argv(cfg, prompt, usage_file, session_id), profile)
+        env = copilot_env(home, cache)
+    name = f"copilot-{slug(cfg.get('member') or 'copilot')}"
+    with CopilotConfigLock(turn_wait(cfg, timeout)) as lock:
+        copilot_settings_check(home)
+        before = {n: (home / n).read_bytes() if (home / n).is_file() else None for n in (COPILOT_SETTINGS, COPILOT_CONFIG)}
+        try:
+            # empty stdin, closed at once: a CLI that also reads piped input never waits on the caller's
+            proc = _spawn(argv, "", int(timeout), cwd, work, name, env=env)
+        finally:
+            cli_config = {"settings": restore_file(home / COPILOT_SETTINGS, before[COPILOT_SETTINGS]),
+                          "config": restore_file(home / COPILOT_CONFIG, before[COPILOT_CONFIG], restore=False),
+                          "lock_wait_s": lock.waited, "call_timeout_s": int(timeout)}
+    try:
+        raw_usage = usage_file.read_text(encoding="utf-8")
+    except (OSError, ValueError):   # missing, unreadable or not UTF-8: reported below as unverified
+        raw_usage = None
+    else:
+        (work / f"{name}-usage.json").write_text(raw_usage, encoding="utf-8")
+        usage_file.unlink()
+    if isinstance(proc, dict):
+        return proc
+    meta = dict(meta, cli_config=cli_config, session_id=session_id)
+    text = proc.stdout.strip()
+    usage, reported = {}, None
+    try:
+        if raw_usage is None:
+            raise ValueError("the CLI wrote no usage file")
+        usage = parse_copilot_usage(raw_usage, cfg["model"])
+        used = usage["models_used"]
+        reported = next((u for u in used if _norm_model(u) == _norm_model(cfg["model"])), used[0] if used else None)
+    except ValueError as exc:
+        usage = {"usage_file_error": str(exc)[:200]}
+        print(f"agent-review: copilot's usage file could not be read ({exc}); the model that answered is unverified",
+              file=sys.stderr)
+    error = None
+    if usage.get("model_mismatch"):
+        # as the other runners: an answer from another model is refused, never passed on as the seat's
+        error = f"model mismatch: asked {cfg['model']}, got {usage['model_mismatch']['got']}"
+    elif proc.returncode != 0:
+        error = (proc.stderr.strip()[-300:] or text[-300:] or f"copilot exited {proc.returncode} with no message")
+    elif not text:
+        error = proc.stderr.strip()[-300:] or "the reply had no content"
+    return {"text": None if error else text, "usage": dict(usage, **meta), "model_reported": reported,
             "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error[:500] if error else None}
 
 
@@ -2128,8 +2497,9 @@ def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -
     tools; each tool call the model sends runs in this process through library.Library.call, the
     function the MCP server runs, so its path checks, caps and call log are the same; the result
     goes back as a `tool` message and the next turn starts. The loop ends on a turn with no tool
-    call, at LIBRARY_MAX_TURNS, or at the call's deadline. Thinking is not carried into the history.
-    Past LIBRARY_PRESSURE of the tag's window, the model is told once to write its reply now."""
+    call, once reply.md is complete, at LIBRARY_MAX_TURNS, or at the call's deadline. Thinking is not carried into the history.
+    Past LIBRARY_PRESSURE of the tag's window, or at LIBRARY_TURNS_WARN of the turns, the model is told
+    once to write its reply now."""
     tag = cfg["model"]
     show = ollama_show(tag)
     think = think_setting(cfg["effort"], show, tag)
@@ -2145,7 +2515,8 @@ def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -
     body = {"model": tag, "options": {"temperature": 0, "num_predict": OLLAMA_MAX_OUTPUT_TOKENS}, "tools": ollama_tools()}
     if think is not None:
         body["think"] = think
-    turns, calls_made, warned, retried_after, peak = 0, 0, False, None, 0
+    turns, calls_made, warned, turns_warned, retried_after, peak = 0, 0, False, False, None, 0
+    nonce = meta.get("input_end")
     text, error, cut, data = None, None, None, {}
     with ollama_turn(tag, turn_wait(cfg, timeout)) as turn:
         deadline = time.monotonic() + timeout
@@ -2188,13 +2559,19 @@ def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -
                 messages.append({"role": "tool", "tool_name": "library",
                                  "content": f"refused: at most {OLLAMA_CALLS_PER_TURN} tool calls run per turn; "
                                             f"the other {len(calls) - OLLAMA_CALLS_PER_TURN} did not run"})
+            if reply_complete(root, nonce):
+                break   # the seat finished its reply; another turn would only risk the turn cap
+            if not turns_warned and turns >= int(LIBRARY_TURNS_WARN * LIBRARY_MAX_TURNS):
+                messages.append({"role": "user", "content": LIBRARY_TURNS_NOTE.format(
+                    reply=lib_mod.REPLY, left=LIBRARY_MAX_TURNS - turns)})
+                turns_warned = True
             if ctx and not warned and peak > LIBRARY_PRESSURE * ctx:
                 messages.append({"role": "user", "content": LIBRARY_PRESSURE_NOTE.format(reply=lib_mod.REPLY)})
                 warned = True
     reported = data.get("model")
     if not error and reported and reported not in (tag, tag[: -len(":cloud")]):
         error = f"model mismatch: asked {tag}, got {reported}"
-    usage = {"turns": turns, "tool_calls_sent": calls_made, "peak_context_tokens": peak, "pressure_note": warned,
+    usage = {"turns": turns, "tool_calls_sent": calls_made, "peak_context_tokens": peak, "pressure_note": warned, "turns_note": turns_warned,
              "think": think, "context_length": ctx, "estimated_prompt_tokens": meta["estimated_prompt_tokens"],
              "files_inlined": 0, "input_end": meta.get("input_end"), "retried_after": retried_after,
              "turn_wait_s": turn.waited, "library": True}
@@ -2548,7 +2925,7 @@ def run_harness(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
         else:
             cfg = settle_levels(settle_window(cfg))
             runner = {"claude": _run_claude, "codex": _run_codex, "cursor": _run_cursor,
-                      "antigravity": _run_agy, "ollama": _run_ollama}[cfg["runner"]]
+                      "antigravity": _run_agy, "copilot": _run_copilot, "ollama": _run_ollama}[cfg["runner"]]
             res = runner(cfg, brief_path, stage, timeout, work)
             res.setdefault("window", cfg["window"])
             res.setdefault("window_source", cfg["window_source"])
@@ -2620,7 +2997,13 @@ def extract_json_blocks(text: str | None) -> list[dict]:
         try:
             value = json.loads(block)
         except json.JSONDecodeError:
-            continue
+            # the first complete object, when only closing braces/brackets follow it (a stray `}`)
+            try:
+                value, end = json.JSONDecoder().raw_decode(block.lstrip())
+            except json.JSONDecodeError:
+                continue
+            if block.lstrip()[end:].strip(" \t\r\n}]"):
+                continue
         if isinstance(value, dict):
             out.append(value)
     return out
@@ -2712,6 +3095,7 @@ def cmd_harnesses(a: argparse.Namespace) -> int:
     print("every harness: one headless call, one turn, the clean files inlined with line numbers, no tool grant, an empty cwd")
     how = {"claude": "claude -p --effort", "codex": "model_reasoning_effort config key",
            "cursor": "a suffix of the model slug", "antigravity": "agy --effort, or a level slug",
+           "copilot": "--reasoning-effort",
            "ollama": "think, from the tag's /api/show map"}
     for name, cfg in HARNESSES.items():
         try:

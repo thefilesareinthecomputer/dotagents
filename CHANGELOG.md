@@ -2,6 +2,63 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-03 (15)
+
+### Action needed
+
+- Re-seed hooks: `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py apply --harness claude-code`.
+
+### Changed
+
+- `harness_version_check.py` and `harness_bench.py versions`: also check Claude Code, Codex and Copilot (npm) and Ollama (GitHub's latest release), and report when `agent` no longer runs the Cursor CLI. A release counts as newer only when its version is higher, so a build that updated itself past the registry is not reported. The lookups run in parallel.
+
+## 2026-12-03 (14)
+
+### Removed
+
+- `agent-conference` `references/seats.example.json`: the Antigravity seat. Antigravity is being dropped as a harness.
+- `skill-authoring` `references/process-lifecycle.md`: `agy` from the list of agent CLIs, replaced by `copilot`.
+
+## 2026-12-03 (13)
+
+### Added
+
+- `agent-review` and `agent-conference`: a library route for `copilot` seats. The library server is added per call with `--additional-mcp-config`, the model is offered only the six `library-<tool>` tools with `--available-tools`, and the call runs under the library Seatbelt profile. A Copilot library seat needs a passing `conference.py probe` like any other. The CLI process may read the `gh` CLI's login (`~/.config/gh`), which Copilot signs in through. A library call switches off the user's own Copilot MCP servers by name, refuses while Copilot hooks are configured, and keeps the shell, url and memory deny rules.
+
+### Changed
+
+- `agent-review` library mode: a call that made no library tool calls fails with that reason instead of passing its answer on, so a seat whose tools never loaded is retried inline by the conference.
+
+## 2026-12-03 (12)
+
+### Action needed
+
+- A conference bundle or paused run made before this push keeps its files in `stage/`; rename that folder to `conference_stage/`, or make the bundle again. `run` and `resume` refuse the old name and say so.
+
+### Added
+
+- `agent-review`: the `copilot` harness (GitHub Copilot CLI, default model `kimi-k3`), inline only. Every tool kind is denied; client telemetry, session sync and auto-update are off per call; it runs under a Seatbelt profile that denies writes to the names under `~/.copilot` it would load as code or config. A call refuses when `continueOnAutoMode` is set, restores `settings.json`, and reads the answering model from `--usage-output-file`, refusing an answer from any other model. Copilot seats inherit the conference's read-deny list.
+- `agent-conference`: every run builds an inline set beside the library. Seats whose harness has no library route (Antigravity, Copilot) read it in their prompt, and a library call that fails (turn cap, refused command, blocked search) is retried once inline with the seat's own notes and partial reply. `run.json` records the retry under `fallback`; the chair's brief marks answers written from the inline set. `manifest.json` entries marked `"inline": true` choose the set; unmarked, it is every file. The size check holds the inline set to every model seat.
+- `agent-conference` bundle: `index.md` lists each staged file's sections or symbols with their lines, from the graph; the manifest points at it and every library seat gets it at `_conference/index.md`.
+- `agent-conference` amendments: the `already_staged` outcome, for a request naming material the seats already have; the round tells them where to read it.
+- `agent-review` library mode: one "turns nearly spent" note at 80% of the turn cap in the Ollama loop, which also ends as soon as `reply.md` ends with the input-end line. A library call that fails after a complete `reply.md` is recovered as the answer (`library.reply_source` `file_recovered`, with `library.recovered_from`), except on a model mismatch.
+
+### Changed
+
+- `agent-review` library mode: a seat gets up to 75 turns (was 60), for the Claude seat's `--max-turns` and the Ollama tool loop alike. In a 277-file conference library, two Ollama seats ran out at 60 (one with a complete reply already written) and one finished at 59.
+- **Breaking:** `agent-conference`: the staged files live in `conference_stage/`, and the bundle and run folders carry a `.gitignore` under which git keeps only the record (`manifest.json`, `index.md`, `intent.md`, `question.md`, `run.json`). `bundle --out` and `run --out` must be under a repo's `tasks/reviews/` or a temp folder.
+- **Breaking:** `agent-conference`: the published texts go to `--reviews-dir`, else the `tasks/reviews/` of the repo holding the bundle (or, without one, the files). Anything else is refused before any call; no `reviews/` folder is made outside a repo's `tasks/`.
+- `agent-conference`: every brief carries the intent record in full, numbered, before the question and the file list. Antigravity seats always run inline. The stage-2 brief and the library note say to check the manifest and index before listing anything as missing; the lightning brief asks seats not to say which label is theirs. A refused condense reply is kept in the run folder with its word count.
+
+### Fixed
+
+- `agent-review` library: the graph query is pinned to the library root, so `search` and `open` work under a Seatbelt deny on an enclosing repo, and `open` ids no longer carry the run's path.
+- `agent-review`: a fenced JSON block followed by stray closing braces or brackets is read instead of dropped, so such a review keeps its ranking and fields.
+- `agent-review`: a restore of a CLI settings file that is a link reports the change instead of replacing the link with a plain file.
+- `agent-conference`: a file path read back from `run.json` or a manifest is confined to the stage; one that leaves it, or is a link, is refused.
+- `agent-review` Cursor library calls run without `--mode ask`, which led a model to refuse the library's own `write`; Cursor's built-ins stay denied by the workspace permissions and the Seatbelt profile. The library note tells every seat its `write` is allowed in any mode.
+- `agent-conference`: several Cursor seats may sit on one library panel; each seat's sandbox reads only its own chat folder under `~/.cursor/chats/`.
+
 ## 2026-12-03 (11)
 
 ### Fixed

@@ -28,3 +28,5 @@ Write up to about {{WORDS}} words of plain prose under two headings, `## Outside
 ```
 
 List each item once. Leave `look_up` empty when you honestly have nothing to add.
+
+Refer to answers only by their labels, and never say which label is yours: the chair reads your reply before it learns who wrote what.

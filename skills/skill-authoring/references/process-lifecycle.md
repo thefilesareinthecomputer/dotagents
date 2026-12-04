@@ -2,7 +2,7 @@
 
 This standard applies to anything in this repo that starts a process or holds a machine resource beyond its own call:
 
-- agent CLIs (`claude -p`, codex, cursor, agy, gemini);
+- agent CLIs (`claude -p`, codex, cursor, copilot, gemini);
 - model runners and model loads (Ollama and other local backends);
 - shells and terminals, servers, proxies and daemons;
 - background agent commands;
