@@ -494,6 +494,39 @@ def protection_body(repo: Repo, branch: str, require_pr: bool, std_branch: dict)
     return body
 
 
+def branch_to_make(repo: Repo, branch: str, source: str) -> tuple[str, object]:
+    """When `branch` is missing on GitHub: the words for making it from `source`'s head, and the
+    write that does it. A repo that has only `main` gets `develop` before it is protected or made
+    the default, since both refuse a branch that doesn't exist."""
+    st, _ = repo.gh(f"repos/{repo.slug}/branches/{branch}")
+    if st == 200:
+        return "", None
+    if st != 404:
+        raise UsageError(f"whether {branch} exists could not be read (HTTP {st or 'none'}); nothing changed")
+    st, src = repo.gh(f"repos/{repo.slug}/branches/{source}")
+    sha = ((src or {}).get("commit") or {}).get("sha") if st == 200 else None
+    if not sha:
+        raise UsageError(f"{branch} is missing and {source}'s head could not be read (HTTP {st or 'none'}); "
+                         "nothing changed")
+    def make() -> tuple[bool, str]:
+        ok, msg = gh_write("POST", f"repos/{repo.slug}/git/refs", {"ref": f"refs/heads/{branch}", "sha": sha})
+        if ok:  # the next plan in this run reads the branch again rather than the cached 404
+            repo.cache.pop(f"repos/{repo.slug}/branches/{branch}", None)
+        return ok, (f"created {branch}" if ok else f"creating {branch}: {msg}")
+    return f"create {branch} from {source}, then ", make
+
+
+def chain(first, then) -> tuple[bool, str]:
+    """Run `first` when there is one, and `then` only if it succeeded; the result names both."""
+    if first is None:
+        return then()
+    ok, msg = first()
+    if not ok:
+        return False, msg
+    ok, rest = then()
+    return ok, f"{msg}; then {rest}"
+
+
 def plan_fix(rule: str, repo: Repo, std: dict) -> tuple[str, callable] | None:
     """(what will change, how) for one rule, or None when there is no fix for it here."""
     root, slug = repo.path, repo.slug
@@ -525,18 +558,20 @@ def plan_fix(rule: str, repo: Repo, std: dict) -> tuple[str, callable] | None:
     if not repo.gh_ok:
         return None
     if rule == "github.default_branch":
-        return f"set the default branch to {b['default']}", \
-            lambda: gh_write("PATCH", f"repos/{slug}", {"default_branch": b["default"]})
+        say, make = branch_to_make(repo, b["default"], b["stable"])
+        return say + f"set the default branch to {b['default']}", \
+            lambda: chain(make, lambda: gh_write("PATCH", f"repos/{slug}", {"default_branch": b["default"]}))
     if rule in ("github.protect_main", "github.protect_develop"):
         main = rule == "github.protect_main"
         branch = b["stable"] if main else b["integration"]
+        say, make = ("", None) if main else branch_to_make(repo, branch, b["stable"])
         body = protection_body(repo, branch, main, b)
-        kept = [k for k, v in (("required checks " + ", ".join(body["required_status_checks"]["contexts"]),
-                                body["required_status_checks"]),
+        checks = body["required_status_checks"]
+        kept = [k for k, v in (("required checks " + ", ".join(checks["contexts"]) if checks else "", checks),
                                ("its review settings", not main and body["required_pull_request_reviews"])) if v]
-        return (f"protect {branch}: {'PR required, ' if main else ''}no force-push, no deletion, admins included"
+        return (say + f"protect {branch}: {'PR required, ' if main else ''}no force-push, no deletion, admins included"
                 + (f"; keeps {', '.join(kept)}" if kept else "")), \
-            lambda: gh_write("PUT", f"repos/{slug}/branches/{branch}/protection", body)
+            lambda: chain(make, lambda: gh_write("PUT", f"repos/{slug}/branches/{branch}/protection", body))
     if rule == "github.merge_settings":
         body = ({"allow_merge_commit": True, "delete_branch_on_merge": False} if repo.kind == "working"
                 else {k: bool(b.get(k, False)) for k in ("allow_rebase_merge", "allow_squash_merge",

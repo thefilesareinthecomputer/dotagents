@@ -2,6 +2,22 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-04 (2)
+
+### Fixed
+
+- `repo`: `baseline` protects a `main` that has no protection yet, instead of failing on its missing required checks, and creates `develop` from `main` when it is missing, before making it the default branch or protecting it; a partial fix says which step failed.
+
+## 2026-12-04
+
+### Added
+
+- `agent-conference`: `clean --run <dir> --copies [--yes]`, the last step of every run. It lists a finished run's `copies/` folder (stage, inline set, libraries, round additions) with sizes, and deletes it only with `--yes`, keeping the record and the published texts. It refuses while any topic or round is still open.
+
+### Changed
+
+- **Breaking:** `agent-conference`: every copy of the files a run makes sits under one `copies/` folder at the run's top (`copies/stage/`, `copies/inline/`, `copies/library/[<topic>/]<stage>/<seat>/`, `copies/added/[<topic>/]`), apart from the record. A bundle or run made before this push is refused, naming the folder to move to `copies/stage/`.
+
 ## 2026-12-03 (16)
 
 ### Action needed

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SKILL = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL / "scripts"))
@@ -268,6 +269,49 @@ class TestGitHubRules(TempRepo):
         got = {x.rule: x.status for x in rp.check_github(r, STD)}
         self.assertEqual(got["github.security_updates"], rp.UNCHECKED)
         self.assertEqual(got["github.dependabot_alerts"], rp.UNCHECKED)
+
+    def test_an_unprotected_main_plans_its_protection_without_required_checks(self):
+        r = self.repo("working", {"private": False}, {"repos/o/r/branches/main/protection": (404, None)})
+        say, _ = rp.plan_fix("github.protect_main", r, STD)
+        self.assertEqual(say, "protect main: PR required, no force-push, no deletion, admins included")
+
+    def test_a_missing_develop_is_made_once_then_made_default_and_protected_in_one_run(self):
+        # A stand-in GitHub: develop exists once its ref is made, and a second make is refused, as GitHub does.
+        r = self.repo("working", {"private": False}, {
+            "repos/o/r/branches/develop": (404, None),
+            "repos/o/r/branches/main": (200, {"commit": {"sha": "abc123"}}),
+            "repos/o/r/branches/develop/protection": (404, None)})
+        made, writes = set(), []
+
+        def write(method, endpoint, body):
+            writes.append((method, endpoint, body))
+            if endpoint.endswith("git/refs"):
+                if body["ref"] in made:
+                    return False, "Reference already exists"
+                made.add(body["ref"])
+            return True, "ok"
+
+        def read(argv, inp=None):  # Repo.gh asking GitHub again once a fix dropped its cached answer
+            assert argv == ["gh", "api", "-i", "repos/o/r/branches/develop"], argv
+            return 0, ("HTTP/2.0 200 OK\n\n{}" if "refs/heads/develop" in made else "HTTP/2.0 404\n\n{}"), ""
+
+        with mock.patch.object(rp, "gh_write", write), mock.patch.object(rp, "run", read):
+            say, go = rp.plan_fix("github.default_branch", r, STD)
+            self.assertEqual(say, "create develop from main, then set the default branch to develop")
+            self.assertEqual(go(), (True, "created develop; then ok"))
+            say, go = rp.plan_fix("github.protect_develop", r, STD)
+            self.assertTrue(say.startswith("protect develop: "), say)  # read again: nothing left to make
+            self.assertEqual(go(), (True, "ok"))
+        self.assertEqual([w[0] for w in writes], ["POST", "PATCH", "PUT"])
+        self.assertEqual(writes[0][2], {"ref": "refs/heads/develop", "sha": "abc123"})
+
+    def test_a_failed_branch_make_stops_the_write_after_it(self):
+        r = self.repo("working", {"private": False}, {
+            "repos/o/r/branches/develop": (404, None), "repos/o/r/branches/main": (200, {"commit": {"sha": "abc"}})})
+        writes = []
+        with mock.patch.object(rp, "gh_write", lambda *a: writes.append(a[0]) or (False, "boom")):
+            self.assertEqual(rp.plan_fix("github.default_branch", r, STD)[1](), (False, "creating develop: boom"))
+        self.assertEqual(writes, ["POST"])
 
     def test_protection_keeps_required_checks_and_refuses_what_it_cannot_carry(self):
         r = self.repo("working", {"private": True}, {"repos/o/r/branches/main/protection": (200, {
