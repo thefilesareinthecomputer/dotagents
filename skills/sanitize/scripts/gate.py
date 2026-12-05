@@ -223,6 +223,7 @@ def decode(data: bytes) -> str | None:
 
 
 SCANNED = [0]   # texts scanned this run, so the missing-term-list note prints only when it mattered
+DEADLINE_WARNS = [0]   # working-folder findings that warn until detect.PRIVATE_ROOT_BLOCK_FROM
 
 
 def scan_text(path: str, text: str, terms, consumer: str, lines: set[int] | None,
@@ -239,6 +240,8 @@ def scan_text(path: str, text: str, terms, consumer: str, lines: set[int] | None
         tier = detect.severity(consumer, h, path)
         if tier:
             out.append(Finding(path, first, h.cls, h.rule, tier))
+            if consumer == "gate" and tier == detect.WARN and detect.under_deadline(h, path):
+                DEADLINE_WARNS[0] += 1  # counted here, where the path has no commit label yet
     return out
 
 
@@ -279,8 +282,9 @@ def inbox_paths() -> list[Finding]:
 
 
 def moved_out_of_private(name_status: bytes) -> list[str]:
-    """Post-image paths renamed or copied from a private root (where a term only warns) to
-    anywhere else. Such a move adds no lines, so its whole file must be read as added."""
+    """Post-image paths renamed or copied from a private root (whose older content may predate
+    the gate blocking there) to anywhere else. Such a move adds no lines, so its whole file
+    must be read as added."""
     fields = name_status.split(b"\0")
     out, i = [], 0
     while i < len(fields) and fields[i]:
@@ -400,6 +404,12 @@ def report(findings: list[Finding], as_json: bool, terms_skipped: bool) -> int:
         for f in findings:
             what = f"{f.cls}({f.rule})" if f.cls == "invisible" else f.cls
             print(f"  {display(f.path)}:{f.line}  {what}  {f.tier}", file=err)
+    if DEADLINE_WARNS[0] and not as_json:
+        print(f"sanitize gate: WARNING - {DEADLINE_WARNS[0]} station term or network finding(s) in a working "
+              f"folder ({', '.join(detect.PRIVATE_ROOTS)}). From {detect.PRIVATE_ROOT_BLOCK_FROM.isoformat()} "
+              "these BLOCK commits and pushes in every repo. Replace each value with a placeholder without "
+              "typing it: `python3 ~/.agents/skills/sanitize/scripts/sanitize.py copy <file> --out "
+              "<file>.clean`, check the copy, then move it over the file.", file=err)
     if blocks:
         print(f"sanitize gate: blocked - {len(blocks)} finding(s) that must not be committed or pushed "
               "(secrets, hidden-character attacks, a message that describes sensitivity, a text file too "

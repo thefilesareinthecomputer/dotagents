@@ -7,5 +7,10 @@
   {"name": "write-spec", "query": "write a spec for a CSV export feature", "should_trigger": false, "why": "Writing a spec is not reviewing one."},
   {"name": "goldfish-readme", "query": "goldfish the README against the code", "should_trigger": true, "why": "The skill's own verb on documentation rather than a spec."},
   {"name": "readme-drift", "query": "does README.md still match what the CLI actually does? have a fresh reader check every command and flag it documents against the script", "should_trigger": true, "why": "Doc mode by situation: a cold check of documentation against its code, without the skill's name."},
-  {"name": "write-readme", "query": "write a README for this repo", "should_trigger": false, "why": "Writing documentation is not reviewing it."}
+  {"name": "write-readme", "query": "write a README for this repo", "should_trigger": false, "why": "Writing documentation is not reviewing it."},
+  {"name": "skill-cold-read", "query": "could a brand new agent with no memory run skills/report-builder correctly from its SKILL.md alone? have something with zero context read it cold", "should_trigger": true, "why": "Skill mode by situation: a first-time operator's cold read of a skill."},
+  {"name": "cli-help-usable", "query": "goldfish the csvtool CLI - is its --help enough for someone who has never used it?", "should_trigger": true, "why": "CLI mode by name and situation: the help read cold against the parser."},
+  {"name": "code-maintainer", "query": "if someone new had to maintain csvtool.py tomorrow, would they understand what it does and how it's called? get a fresh read on it", "should_trigger": true, "why": "Code mode: a cold maintainer's read, not a bug review."},
+  {"name": "write-help", "query": "write better --help text for csvtool.py", "should_trigger": false, "why": "Writing help text is CLI design work, not a cold read."},
+  {"name": "find-bugs", "query": "find the bugs in csvtool.py", "should_trigger": false, "why": "A bug hunt is a code review; code mode reads for clarity and silent paths."}
 ]

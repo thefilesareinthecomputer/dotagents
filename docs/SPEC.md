@@ -147,7 +147,9 @@ proof of concept stays on cloud.
 
 **Ollama is reached through the Ollama app only.** Local tools may call the app's
 HTTP API on `127.0.0.1:11434`; what is forbidden is exposure, meaning any bind,
-forward or proxy off loopback. `OLLAMA_HOST` is never set to `0.0.0.0` or any
+forward or proxy off loopback, except the authenticated, inference-only path that
+[`specs/ollama/SPEC-OLLAMA.md`](../specs/ollama/SPEC-OLLAMA.md) defines for the
+user's own machines. `OLLAMA_HOST` is never set to `0.0.0.0` or any
 routable address, on any machine, for any reason, however temporary. Binding the
 model server off loopback publishes an unauthenticated inference endpoint and, on
 any network that is not fully trusted, hands arbitrary parties a free model and a
@@ -175,8 +177,10 @@ foothold. This is not a preference to weigh against convenience.
 5. **Ollama is never exposed off loopback.** `OLLAMA_HOST` is never `0.0.0.0` or
    any routable address. Tools and harnesses on the same machine may call the
    app's HTTP API on `127.0.0.1:11434`; nothing binds, forwards or proxies that
-   port to another address. No exception, no temporary override, no "just for
-   this test".
+   port to another address. One exception: the authenticated, inference-only path
+   between the user's own machines that `specs/ollama/SPEC-OLLAMA.md` defines, and
+   nothing looser. No other exception, no temporary override, no "just for this
+   test".
 6. Work that matters runs on Anthropic or genuinely local models. Hosted
    third-party models are for medium-stakes and hobby work. Ollama `:cloud`
    models are hosted, not local, and fall under that limit.

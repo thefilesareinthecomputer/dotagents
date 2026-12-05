@@ -19,6 +19,7 @@ from pieces, so this file does not match its own detectors.
 
 from __future__ import annotations
 
+import datetime
 import functools
 import ipaddress
 import os
@@ -815,9 +816,6 @@ HARMLESS_USE = re.compile(
 PROJECT_FOLDER = re.compile(r"(?:PROJECTS/)?[\w]+[-_](?:OKF|ENRICH|STAGING|PREV)\b")
 MESSAGE_CLASSES = ("role_code", "catalog", "work_item", "term", "secret", "ip_address", "private_ip",
                    "mac_address", "host")
-# Classes the commit gate treats like a term: it blocks them except in the repo-root private
-# folders, which a public repo gitignores and a mirror holds back.
-PRIVATE_ROOT_WARNS = ("term", "ip_address", "mac_address", "host")
 
 
 def find_message(text: str, terms=None) -> list[Hit]:
@@ -843,9 +841,20 @@ def find_message(text: str, terms=None) -> list[Hit]:
 # Paths that legitimately hold project identifiers: a project workspace, working state,
 # drafts and the archive. A term there is a warning in the review sweep, not a failure.
 PROJECT_PATHS = ("/PROJECTS/", "/_PROJECTS/", "/tasks/", "/DRAFTS/", "/__archive/")
-# Repo-root folders where the commit gate only warns on a term; everywhere else, and in
-# every commit message, a term blocks.
+# Repo-root working folders. Working notes get pushed, and some repos that track them are
+# public, so a term or a network shape here warns loudly until PRIVATE_ROOT_BLOCK_FROM and then
+# blocks like anywhere else (user ruling, 2026-12-04: "a bigger warn now, then a 7 day
+# deadline"). The gate also reads a file moved out of one whole, because older content there
+# may predate the ruling.
 PRIVATE_ROOTS = ("tasks/", "_RESEARCH/")
+PRIVATE_ROOT_CLASSES = ("term", "ip_address", "mac_address", "host")
+PRIVATE_ROOT_BLOCK_FROM = datetime.date(2026, 12, 11)
+
+
+def under_deadline(hit: Hit, path: str | None) -> bool:
+    """A gate finding that the working-folder deadline governs."""
+    return (path is not None and hit.cls in PRIVATE_ROOT_CLASSES
+            and str(path).replace(os.sep, "/").startswith(PRIVATE_ROOTS))
 
 TIERS = {
     "gate": {
@@ -885,12 +894,12 @@ def tier_key(hit: Hit) -> str:
     return "invisible-selector" if hit.rule == "variation-selector" else "invisible-other"
 
 
-def severity(consumer: str, hit: Hit, path: str | None = None) -> str | None:
-    """block, warn or None (not reported) for one hit in one consumer."""
+def severity(consumer: str, hit: Hit, path: str | None = None,
+             today: datetime.date | None = None) -> str | None:
+    """block, warn or None (not reported) for one hit in one consumer. `today` is for tests."""
     level = TIERS[consumer].get(tier_key(hit))
-    if consumer == "gate" and hit.cls in PRIVATE_ROOT_WARNS and path is not None:
-        # a repo's own working notes, which a public repo gitignores and a mirror holds back
-        if str(path).replace(os.sep, "/").startswith(PRIVATE_ROOTS):
+    if consumer == "gate" and under_deadline(hit, path):
+        if (today or datetime.datetime.now(datetime.timezone.utc).date()) < PRIVATE_ROOT_BLOCK_FROM:
             return WARN
     if consumer == "review" and hit.cls == "term" and path is not None:
         normalized = "/" + str(path).replace(os.sep, "/").lstrip("/")

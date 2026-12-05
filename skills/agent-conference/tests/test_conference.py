@@ -1273,6 +1273,8 @@ class TestReviewFields(unittest.TestCase):
     def test_label_keys_map_to_members_and_other_keys_are_marked_unlisted(self):
         out = self.cf.unblind({"A": "x", " b ": "y", "general": "z", "codex": "pinned"}, self.labels)
         self.assertEqual(out, {"codex": "x", "claude": "y", "unlisted:general": "z", "unlisted:codex": "pinned"})
+        out = self.cf.unblind({"A": "first", "a ": "second"}, self.labels)
+        self.assertEqual(out, {"codex": "first", "unlisted:duplicate a ": "second"})
 
     def test_list_items_get_a_member_only_from_a_real_label(self):
         out = self.cf.unblind([{"label": "A", "text": "t"}, {"label": "Z"}, {"member": ["x"]}, "plain"], self.labels)
@@ -1763,6 +1765,26 @@ class TestFindingsAndRepair(Base):
         self.assertFalse(parsed["valid"])
         self.assertEqual(set(parsed["errors_found"]), set(MEMBERS))      # unblinded to members, not labels
         self.assertEqual(set(parsed["keep"]), set(MEMBERS))
+
+    def test_finding_verdicts_reach_the_chair_counted_without_the_reviewers_own_answer(self):
+        responses = {m: {"stage2": ALL, "stage1": f"Answer from {m}. F1: a.py:1 holds. F2: b.py:1 holds."}
+                     for m in MEMBERS}
+        responses["cursor"]["verdicts"] = {"F1": "keep", "F2": "drop: wrong at a.py:1", "F9": "keep"}
+        r = self.run_conference(responses)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        brief = (self.out / "chair-brief.md").read_text()
+        self.assertIn("Finding verdicts:\n- on ", self.cursor_section())
+        votes = brief.split("## Finding votes")[1]
+        for m in MEMBERS:
+            row = f"| {self.plabel(m)} F1 | "
+            if m == "cursor":
+                self.assertNotIn(row, votes)        # its own answer's findings get no vote from it
+            else:
+                self.assertIn(f"{row}1 | 0 | 0 | 0 |", votes)
+                self.assertIn(f"| {self.plabel(m)} F2 | 0 | 0 | 1 | 0 |", votes)
+        self.assertNotIn(" F9 |", votes)                  # no answer has an F9, so it is not a row
+        other = brief.split(f"## Review by {self.plabel('codex')}")[1].split("## Review by")[0]
+        self.assertNotIn("Finding verdicts:", other)   # a review without the field renders as before
 
     def test_a_review_with_no_block_reaches_the_chair_as_raw_text(self):
         r, _ = self.run_with({"stage2": None})
@@ -3498,6 +3520,47 @@ class TestLightningParse(unittest.TestCase):
                          ["bare / item", "&lt;img src=x> ! [a](http://example.org/t.png)"])
         self.assertEqual(p["mind_changed"], "unstated")
         self.assertEqual(cf.item_key("Property-Based  testing!"), cf.item_key("property based testing"))
+
+    def test_constraint_and_blocking_are_optional_and_two_blocking_seats_lead_the_list(self):
+        cf = load_module()
+
+        def reply(*items):
+            return {"parsed": cf.parse_lightning("```json\n" + json.dumps({"look_up": list(items)}) + "\n```")}
+
+        old = {"item": "Old idea", "kind": "term", "why": "w"}                      # a reply from before the fields
+        often = {"item": "Common idea", "why": "w", "constraint": "none", "blocking": "yes"}
+        block = {"item": "Fatal gap", "why": "w", "constraint": "the non-goal on caching", "blocking": True}
+        self.assertEqual(reply(old)["parsed"]["look_up"][0], {**old, "constraint": "", "blocking": False})
+        self.assertFalse(reply(often)["parsed"]["look_up"][0]["blocking"])   # only a JSON true counts
+        md = cf.compiled_markdown({"a": reply(old, often), "b": reply(often, block), "c": reply(often, block)},
+                                  lambda m: m.upper(), 3)
+        rows = [line for line in md.splitlines() if line.startswith("| ") and not line.startswith("| Item")]
+        self.assertTrue(rows[0].startswith("| Fatal gap | other | B, C | B, C | the non-goal on caching |"), rows)
+        self.assertTrue(rows[1].startswith("| Common idea | other | A, B, C | - | - |"), rows)
+        self.assertTrue(rows[2].startswith("| Old idea | term | A | - | - |"), rows)
+
+
+class TestFindingVotes(unittest.TestCase):
+    def test_votes_count_per_finding_and_skip_own_answer_unlisted_and_non_ids(self):
+        cf = load_module()
+        reviews = {"r1": {"parsed": {"verdicts": {"m1": {"F1": "keep", "f2": "Modify: x"}, "r1": {"F1": "keep"},
+                                                  "unlisted:Q": {"F1": "drop"}, "m2": {"F1": "maybe", "X9": "keep"}}}},
+                   "r2": {"parsed": {"verdicts": {"m1": {"F1": "drop - wrong"}, "m2": "keep all"}}},
+                   "r3": {"parsed": {"rationale": "an older review with no verdicts"}}}
+        counts = cf.finding_votes(reviews)
+        self.assertEqual(counts, {("m1", "F1"): {"keep": 1, "modify": 0, "drop": 1, "unclear": 0},
+                                  ("m1", "F2"): {"keep": 0, "modify": 1, "drop": 0, "unclear": 0},
+                                  ("m2", "F1"): {"keep": 0, "modify": 0, "drop": 0, "unclear": 1}})
+        self.assertEqual(cf.votes_markdown({}, str), "")
+        self.assertIn("| m1 F2 | 0 | 1 | 0 | 0 |", cf.votes_markdown(counts, str))
+
+    def test_one_reviewer_casts_one_vote_per_finding_and_only_on_ids_the_answer_has(self):
+        cf = load_module()
+        stuffed = {"r1": {"parsed": {"verdicts": {"m1": {"F1": "drop", "f1": "drop", " F1 ": "drop", "F01": "drop",
+                                                         "F2": "keep", "f02": "drop", "F7": "keep"}}}}}
+        counts = cf.finding_votes(stuffed, {"m1": {"text": "F1 holds; F2 too."}})
+        self.assertEqual(counts, {("m1", "F1"): {"keep": 0, "modify": 0, "drop": 1, "unclear": 0},
+                                  ("m1", "F2"): {"keep": 0, "modify": 0, "drop": 0, "unclear": 1}})
 
 
 class TestLibraryMode(Base):

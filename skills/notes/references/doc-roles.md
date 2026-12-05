@@ -37,6 +37,20 @@ and status belong in `tasks/plan.md`.
 Carve-out: an architecture section belongs in README when the mechanism **is**
 what the reader operates - a sync model, a protocol, a data flow.
 
+**README shape.** A newcomer reads from the top and stops once they have enough,
+so the order does the progressive disclosure:
+
+1. One or two sentences: what it is and who it is for.
+2. A quick start or quick reference they can copy: install, the first command,
+   the few uses most readers need.
+3. The commands or parts, at roster level, each linking to its own file for depth.
+4. Depth last: configuration, the mechanism when the reader operates it (the
+   carve-out above), troubleshooting.
+
+Headings a reader can scan, plain prose that reads naturally in order, and every
+command copyable as shown. A section a newcomer needs before the quick start
+works (a prerequisite, a required setting) comes before it, not after.
+
 **`SPEC.md` is the architectural spec**, written for whoever maintains or extends
 it: what it is, what it deliberately is not, invariants, boundaries, constraining
 decisions. Always true to now; completed history never accumulates here.

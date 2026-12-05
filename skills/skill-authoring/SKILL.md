@@ -75,7 +75,7 @@ budget is finite (about 1 percent of the context window; `/doctor` shows
 truncation), so every marginal skill hides a better one.
 
 - Lead with capability, then enumerate **when-to-fire conditions**: user
-  phrasings, file types, situations. Field experience (Vincent, 2025-12)
+  phrasings, file types, situations. Field experience (2025-12)
   shows newer models skip loading skills whose descriptions only say WHAT,
   so the WHEN clauses carry the trigger.
 - Third person always ("Sends templated messages...", never "I can...").
@@ -84,7 +84,7 @@ truncation), so every marginal skill hides a better one.
   (`disable-model-invocation: true`) rather than inflating the description.
 - Consolidate overlapping skills; two skills competing for one trigger both
   lose.
-- **Cold-read every new or changed description** (completion gate, step 4). The
+- **Cold-read every new or changed description** (completion gate, step 5). The
   session that built a skill writes in the builder's vocabulary. Lead with the
   name users say (the short common term, then its variants), then give the
   description alone to a fresh-context reader and ask which everyday requests
@@ -93,7 +93,7 @@ truncation), so every marginal skill hides a better one.
 - Measured (2026-07-10, sonnet trigger evals across 16 skills): **situation
   clauses beat phrase lists** - describing the concrete moment ("ANY push
   intent, however casually phrased - do not just run git directly") moved
-  recall 73%→93%, while quoting more user phrasings moved nothing; firm
+  recall 73% -> 93%, while quoting more user phrasings moved nothing; firm
   "MUST be used" framing cost zero precision. Orchestration-shaped skills
   (fan-out/delegation procedures) never model-invoke - the model plans
   directly instead of reading them; treat explicit invocation as their
@@ -187,7 +187,23 @@ touches. Pre-existing findings in files an edit does not touch can stay.
 
 ## Editing existing skills
 
-Edits to an existing skill are additive and backwards compatible unless the user specifies otherwise. Every command, flag, output shape, file contract, and eval that worked before the edit still works after it; capability grows through new flags, new subcommands, new optional parameters, or new files - never by repurposing, renaming, or removing a surface something else may already call. Other repos, hooks, and skills invoke these tools by name and shape, so a silent break here surfaces as a mystery failure somewhere else. A breaking change happens only when explicitly requested, and the edit names its breakage where the next reader will see it. The completion gate applies to edits, not just new skills: re-run the skill's tests and evals after changing it. This clause is not a permission slip for junk drawers: when the honest fix is consolidation or removal and compatibility would mean hoarding dead surfaces or piling additions onto bad architecture, say so and ask - propose the breaking cleanup rather than blindly satisfying the rule.
+Edits to an existing skill are additive and backwards compatible unless the user specifies otherwise. Every command, flag, output shape, file contract, and eval that worked before the edit still works after it; capability grows through new flags, new subcommands, new optional parameters, or new files - never by repurposing, renaming, or removing a surface something else may already call. Other repos, hooks, and skills invoke these tools by name and shape, so a silent break here surfaces as a mystery failure somewhere else. A breaking change happens only when explicitly requested, and the edit names its breakage where the next reader will see it. The completion gate applies to edits, not just new skills, with the scope its steps give for each kind of change. This clause is not a permission slip for junk drawers: when the honest fix is consolidation or removal and compatibility would mean hoarding dead surfaces or piling additions onto bad architecture, say so and ask - propose the breaking cleanup rather than blindly satisfying the rule.
+
+## Control flow reads plainly
+
+A model follows a skill's steps literally, and a small local model follows them more literally still, so the order of work is stated, never implied:
+
+- **Steps run once, in the order written,** unless the skill says otherwise.
+- **Parallel work is named as parallel,** with what runs together and where the results join.
+- **Every repeat is explicit:** what repeats, the condition that ends it, and a maximum count. "Rerun once" is a bound; "rerun until clean" is not.
+- **No step sends the model back to an earlier step** unless it states the bound, and no later section quietly changes an earlier step's order. An edit that changes the order rewrites the procedure where the order is stated, instead of appending a caveat elsewhere.
+- **A finished step stays finished.** Fixes found by a review or check are not sent back through that review; the skill says the closeout is one-way.
+
+Skills grow by appendix, and appended rules are where loops and contradictions start. Each edit re-reads the whole procedure as a first-time reader would, which is what the cold read in the completion gate does.
+
+## Self-improving skills
+
+A skill whose standard is applied to targets, or that checks targets against another skill's standard, learns from each run in one direction only: findings about the standard are noted during the run and applied in one final pass, after the target is done, which reopens nothing and starts no further check. `references/self-improving-skills.md` has the pattern, how to wire it into a skill, and its failure modes.
 
 ## Audit checklist
 
@@ -359,54 +375,98 @@ which one it was is part of reporting the work.
 
 ## Completion gate (MANDATORY before a new or changed skill is committed)
 
-A skill is not done when the prose is written. First, `scripts/check_descriptions.py`
-exits 0: a description over the 1000-character cap, or a plain scalar containing
-`: `, passes Claude Code silently and breaks stricter harnesses. So does
-`scripts/check_spawns.py <skill-dir>`: a skill that leaks a process passes every
-other check and still overheats the machine. So does `scripts/check_portable.py`
-over the scripts the change touched. Then, in order:
+A skill is not done when the prose is written. The gate runs once, in this
+order. Each step fixes what it finds and moves on, and a step whose check
+fails may confirm its own fix with one more run where the step says so. No step
+sends work back to an earlier one except step 6, and a finding a step cannot
+settle in one round of fixes is carried to the report instead of being retried.
+The eval cases are written while the skill is drafted, before the prose is
+polished (the eval convention); step 7 is where they are run.
 
-1. **Slop pass** - run `ai-slop-magic-eraser`'s `scripts/slop_check.py` over
+A command takes the whole gate, as a skill does. A subagent, hook or rules file
+takes steps 2, 3 and a `goldfish` cold read (doc mode for a rules file or
+subagent definition, code mode for a hook script) plus its own tests.
+
+1. **Mechanical checks** - `scripts/check_descriptions.py <SKILL.md>` (a
+   description over the 1000-character cap, or a plain scalar containing `: `,
+   passes Claude Code silently and breaks stricter harnesses),
+   `scripts/check_spawns.py <skill-dir>` (a leaked process passes every other
+   check and still overheats the machine), and `scripts/check_portable.py` over
+   the scripts the change touched (`git diff --name-only`). The three are
+   independent. Each exits 0, or its findings in the touched files are fixed and
+   that check is run once more; findings in untouched files can stay.
+2. **Slop pass** - run `ai-slop-magic-eraser`'s `scripts/slop_check.py` over
    SKILL.md and every `references/` file; fix the findings or consciously keep
    them (terms of art and corrective antitheses are legitimate keeps; symbols,
    filler, and meta-commentary are not).
-2. **Security pass** - apply the security checklist in full, where installed, or these items by hand: personal
-   constants, user-specific paths, secrets, and untrusted-input handling for
-   any scripts or hooks the skill ships.
-3. **Tests written AND passing** - if the skill ships executable code, `tests/`
+3. **Security pass** - apply `my-security-review-checklist` in full, where
+   installed, or these items by hand: personal constants, user-specific paths,
+   secrets, and untrusted-input handling for any scripts or hooks the skill ships.
+4. **Tests written AND passing** - if the skill ships executable code, `tests/`
    exists per the test convention above, covers unit, integration and end-to-end
-   at whatever levels apply, and the full suite passes. A green suite is the
-   evidence; "it worked when I ran it" is not. Report the suite's wall time
-   (`time python3 -m unittest discover -s tests`); over a minute, fix the cause
-   or name it. A skill whose scripts take flags also passes
-   `cli-design`'s `cli_probe.py --doc SKILL.md` with no failure, so its
-   documented commands match its help.
-4. **Cold read, before any eval and before saving** - run `goldfish` on the
-   skill (its SKILL.md and the files it names) and fix what it finds. Then give
-   the `description` alone to a fresh-context reader, per "Description
+   at whatever levels apply, and the skill's own suite
+   (`time python3 -m unittest discover -s tests`, or the repo's
+   `tests/run_all.py --only skills/<name>`) passes. A green suite is the
+   evidence; "it worked when I ran it" is not. A suite that still fails after
+   one round of fixes stops the gate: steps 5 to 8 wait, nothing is committed,
+   and the failure goes to the user. Report the wall time;
+   over a minute, fix the cause or name it. A skill whose scripts take flags
+   also passes `cli-design`'s `cli_probe.py --doc SKILL.md` with no failure, so
+   its documented commands match its help.
+5. **Cold read** - run `goldfish skill <skill-dir>` on every new or changed
+   skill, a one-line edit included, and fix what it finds; goldfish hands the
+   house checks to its reader, reusing the step 1 and 2 output rather than
+   running them again, and does its own one re-read.
+   Its skill brief checks control flow (see "Control flow reads plainly"): a
+   finding that could send a model round a loop with no stated exit, or leave it
+   unsure whether steps run in order or in parallel, is fixed first. Then give
+   the `description` alone to a fresh-context reader, once, per "Description
    discipline", and fix the missing words. Where `goldfish` is not installed, a
-   fresh read-only subagent with the same brief does both. A skill or
-   description that has not had this read is not saved and not evaluated.
-5. **Evals written AND run** - the two eval files answer different questions:
+   fresh read-only subagent does both with goldfish's skill brief, or with the
+   five questions in its place: what the skill is, steps that need a guess,
+   statements its scripts contradict, references that do not resolve, and
+   control flow. A skill that has not had this read is not evaluated.
+6. **One re-run** - run once more, on what step 5 changed: step 1 for a
+   changed script or description, step 2 for changed prose, steps 3 and 4 for a
+   changed script. Nothing step 5 left unchanged is re-run, and a check
+   goldfish's re-read already ran on the final files is not repeated.
+7. **Evals run** - the two eval files answer different questions:
    `evals/triggers.json` asks whether the skill **fires**, `evals/evals.json`
    asks whether it **behaves** once fired. Every model-invocable skill has
    `evals/triggers.json` carrying a minimum of 3 cases in both polarities (at
-   least one should-trigger and one should-NOT-trigger), and those cases have
-   actually been run on `scripts/trigger_eval.py` (the eval convention); a
-   changed description passes
-   `scripts/trigger_ab.py` with no regression. Three is a floor: a skill whose
-   trigger scope is contested, because it borders another skill or fires on a
-   situation rather than a phrase, needs more to draw that boundary. A skill with
+   least one should-trigger and one should-NOT-trigger). A new skill runs them
+   on `scripts/trigger_eval.py`; a changed description runs
+   `scripts/trigger_ab.py`, which runs both descriptions and must show no
+   regression. Three is a floor: a skill whose trigger scope is contested,
+   because it borders another skill or fires on a situation rather than a
+   phrase, needs more to draw that boundary. A skill with
    `disable-model-invocation: true` never auto-fires, so it is exempt from
    `evals/triggers.json`. `evals/evals.json` is required only where behavior is
    complex enough to be worth benchmarking - a skill shipping executable code, a
-   destructive failure mode, a multi-step procedure with a defined output.
-   Failures are fixed or explicitly waived by the user, not ignored. Run
+   destructive failure mode, a multi-step procedure with a defined output. A
+   change to the body alone, with the description untouched, runs no trigger
+   eval. Both runners take minutes and run in the background (the eval
+   convention); step 8 and the commit wait for them. `trigger_eval.py` exits 0
+   whatever the scores, so read its JSON: a case with `"pass": false` failed.
+   `trigger_ab.py` exits 1 on a regression and names the flipped cases. A
+   failing case gets one round of fixes to the description (then
+   `check_descriptions.py` once on it) and one more run; what still fails goes
+   to the user to fix, waive, or turn into explicit invocation
+   (`disable-model-invocation: true`, per "Description discipline"), never
+   ignored. Run
    `scripts/check_eval_coverage.py` for which file each skill has, and to catch
    a file whose contents match the other file's schema.
+8. **Feedback into this skill, one way** - the cold read and the checks also
+   test this skill's standard (`references/self-improving-skills.md`). Through
+   steps 1 to 7, findings that this skill's rules or checks should have caught,
+   passed needlessly, or caused are only noted. After step 7, make one pass over
+   the notes and sharpen this skill's rule or check, with a test for a check.
+   That pass reopens nothing and starts no cold read of this skill inside the
+   run that changed it; name it in the report as a change that gets its own
+   cold read the next time this skill is the target.
 
 Only then commit. The audit checklist above covers structure; this gate covers
-quality, safety, correctness, and triggering. Gates 3, 4 and 5 report real
+quality, safety, correctness, and triggering. Steps 4, 5 and 7 report real
 results: a skipped suite, a waived failure or an unrun eval is stated plainly
 rather than implied to have passed.
 

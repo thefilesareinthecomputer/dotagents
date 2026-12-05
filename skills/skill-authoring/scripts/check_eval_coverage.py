@@ -2,13 +2,13 @@
 """Report eval coverage per skill, and catch a file whose shape contradicts its name.
 
 EXECUTE this as part of the completion gate; it is the deterministic half of
-gate item 4. It answers two questions the prose alone never enforced:
+the gate's eval step. It answers two questions the prose alone never enforced:
 
   - which of the two eval files each skill has, and
   - whether a present file's SHAPE matches its NAME.
 
 The second is the silent failure. `evals/triggers.json` is a flat JSON list of
-`{query, should_trigger}` objects read by `run_eval.py`; `evals/evals.json` is
+`{query, should_trigger}` objects read by `trigger_eval.py` and `trigger_ab.py`; `evals/evals.json` is
 `{skill_name, evals[]}` read by `aggregate_benchmark.py`. Trigger cases stored
 in a file named `evals.json` match neither consumer, and no upstream tool says
 so - it just silently measures nothing.
@@ -23,7 +23,10 @@ never auto-fires, so it has no triggering to measure and is exempt from
 
 Exit status is 1 only when a present file's shape contradicts its name, which
 includes a file no consumer can parse. A missing file is reported and does not
-fail: backfill is opportunistic, and a gate nobody can pass gets ignored.
+fail: backfill is opportunistic, and a gate nobody can pass gets ignored. A
+root with no skills prints "no skills found" and exits 0 by design, so a repo
+without skills can run it unconditionally. It reports every skill under the
+root; a finding in a skill the change did not touch does not block that change.
 
 Stdlib only. Offline. Read-only: nothing here writes or deletes.
 """
@@ -245,4 +248,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":  # the console code page is not UTF-8; paths often are not ASCII
+        for _stream in (sys.stdout, sys.stderr):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

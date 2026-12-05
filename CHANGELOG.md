@@ -2,6 +2,120 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-05 (9)
+
+### Fixed
+
+- `specs/ollama/ollama_gate.py`: a refused request is logged before its reply is written, so a client that hangs up early can no longer drop the refusal from the log. Recopy the gate to its installed location and restart its launchd agent (`launchctl kickstart -k gui/$(id -u)/local.ollama-gate`).
+- `specs/ollama/tests/test_ollama_gate.py`: log assertions wait, with a deadline, for the line they check, so the suite holds under parallel load.
+
+## 2026-12-05 (8)
+
+### Changed
+
+- `skill-authoring`: a "Control flow reads plainly" section (steps once and in order unless stated, parallel work named, every repeat with an exit condition and a maximum, no unbounded jump back, order changes rewritten in place, closeouts one-way). The completion gate's cold-read step (step 5) runs `goldfish skill <skill-dir>` on every new or changed skill and fixes loop and ordering findings first.
+- `goldfish` skill brief: item 5 traces the procedure for unbounded repeats, unclear order, later sections that change earlier steps, and fix-then-recheck cycles with no end; item 6 asks what `skill-authoring`'s checks missed or over-flagged.
+- `goldfish` procedure rewritten to run once and in order, with every repeat bounded: one argument-reading step (model word, mode word, target), captures before file selection, and skill mode now runs `skill-authoring`'s checks into `skill-checks.txt` for the reader, as CLI mode does with the probe. Step 7 feeds `cli-design` (cli mode), `skill-authoring` (skill mode) or `notes` (a README in doc mode) once at the end; spec mode, code mode and other documents have no helper skill. A check the session already ran on the unchanged target is reused, not run again, and goldfish's rerun redoes only the captures the fixes affected.
+- `goldfish` CLI mode runs a program's help and the probe only when its source shows a parser that handles `--help` or it is a known installed CLI, lists every call the probe makes, uses only plain subcommand names, and kills a call that ignores the timeout.
+- `skill-authoring` completion gate rewritten as eight ordered steps, each fixing and moving on: mechanical checks, slop, security (`my-security-review-checklist`), tests, cold read with `goldfish skill`, one re-run of the checks and tests the cold read affected, evals, and a final one-way feedback pass into `skill-authoring` itself. Eval cases are written while drafting and run at step 7.
+- `notes` `references/doc-roles.md`: a "README shape" standard (what it is and who it is for, then a copyable quick start, then the parts at roster level, then depth; prerequisites before the step that needs them). `goldfish` doc mode reads a README's reading path against it, and `notes` is doc mode's helper skill for READMEs.
+- `goldfish`: `<skills>` is resolved to an absolute path; the probe's made-up subcommand call is named; a CLI on `PATH` is traced to its script with `command -v`; a reader that fails is spawned once more; a first pass with no findings skips the rerun; a finding that is wrong in the target and in the helper standard is fixed in the target too.
+- `skill-authoring` gate, after its own cold read: a step may confirm its own fix with one more run where it says so; step 1 scopes the portability lint to touched files; a failing suite stops the gate before step 5; step 6 re-runs exactly the checks a cold-read change affects; step 7 says how to read `trigger_eval.py`'s JSON, that the runs finish before step 8, and that a body-only change runs no trigger eval. A subagent, hook or rules file takes steps 2, 3 and a `goldfish` cold read.
+- `skill-authoring` `check_spawns.py`: outside a git repository it says to run from inside one and exits 2, instead of a traceback. `check_spawns.py` and `check_descriptions.py` set UTF-8 console streams on Windows; `check_descriptions.py` and `check_eval_coverage.py` document that a root with no skills exits 0 by design.
+- `skill-authoring` `references/self-improving-skills.md`: a standard-holder's own feedback-pass change gets its cold read the next time it is the target, never inside the run that made it. `references/test-speed.md` gains a table of contents; `check_eval_coverage.py`'s docstring names the current gate step and runners, and it sets UTF-8 console streams on Windows.
+
+## 2026-12-05 (7)
+
+### Added
+
+- `skill-authoring`: `references/self-improving-skills.md`, the general pattern for skills that learn from their own use (a standard-holder and its checker improving each other), with the one-way rule: note during the run, apply once at the end, reopen nothing. A short "Self-improving skills" section in SKILL.md points to it.
+
+## 2026-12-05 (6)
+
+### Changed
+
+- `goldfish` step 6 and `cli-design` step 4: feedback into a helper skill (`cli-design` for a CLI, `skill-authoring` for a skill) runs one way, at the end. Findings about the helper skill are only noted while the target is fixed, then applied in one final pass after the target's rerun, which reopens nothing and starts no further goldfish run.
+
+## 2026-12-05 (5)
+
+### Changed
+
+- `cli-design`: a new step 4 runs `goldfish cli <command>` as the final cold read of the help; the report step is now 5. A problem the cold read finds that the standard or the probe should have caught is fixed in `cli-design` in the same change.
+- `goldfish` CLI mode: the reader reports what the probe missed or over-flagged, and step 6 feeds those findings back into `cli-design`'s rules and probe, and recurring gaps into goldfish's own CLI brief.
+
+## 2026-12-05 (4)
+
+### Added
+
+- `agent-conference` stage 2: an optional `verdicts` field rates each `F<n>` finding `keep`, `modify:` or `drop:`. Code counts the votes into a "Finding votes" table in the chair brief, leaving out a reviewer's votes on its own answer. Reviews without the field still count in full.
+- `agent-conference` lightning round: each look-up item can name the limit it would lift (`constraint`) and be marked `blocking`. Items two or more seats mark blocking lead the compiled list and the summary. Replies without these fields still compile.
+- `goldfish`: `skill`, `cli` and `code` modes beside `spec` and `doc`, chosen by an optional mode word or by the target. Every mode first asks the reader what the thing is and when to use it. CLI mode reads the program's captured `--help` output and the `cli-design` probe report against its parser. The reader briefs moved to `references/briefs.md`.
+
+### Changed
+
+- `agent-conference` briefs and SKILL.md: the conference is framed as a collaborative think tank of expert consultants, not a contest. Members review whole answers and the findings inside them, the chair assembles the best ideas calmly and credits each member by contribution, and members are asked to note where advice depends on one model or setup.
+- `agent-conference` labeled review fields: a second spelling of one label (`A` and `a `) is kept as `unlisted:duplicate`, instead of silently replacing the first.
+
+- `agent-conference` chair brief: the chair builds from findings rather than the top-ranked answer, and a split the files do not settle goes to the user as a decision with both sides, not settled by count.
+- `agent-conference` lightning briefs: a changed mind names the answer, check or file that moved it; the summary marks a change with no named cause as unexplained.
+
+## 2026-12-05 (3)
+
+### Fixed
+
+- `wrap-up` `review_gate.py close`: a missing, unreadable or wrong-shaped findings file exits 2 with the reason and the expected format, instead of a traceback or, for `{}` and `""`, a silent close.
+
+### Changed
+
+- `specs/ollama/SPEC-OLLAMA.md`: the client's verify notes name the causes of a bind error, a reset through an open tunnel, an unknown-model 403 and a 502.
+
+## 2026-12-05 (2)
+
+### Action needed
+
+- On a tunnel client: `cp specs/ollama/ollama_tunnel.py ~/.local/bin/ollama-tunnel`.
+
+### Fixed
+
+- `specs/ollama/ollama_tunnel.py` 1.0.1: `off` returns only after the tunnel's ssh has exited and freed the local port, so `off && on` no longer fails with "Address already in use". A timeout message prints whole seconds.
+
+## 2026-12-05
+
+### Fixed
+
+- `specs/ollama/SPEC-OLLAMA.md`: the tunnel account keeps a normal login shell. macOS's PAM check refuses SSH for an account whose shell is `/usr/bin/false`; the sshd `ForceCommand` and the key's `command=` already block shells and commands.
+
+## 2026-12-04 (4)
+
+### Added
+
+- `specs/ollama/SPEC-OLLAMA.md`: the Ollama station spec. It covers the loopback rule, and an optional way for a second machine to run inference through a key-only SSH forward, with every name and address a placeholder.
+- `specs/ollama/ollama_gate.py`: a standard-library loopback proxy in front of Ollama.
+  - It passes only `POST /api/chat` and `/api/embed`, and `GET /api/tags`, `/api/ps` and `/api/version`.
+  - It refuses model management, remote and cloud models, bodies with keys that differ only in case, and browser requests.
+  - It caps concurrent requests and gives each request a deadline.
+  - It runs under launchd from a reviewed copy. The spec has the plist, with placeholders.
+- `specs/ollama/ollama_tunnel.py`: `on`, `off` and `status` for the client's SSH tunnel. `on` asks for the key's passphrase every time and ignores the Keychain and ssh-agent.
+
+### Changed
+
+- `docs/SPEC.md`: the Ollama loopback invariant allows one exception, the authenticated, inference-only path that `specs/ollama/SPEC-OLLAMA.md` defines.
+- `sanitize` gate: a station term or network shape under the repo-root `tasks/` or `_RESEARCH/` prints a loud warning naming 2026-12-11. From that date it blocks there like anywhere else. The warning gives the `sanitize.py copy` command that replaces each value with a placeholder.
+
+### Fixed
+
+- `agent-cc-configs-sync` tests: the seed-hooks oracle includes the `daily_scan_check.py` SessionStart hook.
+
+## 2026-12-04 (3)
+
+### Action needed
+
+- Re-seed hooks: `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py apply --harness claude-code`.
+
+### Added
+
+- `daily_scan_check.py` SessionStart hook: when `local-security signatures scan --check` says today's scan has not run, the session offers it once, at a pause; "later" or "no thanks" holds for that session, and the next session asks again. Silent when the scan ran or `local-security` is not installed; a check that cannot run says so.
+
 ## 2026-12-04 (2)
 
 ### Fixed

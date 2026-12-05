@@ -1,19 +1,20 @@
 ---
 name: goldfish
 description: >-
-  goldfish is a fast cold read of a document before someone acts on it. A
-  fresh-context reader subagent that has never seen the session reads the
-  document and the files it names, and lists everything a newcomer would guess, every reference that does not resolve and every
-  contradiction, so the session can fix the document. Most often that is a
-  SPEC*.md and its tasks/ plan before implementation. It also covers a README,
-  guide, runbook, handoff or any other documentation, checked against the code
-  it describes: commands, flags, paths and behavior the doc claims that the code
-  lacks or does differently. Use when the user asks to goldfish something; to
-  pressure-test, sanity-check or hole-poke a spec, plan or doc; to ask whether a
-  spec is ready to build from; or whether a README still matches the code. It
-  takes a path or a few words naming the document. goldfish is not a substitute
-  for PR reviews, security reviews, wrap up, etc.
-argument-hint: "[fable|opus|sonnet|haiku] <spec, README or doc path, or a few words naming it>"
+  goldfish is a fast cold read before someone acts on a document, a skill, a
+  CLI or code. A reader subagent that has never seen the session reads the
+  target and the files it names, says whether it can tell what the
+  thing is, and lists everything a newcomer would guess, every reference that
+  does not resolve and every contradiction, for the session to fix. Modes -
+  spec (a SPEC*.md, plan or handoff before it is acted on), doc (a README,
+  guide or runbook against its code), skill (could an agent operate
+  this skill correctly on a first cold read), cli (a program's real help output
+  against its parser) and code (a script read as its next maintainer would). Use
+  when the user asks to goldfish something; to pressure-test, sanity-check or
+  hole-poke a spec, plan, doc, skill or CLI; or to ask whether a spec is ready to
+  build from, a README still matches the code, or a skill or CLI is usable cold.
+  Not a PR review, bug hunt or security review.
+argument-hint: "[fable|opus|sonnet|haiku] [spec|doc|skill|cli|code] <path, command, or a few words naming it>"
 ---
 
 # goldfish
@@ -24,71 +25,149 @@ implementer or a user does, or this session after a compaction, falls into them.
 
 Where `docs/`, `tasks/` and `kb/` each fit is in the `repo` skill's `references/layout.md`.
 
-Specs in this repo's `tasks/` right now:
+Specs in this repo's `tasks/` right now (outside a repo with `tasks/`, the list is empty, which is fine):
 
-!`ls tasks/SPEC-*.md 2>/dev/null || echo "(no tasks/SPEC-*.md here)"`
+!`ls tasks/SPEC*.md 2>/dev/null || echo "(no tasks/SPEC*.md here)"`
 
 ## Procedure
 
-1. **Find the document and its mode.** The argument is a path or a few words
-   ("the agent team spec", "the code-kg README"). Match words against the spec
-   list above, then against README.md, SKILL.md and docs files by name and title
-   line. One clear match: use it and name it. More than one: ask with
-   AskUserQuestion, listing the candidates. None: say so and stop.
-   - **Spec mode:** a `SPEC*.md`, a plan or a handoff, read before it is built from.
-   - **Doc mode:** a README, SKILL.md, guide, runbook or other documentation,
-     read against the code it describes.
-2. **Pick the model.** If the first word is `fable`, `opus`, `sonnet` or
-   `haiku`, pass it as the Agent call's `model`. Otherwise pass none; the
-   `reader` definition sets Sonnet. Say which model ran.
-3. **Pick the files.** Beside the document, add as paths:
+The steps run once, in order. The only repeats are the ones a step names, each
+with its bound. `<skills>` below is the folder that holds this skill's folder,
+resolved to an absolute path, so the commands run from any working directory.
+
+1. **Read the argument.** Left to right: an optional model word (`fable`,
+   `opus`, `sonnet`, `haiku`), then an optional mode word (`spec`, `doc`,
+   `skill`, `cli`, `code`), then the target: a path, a command, or a few words
+   naming it ("the agent team spec", "the code-kg README", "the deck-builder
+   CLI"). A model word becomes the Agent call's `model` in step 5; with none,
+   the `reader` definition sets Sonnet.
+2. **Find the target and its mode.** Match the target's words against the spec
+   list above, then against README.md, SKILL.md, docs files and scripts in the
+   current repo by name and title line, then against commands on `PATH`
+   (`command -v <name>`). One clear match: use it and name it. More than one:
+   ask once with AskUserQuestion, listing the candidates. None: say so and ask
+   once for a path; with none given, stop. A mode word sets the mode; one that
+   cannot fit the target (`cli` on a markdown file) is asked about once. With no
+   mode word, the target sets it:
+   - **Spec mode:** a `SPEC*.md`, a plan or a handoff, read before it is acted on.
+   - **Doc mode:** a README, guide, runbook or other documentation, read against
+     the code it describes. A README is also read for its reading path: what it
+     is and a quick start first, depth after.
+   - **Skill mode:** a skill folder or its `SKILL.md`, read as a first-time
+     operator with no memory would: could it work the skill, nuances included,
+     from the description, the body, its references and its scripts alone?
+   - **CLI mode:** a program the user calls a CLI or a command, or whose help
+     they ask about, read from its real help output as a first-time user would,
+     against its argument parser.
+   - **Code mode:** any other script or module, read as its next maintainer
+     would: what it is, what is undocumented, and where it fails silently. Not a
+     bug hunt; reviewing a diff for bugs is a code review.
+
+   Every mode's brief first asks the reader what the thing is and how it is
+   used, because a newcomer who cannot answer that misreads everything after it.
+3. **Capture what the reader cannot run (cli and skill modes; the others go
+   to step 4).** The reader can only read files, so the session runs the
+   checks and saves their output with the Write tool into the session's
+   scratch folder (the harness's scratchpad, else `$TMPDIR`). The captures are
+   independent and can run in parallel. A check this session already ran on
+   the target as it stands now (as `skill-authoring`'s gate and `cli-design`'s
+   probe step do just before calling goldfish) is saved from that output, not
+   run again.
+   - **CLI mode.** `<command>` is the program as a user runs it: its name when
+     it is on `PATH`, else `python3 <path to the script>`.
+     - **Safety first.** Running a program's help is safe only when it parses
+       `--help` before doing anything. Capture and probe only when the source
+       shows a parser that handles it (argparse, click, cobra, clap and the
+       like) or the program is a known installed CLI. Otherwise skip both,
+       write `help.txt` saying they were skipped and why, and the reader works
+       from the source and docs alone.
+     - Run `timeout -k 5 20 <command> --help < /dev/null` (`gtimeout` where
+       `timeout` is missing, as on older macOS), then the same for each
+       subcommand the top-level help lists, and each nested one its help lists.
+       Use a subcommand name only when it matches `[A-Za-z0-9][A-Za-z0-9._-]*`,
+       passed as one quoted argument. Save each output verbatim: `help.txt`,
+       `help-<sub>.txt`, `help-<sub>-<subsub>.txt`. A call that hangs (exit
+       124), crashes or prints nothing gets a file saying so, with its exit code.
+     - Run `cli-design`'s probe:
+       `python3 <skills>/cli-design/scripts/cli_probe.py --sub A --sub B [--doc <README or SKILL.md, when one exists>] -- <command>`,
+       one `--sub` per top-level subcommand, after the help captures that list
+       them. It calls the program with `--help`, `-h`, `--version` and one
+       unknown flag, and with `--sub`, each `<sub> --help` and one made-up
+       subcommand with `--help`; skip it for a program where any of those could
+       act, and say so. It limits each call itself (10 s by default). On exit 0
+       or 1, save its output as `cli-probe.txt`; exit 1 means it found
+       failures, which the reader needs. Exit 2 means the call was wrong or the
+       program was not found: fix the call once, and if it still exits 2, save
+       its error as `cli-probe.txt` and go on.
+   - **Skill mode.** Run `skill-authoring`'s checks on the target and save
+     their output as `skill-checks.txt`, each under a heading with its command
+     and exit code:
+     `python3 <skills>/skill-authoring/scripts/check_descriptions.py <SKILL.md>`,
+     `python3 <skills>/skill-authoring/scripts/check_spawns.py <skill-dir>`,
+     `python3 <skills>/skill-authoring/scripts/check_portable.py <skill-dir>/scripts`
+     when that folder exists, and
+     `python3 <skills>/ai-slop-magic-eraser/scripts/slop_check.py <SKILL.md> <references files>`.
+     Exit 1 means findings, which the reader needs. A checker that is not
+     installed is written down as not run.
+4. **Pick the files.** Beside the target, add as absolute paths:
    - spec mode: the plan files that drive its implementation (the handoff or
      plan sections that name this spec or its phases, such as `tasks/todo.md`),
      and every code, config or test file the spec and those plans name;
    - doc mode: every code, config or script file the doc names by path, command,
      flag or function, resolved to a path. For a README, add the entry point of
-     each command it documents, such as the CLI script and its argument parser.
+     each command it documents, such as the CLI script and its argument parser,
+     and `<skills>/notes/references/doc-roles.md`, the house README standard;
+   - skill mode: `skill-checks.txt`, the `SKILL.md`, every `references/` file it
+     names, and the entry point of each script it tells the operator to run
+     (for a large script, tell the reader which functions to search for rather
+     than reading it whole);
+   - CLI mode: the `help*.txt` captures, `cli-probe.txt`, the source file that
+     builds the argument parser (for a command on `PATH`, follow
+     `command -v <name>` to its script; for a compiled program, there is none,
+     and the report says so), and the CLI's README or SKILL.md when one exists;
+   - code mode: the module, and the files that call it or that it reads, found
+     with a search for its name and listed by path.
 
    Files only, never the whole repo, and never `.env*`, keys or other
-   credential files. State the list in one line before spawning.
-4. **Spawn the `reader` subagent** with a brief that carries task content only,
-   the file list and the task for the mode, and nothing from the session.
+   credential files. State the list in one line and go on; it needs no approval.
+5. **Spawn the `reader` subagent** (`subagent_type: reader`) with a brief that
+   carries task content only: the file list, then the mode's brief from
+   `references/briefs.md`, copied without its `>` markers. Nothing from the
+   session goes in. A reader that fails or returns nothing usable is spawned
+   once more with the same brief; a second failure ends the run with that in
+   the report.
+6. **Fix the target, not the chat.** Check each finding against the files
+   before acting on it, since the reader can misread too. Then answer it by
+   editing the document, the skill's prose, the help text or the code's
+   comments, so the answer is written down, or dismiss it with a reason for the
+   report.
+   - Words are what a reader is told (docs, help, messages, comments); behavior
+     is what the code does. A behavior that is wrong is listed for the user in
+     the report, and the run carries on.
+   - A finding that points at a helper skill's standard (step 7) is noted for
+     step 7, and the helper skill is not touched now. When the same finding is
+     also wrong in the target, the target is still fixed here.
+   - Then rerun once, with the same model, brief and file list on the edited
+     files (in cli and skill modes, first redo the step 3 captures whose
+     inputs the fixes changed). With no
+     findings in the first pass, there is no rerun. That second pass is the
+     last: fix what it finds that would make a reader do the wrong thing, and
+     carry anything left to the report.
+7. **Last, and one way only: feed the helper skill.** The helper skill holds
+   the standard the target follows: `cli-design` for cli mode, `skill-authoring`
+   for skill mode, and `notes` (its `references/doc-roles.md`, which sets what
+   a README holds and its order) when a doc-mode target is a README. Spec
+   mode, code mode and other documents have none and go to the report.
+   Make one pass over the findings step 6 set aside: those the helper skill's
+   rules should have prevented, those its checks passed, skipped or flagged
+   needlessly (the brief's checks item), and those that following the skill
+   caused. Sharpen or add the rule, or add the check with a test, in the same
+   patch. A question the cold reads kept needing that this skill's own brief
+   does not ask goes into `references/briefs.md` in the same pass. This pass
+   does not reopen the target and starts no other goldfish run; step 6's rerun
+   was the last one.
 
-   Spec mode:
-
-   > Read only these files. You will implement the spec from them alone,
-   > starting tomorrow, with no one to ask. Report, each with its file and line:
-   > 1. Every point where you would have to guess: a term used before it is
-   >    defined, an "as before" or "the existing X" with no file named, a format
-   >    or rule stated loosely.
-   > 2. Every reference that does not resolve: a path, function, flag, command
-   >    or format the docs name that the code does not have or has differently.
-   > 3. Every contradiction, between the docs or between a doc and the code.
-   > 4. The first step you would take, and anything blocking it.
-   > Rank by how badly each would derail the build. Say plainly when a category
-   > is empty. Do not suggest features or restyle prose.
-
-   Doc mode:
-
-   > Read only these files. You are new to this project and will use it from
-   > this document alone, with no one to ask. Check the document against the
-   > code. Report, each with its file and line:
-   > 1. Every claim the code contradicts: a command, flag, path, default, output
-   >    or behavior the document states that the code lacks or does differently.
-   > 2. Every point where you would have to guess: a term used before it is
-   >    defined, a step that assumes knowledge the document never gives, a
-   >    prerequisite left out.
-   > 3. Every reference that does not resolve: a link, path or file that does
-   >    not exist.
-   > 4. Anything a user runs that the code exposes and the document omits:
-   >    commands and options only, not internals.
-   > Rank by how badly each would mislead a user. Say plainly when a category
-   > is empty. Do not suggest features or restyle prose.
-
-5. **Fix the document, not the chat.** Answer each finding by editing the
-   document so the answer is written down; dismiss one only with a reason.
-   Check a finding against the files before acting on it, since the reader can
-   misread too. When the code is wrong rather than the document, report it to
-   the user instead of editing the code. Rerun once on the edited files, and
-   stop when a pass finds nothing that would derail the build or mislead a
-   user. Report what changed in a few lines.
+**Report**, in a few lines: what changed in the target, each dismissal with its
+reason, behavior for the user to decide on, and which model read; where step 7
+ran, also what changed in the helper skill and whether the target had followed
+its standard at all.

@@ -70,6 +70,28 @@ class FailsLoud(unittest.TestCase):
     def test_a_file_that_is_not_utf8_is_a_finding(self):
         self.assertEqual(self.scan(b"x = '\xff\xfe'\n"), ["unreadable"])
 
+    def test_outside_a_git_repo_it_says_why_and_exits_2(self):
+        import contextlib
+        import io
+        import os
+        from unittest import mock
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as d:
+            here = os.getcwd()
+            # the ceiling keeps git from finding a repo above a TMPDIR that sits inside one
+            env = {"GIT_CEILING_DIRECTORIES": str(Path(d).resolve().parent)}
+            with mock.patch.dict(os.environ, env):
+                for k in ("GIT_DIR", "GIT_WORK_TREE"):
+                    os.environ.pop(k, None)
+                os.chdir(d)
+                try:
+                    with contextlib.redirect_stderr(err):
+                        code = cs.main([d])
+                finally:
+                    os.chdir(here)
+        self.assertEqual(code, 2)
+        self.assertIn("it needs the git repository root and could not get it (", err.getvalue())
+
 
 class PythonRules(unittest.TestCase):
     def test_short_call_with_timeout_passes(self):

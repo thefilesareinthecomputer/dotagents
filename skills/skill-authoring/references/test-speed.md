@@ -4,6 +4,13 @@ A suite runs in seconds, a large one in under a minute (`specs/claude-code/rules
 Find the cause, fix it at the source, and measure before and after.
 Each cause below was found in this repo, with the fix that removed it.
 
+## Contents
+
+- Read a run without trimming it
+- Find the cause before changing anything
+- Causes and fixes
+- Proving a speed-up kept the test honest
+
 ## Read a run without trimming it
 
 `python3 tests/run_all.py --failures-only` prints only the failing suites, every failing case by name and the last lines of each, then the totals and the path of a log holding every suite's full output.

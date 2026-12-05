@@ -6,7 +6,8 @@
     python3 check_spawns.py --changed <git-range>  # lint only files changed in a range
 
 With no paths it scans the git-tracked files of the repo that holds the current
-directory. Rules:
+directory. It runs only inside a git repository and exits 2, with git's reason,
+when it cannot find the repo root. Rules:
 
   no-timeout  subprocess.run/call/check_call/check_output without timeout=
   raw-popen   subprocess.Popen outside procguard (use procguard.popen)
@@ -212,8 +213,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--inventory", action="store_true", help="list every spawn site instead of only findings")
     ap.add_argument("--changed", metavar="RANGE", help="lint files added or modified in a git range")
     a = ap.parse_args(argv)
-    root = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                               timeout=30, check=True).stdout.strip())
+    try:
+        root = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                                   timeout=30, check=True).stdout.strip())
+    except subprocess.TimeoutExpired:
+        print("check_spawns: `git rev-parse` did not answer within 30 s; check git and retry", file=sys.stderr)
+        return 2
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        why = (getattr(e, "stderr", "") or str(e)).strip()
+        print(f"check_spawns: it needs the git repository root and could not get it ({why}); run it from "
+              "inside the repo, or fix what git reports, and retry", file=sys.stderr)
+        return 2
     if a.changed:
         files = changed(root, a.changed)
     elif a.paths:
@@ -237,4 +247,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":  # the console code page is not UTF-8; paths often are not ASCII
+        for _stream in (sys.stdout, sys.stderr):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

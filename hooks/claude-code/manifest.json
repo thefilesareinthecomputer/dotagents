@@ -35,6 +35,7 @@
     {"script": "claude_mem_last_session.py", "bindings": [{"event": "SessionEnd", "timeout": 10}]},
     {"script": "plugin_update_check.py", "advisory": true, "bindings": [{"event": "SessionStart", "sources": ["startup"], "timeout": 10}]},
     {"script": "seed_drift_check.py", "advisory": true, "bindings": [{"event": "SessionStart", "sources": ["startup"], "timeout": 10}]},
+    {"script": "daily_scan_check.py", "advisory": true, "bindings": [{"event": "SessionStart", "sources": ["startup"], "timeout": 10}]},
     {"script": "ask-before-claude-folder-edits.sh", "requires": ["jq"], "bindings": [{"event": "PreToolUse", "matcher": ["file-write"]}]},
     {"script": "read-size-advisory.sh", "requires": ["jq"], "advisory": true, "bindings": [{"event": "PreToolUse", "matcher": ["file-read"], "timeout": 5}]},
     {"script": "memory-routing.sh", "requires": ["jq"], "bindings": [{"event": "PreToolUse", "matcher": ["file-write"], "timeout": 5}]},

@@ -54,6 +54,8 @@ def tree_now() -> str:
 
 def open_findings(path: str) -> list[str]:
     items = json.loads(Path(path).read_text())
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ValueError("expected a JSON list of objects")
     problems = []
     for item in items:
         name = str(item.get("finding", "?"))
@@ -90,7 +92,12 @@ def check() -> int:
 
 
 def close(path: str) -> int:
-    problems = open_findings(path)
+    try:
+        problems = open_findings(path)
+    except (OSError, ValueError) as e:
+        print(f"review_gate: cannot read findings from {path}: {e}; write a JSON list of "
+              '{"finding", "status", "reason"} objects ([] for none) and pass its path', file=sys.stderr)
+        return 2
     if problems:
         print("NOT CLOSED:")
         for line in problems:
