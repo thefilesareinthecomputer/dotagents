@@ -21,6 +21,13 @@ from unittest import mock
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 SANITIZE = SCRIPTS / "sanitize.py"
 sys.path.insert(0, str(SCRIPTS))
+import datetime  # noqa: E402
+
+import detect  # noqa: E402
+
+
+def utc_today() -> datetime.date:
+    return datetime.datetime.now(datetime.timezone.utc).date()
 
 SECRET = "sk_live_" + "Ab3dEf6hIj9kLm2nOp5q"
 EMAIL = "someone" + "@" + "real-domain.io"
@@ -95,16 +102,14 @@ class TestStaged(GateCase):
 
     def test_warn_class_passes_with_a_warning(self):
         self.repo.write("a.md", f"contact {EMAIL}\n")
-        self.repo.write("tasks/plan.md", f"about {TERM}\n")
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
         self.assertEqual(code, 0, out)
         self.assertIn("a.md:1  email  warn", out)
-        self.assertIn("tasks/plan.md:1  term  warn", out)
         self.assertNotIn(EMAIL, out)
-        self.assertNotIn(TERM + " ", out.replace("term  warn", ""))
 
     def test_a_move_out_of_a_private_root_reads_the_whole_file(self):
+        # content committed under tasks/ before the gate blocked there
         self.repo.write("tasks/plan.md", f"about {TERM}\nmore\n")
         self.repo.commit()
         (self.repo.root / "docs").mkdir()
@@ -122,17 +127,40 @@ class TestStaged(GateCase):
         self.repo.git("mv", "tasks/b.md", "tasks/c.md")
         self.assertEqual(self.repo.gate("--staged"), (0, ""))
 
-    def test_term_blocks_outside_the_private_roots(self):
-        # a term warns only in a root tasks/ or _RESEARCH/; a nested tasks/ is published
-        self.repo.write("skills/x/SKILL.md", f"about {TERM}\n")
-        self.repo.write("skills/x/tasks/a.md", f"about {TERM}\n")
-        self.repo.write("_RESEARCH/a.md", f"about {TERM}\n")
+    def test_term_blocks_outside_working_folders_and_warns_loudly_inside_until_the_deadline(self):
+        # user ruling 2026-12-04: a loud warning in tasks/ and _RESEARCH/ now, a block from the
+        # deadline on; test_detect.TestSeverity covers both sides of the date for every class
+        for path in ("skills/x/SKILL.md", "skills/x/tasks/a.md", "tasks/plan.md", "_RESEARCH/a.md"):
+            self.repo.write(path, f"about {TERM}\n")
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
         self.assertEqual(code, 3, out)
         self.assertIn("skills/x/SKILL.md:1  term  block", out)
         self.assertIn("skills/x/tasks/a.md:1  term  block", out)
-        self.assertIn("_RESEARCH/a.md:1  term  warn", out)
+        tier = "warn" if utc_today() < detect.PRIVATE_ROOT_BLOCK_FROM else "block"
+        for path in ("tasks/plan.md", "_RESEARCH/a.md"):
+            self.assertIn(f"{path}:1  term  {tier}", out)
+        if tier == "warn":
+            self.assertIn(f"From {detect.PRIVATE_ROOT_BLOCK_FROM.isoformat()} these BLOCK", out)
+            self.assertIn("sanitize.py copy <file>", out)
+
+    def test_working_folder_warning_alone_lets_the_commit_through_before_the_deadline(self):
+        # delete once the deadline has passed; test_detect.TestSeverity covers both sides of the date
+        if utc_today() >= detect.PRIVATE_ROOT_BLOCK_FROM:
+            self.skipTest("past the working-folder deadline; the block side is covered above")
+        self.repo.write("README.md", "base\n")
+        self.repo.commit()
+        self.repo.write("tasks/plan.md", f"about {TERM}\n")
+        self.repo.git("add", "-A")
+        code, out = self.repo.gate("--staged")
+        self.assertEqual(code, 0, out)
+        self.assertIn("WARNING - 1 station term or network finding(s) in a working folder", out)
+        self.assertNotIn(TERM, out)
+        sha = self.repo.commit()
+        code, out = self.repo.gate("--range", f"{sha}~1..{sha}")  # the pre-push path labels each path
+        self.assertEqual(code, 0, out)
+        self.assertIn("WARNING - 1 station term or network finding(s) in a working folder", out)
+        self.assertNotIn(TERM, out)
 
     def test_only_added_lines_count(self):
         self.repo.write("a.md", f"contact {EMAIL}\n")

@@ -49,7 +49,8 @@
       ]},
       {"matcher": "startup", "hooks": [{"type": "command", "command": "python3 ~/.claude/hooks/harness_version_check.py", "timeout": 15},
                                        {"type": "command", "command": "python3 ~/.claude/hooks/plugin_update_check.py", "timeout": 10},
-                                       {"type": "command", "command": "python3 ~/.claude/hooks/seed_drift_check.py", "timeout": 10}]},
+                                       {"type": "command", "command": "python3 ~/.claude/hooks/seed_drift_check.py", "timeout": 10},
+                                       {"type": "command", "command": "python3 ~/.claude/hooks/daily_scan_check.py", "timeout": 10}]},
       {"matcher": "startup|resume", "hooks": [{"type": "command", "command": "python3 ~/.claude/hooks/reaper.py", "timeout": 10}]},
       {"matcher": "startup|resume|clear|compact", "hooks": [
         {"type": "command", "command": "python3 ~/.claude/hooks/daemon_restart_storm.py", "timeout": 10},

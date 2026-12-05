@@ -1124,8 +1124,76 @@ def check_ranking(raw, labels: dict[str, str]) -> tuple[list[str] | None, str | 
     return ranking, None
 
 
-REVIEW_FIELDS = ("rationale", "errors_found", "intent_gaps", "disagreements", "keep", "missed_by_all", "missing_context")
+REVIEW_FIELDS = ("rationale", "errors_found", "intent_gaps", "disagreements", "keep", "verdicts", "missed_by_all",
+                 "missing_context")
 UNLABELED_FIELDS = ("missed_by_all", "missing_context")   # fields about the files, not about an answer
+VERDICTS = ("keep", "modify", "drop")
+FINDING_ID = re.compile(r"F(\d{1,3})")
+VERDICT_CHARS = 400   # one verdict's text in the chair brief
+
+
+def finding_id(raw) -> str | None:
+    """`F3` for any spelling of finding 3 (`f3`, ` F03 `); None for anything else."""
+    m = FINDING_ID.fullmatch(str(raw).strip().upper())
+    return f"F{int(m.group(1))}" if m else None
+
+
+def verdict_of(text) -> str:
+    """The verdict a reviewer gave one finding: the first word when it is keep, modify or drop
+    (`modify: the change`, `drop - why`), else `unclear`."""
+    m = re.match(r"\s*(keep|modify|drop)\b", str(text), re.I)
+    return m.group(1).lower() if m else "unclear"
+
+
+def finding_votes(reviews: dict, answers: dict | None = None) -> dict:
+    """Each reviewer's per-finding verdicts (the optional `verdicts` field, `{member: {F<n>: verdict}}`
+    once unblinded) counted per finding as {(member, F<n>): {keep, modify, drop, unclear}}.
+    - A reviewer's verdicts on its own answer are left out, as its own ballot is in the tally.
+    - A key that is not a member (`unlisted:`) or not an F<n> ID is not counted.
+    - One reviewer casts at most one vote per finding: spellings of one ID (`F1`, `f1`, `F01`)
+      count once, and two that disagree count as `unclear`.
+    - With `answers` ({member: {"text": ...}}), only IDs that appear in that member's answer count.
+    Reviews from before the field existed simply add nothing; the chair still reads every raw
+    verdict in the review itself."""
+    counts: dict = {}
+    for reviewer, res in reviews.items():
+        verdicts = (res.get("parsed") or {}).get("verdicts")
+        if not isinstance(verdicts, dict):
+            continue
+        mine: dict = {}
+        for member, per in verdicts.items():
+            if member == reviewer or str(member).startswith("unlisted:") or not isinstance(per, dict):
+                continue
+            real = None
+            if answers is not None:
+                text = str((answers.get(member) or {}).get("text") or "")
+                real = {finding_id(x) for x in re.findall(r"\b[Ff]\d{1,3}\b", text)}
+            for raw, text in per.items():
+                fid = finding_id(raw)
+                if fid is None or (real is not None and fid not in real):
+                    continue
+                v = verdict_of(text)
+                prev = mine.get((member, fid))
+                mine[(member, fid)] = v if prev in (None, v) else "unclear"
+        for key, v in mine.items():
+            counts.setdefault(key, dict.fromkeys((*VERDICTS, "unclear"), 0))[v] += 1
+    return counts
+
+
+def votes_markdown(counts: dict, name) -> str:
+    """The finding votes for the chair brief, by label then finding number; empty when no
+    review carried verdicts."""
+    if not counts:
+        return ""
+    rows = sorted(counts.items(), key=lambda kv: (name(kv[0][0]), int(kv[0][1][1:])))
+    lines = ["## Finding votes", "",
+             "Counted by code from the reviews' `verdicts`: one vote per reviewer per finding, only for finding "
+             "numbers the answer itself has, and none on a reviewer's own answer. `unclear` is a verdict that "
+             "did not start with keep, modify or drop. Votes are a signal like the tally, never evidence: the "
+             "files decide.", "",
+             "| Finding | keep | modify | drop | unclear |", "|---|---|---|---|---|"]
+    lines += [f"| {name(m)} {fid} | {c['keep']} | {c['modify']} | {c['drop']} | {c['unclear']} |" for (m, fid), c in rows]
+    return "\n".join(lines)
 
 
 def parse_review(text: str | None, labels: dict[str, str]) -> dict:
@@ -1158,7 +1226,13 @@ def unblind(value, labels: dict[str, str]):
         return labels.get(str(key).strip().upper(), f"unlisted:{str(key)[:40]}")
 
     if isinstance(value, dict):
-        return {who(k): v for k, v in value.items()}
+        out: dict = {}
+        for k, v in value.items():
+            m = who(k)
+            # a second spelling of one label ("A" and "a ") keeps both, the second marked unlisted,
+            # so neither silently replaces the other
+            out[m if m not in out else f"unlisted:duplicate {str(k)[:40]}"] = v
+        return out
     if isinstance(value, list):
         out = []
         for item in value:
@@ -1189,6 +1263,22 @@ def field_lines(value, name) -> str:
                 lines.append(f"- {flat(item)}")
         return "\n".join(lines) or "none stated"
     return flat(value) if value else "none stated"
+
+
+def verdict_lines(value, name) -> str:
+    """The `verdicts` field for the chair: `- on <member>: F1 keep; F2 modify: the change` per
+    member, each verdict flattened to one line; a value of another shape renders as any field."""
+    if not isinstance(value, dict):
+        return field_lines(value, name)
+    lines = []
+    for m, per in value.items():
+        if isinstance(per, dict):
+            text = "; ".join(f"{' '.join(str(fid).split())[:12]} {' '.join(str(v).split())[:VERDICT_CHARS]}"
+                             for fid, v in per.items())
+        else:
+            text = " ".join(str(per).split())
+        lines.append(f"- on {name(m)}: {text or 'none'}")
+    return "\n".join(lines) or "none stated"
 
 
 def compute_tally(reviews: dict, answered: list[str], dropped: dict | None = None, models: dict | None = None,
@@ -1408,7 +1498,8 @@ def chair_brief(question: str, rels: list[str], answers: dict, reviews: dict, ta
                 f"Intent gaps:\n{field_lines(parsed.get('intent_gaps'), name)}\n\n"
                 f"Disagreements:\n{field_lines(parsed.get('disagreements'), name)}\n\n"
                 f"Keep (must reach the user whatever its rank):\n{field_lines(parsed.get('keep'), name)}\n\n"
-                f"Missed by all answers:\n{field_lines(parsed.get('missed_by_all'), name)}"
+                + (f"Finding verdicts:\n{verdict_lines(parsed.get('verdicts'), name)}\n\n" if parsed.get("verdicts") else "")
+                + f"Missed by all answers:\n{field_lines(parsed.get('missed_by_all'), name)}"
                 + (f"\n\nMissing context (what this reviewer needed and could not see):\n"
                    f"{field_lines(parsed.get('missing_context'), name)}" if parsed.get("missing_context") else ""))
 
@@ -1441,7 +1532,9 @@ def chair_brief(question: str, rels: list[str], answers: dict, reviews: dict, ta
             body = fields(parsed) if has_fields else f"Review text as written:\n\n{res.get('text') or 'none'}"
             rev_parts.append(f"{head}\n\nBallot not counted: {parsed.get('why')}\n\n{label_line}{body}")
     return ar.render(read_template("chair.md"), QUESTION=question, FILES="\n".join(f"- {r}" for r in rels),
-                     ANSWERS="\n\n".join(parts), REVIEWS="\n\n".join(rev_parts), TALLY=tally_markdown(tally, cfgs, plabels),
+                     ANSWERS="\n\n".join(parts), REVIEWS="\n\n".join(rev_parts),
+                     TALLY="\n\n".join(x for x in (tally_markdown(tally, cfgs, plabels),
+                                                   votes_markdown(finding_votes(reviews, answers), name)) if x),
                      TOOLS=tools_note or ar.TOOL_NOTES[runner], REDACTION=redaction, MODE_NOTE=mode_note,
                      CHECKS=ar.render(read_template("checks.md"), CHECKS_WHERE=checks_where), LOOKUP_PART=lookup)
 
@@ -3751,10 +3844,14 @@ def parse_lightning(text: str | None) -> dict:
     items = []
     for it in data["look_up"]:
         if isinstance(it, dict) and str(it.get("item") or "").strip():
+            # `constraint` and `blocking` are optional: replies from before they existed lack them
+            lifts = flat_cell(it.get("constraint") or "", 120)
             items.append({"item": flat_cell(it["item"], 200), "kind": flat_cell(it.get("kind") or "other", 40),
-                          "why": flat_cell(it.get("why") or "", 400)})
+                          "why": flat_cell(it.get("why") or "", 400),
+                          "constraint": "" if lifts.casefold() in ("", "none", "n/a", "-") else lifts,
+                          "blocking": it.get("blocking") is True})
         elif isinstance(it, str) and it.strip():
-            items.append({"item": flat_cell(it, 200), "kind": "other", "why": ""})
+            items.append({"item": flat_cell(it, 200), "kind": "other", "why": "", "constraint": "", "blocking": False})
     changed = str(data.get("mind_changed") or "").strip().lower()
     return {"valid": True, "look_up": items, "mind_changed": changed if changed in MIND_CHANGED else "unstated",
             "mind_change": flat_cell(data.get("mind_change") or "", 600)}
@@ -3772,20 +3869,27 @@ def compiled_markdown(results: dict, name, seated: int) -> str:
     groups: dict[str, dict] = {}
     for m, res in results.items():
         for it in (res.get("parsed") or {}).get("look_up") or []:
-            g = groups.setdefault(item_key(it["item"]) or it["item"], {"item": it["item"], "kinds": [], "by": [], "why": []})
+            g = groups.setdefault(item_key(it["item"]) or it["item"],
+                                  {"item": it["item"], "kinds": [], "by": [], "why": [], "lifts": [], "blocking": []})
             if m not in g["by"]:
                 g["by"].append(m)
             if it["kind"] not in g["kinds"]:
                 g["kinds"].append(it["kind"])
             if it["why"]:
                 g["why"].append(f"{name(m)}: {it['why']}")
+            if it.get("constraint") and it["constraint"] not in g["lifts"]:
+                g["lifts"].append(it["constraint"])
+            if it.get("blocking") and m not in g["blocking"]:
+                g["blocking"].append(m)
     lines = ["# Lightning round, compiled", "",
              f"Replies: {len(results)} of {seated} seats. Items merge here only where their names match "
-             "ignoring case and punctuation; near-duplicates stay separate.", "", "## Look-up list", ""]
+             "ignoring case and punctuation; near-duplicates stay separate. Items two or more seats "
+             "marked blocking come first.", "", "## Look-up list", ""]
     if groups:
-        lines += ["| Item | Kind | Raised by | Why |", "|---|---|---|---|"]
-        for g in sorted(groups.values(), key=lambda g: (-len(g["by"]), g["item"].casefold())):
+        lines += ["| Item | Kind | Raised by | Blocking | Lifts | Why |", "|---|---|---|---|---|---|"]
+        for g in sorted(groups.values(), key=lambda g: (len(g["blocking"]) < 2, -len(g["by"]), g["item"].casefold())):
             lines.append(f"| {g['item']} | {', '.join(g['kinds'])} | {', '.join(name(m) for m in g['by'])} | "
+                         f"{', '.join(name(m) for m in g['blocking']) or '-'} | {'; '.join(g['lifts']) or '-'} | "
                          f"{'; '.join(g['why']) or '-'} |")
     else:
         lines.append("No seat named an item.")

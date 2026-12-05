@@ -44,7 +44,7 @@ class Render(unittest.TestCase):
         rendered, skips, managed = sh.render(entries, "claude-code", hi)
         self.assertEqual(sh.tuples(rendered, hi), sh.tuples(ORACLE, hi))
         self.assertEqual(skips, [])
-        self.assertEqual(len(managed), 38)
+        self.assertEqual(len(managed), 39)
 
     def test_codex_wires_nothing_until_a_hook_is_generalized(self):
         # every hook is bound to Claude Code (hooks/claude-code/); the root holds none yet
@@ -112,7 +112,7 @@ class Station(unittest.TestCase):
         self.assertTrue((self.hooks / "cmon_nudge.py").is_file())
         self.assertFalse((self.hooks / "manifest.json").exists())
         ledger = json.loads((self.hooks / sh.LEDGER_NAME).read_text())
-        self.assertEqual(len(ledger["entries"]), 45)
+        self.assertEqual(len(ledger["entries"]), 46)
         self.assertEqual(sh.ledger_tuples(ledger, hi), sh.tuples(ORACLE, hi))
         r = self.cc("plan")
         self.assertIn("clean: nothing to apply", r.stdout)

@@ -107,9 +107,17 @@ The probe exits 0 with no failures, 1 with a failure, 2 when it was called wrong
 
 The probe sees only the surface, and it is lenient where a rule needs judgment. It accepts any nonzero code for a usage error and notes when it is not 2. It does not test `TERM=dumb` or `--no-color`. It cannot check that a result is correct, that `--dry-run` matches the real run, that a destructive command asks first, or how a session program behaves once inside. Nor can it check that the names the program prints are accepted back, that an empty selection fails, or that a refusal names a working next step; check those by feeding the program its own output and a name it does not have. Check all of these by running the program, and say which ones were checked.
 
-## 4. Report
+## 4. Cold-read the help
 
-Say what the contract is, what the probe reported, what was checked by hand, and what was not checked.
+The probe checks conventions; it cannot tell whether a first-time user could run the program from its help alone.
+Run `goldfish cli <command>`, where `goldfish` is installed: a reader with no context reads the real help output, the probe report from step 3 (reused, not rerun) and the parser, and reports what a newcomer would guess.
+Fix what it finds in the program's help and messages.
+
+This skill and that cold read improve each other, one way and at the end. While fixing the program, only note each problem that a rule here or in `references/standard.md` should have prevented, that the probe should have caught, or that following this skill caused. Once the program's fixes are done, make one pass over those notes and fix this skill in the same change: sharpen or add the rule, or add the probe check with a test. That pass does not reopen the program or rerun the cold read. Say in the report which rule or check changed.
+
+## 5. Report
+
+Say what the contract is, what the probe reported, what the cold read found, what was checked by hand, and what was not checked.
 A check that was not run is reported as not run.
 
 ## Boundaries

@@ -7,6 +7,7 @@ none of the shapes it tests and the self-guard sweep finds nothing in it.
 Run: python3 -m unittest discover -s skills/sanitize/tests -v
 """
 
+import datetime
 import os
 import sys
 import tempfile
@@ -478,6 +479,9 @@ class TestNetworkShapes(unittest.TestCase):
 
 
 class TestSeverity(unittest.TestCase):
+    deadline = detect.PRIVATE_ROOT_BLOCK_FROM
+    before = detect.PRIVATE_ROOT_BLOCK_FROM - datetime.timedelta(days=1)
+
     def hit(self, cls, rule="shape"):
         return detect.Hit(0, 1, cls, rule)
 
@@ -485,7 +489,9 @@ class TestSeverity(unittest.TestCase):
         for cls in ("ip_address", "mac_address", "host"):
             self.assertEqual(detect.severity("gate", self.hit(cls)), "block", cls)
             self.assertEqual(detect.severity("gate", self.hit(cls), "skills/x/SKILL.md"), "block", cls)
-            self.assertEqual(detect.severity("gate", self.hit(cls), "tasks/plan.md"), "warn", cls)
+            for path in ("tasks/plan.md", "_RESEARCH/a.md"):
+                self.assertEqual(detect.severity("gate", self.hit(cls), path, today=self.before), "warn", cls)
+                self.assertEqual(detect.severity("gate", self.hit(cls), path, today=self.deadline), "block", cls)
             self.assertEqual(detect.severity("publish", self.hit(cls)), "block", cls)
             self.assertEqual(detect.severity("review", self.hit(cls)), "block", cls)
         self.assertEqual(detect.severity("gate", self.hit("private_ip")), "warn")
@@ -495,8 +501,12 @@ class TestSeverity(unittest.TestCase):
         self.assertEqual(detect.severity("gate", self.hit("secret")), "block")
         self.assertEqual(detect.severity("gate", self.hit("term")), "block")
         self.assertEqual(detect.severity("gate", self.hit("term"), "skills/x/SKILL.md"), "block")
-        self.assertEqual(detect.severity("gate", self.hit("term"), "tasks/plan.md"), "warn")
-        self.assertEqual(detect.severity("gate", self.hit("term"), "_RESEARCH/a.md"), "warn")
+        # working folders: a loud warning until the deadline, then a block like anywhere else
+        for path in ("tasks/plan.md", "_RESEARCH/a.md"):
+            self.assertEqual(detect.severity("gate", self.hit("term"), path, today=self.before), "warn")
+            self.assertEqual(detect.severity("gate", self.hit("term"), path, today=self.deadline), "block")
+        self.assertEqual(detect.severity("gate", self.hit("term"), "skills/x/SKILL.md", today=self.before), "block")
+        self.assertEqual(detect.severity("gate", self.hit("email"), "tasks/plan.md", today=self.deadline), "warn")
         self.assertEqual(detect.severity("gate", self.hit("term"), "skills/tasks/a.md"), "block")
         self.assertEqual(detect.severity("gate", self.hit("home_path")), "block")
         self.assertEqual(detect.severity("gate", self.hit("invisible", "bidi-override")), "block")

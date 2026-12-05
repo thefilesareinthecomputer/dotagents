@@ -131,8 +131,11 @@ added line. A range (and a pre-push ref list) is scanned commit by commit, readi
 commit's diff and message, so a secret added and then removed still counts.
 The gate blocks with exit `3` on secrets, hidden-character attacks (tag, bidi, zero-width),
 a home path with a real login (a placeholder owner, such as a one-letter name, passes), a
-station term or a network shape (below) anywhere but under the repo-root `tasks/` and
-`_RESEARCH/` (where it warns), and a commit message that describes sensitivity or holds a
+station term or a network shape (below) anywhere outside the repo-root `tasks/` and
+`_RESEARCH/`. Inside those two it prints a loud warning, with the date from which it blocks
+there too (`PRIVATE_ROOT_BLOCK_FROM` in `detect.py`), and the `copy` command that swaps each
+value for a placeholder without anyone typing it. It also blocks a commit message that
+describes sensitivity or holds a
 term or a network shape. The other identifier shapes (emails, work items, GUIDs, private
 addresses) warn and exit `0`. `--files` reads whole files at the review severity the
 wrap-up lint uses; `--tier publish --files` is the check a public copy must pass (terms,

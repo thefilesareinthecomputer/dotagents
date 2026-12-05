@@ -17,7 +17,9 @@ with single spaces, a literal block (`|`) keeps its line breaks, and the quotes
 around a quoted scalar do not count.
 
 Exit status is 1 when any description is missing, over a cap, or a plain scalar
-containing ": ". Stdlib only. Offline. Read-only.
+containing ": ". A root with no skills prints "no skills found" and exits 0 by
+design, so a repo without skills can run it unconditionally. Stdlib only.
+Offline. Read-only.
 """
 
 from __future__ import annotations
@@ -164,4 +166,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":  # the console code page is not UTF-8; paths often are not ASCII
+        for _stream in (sys.stdout, sys.stderr):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

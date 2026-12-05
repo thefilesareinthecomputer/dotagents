@@ -197,6 +197,7 @@ def respond(harness, brief_path, stage, model, effort):
                                   "errors_found": {c: f"{c} misreads a.py:1" for c in labels},
                                   "intent_gaps": {c: "none" for c in labels}, "disagreements": "none",
                                   "keep": {c: "none" for c in labels}, "missed_by_all": "none",
+                                  **({"verdicts": {c: spec["verdicts"] for c in labels}} if "verdicts" in spec else {}),
                                   **({"missing_context": spec["missing_context"]} if "missing_context" in spec else {})})
                     + "\n```\n\n"
                     "```json\n{\"summary\": \"ranked\", \"files_changed\": [], \"notes\": \"\", \"blocked_on\": \"\"}\n```")

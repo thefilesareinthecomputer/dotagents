@@ -23,6 +23,7 @@ the probe in the `agent-cc-configs-sync` skill.
 | [`pi/`](pi/SPEC-PI.md) | Pi | none, reads `~/.agents/skills` |
 | [`deepagents/`](deepagents/SPEC-DEEPAGENTS.md) | deepagents | passed in code |
 | [`hf-cli/`](hf-cli/SPEC-HF-CLI.md) | Hugging Face `hf` CLI (station tool, not a harness) | its installer writes a skill; remove it |
+| [`ollama/`](ollama/SPEC-OLLAMA.md) | Ollama (station model server, not a harness) | none; optional remote inference through an SSH forward and `ollama_gate.py` |
 
 [`drafts/`](drafts/README.md) holds station elements that are built and tested but have not passed the gate their feature spec names. It is not a harness folder: it has one subfolder per target harness, named like the harness folders in the table (`drafts/claude-code/`, `drafts/codex/`, and so on). Nothing in it is seeded, wired or configured anywhere, and no harness spec describes it until it moves into that harness's folder.
 

@@ -10,6 +10,8 @@ an open finding never closes.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -85,6 +87,22 @@ class GateCase(unittest.TestCase):
 
     def test_close_needs_a_findings_file(self):
         self.assertEqual(self.gate("close").returncode, 2)
+
+    def test_close_refuses_an_unreadable_findings_file(self):
+        # In-process: close() refuses before it touches git or writes the record.
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.remove, str(SCRIPT.parent))
+        import review_gate
+        for content in (None, "not json", '{"finding": "x"}', "{}", '""', "5", '["x"]', "[null]"):
+            with self.subTest(content=content):
+                path = str(self.root / "missing.json")
+                if content is not None:
+                    path = self.findings([])
+                    Path(path).write_text(content)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(review_gate.close(path), 2)
+                self.assertIn(f"cannot read findings from {path}", err.getvalue())
 
     def test_open_or_unexplained_findings_do_not_close(self):
         for item in ({"finding": "x", "status": "open"},

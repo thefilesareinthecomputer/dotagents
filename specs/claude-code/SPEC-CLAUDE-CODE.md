@@ -637,9 +637,9 @@ and the three web hooks (`web_fetch_guard.py`, remembering a host's refusal and 
 `download_guard.py`, governing shell fetches and where a download lands; `web_session_end.py`, scanning
 the session's downloads and removing its web state), the claude-mem worker stop (`claude_mem_last_session.py`,
 stopping the worker once the last session closes), the plugin update notice (`plugin_update_check.py`),
-and the seed drift notice (`seed_drift_check.py`).
+the seed drift notice (`seed_drift_check.py`), and the daily scan offer (`daily_scan_check.py`).
 The manifests mark these advisory, and they never block (`read-size-advisory`,
-`cmon_nudge`, `harness_version_check`, `plugin_update_check`, `seed_drift_check`, `claude_mem_health`,
+`cmon_nudge`, `harness_version_check`, `plugin_update_check`, `seed_drift_check`, `daily_scan_check`, `claude_mem_health`,
 `ollama_exposure_check`, `reaper`, `warn_cross_repo_git`, both `no-meta-commentary` sides
 and `reject_identifiers`). `memory_lint`'s judgment checks are advisory too, and
 `memory-routing` is advisory until a memory folder reaches its cap;
@@ -1603,6 +1603,19 @@ A hook that is not installed cannot report itself, so the first install after it
 Tests: `tests/station-hooks/test-seed-drift-check.py`.
 
 Script: [`../../hooks/claude-code/seed_drift_check.py`](../../hooks/claude-code/seed_drift_check.py).
+
+### `daily_scan_check.py`
+
+SessionStart (matcher `startup`) - advisory, never runs the scan.
+Each session start asks `local-security signatures scan --check` with a 5 second deadline.
+When today's scan has finished (clean or with findings) it prints nothing; when it has not, it tells the user and asks the agent to offer the scan once, at a pause, and to take "later" or "no thanks" for the rest of that session.
+The next session asks again until the scan has run.
+A check that cannot run (a crash, the deadline, an exit 1 without the tool's own "not yet today" line) says so; it never reads as a scan.
+With no `local-security` on PATH it prints nothing.
+Its test inputs are flags the binding never passes (`--bin`, `--deadline`).
+Tests: `tests/station-hooks/test-daily-scan-check.py`.
+
+Script: [`../../hooks/claude-code/daily_scan_check.py`](../../hooks/claude-code/daily_scan_check.py).
 
 ### `web_download.py` (a command, not a hook)
 
