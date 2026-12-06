@@ -112,9 +112,9 @@ LINE_RULES: list[tuple[str, str, re.Pattern[str], str]] = [
     (
         "emoji",
         FAIL,
-        re.compile(
-            "[\U0001f300-\U0001faff\U00002600-\U000027bf\U0001f1e6-\U0001f1ff]"
-        ),
+        # Built from code points: CodeQL misreads astral characters in a class literal.
+        re.compile("[" + "".join(f"{chr(a)}-{chr(b)}" for a, b in
+                                 ((0x1F300, 0x1FAFF), (0x2600, 0x27BF), (0x1F1E6, 0x1F1FF))) + "]"),
         "Emoji in UI. Reads as chat output, not product.",
     ),
     (

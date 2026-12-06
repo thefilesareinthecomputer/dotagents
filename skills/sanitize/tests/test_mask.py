@@ -35,7 +35,7 @@ class Masks(unittest.TestCase):
         for value in (GH, AWS, ANT):
             out = sz.mask_secrets(f"token here: {value} done")
             self.assertNotIn(value, out)
-            self.assertIn(sz.SECRET, out)
+            self.assertIn(sz.CREDENTIAL_MARK, out)
 
     def test_jwt_is_masked(self):
         self.assertNotIn(JWT, sz.mask_secrets(f"Authorization uses {JWT} now"))
@@ -43,12 +43,12 @@ class Masks(unittest.TestCase):
     def test_private_key_block_is_masked_whole(self):
         out = sz.mask_secrets("before\n" + key_block() + "after")
         self.assertNotIn("MIIEow", out)
-        self.assertTrue(out.startswith("before\n" + sz.SECRET))
+        self.assertTrue(out.startswith("before\n" + sz.CREDENTIAL_MARK))
         self.assertTrue(out.endswith("after"))
 
     def test_truncated_private_key_is_masked_to_the_end(self):
         out = sz.mask_secrets("log\n" + key_block(end=False) + "more lines of the key")
-        self.assertEqual(out, "log\n" + sz.SECRET)
+        self.assertEqual(out, "log\n" + sz.CREDENTIAL_MARK)
 
     def test_pgp_private_key_block_is_masked(self):
         out = sz.mask_secrets(key_block("PGP PRIVATE KEY BLOCK"))

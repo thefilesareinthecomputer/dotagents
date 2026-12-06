@@ -29,7 +29,7 @@ import detect  # noqa: E402
 def utc_today() -> datetime.date:
     return datetime.datetime.now(datetime.timezone.utc).date()
 
-SECRET = "sk_live_" + "Ab3dEf6hIj9kLm2nOp5q"
+CANARY = "sk_live_" + "Ab3dEf6hIj9kLm2nOp5q"
 EMAIL = "someone" + "@" + "real-domain.io"
 TERM = "zorbulate"
 
@@ -93,12 +93,12 @@ class TestStaged(GateCase):
         self.assertEqual(self.repo.gate("--staged"), (0, ""))
 
     def test_secret_blocks_without_printing_the_value(self):
-        self.repo.write("cfg.md", f"line one\nkey {SECRET}\n")
+        self.repo.write("cfg.md", f"line one\nkey {CANARY}\n")
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
         self.assertEqual(code, 3, out)
         self.assertIn("cfg.md:2  secret  block", out)
-        self.assertNotIn(SECRET, out)
+        self.assertNotIn(CANARY, out)
 
     def test_warn_class_passes_with_a_warning(self):
         self.repo.write("a.md", f"contact {EMAIL}\n")
@@ -187,8 +187,8 @@ class TestStaged(GateCase):
         self.assertIn("invisible(bidi-override)  block", out)
 
     def test_lockfiles_and_binaries_are_skipped(self):
-        self.repo.write("uv.lock", f"key {SECRET}\n")
-        self.repo.write("blob.bin", b"\0\0" + SECRET.encode())
+        self.repo.write("uv.lock", f"key {CANARY}\n")
+        self.repo.write("blob.bin", b"\0\0" + CANARY.encode())
         self.repo.git("add", "-A")
         self.assertEqual(self.repo.gate("--staged"), (0, ""))
 
@@ -199,7 +199,7 @@ class TestStaged(GateCase):
         self.assertEqual(self.repo.gate("--staged"), (0, ""))
 
     def test_an_odd_path_is_printed_escaped(self):
-        self.repo.write("we\tird.md", f"key {SECRET}\n")
+        self.repo.write("we\tird.md", f"key {CANARY}\n")
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
         self.assertEqual(code, 3, out)
@@ -209,7 +209,7 @@ class TestStaged(GateCase):
         self.repo.write("a b.txt", "clean\n")
         self.repo.git("add", "-A")
         self.assertEqual(self.repo.gate("--staged"), (0, ""))
-        self.repo.write("c d.txt", f"key {SECRET}\n")
+        self.repo.write("c d.txt", f"key {CANARY}\n")
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
         self.assertEqual(code, 3, out)
@@ -227,7 +227,7 @@ class TestStaged(GateCase):
             self.repo.write(name, "start\n")
             self.repo.git("add", "-A")
             self.repo.git("commit", "-q", "-m", f"base {n}")
-            self.repo.write(name, "start\n" + lead + filler + f"key {SECRET}\n")
+            self.repo.write(name, "start\n" + lead + filler + f"key {CANARY}\n")
             self.repo.git("add", "-A")
             code, out = self.repo.gate("--staged")
             self.assertEqual(code, 3, (lead, out))
@@ -235,14 +235,14 @@ class TestStaged(GateCase):
 
     def test_a_diff_attribute_cannot_hide_a_file(self):
         self.repo.write(".gitattributes", "notes.txt -diff\n")
-        self.repo.write("notes.txt", f"key {SECRET}\n")
+        self.repo.write("notes.txt", f"key {CANARY}\n")
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
         self.assertEqual(code, 3, out)
 
     def test_a_nul_byte_in_a_text_file_warns(self):
-        self.repo.write("notes.md", b"\0" + f"key {SECRET}\n".encode())
-        self.repo.write("pic.png", b"\x89PNG\0\0" + SECRET.encode())
+        self.repo.write("notes.md", b"\0" + f"key {CANARY}\n".encode())
+        self.repo.write("pic.png", b"\x89PNG\0\0" + CANARY.encode())
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
         self.assertEqual(code, 0, out)
@@ -251,7 +251,7 @@ class TestStaged(GateCase):
 
     def test_missing_term_list_is_said_once_and_secrets_still_block(self):
         self.repo.terms = str(Path(self.tmp.name) / "absent.txt")
-        self.repo.write("a.md", f"{TERM}\nkey {SECRET}\n")
+        self.repo.write("a.md", f"{TERM}\nkey {CANARY}\n")
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
         self.assertEqual(code, 3, out)
@@ -274,7 +274,7 @@ class TestRangesAndRefs(GateCase):
         self.base = self.repo.commit("start")
 
     def test_secret_added_then_removed_still_blocks(self):
-        self.repo.write("a.md", f"key {SECRET}\n", mode="a")
+        self.repo.write("a.md", f"key {CANARY}\n", mode="a")
         self.repo.commit()
         self.repo.write("a.md", "start\n")
         self.repo.commit()
@@ -298,14 +298,14 @@ class TestRangesAndRefs(GateCase):
         self.repo.commit("main")
         subprocess.run(["git", "merge", "-q", "side"], cwd=self.repo.root, env=self.repo.env,
                        capture_output=True)
-        self.repo.write("a.md", f"resolved with key {SECRET}\n")
+        self.repo.write("a.md", f"resolved with key {CANARY}\n")
         self.repo.git("add", "-A")
         self.repo.git("commit", "-q", "-m", "merge side")
         code, out = self.repo.gate("--range", "HEAD^1..HEAD")
         self.assertEqual(code, 3, out)
 
     def test_pre_push_tuples(self):
-        self.repo.write("a.md", f"key {SECRET}\n", mode="a")
+        self.repo.write("a.md", f"key {CANARY}\n", mode="a")
         head = self.repo.commit()
         zero = "0" * 40
         new_ref = f"refs/heads/main {head} refs/heads/main {zero}\n"
@@ -347,7 +347,7 @@ class TestMessageAndFiles(GateCase):
         home = "/" + "Users/" + "qwertz/x"
         self.repo.write("a.md", f"about {TERM}\n")
         self.repo.write("b.md", f"see {home}\n")
-        self.repo.write("c.md", f"contact {EMAIL}\nkey {SECRET}\n")   # the commit gate's classes
+        self.repo.write("c.md", f"contact {EMAIL}\nkey {CANARY}\n")   # the commit gate's classes
         self.repo.write("lib/d.min.js", f"var {TERM}=1\n")
         code, out = self.repo.gate("--tier", "publish", "--files", "a.md", "b.md", "c.md", "lib/d.min.js")
         self.assertEqual(code, 3, out)
@@ -414,7 +414,7 @@ class TestInbox(GateCase):
         self.repo.git("add", "-A")
         self.repo.env["AGENT_MAIL_COMMIT_INBOX"] = "1"
         self.assertEqual(self.repo.gate("--staged"), (0, ""))
-        self.repo.write(".claude/inbox/m.md", f"key {SECRET}\n", mode="a")
+        self.repo.write(".claude/inbox/m.md", f"key {CANARY}\n", mode="a")
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
         self.assertEqual(code, 3, out)
@@ -438,7 +438,7 @@ class TestLargeFiles(GateCase):
         self.assertGreater(len(filler), 8 * 1024 * 1024)
         self.repo.write("journal.md", filler)
         self.repo.commit()
-        self.repo.write("journal.md", f"today's entry, key {SECRET}\n", mode="a")
+        self.repo.write("journal.md", f"today's entry, key {CANARY}\n", mode="a")
         self.repo.git("add", "-A")
         start = time.monotonic()
         code, out = self.repo.gate("--staged")

@@ -196,15 +196,11 @@ def _is_tag_char(ch: str) -> bool:
     return 0xE0000 <= ord(ch) <= 0xE007F
 
 
-EMOJI = re.compile(
-    "["
-    "\U0001f300-\U0001faff"
-    "\U00002600-\U000027bf"
-    "\U0001f1e6-\U0001f1ff"
-    "\U00002b00-\U00002bff"
-    "\U0000fe0f"
-    "]"
-)
+# Built from code points: CodeQL misreads astral characters in a class literal as
+# overlapping ranges (py/overly-large-range).
+_EMOJI_RANGES = ((0x1F300, 0x1FAFF), (0x2600, 0x27BF), (0x1F1E6, 0x1F1FF), (0x2B00, 0x2BFF),
+                 (0xFE0F, 0xFE0F))
+EMOJI = re.compile("[" + "".join(f"{chr(a)}-{chr(b)}" for a, b in _EMOJI_RANGES) + "]")
 
 NON_ASCII = re.compile(r"[^\x00-\x7f]")
 
