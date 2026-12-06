@@ -2,6 +2,27 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-06 (1)
+
+### Added
+
+- `agent-review` `scripts/staging.py`: one module that agent-review and agent-conference share for everything between the named files and the folder a harness reads. It covers file specs and validation, sanitized staging, excerpts, the pointer manifest, the index and graph, the inline set, the stage digest, library folders and the deny list. Its `remove()` is now the only removal path: it refuses a link or anything outside its folder, and a removal that leaves files behind raises with the command to finish by hand.
+- `agent-review` `run --library`: one reviewer works in a private library of the staged files with the six library tools, as a conference seat does, and writes its answer to `_conference/work/reply.md`. It needs a passing probe for the harness and is refused for Antigravity.
+- `agent-review` `probe --harness X`: library mode's gate moves here from agent-conference, and `conference.py probe` now runs it. New records go under agent-review's state folder. Records in the old conference folder still count.
+- `agent-review` `clean --older-than-days N | --run <dir>`: removes finished review runs (sanitized copies of the reviewed files) and old probe folders, and names any folder it could not remove (exit 4).
+
+### Changed
+
+- `agent-conference` is an orchestrator over agent-review's public names. It takes the files from `staging` and the calls, route and probe from `agent_review`, never a private `ar._` name, and a test holds it to that. Its three scratch-stage blocks are one `staging.scratch_stage` each.
+- The library probe stages decoy files beside the target, and the marker in the reply is the proof that the tools worked. Which tools a seat used is recorded and no longer judged, so a seat that found the marker without `search` passes. The probe brief now carries the manifest and the index its tool note names.
+- A library brief that names a `_conference/` file the library does not hold is refused before the call, naming the file.
+- `--timeout` caps at 3,600 seconds in both skills (was 1,800). Both SKILL.md files say to run reviews and conferences as background commands, since a foreground shell call ends sooner.
+- In test mode (`AGENT_REVIEW_TEST=1`) agent-review refuses to run without `AGENT_REVIEW_STATE`, so a test can no longer write runs, locks or probe records into the real state folder.
+
+### Fixed
+
+- `agent-conference` `clean --older-than-days` counted a run as removed even when the removal failed; it now names each failure and exits 4. Errors from staging steps now print as one line instead of a traceback.
+
 ## 2026-12-05 (14)
 
 ### Changed

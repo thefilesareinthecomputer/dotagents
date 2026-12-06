@@ -28,7 +28,7 @@ SKILLS = HERE.parents[1]
 spec = importlib.util.spec_from_file_location("agent_review", SCRIPTS / "agent_review.py")
 ar = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ar)
-L = ar._library_module()
+L = ar.library
 
 _TMP: list = []
 
@@ -469,12 +469,12 @@ class TestHarnessRoute(unittest.TestCase):
         self.assertLess(text.index("(deny file-read-data"), text.index("(allow file-read-data"))
         if not Path(ar.SANDBOX_EXEC).exists():
             self.skipTest("sandbox-exec is macOS only")
-        secret = self.tmp / "secret.txt"
-        secret.write_text("canary\n")
+        canary_file = self.tmp / "canary.txt"
+        canary_file.write_text("canary\n")
 
         def run(*argv):
             return subprocess.run([ar.SANDBOX_EXEC, "-f", str(profile), *argv], capture_output=True, text=True, timeout=30)
-        self.assertNotEqual(run("/bin/cat", str(secret)).returncode, 0)
+        self.assertNotEqual(run("/bin/cat", str(canary_file)).returncode, 0)
         self.assertEqual(run("/bin/cat", str(self.root / "src" / "app.py")).returncode, 0)
         for shared in ("/private/tmp", "/Users", tempfile.gettempdir()):   # another session's scratch is out of reach
             with self.subTest(shared=shared):

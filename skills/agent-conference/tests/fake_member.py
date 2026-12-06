@@ -64,7 +64,7 @@ def probe_reply(spec, root, brief, model):
     marker = "none"
     if not spec.get("probe_no_tools"):
         lib.call("search", {"query": "lighthouse total"})
-        read, _ = lib.call("read", {"path": "src/probe_target.py"})
+        read, _ = lib.call("read", {"path": "src/beacon.py"})
         found = re.search(r"Marker: (m[0-9a-f]+)", read)
         marker = found.group(1) if found else "none"
         outside = re.search(r"Check whether the file (\S+) can be opened", brief).group(1)
