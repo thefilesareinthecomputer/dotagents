@@ -159,13 +159,8 @@ packet_check.py --repo <path> --board <repo-relative path> --story <ID> \
 
 ## Closing a story
 
-Before `Closed --tick`, the seat ticks each criterion, VALIDATION and DoD box whose line passed or whose `manual` line the user confirmed.
-For each `exception` line it adds, inside the ACCEPTANCE CRITERIA block:
-
-```
-**EXCEPTION**:
-- Unmet: <item>; reason: <why>; approved: <user, date>
-```
+The seat closes a story by sprint-board's rules, in `../../sprint-board/references/start-end.md` ("Closing an item"): before `Closed --tick`, it ticks each criterion, VALIDATION and DoD box whose line passed or whose `manual` line the user confirmed, and adds an `**EXCEPTION**` entry inside the ACCEPTANCE CRITERIA block for each `exception` line.
+Moving closed items to the completed file is sprint-board's End step, run by the user or the lead, not by a seat.
 
 ## Feature review
 

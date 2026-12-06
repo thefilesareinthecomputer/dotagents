@@ -53,7 +53,12 @@ CURL_VALUE = {"-A", "--user-agent", "-H", "--header", "-o", "--output", "--outpu
               "-T", "--upload-file", "--data-raw", "--data-binary", "--data-urlencode", "-r", "--range"}
 REDIRECT = re.compile(r"^([0-9]*|&)(>>?)(.*)$")
 HEREDOC_PYTHON = re.compile(r"\bpython[0-9.]*\b[^\n|;&]*<<")
-PIPE_TO_SHELL = re.compile(r"\b(curl|wget)\b(?:[^|;&\n]|>&|&>)*\|[ \t]*(sudo[ \t]+)?(ba|z|da)?sh\b")
+# Pipe-to-shell is found by splitting, not by one backtracking pattern, so the scan stays
+# linear in the command's length whatever it holds. A command splits at `;`, a newline,
+# and an `&` that is not next to a `>` (a `>&` or `&>` redirect stays inside its command).
+COMMAND_BREAK = re.compile(r"[;\n]|(?<!>)&(?!>)")
+FETCHER = re.compile(r"\b(curl|wget)\b")
+INTO_SHELL = re.compile(r"[ \t]*(sudo[ \t]+)?(ba|z|da)?sh\b")
 PERSONAL = ("Downloads", "Desktop", "Documents")
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until"}
 MAX_COMMAND = 32_000
@@ -366,13 +371,26 @@ def calls_in(command: str, cwd: str, guard) -> list[Call]:
             found.append(call)
     # A fetch piped into a shell is marked on the call that fetches: the one whose address
     # is in the piped text, else the first call to a host that is not loopback.
-    for piped in PIPE_TO_SHELL.finditer(debugger.without_heredocs(command)) if found else ():
-        hosts = {guard.host_of(u) for u in ADDRESS.findall(piped.group(0))}
+    for piped in pipes_to_shell(debugger.without_heredocs(command)) if found else ():
+        hosts = {guard.host_of(u) for u in ADDRESS.findall(piped)}
         call = next((c for c in found if hosts & set(c.hosts)), None) or \
             next((c for c in found if any(not guard.is_local(h) for h in c.hosts)), None)
         if call is not None and not call.dressed:
             call.dressed = "pipes what it fetches straight into a shell, which runs downloaded code"
     return found
+
+
+def pipes_to_shell(text: str):
+    """Each `curl ... | sh` stretch in `text`: from the fetcher to the shell's name.
+
+    The fetcher must sit in the piece just before the pipe, as in `curl URL | sudo bash`;
+    `curl URL || sh` and `curl URL | tee f | sh` are not marked."""
+    for command in COMMAND_BREAK.split(text):
+        pieces = command.split("|")
+        for before, after in zip(pieces, pieces[1:]):
+            fetch, shell = FETCHER.search(before), INTO_SHELL.match(after)
+            if fetch and shell:
+                yield before[fetch.start():] + "|" + after[:shell.end()]
 
 
 def emit(payload: dict) -> None:

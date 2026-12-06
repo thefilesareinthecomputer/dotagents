@@ -1,6 +1,14 @@
 # Trigger eval notes
 
-## Expected score: 6/16 (waived 2026-08-07)
+## Current score: 14/21 (trigger_eval.py, 2026-12-05)
+
+Measured with `trigger_ab.py` when the description gained the Start and End triggers:
+14/21 on both the old and new descriptions at one run per case. The four cases that
+flipped were rerun at three runs each: the new description passed all four (both
+board-closing cases 3/3), the old one none. The 2026-08-07 waiver below came from the
+plugin's `run_eval.py` and is kept as history.
+
+## Earlier score: 6/16 (waived 2026-08-07)
 
 The ten failing positives all name an existing board file. They are expected to
 fail and should not be chased.

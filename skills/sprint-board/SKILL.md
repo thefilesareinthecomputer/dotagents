@@ -8,9 +8,11 @@ description: >-
   backlog; when handed a part-built or blank-template board to complete, repair,
   sequence or audit; when stories lack acceptance criteria or sizing and need
   them challenged; when a milestone needs dependency-ordered sequencing; or when
-  an item is too big for one iteration and needs splitting. A repo's own
-  tasks/plan.md and todo.md are working docs, not boards, and stay with their
-  own skills. Also on /sprint-board.
+  an item is too big for one iteration and needs splitting. Also works a
+  board's stories - when the user wants to start stories, or validate and
+  close stories or a sprint, walking each story's acceptance criteria with
+  them and moving closed items to the completed file. A repo's tasks/plan.md
+  and todo.md are working docs, not boards. Also on /sprint-board.
 ---
 
 # sprint-board
@@ -19,11 +21,12 @@ Turns a goal, a codebase, a product idea or a half-drafted board into a
 sequenced backlog of epics, features and stories written into the user's own
 template, ready to copy into a tracker.
 
-## The five modes
+## The modes
 
 Identify the mode before doing anything. Greenfield, Partial and Maintenance
 differ at Step 1 only; Audit is a different job, and Roadmap runs the procedure
-in four gated stages.
+in four gated stages. Start and End work an existing board's stories rather than
+plan it, and follow `references/start-end.md` instead of the Procedure below.
 
 | Mode | Trigger | Step 1 becomes |
 |---|---|---|
@@ -32,6 +35,8 @@ in four gated stages.
 | **Maintenance** | A vault or repo where these files are the standing record | Reconcile: diff the board against the current end state |
 | **Audit** | Validate, fact-check, proofread or review a board without extending it | Skip to Step 7 |
 | **Roadmap** | `/sprint-board roadmap`, or a product roadmap to plan | Lock the roadmap first - see [Roadmap mode](#roadmap-mode) |
+| **Start** | `/sprint-board start`, or beginning work on a board's stories | Stamp the chosen stories Active and plan them in the agent's working notes |
+| **End** | `/sprint-board end`, or validating and closing stories | Walk each story's boxes with the user, close it, and move closed items to the completed file |
 
 **Audit writes no new items.** Asked to check, validate, fact-check or proofread,
 run `board_lint.py`, then `references/audit.md`, then - if a grounding source is
@@ -73,7 +78,7 @@ consistently follows some other established structure of its own, mirror it and
 say so - but never infer a convention from items that are themselves
 half-finished.
 
-**A team's own published story standard outranks these templates.** Where the organisation has written down what a story looks like - an anatomy document, a Definition of Done, a refinement guide - that document supplies the field names, the section order and the budgets, and this skill supplies the discipline. Adopt their vocabulary rather than translating it into ours, because a board written in a vocabulary the team does not use reads as an outsider's artifact regardless of its quality. The non-negotiables below still apply, since they are properties of a workable story rather than of any one house style. Ask for the standard before assuming there is none.
+**A team's own published story standard outranks these templates.** Where the organization has written down what a story looks like - an anatomy document, a Definition of Done, a refinement guide - that document supplies the field names, the section order and the budgets, and this skill supplies the discipline. Adopt their vocabulary rather than translating it into ours, because a board written in a vocabulary the team does not use reads as an outsider's artifact regardless of its quality. The non-negotiables below still apply, since they are properties of a workable story rather than of any one house style. Ask for the standard before assuming there is none.
 
 **Stories are 1 to 3 points and close in 1 to 2 days.** This is a hard ceiling,
 not a guideline. A story that cannot plausibly finish in two days is a feature
@@ -113,7 +118,9 @@ of one value (`state-variant`), a one-off beside a value covering ten or more
 (`state-box-disagree`, asked as a question). The templates do not gain the line.
 Stories carry an empty `**COMMENTS**` block, their append-only working record, and a
 State change goes through `scripts/board_state.py` so each move is stamped there
-(usage and rules in `references/anatomy.md`, Story template).
+(usage and rules in `references/anatomy.md`, Story template). A closed item leaves
+the board through `scripts/board_graduate.py`, which moves it to the completed file
+unchanged apart from one closing line (`references/start-end.md`).
 
 **An item closes against its own boxes, or records why not.** A ticked title with
 a Definition of Done box still open is `done-without-exception`, an error, unless
@@ -376,7 +383,8 @@ go top down so earlier items are in context when later ones are written; a
 story's Development Approach should name the artifact an earlier story produced.
 
 Beyond roughly three features, and only where the user has allowed delegation,
-fan out instead. See [Fanning out by feature](#fanning-out-by-feature).
+fan out instead, by feature, per `references/fan-out.md`: freeze the spine first,
+brief each agent with its feature only, and have it return text, never write the file.
 
 ### 7. Audit before handoff
 
@@ -467,47 +475,6 @@ are:
 Recommend the first, present the arithmetic behind all three, and say plainly
 that a smaller written set is a delivery choice rather than a smaller epic.
 
-## Fanning out by feature
-
-The feature is the fan-out seam. Stories inside one feature share a purpose, an
-owner, acceptance criteria and the requirement that they not overlap each other,
-so an agent holding one story is blind to exactly the context that keeps its
-siblings coherent. Features are where real independence starts.
-
-The gain is mostly context, not wall-clock. A per-feature agent grounds in only
-the slice of the source its feature touches, which keeps the expensive read out
-of the main context entirely.
-
-**The spine must be frozen first.** Steps 4 and 5 produce every ID, title,
-parent, dependency and position across the whole board, and the user has
-approved it. Without that, agents invent IDs, claim each other's scope, and
-write dependency lines pointing at items that never existed.
-
-**Each agent receives**, and nothing more:
-
-- The full approved spine, every item, so it can reference siblings by real ID.
-- Its own feature and that feature's stories, named as the only items to author.
-- The parent epic's body verbatim, as the contract to satisfy.
-- `references/anatomy.md`, which carries the templates and the field rules.
-- The identifier glossary from Step 2.
-- The area of the grounding source its feature touches.
-
-**Each agent returns block bodies as text and never touches the file.** Parallel
-writes to one document corrupt it and break the ID guarantees. Assembly and
-normalization stay in the main context.
-
-**Batch by epic, and stop after the first one.** Once the spine is frozen,
-features across epics are already independent, so batching is a review cadence
-rather than a concurrency limit. Reviewing the first epic's returns catches a
-systemic problem - grounding too shallow, stories sized wrong, register off -
-after a handful of features instead of after twenty. When the first epic comes
-back clean, the remaining epics can run without a stop between each.
-
-**Do not fan out** below three features, or where features are coupled tightly
-enough that a decision in one rewrites another - a shared contract or data model
-being settled across several features at once. Coordination then costs more than
-the parallelism returns, and serial authoring is the better call.
-
 ## Editing an existing file
 
 Targeted `Edit` calls against the blocks that change. Never regenerate the whole
@@ -528,6 +495,11 @@ into the right slot, not to delete and rewrite it.
   splitting tests; vertical slicing; INVEST; sequencing heuristics.
 - `references/audit.md` - the defect catalogue for inherited boards, the closeout
   defects `--status` surfaces, and the pre-handoff checklist.
+- `references/start-end.md` - Start and End: picking up stories, closing them
+  against their boxes with the user, the EXCEPTION form, and moving closed items to
+  the completed file with `scripts/board_graduate.py`.
+- `references/fan-out.md` - fanning Step 6 out by feature: when not to, what each
+  agent receives and returns, and batching by epic.
 - `references/grounding.md` - the source kinds (repo, docs, knowledge graph, MCP
   server, live system, user), how to survey each, the four baseline questions
   they must answer, and the inventory plus glossary the survey produces.

@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import uuid
 from pathlib import Path
 
@@ -172,6 +173,38 @@ class CloseTests(Base):
                 "print('returned')\n")
         p = subprocess.run([PY, "-c", body], capture_output=True, text=True, timeout=30)
         self.assertEqual(p.stdout.strip(), "returned", p.stderr)
+
+    def test_a_group_of_only_unreaped_zombies_counts_as_gone(self):
+        # Linux lets killpg(pgid, 0) succeed on such a group, which made every stop
+        # wait out its whole window before the caller could reap the watchdog.
+        done = subprocess.Popen([PY, "-c", "pass"], start_new_session=True)
+        self.addCleanup(done.wait)
+        live = subprocess.Popen([PY, "-c", SLEEPER, self.token], start_new_session=True)
+        self.addCleanup(live.wait)
+        self.addCleanup(live.kill)
+
+        def zombie():
+            out = subprocess.run(["/bin/ps", "-o", "stat=", "-p", str(done.pid)],
+                                 capture_output=True, text=True, timeout=5).stdout.strip()
+            return out.startswith("Z")
+        self.assertTrue(wait_for(zombie), "the finished child never became a zombie")
+        self.assertFalse(procguard._group_alive(done.pid))
+        self.assertTrue(procguard._group_alive(live.pid))
+
+    def test_a_listing_that_cannot_be_trusted_counts_the_group_as_alive(self):
+        me = str(os.getpid())
+        cases = {
+            "ps failed": (1, ""),
+            "listing leaves out this process": (0, "1 1 S\n"),
+            "member row with no stat column": (0, f"{me} {me} S\n4242 4242\n"),
+        }
+        for name, (rc, out) in cases.items():
+            fake = subprocess.CompletedProcess([], rc, stdout=out, stderr="")
+            with unittest.mock.patch.object(procguard.subprocess, "run", return_value=fake):
+                self.assertTrue(procguard._running_in_group(4242), name)
+        fake = subprocess.CompletedProcess([], 0, stdout=f"{me} {me} S\n4242 4242 Z\n", stderr="")
+        with unittest.mock.patch.object(procguard.subprocess, "run", return_value=fake):
+            self.assertFalse(procguard._running_in_group(4242))
 
     def test_stopping_a_finished_group_signals_nothing(self):
         p = subprocess.Popen([PY, "-c", "pass"], start_new_session=True)

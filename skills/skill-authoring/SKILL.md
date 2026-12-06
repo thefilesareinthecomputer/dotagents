@@ -366,7 +366,13 @@ to find them and the fix for each. `python3 tests/run_all.py` runs every suite.
 
 Scripts have no silent failure: a path that fails, skips work, matches nothing
 or falls back says so on stderr and exits nonzero, and a refusal names what to
-do instead (`cli-design` section 5).
+do instead (`cli-design` section 5). The skill's own text says what the operator
+does on each exit code of every script it tells them to run: which refusals an
+edit fixes and earn one retry, which go to the user, and which mean rerun.
+
+Tests, fixtures, evals and examples use invented stand-ins for people: a role
+such as `example-user` or `reviewer-a`, never a person's name, a common first
+name included, since a names check cannot tell an example from a real person.
 
 Tests are written against the behavior the code should have. When a test fails,
 decide which is wrong before editing either - a test encoding a mistaken

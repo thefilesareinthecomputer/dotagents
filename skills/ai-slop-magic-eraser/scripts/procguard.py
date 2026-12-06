@@ -213,13 +213,34 @@ def _forget(proc: subprocess.Popen) -> None:
 def _group_alive(pgid: int) -> bool:
     try:
         os.killpg(pgid, 0)
-        return True
     except ProcessLookupError:
         return False
     except PermissionError:
         # macOS answers EPERM for a group whose members have all exited but are
         # not reaped yet: nothing in it can run, so it counts as gone.
         return False
+    # Linux answers that same group as alive, so a stop would wait out its whole
+    # window on a watchdog the caller has not reaped yet. Only a member that can
+    # still run counts.
+    return _running_in_group(pgid)
+
+
+def _running_in_group(pgid: int) -> bool:
+    """True when a non-zombie process is in group `pgid`, or when ps cannot say:
+    a stop that cannot tell runs its window out and ends in SIGKILL."""
+    try:
+        done = subprocess.run(["/bin/ps", "-A", "-o", "pid=,pgid=,stat="], capture_output=True,
+                              stdin=subprocess.DEVNULL, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    rows = [line.split() for line in done.stdout.splitlines()]
+    # A failed or partial listing cannot say the group is gone: it must at least show us.
+    if done.returncode != 0 or not any(row and row[0] == str(os.getpid()) for row in rows):
+        return True
+    for row in rows:
+        if len(row) >= 2 and row[1] == str(pgid) and (len(row) < 3 or not row[2].startswith("Z")):
+            return True
+    return False
 
 
 atexit.register(stop_all)

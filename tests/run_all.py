@@ -39,7 +39,8 @@ SCRIPT_SUITES = {
     "skills/agent-mail/tests": (["bash", "run.sh"], "."),
     "skills/obsidian/tests": ([sys.executable, "test_skill.py"], "."),
 }
-PYTEST_SUITES = {"app/tests": "app"}   # name -> project folder holding .venv
+# uv projects run by their own .venv's pytest: suite name -> project folder. None today.
+PYTEST_SUITES: dict[str, str] = {}
 BUDGET_S = 60.0
 TAIL_LINES = 30
 NAMED_MAX = 50
@@ -172,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="suites run at once (default: half the CPUs)")
     ap.add_argument("--timeout", type=float, default=900.0, help="seconds before a suite is stopped (default 900)")
     ap.add_argument("--skip-missing", action="store_true",
-                    help="report a suite whose runtime is missing (app/.venv) as SKIP instead of FAIL")
+                    help="report a suite whose runtime is missing (a uv project's .venv) as SKIP instead of FAIL")
     ap.add_argument("--failures-only", action="store_true",
                     help="print only failing and skipped suites, their tails and the totals; every suite's "
                          "full output goes to a log file whose path is printed (no progress lines)")

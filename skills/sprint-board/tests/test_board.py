@@ -15,6 +15,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+import board_graduate  # noqa: E402
 import board_lint  # noqa: E402
 import board_query  # noqa: E402
 import board_scaffold  # noqa: E402
@@ -894,11 +895,22 @@ class TestBoardState(unittest.TestCase):
         out, _ = board_state.set_state(WORKED, "nnnn03", "Active", "seat-a", T1)
         self.assertIn("- State: Active\n", out)
 
-    def test_resetting_the_current_state_is_byte_identical(self):
-        out, changed = board_state.set_state(WORKED, "STORY-NNNN03", "New", "seat-a", T1,
-                                             tick=True)
+    def test_resetting_the_current_state_records_nothing_but_still_applies_a_tick(self):
+        out, changed = board_state.set_state(WORKED, "STORY-NNNN03", "New", "seat-a", T1)
         self.assertFalse(changed)
         self.assertEqual(out, WORKED)
+        resolved = with_comments(with_states(
+            tick_all_boxes(CLEAN_BOARD, "### STORY-NNNN03", "### STORY-NNNN04"),
+            {"STORY-NNNN03": "Closed"}), "STORY-NNNN03", "")
+        ticked, changed = board_state.set_state(resolved, "STORY-NNNN03", "Closed", "seat-a", T1,
+                                                tick=True)
+        self.assertTrue(changed)
+        self.assertIn("- [x] Record scheduler job outcomes", ticked)
+        self.assertEqual(comments_of(ticked, "STORY-NNNN03"), [])
+        again, changed = board_state.set_state(ticked, "STORY-NNNN03", "Closed", "seat-a", T1,
+                                               tick=True)
+        self.assertFalse(changed)
+        self.assertEqual(again, ticked)
 
     def test_first_state_records_none_and_adds_the_state_line(self):
         board = with_comments(CLEAN_BOARD, "STORY-NNNN03", "")
@@ -1439,6 +1451,121 @@ class TestCli(unittest.TestCase):
             payload = json.loads(proc.stdout)
             codes = {f["code"] for f in payload["findings"] if f["severity"] == "error"}
             self.assertEqual(codes, {"template-residue"})
+
+
+COMPLETED = """---
+type: user_story
+---
+
+# USER-STORIES-COMPLETED
+
+Finished work.
+
+---
+# SWEEP-IN
+
+Items cut from the live board as they close, newest first.
+
+---
+# SORTED
+
+The record of completed work.
+"""
+
+
+def ticked(text, *refs):
+    """Tick the title box of each ref."""
+    for ref in refs:
+        head, rest = text.split(f"{ref}\n", 1)
+        text = head + f"{ref}\n" + rest.replace("- [ ] ", "- [x] ", 1)
+    return text
+
+
+class TestBoardGraduate(unittest.TestCase):
+    """board_graduate moves closed items, with everything under them, to SWEEP-IN unchanged."""
+
+    def graduate(self, board, refs, state=None, completed=COMPLETED):
+        return board_graduate.graduate(board, completed, refs, "seat-a", "delivered", T1, state)
+
+    def test_a_closed_feature_moves_with_its_stories_and_the_board_still_lints(self):
+        board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        new_board, new_completed, moved = self.graduate(board, ["FEATURE-NNNN02"])
+
+        self.assertEqual(moved, ["FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04"])
+        self.assertNotIn("FEATURE-NNNN02", new_board)
+        self.assertTrue(new_board.rstrip().endswith("````"), new_board[-60:])  # no dangling rule
+        self.assertEqual([i.ref for i in board_lint.parse(new_board)[0]], ["EPIC-NNNN01"])
+        sweep = new_completed.split("# SWEEP-IN", 1)[1].split("# SORTED", 1)[0]
+        story = board.split("### STORY-NNNN03\n", 1)[1].split("\n---\n", 1)[0]
+        self.assertIn("### STORY-NNNN03\n" + story, sweep)  # body exactly as written
+        self.assertEqual(sweep.count("- Graduated 2026-01-01 by seat-a: delivered"), 3)
+        self.assertLess(sweep.index("Items cut"), sweep.index("## FEATURE-NNNN02"))
+
+    def test_a_story_its_feature_still_names_cannot_move_alone(self):
+        board = ticked(CLEAN_BOARD, "STORY-NNNN03", "STORY-NNNN04")
+        with self.assertRaisesRegex(board_graduate.GraduateError, "criterion-misrouted"):
+            self.graduate(board, ["STORY-NNNN04"])
+
+    def test_an_unticked_item_is_refused_and_named(self):
+        board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03")
+        with self.assertRaisesRegex(board_graduate.GraduateError, "STORY-NNNN04 not ticked"):
+            self.graduate(board, ["FEATURE-NNNN02"])
+
+    def test_state_selects_items_and_matching_nothing_is_refused(self):
+        board = ticked(with_states(CLEAN_BOARD, {"FEATURE-NNNN02": "Closed"}),
+                       "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        self.assertEqual(self.graduate(board, [], state="Closed")[2],
+                         ["FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04"])
+        with self.assertRaisesRegex(board_graduate.GraduateError, "no item has State 'Done'"):
+            self.graduate(board, [], state="Done")
+        with self.assertRaisesRegex(board_state.StateError, "--state"):  # unset shell variable
+            self.graduate(board, [], state=" ")
+
+    def test_a_subheading_inside_a_story_moves_with_it(self):
+        board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        head, rest = board.split("### STORY-NNNN03\n", 1)
+        body, tail = rest.split("\n---\n", 1)
+        board = head + "### STORY-NNNN03\n" + body + "\n\n#### Notes\n\nkeep me\n\n---\n" + tail
+        new_board, new_completed, _ = self.graduate(board, ["FEATURE-NNNN02"])
+        self.assertNotIn("keep me", new_board)
+        self.assertLess(new_completed.index("### STORY-NNNN03"), new_completed.index("keep me"))
+        self.assertLess(new_completed.index("keep me"), new_completed.index("### STORY-NNNN04"))
+
+    def test_sweep_in_inside_a_fence_is_skipped_and_two_real_ones_are_refused(self):
+        board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        fenced = COMPLETED.replace("Finished work.\n", "Finished work.\n\n```\n# SWEEP-IN\n```\n")
+        new_completed = self.graduate(board, ["FEATURE-NNNN02"], completed=fenced)[1]
+        self.assertLess(new_completed.index("Items cut"), new_completed.index("## FEATURE-NNNN02"))
+        with self.assertRaisesRegex(board_graduate.GraduateError, "2 `# SWEEP-IN` headings"):
+            self.graduate(board, ["FEATURE-NNNN02"], completed=COMPLETED + "\n# SWEEP-IN\n")
+
+    def test_printed_refs_escape_control_characters(self):
+        self.assertEqual(board_graduate.shown("STORY-\x1b[2J1"), "STORY-\\x1b[2J1")
+
+    def test_an_unknown_ref_or_a_completed_file_without_sweep_in_is_refused(self):
+        board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        with self.assertRaisesRegex(board_graduate.GraduateError, "STORY-NNNN99 is not on the board"):
+            self.graduate(board, ["STORY-NNNN99"])
+        with self.assertRaisesRegex(board_graduate.GraduateError, "no `# SWEEP-IN` section"):
+            self.graduate(board, ["FEATURE-NNNN02"], completed="# COMPLETED\n")
+
+    def test_the_cli_moves_once_then_refuses_with_both_files_unchanged(self):
+        board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        with tempfile.TemporaryDirectory() as tmp:
+            b, c = Path(tmp) / "user-stories.md", Path(tmp) / "user-stories-completed.md"
+            b.write_text(board, encoding="utf-8")
+            c.write_text(COMPLETED, encoding="utf-8")
+            run = lambda: subprocess.run(  # noqa: E731
+                [sys.executable, str(SCRIPTS / "board_graduate.py"), str(b), str(c), "FEATURE-NNNN02",
+                 "--by", "seat-a"], capture_output=True, text=True, timeout=30)
+            first = run()
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertIn("moved 3", first.stdout)
+            after = (b.read_bytes(), c.read_bytes())
+            second = run()
+            self.assertEqual(second.returncode, 1)
+            self.assertIn("FEATURE-NNNN02 is not on the board", second.stderr)
+            self.assertEqual((b.read_bytes(), c.read_bytes()), after)
 
 
 if __name__ == "__main__":
