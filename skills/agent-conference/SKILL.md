@@ -138,7 +138,17 @@ is a full interview:
 
    `bundle` prints the tokens per file and per inline seat for stages 1 and 2, flags
    an inline set too big for the panel, and flags whole files over 300 lines as
-   excerpt candidates. Query the staged graph
+   excerpt candidates. It also lists each file's source repo and its visibility (GitHub's,
+   through `gh`). A file is public only when its repo is public and the file is committed,
+   unchanged since, and pushed; a local-only repo, or one whose visibility cannot be read,
+   counts as not public. Every seat sends what it reads to its vendor, so:
+   - Read each file from outside the review target for what it says about the user's
+     systems (network, daemons, privileges, where secrets live), not only for identifiers.
+   - A file from a repo that is neither the target nor public is FLAGGED. Ask the user
+     about each one; on their yes set `"private_ok": true` on its entry (or drop it). `run`
+     refuses until then, from the bundle's trusted record, so editing `visibility` does not
+     clear a flag.
+   Query the staged graph
    (`kg.py search <dir>/copies/stage "..."`), give every entry a reason, narrow
    ranges and mark the inline set in the manifest, run `bundle --refresh <dir>`, and
    show the user that report.
@@ -326,7 +336,12 @@ sleeping laptop stalls the vendors' connections.
   panel and takes none of these flags. `--brainstorm` adds the closing idea round
   (below) to any panel. A claude seat may set `fallback` (a model name the CLI answers with when the
   seat's model is unavailable, recorded in `model_effective`); with none, an unavailable
-  model fails the seat. A seat may also set `window` (the model's context window in tokens). Windows
+  model fails the seat. A seat may set `max_tool_calls`, its library tool budget per call
+  (agent-review's `--max-tool-calls`): once it is spent only `write` runs, so the seat writes its
+  answer from what it has read. Each tool turn re-sends the whole conversation, so set it on a seat
+  whose plan has a usage limit. Every stage line shows the input tokens a seat spent, and the run's
+  last lines and `run.json` (`input_tokens`) give each seat's total.
+  A seat may also set `window` (the model's context window in tokens). Windows
   come from real sources only: the harness's report, Anthropic's models page for Claude,
   then that seat key; with none the window is `unknown`, the stage line says `window
   unknown` and the size pre-check is skipped. Effort levels are per model, read from its

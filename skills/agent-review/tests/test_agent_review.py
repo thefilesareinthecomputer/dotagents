@@ -776,6 +776,27 @@ class TestEffortLevels(unittest.TestCase):
                 self.assertIn("levels low, high (agent models)" if harness == "cursor" else "levels unknown", buf.getvalue())
 
 
+class TestInputTokens(unittest.TestCase):
+    """Each harness's usage, in the shapes recorded from real runs, read as input tokens spent."""
+
+    def test_each_harness_shape_and_what_is_unknown(self):
+        copilot = {"modelMetrics": {"m": {"usage": {"inputTokens": 1778236, "cacheReadTokens": 1557504}}}}
+        cases = [("claude", {"input_tokens": 2, "cache_creation_input_tokens": 20514, "cache_read_input_tokens": 100}, 20616),
+                 ("codex", {"input_tokens": 25342, "cached_input_tokens": 12160}, 25342),     # cached is part of it
+                 ("cursor", {"inputTokens": 12646, "cacheReadTokens": 5888}, 12646),
+                 ("antigravity", {"input_tokens": 18718, "cache_read_tokens": 0}, 18718),
+                 ("ollama", {"prompt_eval_count": 9741}, 9741),
+                 ("ollama", {"prompt_eval_count": 9741, "prompt_eval_total": 52000}, 52000),  # a tool loop's sum
+                 ("copilot", copilot, 1778236),
+                 ("copilot", {"modelMetrics": {"m": {"usage": {}}}}, None),
+                 ("claude", {"cache_read_input_tokens": 5}, None), ("codex", {"input_tokens": True}, None),
+                 ("codex", None, None), ("user", {"input_tokens": 1}, None)]
+        for harness, usage, want in cases:
+            with self.subTest(harness=harness, usage=usage):
+                self.assertEqual(ar.input_tokens(harness, usage), want)
+        self.assertEqual([ar.tokens_text(n) for n in (2_290_000, 12_646, 840, None)], ["2.29M", "12.6K", "840", "unknown"])
+
+
 class TestJsonBlocks(unittest.TestCase):
     def test_key_picks_the_block_even_when_a_summary_block_follows(self):
         text = ('x\n```json\n{"ranking": ["B", "A"], "rationale": {}}\n```\n'
@@ -1047,10 +1068,13 @@ class TestOneShotRunners(Base):
         (self.src / "pkg" / "b.py").write_text("x = 1\n")
 
     def run_one(self, harness, extra=(), responses=None):
+        # --no-sanitize: these cases are about the runners (argv, stdin, cwd, parsing); sanitizing
+        # started two processes per run, and TestSanitizedStage covers that path
         env_responses = {self.CLI[harness]: responses or {}}
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(env_responses))
         args = [*RUN, "run", "--harness", harness, "--brief", str(self.brief), "--out", str(self.out),
-                "--file", str(self.src / "pkg" / "a.py"), "--file", str(self.src / "pkg" / "b.py"), *extra]
+                "--file", str(self.src / "pkg" / "a.py"), "--file", str(self.src / "pkg" / "b.py"), "--no-sanitize",
+                *extra]
         return run_cli(args, env=env, text=True, capture_output=True, timeout=120)
 
     def test_every_harness_gets_the_inlined_files_no_tool_grant_and_an_empty_cwd(self):
@@ -2080,11 +2104,14 @@ class TestLibraryReview(Base):
         record = json.loads(next((self.tmp / "state" / "library-probes").glob("codex-*.json")).read_text())
         self.assertEqual((record["passed"], record["tools_used"]), (True, ["read", "search", "write"]))
         self.assertIn("holds (passed", self.probe().stdout)              # not called again
-        r = self.run_review(extra=["--library"])
+        r = self.run_review(extra=["--library", "--max-tool-calls", "5"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("2 files in a library", r.stdout)
+        self.assertIn("  [input 100 tokens]\n", r.stdout)               # the fake reports 100 input tokens
         run = json.loads((self.out / "run.json").read_text())
         self.assertEqual((run["library"]["reply_source"], run["library"]["tool_calls"]), ("file", 2))
+        self.assertEqual((run["library"]["max_calls"], run["library"]["budget_spent"], run["input_tokens"]),
+                         (5, False, 100))
         self.assertEqual(Path(run["review"]).read_text(),
                          "Library review from codex on gpt-6-astra: the library lists 1 Python file(s).\n")
         lib = self.out / "library"
@@ -2107,6 +2134,12 @@ class TestLibraryReview(Base):
         r = self.run_review(extra=["--library"])
         self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
         self.assertIn("names _conference/answers/A.md, which its library does not hold", r.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_a_tool_budget_needs_library_mode(self):
+        r = self.run_review(extra=["--max-tool-calls", "20"])
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--max-tool-calls is a library budget: it needs --library and a count of at least 1", r.stderr)
         self.assertFalse(self.out.exists())
 
     def test_a_harness_without_a_library_route_is_refused(self):

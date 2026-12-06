@@ -25,6 +25,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -189,6 +190,74 @@ def check_unknown_sub(report, run, subs):
                    "an unknown subcommand is refused without listing the valid ones", "errors")
 
 
+def sub_listed(help_text, sub):
+    """True when the top-level help lists `sub` with a description on its line: the name, then two
+    or more spaces or a dash or colon, then words. A bare `{a,b}` choice list does not count."""
+    # [ \t] rather than \s: a line-start \s* spans newlines, and blank-line runs made the match quadratic
+    pattern = (r"(?m)^[ \t]*(?:[-*][ \t]+)?`?%s`?(?:[ \t]*,[ \t]*[\w-]+)*(?:[ \t]{2,}|[ \t]+[-:][ \t]+|:[ \t]+)\S"
+               % re.escape(sub))
+    return re.search(pattern, help_text) is not None
+
+
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+
+
+def sandbox_profile(tmp):
+    """A Seatbelt profile with no network and no file writes outside `tmp` and the terminal devices."""
+    quoted = tmp.replace("\\", "\\\\").replace('"', '\\"')
+    return ("(version 1)\n(allow default)\n(deny network-outbound)\n(deny network-bind)\n(deny file-write*)\n"
+            '(allow file-write* (subpath "%s") (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper") '
+            '(regex #"^/dev/ttys[0-9]+$"))\n' % quoted)
+
+
+def check_side_effects(report, command, calls, timeout, env):
+    """Run each help call again with no network and no file writes outside a scratch folder: help that
+    then fails was doing work, such as writing a cache or config, or reaching a server."""
+    if not os.path.exists(SANDBOX_EXEC):
+        report.add("help-side-effects", SKIP, "no sandbox-exec here (macOS only); help side effects not checked", "help")
+        return
+    runnable = [(args, base) for args, base in calls if not base.timed_out and base.code == 0]
+    if not runnable:   # a failing help is reported already, and says nothing new here
+        report.add("help-side-effects", SKIP, "no help call returned 0, so none was run in the sandbox", "help")
+        return
+    tmp = tempfile.mkdtemp(prefix="cli-probe-sandbox-")
+    try:
+        profile = sandbox_profile(os.path.realpath(tmp))
+        boxed_env = dict(env, TMPDIR=tmp + os.sep)
+        for args, _ in runnable:
+            shown = " ".join(args)
+            run = call([SANDBOX_EXEC, "-p", profile] + command + args, timeout, boxed_env)
+            # "direct": the profile denies file writes and the network, not a write a daemon makes on its behalf
+            if run.timed_out:
+                report.add("help-side-effects", FAIL, "`%s` did not return without network and direct file writes; "
+                                                      "help must not do work" % shown, "help")
+            elif run.code != 0:
+                report.add("help-side-effects", FAIL,
+                           "`%s` fails without network and direct file writes (exit %s: %s); help must not write "
+                           "files or reach the network" % (shown, run.code, first_line(run.err) or "no message"), "help")
+            else:
+                report.add("help-side-effects", PASS,
+                           "`%s` works with no network and no direct file writes" % shown, "help")
+    finally:
+        remove_scratch(report, tmp)
+
+
+def remove_scratch(report, tmp):
+    """Remove the sandbox's scratch folder; the probed program may leave it unreadable, so
+    permissions are opened first. A folder that will not go is a failed check, never a traceback."""
+    for here, dirs, _ in os.walk(tmp):
+        for d in dirs:
+            try:
+                os.chmod(os.path.join(here, d), 0o700)
+            except OSError:
+                pass   # reported below if the removal then fails
+    try:
+        shutil.rmtree(tmp)
+    except OSError as exc:
+        report.add("probe-cleanup", FAIL, "could not remove the scratch folder %s (%s); remove it by hand"
+                   % (tmp, exc), "robustness")
+
+
 def doc_name(command):
     """The word that marks a command line in the docs: the last word of
     COMMAND that is not a flag, without its folder, so `python3 scripts/tool.py`
@@ -263,7 +332,7 @@ def check_doc(report, doc, name, helps, subs=()):
             lines, os.path.basename(doc)), "consistency")
 
 
-def probe(command, timeout, subs, no_args, json_args, docs=()):
+def probe(command, timeout, subs, no_args, json_args, docs=(), sandbox=False):
     report = Report()
     env = dict(os.environ)
     env.pop("NO_COLOR", None)
@@ -272,6 +341,7 @@ def probe(command, timeout, subs, no_args, json_args, docs=()):
 
     # --help
     run = call(command + ["--help"], timeout, env)
+    help_calls = [(["--help"], run)]
     help_text = run.out
     help_returned = not run.timed_out
     if check_help(report, run, "", "--help"):
@@ -354,12 +424,23 @@ def probe(command, timeout, subs, no_args, json_args, docs=()):
     helps = [help_text] if help_returned else []
     for sub in subs:
         run = call(command + [sub, "--help"], timeout, env)
+        help_calls.append(([sub, "--help"], run))
         if check_help(report, run, sub, "--help"):
             report.add("sub-help", PASS, "`%s --help` exits 0 and writes plain text to stdout" % sub, "help")
         if not run.timed_out:
             helps.append(run.out)
+        if help_text.strip():
+            if sub_listed(help_text, sub):
+                report.add("sub-listed", PASS, "`%s` is listed in the help with what it does" % sub, "help")
+            else:
+                report.add("sub-listed", WARN, "the help does not list `%s` with a line on what it does; a caller "
+                                               "picks a subcommand from that list" % sub, "help")
     if subs:
         check_unknown_sub(report, call(command + [UNKNOWN_SUB, "--help"], timeout, env), subs)
+
+    # help with no network and no writes, opt-in
+    if sandbox:
+        check_side_effects(report, command, help_calls, timeout, env)
 
     # documentation, opt-in
     for doc in docs:
@@ -429,9 +510,10 @@ def build_parser():
             "  cli_probe.py --sub init --sub run -- python3 mytool.py\n"
             "  cli_probe.py --json --json-args 'list --json' -- mytool\n"
             "  cli_probe.py --sub plan --doc SKILL.md -- python3 scripts/tool.py\n"
+            "  cli_probe.py --sandbox --sub run -- mytool\n"
             "\n"
             "Only --help, -h, --version and one unknown flag are run unless --sub,\n"
-            "--no-args or --json-args ask for more. Exit 0: no failures. Exit 1: a\n"
+            "--no-args, --json-args or --sandbox ask for more. Exit 0: no failures. Exit 1: a\n"
             "failure, or a warning with --strict. Exit 2: bad arguments to the probe."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -448,6 +530,9 @@ def build_parser():
                         help="also run COMMAND exactly as given after `--` (that call must be safe)")
     parser.add_argument("--json-args", metavar="ARGS",
                         help="also run COMMAND with ARGS and require JSON or JSON Lines on stdout")
+    parser.add_argument("--sandbox", action="store_true",
+                        help="also run each help call with no network and no file writes outside a scratch folder "
+                             "(macOS sandbox-exec); help that then fails was doing work")
     parser.add_argument("--doc", action="append", default=[], metavar="PATH",
                         help="check that every long flag the command lines in PATH pass to the program "
                              "appears in its help (or a --sub help); repeat for more")
@@ -480,7 +565,7 @@ def main(argv=None):
             parser.error("--json-args: %s" % exc)
     procguard.install_signal_handlers()
     try:
-        report = probe(command, args.timeout, args.sub, args.no_args, json_args, args.doc)
+        report = probe(command, args.timeout, args.sub, args.no_args, json_args, args.doc, args.sandbox)
     except SystemExit2 as exc:
         sys.stderr.write("cli_probe.py: %s\n" % exc)
         return 2

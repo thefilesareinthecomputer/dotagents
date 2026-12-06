@@ -225,6 +225,34 @@ class TestWrites(unittest.TestCase):
         res = json.loads(self.lib.call("read", {"path": "_conference/work/notes.md"})[0])
         self.assertEqual(res["text"], "1: one\n2: two")
 
+    def test_a_spent_tool_budget_leaves_only_write_and_every_front_door_shares_the_count(self):
+        lib = L.Library(self.root, max_calls=3)
+        text, err = lib.call("read", {"path": "notes.md"})
+        self.assertFalse(err)
+        self.assertNotIn("Budget:", text)                          # under 80% of the budget: no note
+        lib.call("read", {"path": "notes.md"})
+        text, err = lib.call("read", {"path": "notes.md"})         # the third of three
+        self.assertTrue(text.endswith("\n\nBudget: 0 of 3 tool calls left. Write your answer to _conference/work/reply.md "
+                                      "before they run out; after that only `write` runs."), text)
+        text, err = lib.call("search", {"query": "lighthouse"})
+        self.assertTrue(err)
+        self.assertEqual(text, "refused: your tool budget of 3 calls is spent. Write your complete answer to "
+                               "_conference/work/reply.md now with `write` (`append` writes it in parts), from what "
+                               "you have read and your notes; no other tool will run")
+        self.assertFalse(lib.call("write", {"name": "reply.md", "text": "the answer\n"})[1])
+        # the `call` command is a new process per call: it counts from the same log
+        import contextlib
+        import io
+        with contextlib.redirect_stderr(io.StringIO()) as err_out, contextlib.redirect_stdout(io.StringIO()):
+            code = L.main(["call", "--root", str(self.root), "--max-calls", "3", "list_files"])
+        self.assertEqual(code, 1)
+        self.assertIn("your tool budget of 3 calls is spent", err_out.getvalue())
+        # a long-lived front door keeps its own count even when the log it writes is emptied mid-call
+        (self.root / L.CALL_LOG).write_text("")
+        self.assertTrue(lib.call("read", {"path": "notes.md"})[1])
+        with self.assertRaises(L.ToolError):
+            L.Library(self.root, max_calls=0)
+
     def test_write_refuses_any_other_place_or_name(self):
         for name in ("../x.md", "/tmp/x.md", "a/b.md", "x.txt", "Reply.md", ".hidden.md", "", "x" * 70 + ".md"):
             with self.subTest(name=name):

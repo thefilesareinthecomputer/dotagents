@@ -30,15 +30,18 @@ Section names, without their numbers, match the `rule` field in `cli_probe.py` r
 13. programs called by agents
 14. resilience
 15. consistency
+16. sandboxed runs
 
 ## 1. help
 
 - `--help` and `-h` print help to stdout and exit 0. `[gnu]` `[clig]`
 - `--version` prints the name and version on its first line to stdout and exits 0. `[gnu]`
-- Lead the help with one or two examples. `[clig]`
+- Lead the help with one or two examples. `[clig]` The order that serves a reader with no context is what the program does, a synopsis, two or three examples, the options, then the exit codes. `[house]`
 - A call that is missing a required argument prints short help: a description, an example, and a pointer to `--help`. `[clig]` It goes to stderr, because the call failed. `[practice]`
-- A program with subcommands lists them when called bare, and each subcommand answers `--help`. `[practice]`
+- A program with subcommands lists them when called bare, and each subcommand answers `--help`. `[practice]` The list gives each subcommand one line on what it does. `[house]`
+- A subcommand that is not built yet is left out of the help, or listed as not built. `[house]`
 - Help must not load the whole program. Parse arguments before heavy imports, network calls or model loads. `[house]`
+- `--help` at any level prints help and does nothing else: it writes no file, reaches no network and never hands the call on to a child program, whose help would replace this one. `cli_probe.py --sandbox` checks the first two. `[house]`
 
 ## 2. arguments
 
@@ -128,6 +131,7 @@ Section names, without their numbers, match the `rule` field in `cli_probe.py` r
 
 - Precedence, highest first: flags, environment variables, project config, user config, system config. `[clig]`
 - User files follow the XDG directories: config in `$XDG_CONFIG_HOME` (default `~/.config`), data in `$XDG_DATA_HOME` (`~/.local/share`), state such as history and logs in `$XDG_STATE_HOME` (`~/.local/state`), cache in `$XDG_CACHE_HOME` (`~/.cache`). Create a missing directory with mode 0700. `[xdg]`
+- Temporary files go under `$TMPDIR`. One variable, `<TOOL>_HOME`, moves all of the program's state, cache and locks at once, so a sandbox or a test can give it a folder of its own. `[house]`
 - Environment variable names are uppercase letters, digits and underscores. `[clig]` They carry the program's prefix. `[practice]`
 - Provide a command or flag that shows the settings in effect and where each came from. `[house]`
 - Never edit a config file the program does not own without asking. `[clig]`
@@ -148,6 +152,9 @@ No vendor or standards body has published guidance here; these rules come from p
 - Mark failures that are worth retrying apart from those that are not, by exit code or a field in the JSON.
 - `--dry-run` output is structured, so a caller can check a plan before running it.
 - Keep safety in the program. A rule that exists only in the documentation will be skipped by a caller that did not read it.
+- A small local model learns a program from its first call, so that call (bare, or `--help`) lists the subcommands with one line and one example each. A model that cannot find them spends its turns guessing.
+- When output shows paths relative to a folder, it names that folder once, so a caller passes the path back as shown instead of inventing an absolute one.
+- A key or value the program does not know, in a flag or in a file it reads, is refused or warned about by name. A parser that ignores it lets a caller believe a typo worked.
 
 ## 14. resilience
 
@@ -175,3 +182,12 @@ An agent learns a program from three places: its help, the documents that wrap i
 - Help, documents and messages use one name for each thing, and a rename changes all three in the same commit. `[house]`
 - Each example in the help runs as written. `[house]`
 - `cli_probe.py --doc` checks the long flags in a document's command lines against the help. Names, values and examples are checked by running them.
+
+## 16. sandboxed runs
+
+An agent's harness often runs a program where the network, the home folder or some paths are denied. `[house]`
+
+- When a sandbox refuses something, the program says so in one stderr line that names the resource and what was denied, such as `tool: cannot write ~/.cache/tool/index (permission denied by the sandbox)`. `[house]`
+- It exits with a code kept for "a permission is missing" and listed in its help, so a caller can tell a sandbox from a bug and ask for the permission. `[house]`
+- It never works around a refusal: no other folder, no fallback to the network, no retry that hides the first error. `[house]`
+- Help, version and a dry run work with no network and no writes outside `$TMPDIR` (section 1). `[house]`

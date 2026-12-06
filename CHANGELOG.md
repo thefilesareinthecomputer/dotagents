@@ -2,6 +2,21 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-06 (2)
+
+### Added
+
+- `agent-review` `run --max-tool-calls N` (with `--library`), and the seats-file key `max_tool_calls` in `agent-conference`: a library seat's tool budget, enforced by the library tool server for every harness. Past 80% of it each result says how many calls are left. Once it is spent, only `write` runs, so the seat writes its answer from what it has read. `run.json` records `max_calls` and `budget_spent`.
+- `agent-review` and `agent-conference`: each call's input tokens, as the harness reports them, cache reads included. They show on the result or stage line, under `input_tokens` in the records, and as each seat's run total on a conference's last lines and in its `run.json`.
+- `agent-conference` `bundle`: lists each staged file's source repo and its GitHub visibility, read through `gh`. A file is public only when its repo is public and the file is committed, unchanged and pushed. A file that is neither in the review target nor public is flagged, and `run --manifest` refuses until its manifest entry has `"private_ok": true`. The flag list is kept in the bundle's trusted record.
+- `cli-design` `cli_probe.py --sandbox`: runs each help call again under macOS `sandbox-exec`, with no network and no writes outside a scratch `$TMPDIR`. A help that fails there is a `help-side-effects` failure.
+- `cli-design` `cli_probe.py --sub NAME`: now also warns (`sub-listed`) when the top-level help does not list the subcommand with a line on what it does.
+- `cli-design` standard: a new section 16, sandboxed runs, covering one stderr line naming what was denied, a documented exit code, and no fallback. There are also rules on help order and help with no side effects, `$TMPDIR` and `<TOOL>_HOME`, and programs that small local models drive.
+
+### Changed
+
+- `agent-review` tests: the fake Ollama daemon stops at once, and the runner cases skip sanitizing, which has its own cases. The suite runs in about 48 s, down from 78 s.
+
 ## 2026-12-06 (1)
 
 ### Added

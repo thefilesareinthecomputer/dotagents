@@ -248,6 +248,59 @@ class CheckDocUnits(unittest.TestCase):
         self.assertEqual(got[0]["status"], "warn")
 
 
+class SubListedUnit(unittest.TestCase):
+    def test_a_name_with_a_description_is_listed(self):
+        for text in ("commands:\n  list      list tides\n", "  - list: list tides\n", "  list, ls  list tides\n",
+                     "  `list` - list tides\n"):
+            with self.subTest(text=text):
+                self.assertTrue(cli_probe.sub_listed(text, "list"))
+
+    def test_a_bare_choice_list_or_a_lookalike_is_not(self):
+        for text in ("usage: good [-h] {list,show}\n", "  list\n", "  listing  every row\n", "  blacklist  rows\n"):
+            with self.subTest(text=text):
+                self.assertFalse(cli_probe.sub_listed(text, "list"))
+
+    def test_a_help_full_of_blank_lines_stays_fast(self):
+        import time
+        text = "\n" * 50_000 + "  other  does a thing\n"     # the probed program writes this text
+        best = min(self._timed(time, text) for _ in range(3))
+        self.assertLess(best, 0.5)
+
+    @staticmethod
+    def _timed(time, text):
+        started = time.perf_counter()
+        cli_probe.sub_listed(text, "list")
+        return time.perf_counter() - started
+
+
+@unittest.skipUnless(os.path.exists(cli_probe.SANDBOX_EXEC), "sandbox-exec is macOS only")
+class Sandbox(unittest.TestCase):
+    """--sandbox runs the help calls with no network and no writes outside a scratch folder. One probe
+    of each fixture covers both new checks, since each run starts several interpreters."""
+
+    def test_help_that_writes_fails_and_a_sub_without_a_description_warns(self):
+        import shutil
+        import tempfile
+        cache = tempfile.mkdtemp(prefix="cli-probe-cache-")
+        self.addCleanup(shutil.rmtree, cache)
+        env = dict(os.environ, CLI_PROBE_FIXTURE_CACHE=cache)
+        proc = subprocess.run([sys.executable, PROBE, "--json", "--sandbox", "--sub", "sync", "--",
+                               *fixture("busy_help_cli.py")], stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=120, env=env)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        results = json.loads(proc.stdout)["results"]
+        effects = [r for r in results if r["check"] == "help-side-effects"]
+        self.assertEqual([r["status"] for r in effects], ["fail", "fail"])         # --help and sync --help
+        self.assertIn("fails without network and direct file writes (exit 1: ", effects[0]["detail"])
+        self.assertEqual(statuses(proc)["sub-listed"], "warn")
+
+    def test_help_that_does_no_work_passes(self):
+        proc = run_probe("--json", "--sandbox", "--sub", "list", "--", *fixture("good_cli.py"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        found = statuses(proc)
+        self.assertEqual((found["help-side-effects"], found["sub-listed"]), ("pass", "pass"))
+
+
 class SubChoicesUnit(unittest.TestCase):
     def status(self, err, subs):
         report = cli_probe.Report()
