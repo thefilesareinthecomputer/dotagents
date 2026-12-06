@@ -66,6 +66,36 @@
         "why": "The 1-to-2-day sizing ceiling and the splitting seams are core to the skill."
     },
     {
+        "name": "start-board-stories",
+        "query": "Let's start STORY-000001 and STORY-000002 from the board - mark them active and plan the work",
+        "should_trigger": true,
+        "why": "Start mode: stamping chosen board stories Active and planning them against their criteria."
+    },
+    {
+        "name": "close-stories-against-criteria",
+        "query": "I think STORY-000001 is done. Walk me through its acceptance criteria so we can close it.",
+        "should_trigger": true,
+        "why": "End mode: walking a story's boxes with the user before closing it."
+    },
+    {
+        "name": "close-the-sprint",
+        "query": "Sprint's over. Validate what we finished, close those stories and move them to the completed file.",
+        "should_trigger": true,
+        "why": "End mode across a sprint, including graduating closed items to the completed file."
+    },
+    {
+        "name": "not-session-wrap-up",
+        "query": "that's everything for today, wrap up the session",
+        "should_trigger": false,
+        "why": "Closing a session is wrap-up; closing stories is a different act."
+    },
+    {
+        "name": "not-tasks-plan",
+        "query": "Mark the first item in tasks/plan.md as done and move it to completed",
+        "should_trigger": false,
+        "why": "tasks/plan.md is a working doc, not a board, even though the verbs match End mode."
+    },
+    {
         "name": "not-session-task-tracking",
         "query": "add a todo to check the test suite before we commit",
         "should_trigger": false,

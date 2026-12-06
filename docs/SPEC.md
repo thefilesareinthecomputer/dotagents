@@ -95,12 +95,6 @@ assembly step, so:
   tree into `~/.claude/{skills,agents,commands}`, preserving device-local entries.
 - Keep the living docs current (this file, `README.md` - incl. its Install
   and What's inside sections - and the working notes in `tasks/`).
-- Maintain `app/`, the agents chat app for talking to the harnesses over a
-  markdown vault: a FastAPI server on loopback, a vanilla JS chat and graph UI
-  with multi-agent group threads, and the `agents` CLI (alias `agn`). It is its own `uv` project with `fastapi` and
-  `uvicorn` as its only runtime dependencies, loads the one `markdown-kg` engine
-  from `skills/`, and never holds an API key; model calls go through a harness
-  CLI or the local Ollama daemon.
 - Maintain [`specs/claude-code/SPEC-CLAUDE-CODE.md`](../specs/claude-code/SPEC-CLAUDE-CODE.md) - the standing
   seed spec for the full Claude Code station around this repo: required plugins,
   CLI deps, and the global `CLAUDE.md` pointer, `settings.json` and that harness's

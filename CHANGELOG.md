@@ -2,6 +2,49 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-05 (12)
+
+### Action needed
+
+- If the `agents` CLI was installed from this repo's `app/` folder, it no longer runs from here: `uv tool uninstall agents-app`.
+
+### Removed
+
+- `app/`, the agents chat app, moved out of this repo into a project of its own; its publish rules, ignore rules and Dependabot entry go with it.
+
+### Fixed
+
+- `procguard.py` (every copy): a stop returns once only unreaped zombies are left in the group; on Linux it waited out its whole window and then sent SIGKILL.
+- `repo` `baseline --rule dependabot.config` refuses, writing nothing, when no manifest is tracked, instead of writing an empty `updates:` list. With nothing to update the rule reports n/a, and an entry whose manifest is gone drifts.
+
+### Changed
+
+- `skill-authoring`: tests, fixtures, evals and examples use role stand-ins for people, never a person's name.
+
+## 2026-12-05 (11)
+
+### Action needed
+
+- Re-seed hooks: `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py apply --harness claude-code`.
+
+### Fixed
+
+- `hooks/claude-code/download_guard.py`: the pipe-to-shell check runs in linear time; a run of `>&>` redirects (exponential) or a long command of fetcher words with no separator (quadratic) could stall the hook past its time limit.
+
+## 2026-12-05 (10)
+
+### Added
+
+- `sprint-board` Start and End modes (`references/start-end.md`): start stories (stamp them in progress, plan them in the working notes, hand user-run steps to `get-ready`) and close them (walk each box with the user, record exceptions, close, lint, move to the completed file).
+- `sprint-board` `scripts/board_graduate.py`: moves closed items, with everything under them, to the completed file's `# SWEEP-IN`, unchanged apart from one closing line. Refuses with both files untouched on an unticked item, a story its open feature still names, a missing or duplicated `# SWEEP-IN`, an empty `--state`, or a change by another writer during the run.
+
+### Changed
+
+- `sprint-board` `board_state.py`: re-setting the current state still records nothing, but a `--tick` or `--untick` the title box does not already match now applies instead of being ignored.
+- `sprint-board` SKILL.md: "Fanning out by feature" moved to `references/fan-out.md`, bringing the body under 500 lines; the description gains the start and close triggers, with five new trigger evals.
+- `get-ready` WORK mode reads a board story's criteria with `board_query.py` and keeps only user-run steps in the run sheet. `agent-team`'s protocol points at sprint-board for closing a story.
+- `skill-authoring`: a skill says what the operator does on each exit code of every script it tells them to run.
+
 ## 2026-12-05 (9)
 
 ### Fixed

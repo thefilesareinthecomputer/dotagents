@@ -189,14 +189,19 @@ def check_dependabot(repo: Repo, std: dict) -> Result:
     if repo.kind != std["dependabot"]["applies_to"]:
         return Result(rule, SKIP, "publish copies take alerts only; updates run in the source repo")
     p = repo.path / ".github" / "dependabot.yml"
+    need = set(manifests(repo.path, std))
     if not p.exists():
+        if not need:
+            return Result(rule, SKIP, "no tracked dependency manifest or workflow to update")
         return Result(rule, DRIFT, ".github/dependabot.yml is missing")
     text = p.read_text(encoding="utf-8", errors="replace")
     ecos = set(re.findall(r'package-ecosystem:\s*"?([\w-]+)"?', text))
-    need = set(manifests(repo.path, std))
     problems = []
     if need - ecos:
         problems.append("no entry for " + ", ".join(sorted(need - ecos)))
+    if ecos - need:
+        # Dependabot fails a run whose directory holds no manifest.
+        problems.append("entry with no manifest left: " + ", ".join(sorted(ecos - need)))
     entries = len(re.findall(r"package-ecosystem:", text))
     weekly = len(re.findall(r'interval:\s*"?' + re.escape(std["dependabot"]["interval"]), text))
     cool = len(re.findall(r"default-days:\s*" + str(std["dependabot"]["cooldown_days"]) + r"\b", text))
@@ -533,6 +538,10 @@ def plan_fix(rule: str, repo: Repo, std: dict) -> tuple[str, callable] | None:
     b = std["branches"][repo.kind]
 
     if rule == "dependabot.config":
+        if not manifests(root, std):
+            # An empty `updates:` list is a config GitHub rejects; say why instead of writing one.
+            return "nothing yet", lambda: (False, "no tracked dependency manifest or workflow to cover "
+                                           "(manifests are read with git ls-files); `git add` them, then rerun")
         text = render_dependabot(root, std)
         return ".github/dependabot.yml, generated from the repo's manifests", \
             lambda: write_new(root, ".github/dependabot.yml", text)

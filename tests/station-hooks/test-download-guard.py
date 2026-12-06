@@ -45,7 +45,7 @@ class DownloadGuard(unittest.TestCase):
         if agent:
             payload.update(agent_id="a1", agent_type="worker")
         p = subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload), text=True,
-                           capture_output=True, env=dict(self.env, **env))
+                           capture_output=True, env=dict(self.env, **env), timeout=10)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stderr, "", p.stderr)
         return json.loads(p.stdout)["hookSpecificOutput"] if p.stdout.strip() else None
@@ -243,6 +243,13 @@ class DownloadGuard(unittest.TestCase):
         start = time.time()
         self.assertIsNone(self.run_hook("echo " + "curl https://example.com " * 12_000, agent=True))
         self.assertLess(time.time() - start, 2.0)
+        # The pipe-to-shell check once backtracked exponentially on a run of redirects, and
+        # quadratically on many fetcher words with no separator, near the hook's time limit.
+        for command in ("curl https://example.org/x " + ">&>" * 5_000 + "&&",
+                        ("curl https://example.org/x " + "curl " * 6_390)[:31_990]):
+            start = time.time()
+            self.assertEqual(self.verdict(command, agent=True), "deny")
+            self.assertLess(time.time() - start, 2.0)
 
 
 if __name__ == "__main__":

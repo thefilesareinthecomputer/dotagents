@@ -10,8 +10,8 @@ move may follow which stay with the board and with whoever calls it.
 One call rewrites the story's `- State:` line (adding one after the metadata lines
 when there is none), appends `- <UTC time> <old> -> <new> by <name>` to COMMENTS
 (adding the block after the story's last block when there is none), and ticks or
-unticks the title box only when told to. Setting the current state again changes
-nothing. The result is linted, written to a temporary file beside the board and
+unticks the title box only when told to. Setting the current state again records
+nothing; a --tick or --untick that the title box does not already match still applies. The result is linted, written to a temporary file beside the board and
 renamed over it, so a reader never sees a half-written board.
 
 Exit 0 changed or unchanged, 1 refused (unknown story, a STATE or NAME that is not
@@ -65,7 +65,12 @@ def set_state(text, story, state, by, now, tick=None):
     it = matches[0]
     old = it.state
     if old == state:
-        return text, False
+        # No move to record; a requested tick or untick still applies on its own.
+        if tick is None or bool(it.done) == tick:
+            return text, False
+        lines = text.splitlines(keepends=True)
+        set_title_box(lines, it, tick)
+        return checked(items, parse_findings, "".join(lines)), True
 
     stamp = now.astimezone(timezone.utc).strftime(STAMP_FORMAT)
     comments = it.blocks.get("COMMENTS")
@@ -92,10 +97,7 @@ def set_state(text, story, state, by, now, tick=None):
         lines[at:at] = [nl, f"**COMMENTS**{nl}", f"{FENCE}{nl}", record, f"{FENCE}{nl}"]
 
     if tick is not None:
-        t = title_index(lines, it)
-        if t is None:
-            raise StateError(f"{it.ref} has no title line to tick")
-        lines[t] = re.sub(r"\[[ xX]\]", "[x]" if tick else "[ ]", lines[t], count=1)
+        set_title_box(lines, it, tick)
 
     state_line = f"- State: {state}"
     if it.state_line:
@@ -104,11 +106,23 @@ def set_state(text, story, state, by, now, tick=None):
     else:
         lines.insert(metadata_end(lines, it), state_line + nl)
 
-    out = "".join(lines)
+    return checked(items, parse_findings, "".join(lines)), True
+
+
+def set_title_box(lines, it, tick):
+    """Tick (True) or untick (False) the story's title box in place."""
+    t = title_index(lines, it)
+    if t is None:
+        raise StateError(f"{it.ref} has no title line to tick")
+    lines[t] = re.sub(r"\[[ xX]\]", "[x]" if tick else "[ ]", lines[t], count=1)
+
+
+def checked(items, parse_findings, out):
+    """`out`, or StateError when it adds a lint error the board did not have."""
     added = new_errors(items, parse_findings, out)
     if added:
         raise StateError(f"the change would add lint error(s): {', '.join(added)}")
-    return out, True
+    return out
 
 
 def check_value(name, value):

@@ -221,7 +221,6 @@ Judgment stays in the prose.
   hooks/claude-code/  hooks bound to Claude Code, with their manifest
   specs/           one folder per harness: station spec and seed files
   tests/           station hook suites, repo-wide checks, run_all.py (runs every suite)
-  app/             the agents chat app, its own uv project
   sync-skills.sh   links skills, agents and commands into ~/.claude
   AGENTS.md        the rules every agent works under
 ```

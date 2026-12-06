@@ -77,6 +77,8 @@ class TestLocalRules(TempRepo):
     def test_drift_is_reported_per_rule(self):
         self.write("CLAUDE.md", "rules\nmore rules\neven more\nand more\n")
         self.write("SPEC.md")
+        self.write("app/uv.lock")
+        self.track()
         got = self.results()
         self.assertEqual(got["layout.root_files"].status, rp.DRIFT)
         self.assertEqual(got["layout.claude_md_pointer"].status, rp.DRIFT)
@@ -104,6 +106,21 @@ class TestLocalRules(TempRepo):
         self.track()
         self.assertEqual(rp.manifests(self.root, STD),
                          {"github-actions": ["/"], "npm": ["/web"], "pip": ["/tools"], "uv": ["/app"]})
+
+    def test_with_nothing_to_update_the_config_is_not_required_and_a_stale_entry_drifts(self):
+        self.assertEqual(self.results()["dependabot.config"].status, rp.SKIP)
+        self.write(".github/dependabot.yml", 'version: 2\nupdates:\n  - package-ecosystem: "uv"\n'
+                   '    directory: "/app"\n    schedule:\n      interval: "weekly"\n'
+                   '    cooldown:\n      default-days: 7\n')
+        got = self.results()["dependabot.config"]
+        self.assertEqual((got.status, got.detail), (rp.DRIFT, "entry with no manifest left: uv"))
+
+    def test_with_no_tracked_manifest_the_fix_refuses_and_writes_nothing(self):
+        self.write("pyproject.toml")  # on disk, not yet tracked
+        ok, msg = rp.plan_fix("dependabot.config", rp.open_repo(self.root, "working", True), STD)[1]()
+        self.assertFalse(ok)
+        self.assertIn("git add", msg)
+        self.assertFalse((self.root / ".github" / "dependabot.yml").exists())
 
     def test_generated_dependabot_config_passes_its_own_check(self):
         self.write("app/pyproject.toml")

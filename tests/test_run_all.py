@@ -47,9 +47,15 @@ class RunAllTests(unittest.TestCase):
         write(r / "tests/station-hooks/test-hook.py", "import sys\nsys.exit(3)\n")
         write(r / "tests/station-hooks/helper.txt", "not a suite\n")
         write(r / "app/tests/test_app.py", PASSING)    # pytest suite with no app/.venv
+        # The repo has no uv project today; the fixture declares one to test the runner.
+        cls._saved = dict(run_all.PYTEST_SUITES)
+        run_all.PYTEST_SUITES.clear()
+        run_all.PYTEST_SUITES["app/tests"] = "app"
 
     @classmethod
     def tearDownClass(cls):
+        run_all.PYTEST_SUITES.clear()
+        run_all.PYTEST_SUITES.update(cls._saved)
         shutil.rmtree(cls.root, ignore_errors=True)
 
     def main(self, *args: str) -> tuple[int, str, str]:
