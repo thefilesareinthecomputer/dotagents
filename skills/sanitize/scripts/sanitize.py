@@ -47,7 +47,7 @@ import normalize as nz  # noqa: E402
 from detect import (CUSTOM_CHECKS, SECRET_PATTERNS, SHORT_TERM, read_term_file,  # noqa: E402,F401
                     term_pattern, terms_file)
 
-SECRET = "[SECRET]"
+CREDENTIAL_MARK = "[SECRET]"
 TERM = "[TERM]"
 
 # ---------------------------------------------------------------- errors
@@ -76,7 +76,7 @@ def scrub_field(key: str, value: str, counts: dict, scrub) -> str:
         m = KEY_VALUE_RULE.search(probe)
         if m and m.group(1) == value:
             counts["secret"] = counts.get("secret", 0) + 1
-            return SECRET
+            return CREDENTIAL_MARK
     return scrub(value, counts)
 
 
@@ -142,7 +142,7 @@ def _encoded_shape_pass(text: str, counts: dict) -> str:
     taken: list[tuple[int, int, str, str]] = []
     for s, e, decoded in nz.encoded_runs(text):
         if any(detect.live_search("secret", regex, decoded) for regex in SECRET_PATTERNS):
-            taken.append((s, e, SECRET, "secret-encoded"))
+            taken.append((s, e, CREDENTIAL_MARK, "secret-encoded"))
             continue
         for cls, placeholder, regex in CUSTOM_CHECKS:
             if detect.live_search(cls, regex, decoded):
@@ -176,7 +176,7 @@ def scrub_text(text: str, terms: set[str], counts: dict | None = None, *,
         return text
     counts = counts if counts is not None else {}
     for regex in SECRET_PATTERNS:
-        text = _sub_counting(regex, text, SECRET, counts, "secret", allow=True)
+        text = _sub_counting(regex, text, CREDENTIAL_MARK, counts, "secret", allow=True)
     for cls, placeholder, regex in CUSTOM_CHECKS:
         text = _sub_counting(regex, text, placeholder, counts, cls, allow=True)
     text = _encoded_shape_pass(text, counts)
@@ -207,7 +207,7 @@ def _mask_private_keys(text: str, counts: dict) -> str:
         else:
             line_end = text.find("-----", end + len(_KEY_END))
             stop = len(text) if line_end == -1 else line_end + 5
-        out += [text[pos:m.start()], SECRET]
+        out += [text[pos:m.start()], CREDENTIAL_MARK]
         counts["secret"] = counts.get("secret", 0) + 1
         pos = stop
     out.append(text[pos:])
@@ -244,7 +244,7 @@ def mask_secrets(text: str, known: re.Pattern | None = None, counts: dict | None
             if detect.kept("secret", m):
                 return m.group(0)
             counts["secret"] = counts.get("secret", 0) + 1
-            return m.group(0)[:span[0] - m.start(0)] + SECRET + m.group(0)[span[1] - m.start(0):]
+            return m.group(0)[:span[0] - m.start(0)] + CREDENTIAL_MARK + m.group(0)[span[1] - m.start(0):]
         text = regex.sub(repl, text)
     return text
 

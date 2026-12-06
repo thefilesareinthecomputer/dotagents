@@ -2,6 +2,12 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-05 (13)
+
+### Changed
+
+- `sanitize`, `ai-slop-magic-eraser`, `frontend-aesthetics`: code-scanning cleanups with no change in behavior. The emoji patterns are built from code points, `sanitize.py`'s placeholder constant is `CREDENTIAL_MARK` (output is still `[SECRET]`), and test fixtures name their fake credential `CANARY`.
+
 ## 2026-12-05 (12)
 
 ### Action needed

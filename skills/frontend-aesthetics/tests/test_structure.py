@@ -34,7 +34,8 @@ CONTENTS_WINDOW = 25
 SCRIPTS = ("slop_check.py", "check_contrast.py", "render_probe.js")
 
 # The same codepoint ranges as the emoji rule in scripts/slop_check.py.
-EMOJI = re.compile("[\U0001f300-\U0001faff\U00002600-\U000027bf\U0001f1e6-\U0001f1ff]")
+EMOJI = re.compile("[" + "".join(f"{chr(a)}-{chr(b)}" for a, b in
+                                 ((0x1F300, 0x1FAFF), (0x2600, 0x27BF), (0x1F1E6, 0x1F1FF))) + "]")
 DASHES = (chr(0x2013), chr(0x2014))  # en dash, em dash
 
 FENCE = re.compile(r"^\s*(```|~~~)")

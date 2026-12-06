@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 
 HOOKS = Path(__file__).resolve().parents[2] / "hooks"
-SECRET = "sk_live_" + "Ab3dEf6hIj9kLm2nOp5q"
+CANARY = "sk_live_" + "Ab3dEf6hIj9kLm2nOp5q"
 EMAIL = "someone" + "@" + "real-domain.io"
 
 
@@ -82,11 +82,11 @@ class TestCommit(DispatchCase):
         self.assertNotIn("sanitize gate", r.stderr)
 
     def test_secret_blocks_the_commit(self):
-        self.st.write("a.md", f"key {SECRET}\n")
+        self.st.write("a.md", f"key {CANARY}\n")
         r = self.st.commit()
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("a.md:1  secret  block", r.stderr)
-        self.assertNotIn(SECRET, r.stderr)
+        self.assertNotIn(CANARY, r.stderr)
 
     def test_warn_class_commits_with_a_warning(self):
         self.st.write("a.md", f"contact {EMAIL}\n")
@@ -97,7 +97,7 @@ class TestCommit(DispatchCase):
     def test_pathspec_commit_reads_the_temporary_index(self):
         self.st.write("a.md", "clean\n")
         self.assertEqual(self.st.commit("track a").returncode, 0)
-        self.st.write("a.md", f"key {SECRET}\n")              # changed, not staged
+        self.st.write("a.md", f"key {CANARY}\n")              # changed, not staged
         self.st.write("b.md", "clean\n")
         self.st.git("add", "b.md")
         r = self.st.git("commit", "-m", "only a", "--", "a.md", check=False)
@@ -114,7 +114,7 @@ class TestCommit(DispatchCase):
         self.assertTrue(marker.read_text().endswith("COMMIT_EDITMSG"))
 
     def test_repo_pre_commit_runs_first_and_its_changes_are_scanned(self):
-        self.st.repo_hook("pre-commit", f'printf "key {SECRET}\\n" > added.md && git add added.md\n')
+        self.st.repo_hook("pre-commit", f'printf "key {CANARY}\\n" > added.md && git add added.md\n')
         self.st.write("a.md", "x\n")
         r = self.st.commit()
         self.assertNotEqual(r.returncode, 0)
@@ -142,7 +142,7 @@ class TestCommit(DispatchCase):
         r = self.st.commit("from the worktree", cwd=wt)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(marker.exists())
-        self.st.write("w.md", f"key {SECRET}\n", root=wt)
+        self.st.write("w.md", f"key {CANARY}\n", root=wt)
         r = self.st.commit("secret in the worktree", cwd=wt)
         self.assertNotEqual(r.returncode, 0)
 
@@ -154,7 +154,7 @@ class TestCommit(DispatchCase):
         r = self.st.commit()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("linked from outside its folder", r.stderr)
-        self.st.write("a.md", f"key {SECRET}\n")
+        self.st.write("a.md", f"key {CANARY}\n")
         self.assertNotEqual(self.st.commit().returncode, 0)
 
     def test_missing_gate_lets_the_commit_through_and_says_so(self):
@@ -164,7 +164,7 @@ class TestCommit(DispatchCase):
         for name in ("pre-commit", "commit-msg", "pre-push"):
             (moved / name).symlink_to("dispatch")
         self.st.git("config", "core.hooksPath", str(moved))
-        self.st.write("a.md", f"key {SECRET}\n")
+        self.st.write("a.md", f"key {CANARY}\n")
         r = self.st.commit()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("content check did not run", r.stderr)
@@ -221,7 +221,7 @@ class TestPush(DispatchCase):
         self.st.git("push", "-q", "origin", "main")
 
     def test_content_committed_with_no_verify_is_stopped_at_push(self):
-        self.st.write("a.md", f"key {SECRET}\n")
+        self.st.write("a.md", f"key {CANARY}\n")
         r = self.st.commit("x", "--no-verify")
         self.assertEqual(r.returncode, 0, r.stderr)
         r = self.st.git("push", "origin", "main", check=False)
