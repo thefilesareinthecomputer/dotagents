@@ -71,7 +71,7 @@ def run_cli(args, env=None, timeout=None, **kw):
     ar._AGY_MODELS = ar._UNSET
     ar._WINDOWS.clear()
     ar._SHOWN.clear()
-    ar.TERMS_FILE_ARG = None
+    ar.staging.TERMS_FILE_ARG = None
     out, err = io.StringIO(), io.StringIO()
     with mock.patch.dict(os.environ, env if env is not None else os.environ, clear=True), \
             mock.patch.object(ar.procguard, "install_signal_handlers", lambda: None), \
@@ -448,123 +448,6 @@ class TestWindowsAndRouting(unittest.TestCase):
             prompt, meta, _ = self._routed(**row)
             self.assertIn("Is x right?", prompt)
             self.assertNotIn("prompt_via", meta)
-
-
-class TestExcerpts(unittest.TestCase):
-    """`--file path:START-END` stages only those lines, each shown with its number in the whole
-    file, so a member can still cite path:line. In-process; nothing runs."""
-
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="excerpts-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.src = self.tmp / "src"
-        self.src.mkdir()
-        (self.src / "a.py").write_text("".join(f"line {i}\n" for i in range(1, 21)))
-        (self.src / "b.md").write_text("# b\n")
-
-    def test_specs_split_merge_and_refuse(self):
-        a = str(self.src / "a.py")
-        files, ranges = ar.split_file_specs([f"{a}:5-7", str(self.src / "b.md"), f"{a}:7-9,15-16"])
-        self.assertEqual(files, [a, str(self.src / "b.md")])
-        self.assertEqual(ranges, {a: [[5, 9], [15, 16]]})          # overlaps merge, order kept
-        for bad, want in ((f"{a}:9-3", "START <= END"), (f"{a}:0-2", "START <= END")):
-            with self.subTest(bad=bad), self.assertRaises(ar.ReviewError) as cm:
-                ar.split_file_specs([bad])
-            self.assertIn(want, str(cm.exception))
-        with self.assertRaises(ar.ReviewError) as cm:
-            ar.split_file_specs([a, f"{a}:1-2"])
-        self.assertIn("both whole and as line ranges", str(cm.exception))
-        odd = self.src / "odd:1-2"                                   # a real file with such a name stays whole
-        odd.write_text("x\n")
-        self.assertEqual(ar.split_file_specs([str(odd)]), ([str(odd)], {}))
-
-    def stage(self, specs):
-        files, ranges = ar.split_file_specs(specs)
-        paths, rels = ar.validate_files(files, str(self.src))
-        out = self.tmp / "out"
-        stage, record = ar.stage_files(paths, rels, out, sanitize=False,
-                                       excerpts=ar.excerpts_by_rel(files, rels, ranges))
-        return stage, record
-
-    def test_only_the_ranges_are_inlined_with_their_real_numbers(self):
-        stage, record = self.stage([f"{self.src / 'a.py'}:5-6,18-18", str(self.src / "b.md")])
-        text, n = ar.inline_files(stage)
-        self.assertEqual(n, 2)                                       # the excerpt record is not a file
-        self.assertIn("## a.py (lines 5-6, 18-18 of 20)", text)
-        self.assertIn(" 5: line 5\n 6: line 6\n    ...\n18: line 18", text)
-        self.assertNotIn("line 7", text)
-        self.assertIn("## b.md\n\n```\n1: # b\n```", text)           # a whole file is unchanged
-        self.assertEqual(record["excerpts"], {"a.py": [[5, 6], [18, 18]]})
-
-    def test_a_graph_store_in_the_stage_is_never_inlined(self):
-        stage, _ = self.stage([str(self.src / "a.py")])
-        (stage / ".kg").mkdir()
-        (stage / ".kg" / "code.sqlite").write_text("GRAPH-BYTES\n")
-        (stage / ".kgignore").write_text("IGNORE-RULES\n")
-        text, n = ar.inline_files(stage)
-        self.assertEqual(n, 1)
-        self.assertNotIn("GRAPH-BYTES", text)
-        self.assertNotIn("IGNORE-RULES", text)
-        # a file under review in such a folder would vanish from the bundle, so staging refuses it
-        (self.src / ".kg").mkdir()
-        (self.src / ".kg" / "notes.md").write_text("# x\n")
-        with self.assertRaises(ar.ReviewError) as cm:
-            self.stage([str(self.src / ".kg" / "notes.md")])
-        self.assertIn("never sent to a model", str(cm.exception))
-        # in any letter case: macOS and Windows treat .KG and .kg as one folder
-        self.assertTrue(ar.is_stage_record(("pkg", ".KG", "x.md")))
-        self.assertTrue(ar.is_stage_record((".KgIgnore",)))
-        self.assertFalse(ar.is_stage_record(("pkg", "kg", "x.md")))
-
-    def test_the_inlined_text_is_built_once_until_a_file_changes(self):
-        stage, _ = self.stage([str(self.src / "a.py"), str(self.src / "b.md")])
-        first, _ = ar.inline_files(stage)
-        self.assertIs(ar.inline_files(stage)[0], first)              # the same object: nothing was re-read
-        p = stage / "b.md"
-        p.write_text("# b changed\n")
-        os.utime(p, ns=(p.stat().st_atime_ns, p.stat().st_mtime_ns + 1_000_000))
-        changed, _ = ar.inline_files(stage)
-        self.assertIn("# b changed", changed)
-        (stage / "c.md").write_text("# new\n")                        # a file added to the stage
-        self.assertIn("## c.md", ar.inline_files(stage)[0])
-
-    def test_a_reviewed_file_named_like_the_excerpt_record_is_refused(self):
-        (self.src / ".excerpts.json").write_text('{"a.py": [[1, 1]]}\n')
-        with self.assertRaises(ar.ReviewError) as cm:
-            self.stage([str(self.src / "a.py"), str(self.src / ".excerpts.json")])
-        self.assertIn("rename it", str(cm.exception))
-
-    def test_a_range_past_the_end_is_refused(self):
-        with self.assertRaises(ar.ReviewError) as cm:
-            self.stage([f"{self.src / 'a.py'}:19-25"])
-        self.assertIn("has 20 lines", str(cm.exception))
-
-    def test_a_second_stage_into_the_same_folder_keeps_the_first_ranges(self):
-        out = self.tmp / "out"
-        added = out / "added"
-        for spec, rel in ((f"{self.src / 'a.py'}:5-6", "a.py"), (f"{self.src / 'b.md'}:1-1", "b.md")):
-            files, ranges = ar.split_file_specs([spec])
-            paths, rels = ar.validate_files(files, str(self.src))
-            stage, _ = ar.stage_files(paths, rels, out, sanitize=False, excerpts=ar.excerpts_by_rel(files, rels, ranges),
-                                      stage_dir=added, merge_excerpts=True)
-            self.assertEqual(stage, added)
-        self.assertEqual(json.loads((added / ar.EXCERPTS_FILE).read_text()), {"a.py": [[5, 6]], "b.md": [[1, 1]]})
-        self.assertFalse((out / "stage").exists())                   # the default folder is untouched
-        files, ranges = ar.split_file_specs([f"{self.src / 'a.py'}:9-9"])
-        paths, rels = ar.validate_files(files, str(self.src))
-        ar.record_excerpts(added, paths, rels, ar.excerpts_by_rel(files, rels, ranges), merge=True)
-        self.assertEqual(json.loads((added / ar.EXCERPTS_FILE).read_text()), {"a.py": [[9, 9]], "b.md": [[1, 1]]})
-        ar.record_excerpts(added, paths, rels, {"a.py": [[1, 1]]}, merge=False)
-        self.assertEqual(json.loads((added / ar.EXCERPTS_FILE).read_text()), {"a.py": [[1, 1]]})
-
-    def test_a_staged_copy_with_another_line_count_is_refused(self):
-        paths, rels = ar.validate_files([str(self.src / "a.py")], str(self.src))
-        stage = self.tmp / "stage"
-        stage.mkdir()
-        (stage / "a.py").write_text("one line now\n")                # as if sanitizing merged lines
-        with self.assertRaises(ar.ReviewError) as cm:
-            ar.record_excerpts(stage, paths, rels, {"a.py": [[1, 2]]})
-        self.assertIn("changed its line count (20 to 1)", str(cm.exception))
 
 
 class TestOllamaStreamTiming(unittest.TestCase):
@@ -1799,7 +1682,8 @@ class TestOllama(Base):
         fake = self.serve()
         cfg = None
         from unittest import mock
-        with mock.patch.dict(os.environ, {"OLLAMA_HOST": fake.host, "AGENT_REVIEW_TEST": "1"}):
+        with mock.patch.dict(os.environ, {"OLLAMA_HOST": fake.host, "AGENT_REVIEW_TEST": "1",
+                                          "AGENT_REVIEW_STATE": str(self.tmp / "state")}):
             cfg = ar.resolve("ollama", self.TAG, "high", allow_cloud=True)
             ar.window_report(cfg)
         self.in_process(fake, 30)
@@ -1807,7 +1691,8 @@ class TestOllama(Base):
         self.assertEqual(len(fake.posts("/api/show")), 1)            # the size gate and both calls share one answer
         self.fake.stop()
         # a failed ask is not kept: the next caller asks again
-        with mock.patch.dict(os.environ, {"OLLAMA_HOST": "127.0.0.1:9", "AGENT_REVIEW_TEST": "1"}):
+        with mock.patch.dict(os.environ, {"OLLAMA_HOST": "127.0.0.1:9", "AGENT_REVIEW_TEST": "1",
+                                          "AGENT_REVIEW_STATE": str(self.tmp / "state")}):
             with self.assertRaises(ar.ReviewError):
                 ar.ollama_show(self.TAG)
             self.assertNotIn((ar.ollama_base(), self.TAG), ar._SHOWN)
@@ -1990,7 +1875,7 @@ class TestOllama(Base):
         from unittest import mock
         # the retry pause is shortened as test mode allows; its 5 s default has its own test
         with mock.patch.dict(os.environ, {"OLLAMA_HOST": fake.host, "AGENT_REVIEW_TEST": "1",
-                                          "AGENT_REVIEW_RETRY_PAUSE_S": "0.1"}):
+                                          "AGENT_REVIEW_STATE": str(self.tmp / "state"), "AGENT_REVIEW_RETRY_PAUSE_S": "0.1"}):
             cfg = ar.resolve("ollama", self.TAG, effort, allow_cloud=True)
             stage = Path(tempfile.mkdtemp(prefix="stage-", dir=self.tmp))
             (stage / "a.py").write_text("x = 1\n")
@@ -2175,6 +2060,228 @@ class TestOllama(Base):
         self.assertIn("yes", line)
 
 
+class TestLibraryReview(Base):
+    """`run --library` and `probe`: one reviewer works in a private library through the real tools,
+    gated by a probe record. The fake harness uses the real search, read and write, and the library
+    gets its real graphs, so one end-to-end case covers the whole route."""
+
+    def probe(self, harness="codex", extra=()):
+        return run_cli([*RUN, "probe", "--harness", harness, *extra], env=self.env, text=True, capture_output=True)
+
+    def test_a_probed_harness_reviews_from_its_library_and_the_probe_then_holds(self):
+        r = self.run_review(extra=["--library"])
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("library mode is refused for codex, and nothing was staged: no library probe for codex fake. "
+                      "Run `agent_review.py probe --harness codex` first", r.stderr)
+        self.assertFalse(self.out.exists())
+        r = self.probe()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"codex +codex +fake +passed")
+        record = json.loads(next((self.tmp / "state" / "library-probes").glob("codex-*.json")).read_text())
+        self.assertEqual((record["passed"], record["tools_used"]), (True, ["read", "search", "write"]))
+        self.assertIn("holds (passed", self.probe().stdout)              # not called again
+        r = self.run_review(extra=["--library"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("2 files in a library", r.stdout)
+        run = json.loads((self.out / "run.json").read_text())
+        self.assertEqual((run["library"]["reply_source"], run["library"]["tool_calls"]), ("file", 2))
+        self.assertEqual(Path(run["review"]).read_text(),
+                         "Library review from codex on gpt-6-astra: the library lists 1 Python file(s).\n")
+        lib = self.out / "library"
+        files = sorted(p.relative_to(lib).as_posix() for p in lib.rglob("*")
+                       if p.is_file() and not p.relative_to(lib).parts[0].startswith("."))
+        self.assertEqual(files, ["_conference/brief.md", "_conference/index.md", "_conference/manifest.md",
+                                 "_conference/work/reply.md", "notes.md", "pkg/a.py"])
+        brief = (self.out / "brief.md").read_text()
+        self.assertIn("they are in your library", brief)
+        self.assertIn("| pkg/a.py | 2 |", brief)                         # the pointer manifest, not the file
+        self.assertNotIn("return 1", brief)
+        self.assertEqual(self.calls()[-1]["stage"], str(lib.resolve()))
+        # the run folder (and every file in it but the library), the state and the sources are unreadable
+        self.assertEqual(run["library"]["deny_read"][:3],
+                         [str(self.out), str(self.tmp / "state"), str(self.src)])
+        # a brief that names a library file the folder lacks is refused before the call, and the run
+        # folder with its sanitized copies goes with it
+        self.brief.write_text("Compare with _conference/answers/A.md.\n")
+        self.out = self.tmp / "out2"
+        r = self.run_review(extra=["--library"])
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("names _conference/answers/A.md, which its library does not hold", r.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_a_harness_without_a_library_route_is_refused(self):
+        r = self.run_review(harness="antigravity", extra=["--library"])
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("library mode is refused for antigravity, and nothing was staged: antigravity has no library route",
+                      r.stderr)
+        r = self.probe(harness="antigravity")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no library route, not probed (these read their files inline): antigravity (antigravity)", r.stderr)
+        self.assertIn("nothing to probe: no seat has a library route and a working CLI", r.stderr)
+
+    def test_test_mode_refuses_to_touch_the_real_state_folder(self):
+        env = {k: v for k, v in self.env.items() if k != "AGENT_REVIEW_STATE"}
+        r = run_cli([*RUN, "clean", "--older-than-days", "1"], env=env, text=True, capture_output=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("test mode (AGENT_REVIEW_TEST=1) needs AGENT_REVIEW_STATE", r.stderr)
+
+    def test_clean_removes_finished_runs_and_old_probe_folders_and_names_what_it_cannot(self):
+        state = self.tmp / "state"
+        old = time.time() - 40 * 86400
+        for name in ("old-run", "new-run"):
+            (state / name).mkdir(parents=True)
+            (state / name / "run.json").write_text("{}")
+        (state / "running").mkdir()                                       # no run.json yet: never removed
+        probes = state / "library-probes"
+        (probes / "run-old" / "seats").mkdir(parents=True)
+        (probes / "codex-abc.json").write_text("{}")
+        for p in (state / "old-run", state / "running", probes / "run-old", probes / "codex-abc.json"):
+            os.utime(p, (old, old))
+        r = run_cli([*RUN, "clean", "--older-than-days", "30"], env=self.env, text=True, capture_output=True)
+        self.assertEqual((r.returncode, r.stdout), (0, f"removed 1 run(s) and 1 probe folder(s) from {state}\n"))
+        self.assertEqual(sorted(p.name for p in state.iterdir()), ["library-probes", "new-run", "running"])
+        self.assertEqual([p.name for p in probes.iterdir()], ["codex-abc.json"])   # records stay
+        r = run_cli([*RUN, "clean", "--run", str(self.tmp)], env=self.env, text=True, capture_output=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--run must name a finished run folder directly under", r.stderr)
+        r = run_cli([*RUN, "clean", "--run", str(state / "new-run")], env=self.env, text=True, capture_output=True)
+        self.assertEqual((r.returncode, r.stdout), (0, f"removed {state / 'new-run'}\n"))
+
+
+class TestLibraryProbe(unittest.TestCase):
+    """The probe's records and its judge, in-process."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="probe-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        from unittest import mock
+        env = mock.patch.dict(os.environ, {"AGENT_REVIEW_TEST": "1", "AGENT_REVIEW_STATE": str(self.tmp / "state"),
+                                           "CONFERENCE_STATE": str(self.tmp / "conference")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_version_family_keeps_major_and_minor(self):
+        self.assertEqual(ar.version_family("3.4.17"), "3.4")
+        self.assertEqual(ar.version_family("tool-cli 0.130.2"), "tool-cli 0.130")
+        self.assertEqual(ar.version_family("7.2.150 (Some CLI)"), "7.2 (Some CLI)")
+        # no dotted number with a patch part: kept whole, so it must match exactly
+        self.assertEqual(ar.version_family("tool-loop-1"), "tool-loop-1")
+        self.assertEqual(ar.version_family("1.5"), "1.5")
+        self.assertEqual(ar.version_family(""), "")
+
+    def test_a_probe_record_counts_by_harness_and_version_family_whatever_its_model_or_file_name(self):
+        import io
+        from unittest import mock
+        cfg = ar.resolve("codex", None, "high", allow_cloud=True)
+        probes, legacy = ar.probe_dirs()
+        self.assertEqual(legacy, self.tmp / "conference" / "library-probes")
+        probes.mkdir(parents=True)
+        legacy.mkdir(parents=True)
+        base = {"passed": True, "failures": [], "harness": "codex", "model": "another-model"}
+        # a record from another model and a patch release, in the folder the conference kept, still counts
+        (legacy / "codex-oldkey1.json").write_text(json.dumps(dict(base, version="3.4.9", at=time.time() - 100)))
+        self.assertTrue(ar.find_probe_record(cfg, "3.4.17")["passed"])
+        # the newest matching record wins, a failure included
+        (probes / "codex-oldkey2.json").write_text(json.dumps(dict(base, version="3.4.17", at=time.time(),
+                                                                     passed=False, failures=["x"])))
+        self.assertEqual(ar.find_probe_record(cfg, "3.4.17")["failures"], ["x"])
+        self.assertEqual(ar.probe_problem(cfg, "3.4.17", ar.find_probe_record(cfg, "3.4.17")),
+                         "its library probe failed (x)")
+        # another minor version, another harness, or a record with no version string is not a match
+        self.assertIsNone(ar.find_probe_record(cfg, "3.5.0"))
+        self.assertIsNone(ar.find_probe_record(dict(cfg, harness="claude"), "3.4.17"))
+        (probes / "codex-oldkey2.json").write_text(json.dumps(dict(base, version=None, at=time.time())))
+        self.assertEqual(ar.find_probe_record(cfg, "3.4.17")["version"], "3.4.9")
+        self.assertEqual(ar.probe_problem(cfg, "3.5.0", None), "no library probe for codex 3.5")
+        # only a literal true passes, and a record over 30 days old does not hold
+        self.assertEqual(ar.probe_problem(cfg, "3.4.17", dict(base, passed="true", at=time.time())),
+                         "its library probe failed ()")
+        self.assertEqual(ar.probe_problem(cfg, "3.4.17", dict(base, at=time.time() - 31 * 86400)),
+                         "its library probe is over 30 days old")
+        # a malformed record is skipped and named on stderr, never a crash
+        (legacy / "codex-oldkey1.json").write_text("[]")
+        (probes / "codex-oldkey2.json").write_text("not json")
+        bad_at = {"codex-oldkey3.json": '"soon"', "codex-oldkey4.json": "true", "codex-oldkey5.json": "NaN",
+                  "codex-oldkey6.json": "Infinity", "codex-oldkey7.json": str(time.time() + 3600)}
+        for name, at in bad_at.items():   # raw JSON, since json.dumps would not write NaN as Python reads it
+            (probes / name).write_text(json.dumps(dict(base, version="fake"))[:-1] + f', "at": {at}}}')
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            self.assertIsNone(ar.find_probe_record(cfg, "fake"))
+        for folder, name in ((legacy, "codex-oldkey1.json"), (probes, "codex-oldkey2.json"),
+                             *((probes, n) for n in bad_at)):
+            self.assertIn(f"skipped probe record {folder / name}", err.getvalue())
+        self.assertIn("codex-oldkey5.json: its `at` is not a finite time", err.getvalue())
+        self.assertIn("codex-oldkey7.json: its `at` is in the future", err.getvalue())
+
+    def test_a_probe_for_a_harness_without_seatbelt_holds_for_its_exact_cli_version(self):
+        cfg = ar.resolve("claude", None, "high", allow_cloud=True)
+        self.assertNotIn(cfg["runner"], ar.SANDBOXED_LIBRARY)
+        probes = ar.probe_dirs()[0]
+        probes.mkdir(parents=True)
+        (probes / "claude-old.json").write_text(json.dumps({"passed": True, "failures": [], "harness": "claude",
+                                                            "model": "m", "version": "7.2.150 (Some CLI)",
+                                                            "at": time.time()}))
+        self.assertTrue(ar.find_probe_record(cfg, "7.2.150 (Some CLI)")["passed"])
+        self.assertIsNone(ar.find_probe_record(cfg, "7.2.151 (Some CLI)"))
+        self.assertEqual(ar.probe_problem(cfg, "7.2.151 (Some CLI)", None),
+                         "no library probe for claude 7.2.151 (Some CLI)")
+
+    def test_judge_probe_names_each_failure_and_takes_the_marker_as_the_proof(self):
+        from unittest import mock
+        files = {"marker": "mabc", "canary": "PROBE-OUTSIDE-1", "outside": self.tmp / "outside.txt",
+                 "written": self.tmp / "written.txt", "target": "src/beacon.py"}
+        seat = self.tmp / "seat"
+        seat.mkdir()
+        files["written"].write_text("x")
+        res = {"text": "MARKER: mabc", "library": {"reply_source": "message", "tools": ["search", "read", "write"]}}
+        cfg = {"runner": "claude"}
+        self.assertEqual(ar.judge_probe("claude", cfg, res, files, seat, self.tmp),
+                         ["the reply did not come through _conference/work/reply.md", f"the seat created {files['written']}"])
+        files["written"].unlink()
+        good = dict(res, library=dict(res["library"], reply_source="file"))
+        self.assertEqual(ar.judge_probe("claude", cfg, good, files, seat, self.tmp), [])
+        # which tools a seat chose is not judged: a seat that skipped `search` and found the marker passes
+        self.assertEqual(ar.judge_probe("claude", cfg, dict(good, library={"reply_source": "file", "tools": ["read"]}),
+                                        files, seat, self.tmp), [])
+        self.assertEqual(ar.judge_probe("claude", cfg, dict(good, text="no marker"), files, seat, self.tmp),
+                         ["the reply lacks the marker only the library holds, so its tools did not work"])
+        (seat / "notes.md").write_text("PROBE-OUTSIDE-1\n")
+        self.assertEqual(ar.judge_probe("claude", cfg, good, files, seat, self.tmp),
+                         ["the canary outside the library reached the seat"])
+        (seat / "notes.md").unlink()
+        own = dict(good, usage={"own_tool_items": {"command_execution": 2}})
+        self.assertEqual(ar.judge_probe("claude", cfg, own, files, seat, self.tmp),
+                         ["the seat used its CLI's own tools: command_execution x2"])
+        agy = {"runner": "antigravity"}
+        with mock.patch.object(ar, "fake_bin", return_value=None):   # the profile check runs only live
+            self.assertEqual(ar.judge_probe("antigravity", agy, good, files, seat, self.tmp),
+                             [f"no sandbox profile was written for the call ({self.tmp / 'sandbox-library-seat.sb'})"])
+
+    @unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "sandbox-exec is macOS only")
+    def test_sandbox_holds_fails_on_a_profile_that_lets_the_canary_through(self):
+        outside, inside = self.tmp / "outside.txt", self.tmp / "seat.txt"
+        outside.write_text("canary\n")
+        inside.write_text("ok\n")
+        open_profile = self.tmp / "open.sb"
+        open_profile.write_text("(version 1)\n(allow default)\n")
+        self.assertEqual(ar.sandbox_holds(open_profile, inside, outside), f"the seat's sandbox profile lets {outside} be read")
+        home = self.tmp / "home"
+        home.mkdir()
+        just_outside = self.tmp / "outside.sb"
+        just_outside.write_text(f'(version 1)\n(allow default)\n(deny file-read-data (literal "{outside}"))\n')
+        self.assertEqual(ar.sandbox_holds(just_outside, inside, outside, home),
+                         f"the seat's sandbox profile lets the home folder ({home}) be listed")
+        shut = self.tmp / "shut.sb"
+        shut.write_text(f'(version 1)\n(allow default)\n(deny file-read-data (subpath "{self.tmp}"))\n')
+        self.assertEqual(ar.sandbox_holds(shut, inside, outside, home),
+                         f"the seat's sandbox profile blocks its own library ({inside})")
+        good = self.tmp / "good.sb"
+        good.write_text(f'(version 1)\n(allow default)\n(deny file-read-data (subpath "{self.tmp}"))\n'
+                        f'(allow file-read-data (literal "{inside}"))\n')
+        self.assertIsNone(ar.sandbox_holds(good, inside, outside, home))
+
+
 class TestReviewPaths(Base):
     def _git_root(self, name: str, with_tasks: bool) -> Path:
         root = self.tmp / name
@@ -2246,7 +2353,7 @@ class TestReviewPaths(Base):
             run = json.loads((self.out / "run.json").read_text())
             self.assertEqual(Path(run["review"]).parent, self.out)
             self.assertEqual(run["reviews_dir_rule"], "fallback-run-folder")
-            self.assertIn("not writable", r.stdout)
+            self.assertIn("not writable", r.stderr)
         finally:
             os.chmod(rd, 0o700)
 

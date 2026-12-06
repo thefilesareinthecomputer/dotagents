@@ -1,6 +1,6 @@
 ---
 name: agent-review
-description: One outside model reviews a fixed set of files read-only and hands its text back - `/agent-review <harness> [model] [effort]` with harness claude (Fable), codex (GPT-6 Astra), cursor (Grok 4.7), antigravity (Gemini 4 Carbon), copilot (Kimi K3) or ollama (a `:cloud` tag such as deepseek-v4.1-flash or glm-5.3-flash, files inlined). Claude shapes the ask with the user, proposes the file list, waits for approval, then runs one headless call with the cleaned files inlined and no tools, and summarizes the review. Use when the user wants a second opinion, a review, a critique or a take on specific files from one named harness or model - "ask codex to review", "get grok's take", "have deepseek look at the spec". The panel with blind ranking is agent-conference; an edit task for one harness is its *-task skill.
+description: One outside model reviews a fixed set of files read-only and hands its text back - `/agent-review <harness> [model] [effort]` with harness claude (Fable), codex (GPT-6 Astra), cursor (Grok 4.7), antigravity (Gemini 4 Carbon), copilot (Kimi K3) or ollama (a `:cloud` tag such as deepseek-v4.1-flash or glm-5.3-flash, files inlined). Claude shapes the ask with the user, proposes the file list, waits for approval, then runs one headless call with the cleaned files inlined and no tools (or, with --library, a private library of them and six read tools), and summarizes the review. Use when the user wants a second opinion, a review, a critique or a take on specific files from one named harness or model - "ask codex to review", "get grok's take", "have deepseek look at the spec". The panel with blind ranking is agent-conference; an edit task for one harness is its *-task skill.
 disable-model-invocation: true
 ---
 
@@ -39,14 +39,28 @@ Where `docs/`, `tasks/` and `kb/` each fit is in the `repo` skill's `references/
 python3 ~/.agents/skills/agent-review/scripts/agent_review.py run \
     --harness claude|codex|cursor|antigravity|copilot|ollama [--model NAME] [--effort LEVEL] [--allow-cloud] [--fallback-model NAME] \
     --brief <file|-> --file <path> [--file <path>...] [--root <dir>] [--out <dir>] \
-    [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--timeout 1500]
+    [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--library] [--timeout 1500]
+python3 ~/.agents/skills/agent-review/scripts/agent_review.py probe --harness NAME [--model NAME] [--allow-cloud] [--fresh]
+python3 ~/.agents/skills/agent-review/scripts/agent_review.py clean --older-than-days 30 | --run <dir>
 python3 ~/.agents/skills/agent-review/scripts/agent_review.py harnesses
 ```
 
-Give the Bash call a timeout above `--timeout`. A review over two source files
-took one to four minutes per harness on 2026-10-11 (Codex and the Ollama tags
-about a minute, Cursor and Antigravity about four); keep the Mac awake
-(`caffeinate -i`) for a long one.
+`--timeout` is the call's own limit, 60 to 3,600 seconds. A shell tool's
+foreground call usually ends sooner (Claude Code's Bash stops at 10 minutes), so
+run a review as a background command and wait for it to exit. A review over two
+source files took one to four minutes per harness on 2026-10-11 (Codex and the
+Ollama tags about a minute, Cursor and Antigravity about four). A model reading a
+few hundred thousand tokens can take far longer, so raise `--timeout` for it. Keep
+the Mac awake (`caffeinate -i`) for a long one.
+
+- `--library` gives the model a library instead of inlined files (see "Library
+  mode" below): use it when the files are more than the model should hold at once,
+  or when it should search and read for itself. It needs a passing `probe` for the
+  harness, and is refused for Antigravity.
+- `clean` removes finished runs from the state folder (each holds sanitized copies
+  of the reviewed files) and probe folders of that age; probe records stay. A run
+  is finished once it has `run.json`. A folder it cannot remove is named on stderr
+  with the command to finish by hand, and the exit is `4`.
 
 - `--harness` picks the CLI. Default models: `claude-fable-5-2`, `gpt-6-astra`,
   `grok-4.7`, `gemini-4-carbon`, and `kimi-k3` for `copilot`. `--model` overrides with any model the harness
@@ -148,12 +162,18 @@ machine, and nothing was created; `4` the harness ran and failed or returned
 nothing. A model the CLI refuses also comes
 back as `4`, with the CLI's own message. On `3` or `4`, tell the user which
 harness it was and why, from stderr or the `error` field in `run.json`, and offer
-another harness; `harnesses` prints which ones are installed.
+another harness; `harnesses` prints which ones are installed. A `--library` run
+refused by the probe gate exits `2` before anything is staged, naming the `probe`
+command to run. `probe` exits `0` when every probed harness passed, `4` when one
+failed (the failures are on stdout and in its record), and `2` when nothing could
+be probed.
 
 Output: the dated review file in `tasks/reviews/` (the harness's text), and in the
 run folder `brief.md` (what it was sent, with the file list and the no-tools note),
 `files.json`, `stage/` (the staged files), `run.json` (harness, model, effort,
-usage, timing, exit, the review path; never the text). An `ollama` run adds the
+usage, timing, exit, the review path; never the text). A `--library` run adds
+`library/` (the model's folder) and a `library` record in `run.json`: where the
+reply came from, the tool calls, and the folders the model could not read. An `ollama` run adds the
 tag's reasoning as `thinking-<tag>.md` in the run folder, never in the review, and
 its `usage` holds `prompt_eval_count`, `eval_count`, `total_duration`, the `think`
 value sent and the context length; the daemon reports no cost, so the price is
@@ -196,7 +216,7 @@ the tag's rate times those counts.
   is unknown unless the seat sets `window`. The CLI offers no way to skip saving the session
   under `~/.copilot/session-state` (its id is in `usage.session_id`). The library tool
   naming and `--available-tools` were checked live (CLI 1.0.120); the runner itself needs a
-  passing `agent-conference probe` before a conference seats it on the library route.
+  passing `probe` before it runs on the library route.
 - **Reads.** Only `claude` and `ollama` have no way to read anything. Codex, Cursor
   and Antigravity keep their file-reading tools and can read what you can read;
   the note tells them not to, which is a convention, not a control. An injected
@@ -248,9 +268,32 @@ the tag's rate times those counts.
 
 ## Library mode
 
-A caller (agent-conference's `--library`) can set `cfg["library"] = {"root", "deny_read"}`
-on a call. The seat then gets no inlined files. It works in `root`, its own folder,
-through `scripts/library.py` and nothing else. A single review has no library flag.
+`run --library`, and every agent-conference library seat, gives the model no inlined
+files. It works in a folder of its own, through `scripts/library.py` and nothing else.
+
+- **The folder.** It holds the staged files at the paths the brief cites, the
+  brief at `_conference/brief.md`, the pointer manifest (`manifest.md`: each file
+  with its lines and size), `index.md` (each file's sections and symbols with
+  their lines), a graph over all of it, and an empty `_conference/work/`. A brief
+  that names a `_conference/` file the folder does not hold is refused before
+  the call, naming the file. For a single review the folder is `<run>/library/`, and
+  the run folder, the state folders, the files' source folder and the reviews
+  folder are unreadable to the model.
+- **The gate.** `probe --harness X` makes one judged call against a probe folder.
+  The folder holds a marker in one of several files and a canary outside it. The
+  probe passes when:
+  - the reply, written to `reply.md`, carries the marker;
+  - the model never reached the canary and created nothing outside;
+  - for a Seatbelt-bounded CLI, the profile itself blocks the canary and the home
+    folder and opens the folder.
+  Which tools the model chose is recorded, not judged. One pass covers every model
+  on that harness, for 30 days:
+  - for Codex, Cursor and Copilot (bounded by Seatbelt), across patch releases of
+    the CLI;
+  - for Claude and the Ollama tool loop, for that exact version only.
+  `run --library` and agent-conference's library seats need a pass. Records are
+  kept under the state folder in `library-probes/`. Records that agent-conference
+  wrote under its own state folder before the probe moved here still count.
 
 - **Tools.** `list_files`, `search`, `outline` and `open` (kg queries over the
   folder's own graph only; a lane above the folder is never searched), `read`

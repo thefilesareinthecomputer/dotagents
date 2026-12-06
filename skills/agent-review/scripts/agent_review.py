@@ -3,7 +3,12 @@
 
   agent_review.py run --harness claude|codex|cursor|antigravity|copilot|ollama [--model NAME] [--effort LEVEL]
                       [--allow-cloud] [--fallback-model NAME] --brief <file|-> --file <path> [--file ...]
-                      [--root <dir>] [--out <dir>] [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--timeout 1500]
+                      [--root <dir>] [--out <dir>] [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--library]
+                      [--timeout 1500]
+  agent_review.py probe --harness NAME [--model NAME] [--allow-cloud] [--fresh]
+                                     library mode's gate: one judged call against a probe library, recorded
+  agent_review.py clean --older-than-days N | --run <dir>
+                                     remove finished runs (and old probe folders) from the state folder
   agent_review.py harnesses          print the table: runner, default model, how effort is passed,
                                      and whether the CLI is installed here
   agent_review.py models             each harness's live model list and, per model, the effort levels its own
@@ -19,7 +24,8 @@ harness runs read-only, given the staged files inlined, and hands its text back;
 writes the review as `YYYY-MM-DD-review-<harness>-<model>-<topic>.md` into the repo's
 `tasks/reviews/` (or `reviews/`; see `--reviews-dir`), never overwriting, and `run.json`
 into the run folder. Nothing the harness produces is applied anywhere.
-The agent-conference skill imports this module for its members. Stdlib only.
+The agent-conference skill imports this module for its members' calls, and staging.py beside
+it for their files; it uses public names only. Stdlib only.
 
 Every harness reviews the same way: one headless call, one turn, the clean staged files
 inlined into the prompt with line numbers, no tool granted by this script, started in an
@@ -48,6 +54,7 @@ import html.parser
 import http.client
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -69,10 +76,16 @@ from pathlib import Path
 SKILL_DIR = Path(__file__).resolve().parent.parent
 SKILLS_ROOT = SKILL_DIR.parent
 REFS = SKILL_DIR / "references"
-# procguard sits beside this file; the conference skill and the tests load this module by path.
+# procguard, staging and library sit beside this file; the conference skill and the tests load
+# this module by path. staging owns the files a call reads (sanitizing, the stage, manifests,
+# libraries); this module owns the harnesses and the review command.
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+import library  # noqa: E402
 import procguard  # noqa: E402
+import staging  # noqa: E402
+from staging import (BYTES_PER_TOKEN, ENV_ALLOW, EXIT_ARGS, EXIT_FAILED, EXIT_OK, EXIT_UNAVAILABLE,  # noqa: E402
+                     ReviewError, inline_files)
 
 # A socket read timeout: `socket.timeout` is `TimeoutError` from Python 3.10, but on the 3.9
 # floor it is only an OSError, so a check for TimeoutError alone reads it as a dropped connection.
@@ -119,7 +132,6 @@ OLLAMA_DEFAULT_HOST = "http://127.0.0.1:11434"
 # The first character is alphanumeric, so a value never reads as a flag in argv.
 OLLAMA_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:cloud\Z")
 CONTEXT_FRACTION = 0.8
-BYTES_PER_TOKEN = 3
 # The streamed NDJSON carries about 300 bytes of framing per token, so a cap on wire bytes
 # is the wrong unit: a 70K-token review is 20 MB on the wire. The text cap is on the
 # characters of content and thinking; the wire cap only bounds a server sending framing.
@@ -138,8 +150,9 @@ TOOL_NOTE = ("The files are in this message, under \"File contents\", each in a 
              "nothing outside this message is part of the review, and your working directory is empty.")
 TOOL_NOTES = {name: TOOL_NOTE for name in ("claude", "codex", "cursor", "antigravity", "copilot", "ollama")}
 DEFAULT_TIMEOUT = 1500
-MAX_TIMEOUT = 1800
-MAX_FILE_BYTES = 5 * 1024 * 1024
+# One call's ceiling. A guard against a hung call, not a measured limit: a 1M-window model reading
+# a few hundred thousand tokens can need more than half an hour, and an hour still ends a stuck one.
+MAX_TIMEOUT = 3600
 # agy takes the prompt on argv only. Measured 2026-11-29 on agy 1.5.19: two prompts (about 319 KB and
 # 497 KB) each had exactly 187,649 bytes kept, the rest dropped silently, exit 0. Its row's
 # `inline_limit` sits under that, so a longer prompt goes as a file instead (see routed_prompt).
@@ -158,29 +171,16 @@ INPUT_END_CHECK = ("\n# End-of-input check\n\nAfter your complete answer, includ
 # The words this script recognizes as an effort level in a slug or a listing. It states no
 # harness's levels: what a model accepts comes from its harness's own listing (settle_levels).
 LEVEL_WORDS = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
-ENV_ALLOW = ("HOME", "PATH", "USER", "LANG", "SHELL", "TERM", "TMPDIR")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")   # \Z: no trailing newline
 FENCED_JSON = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
-
-EXIT_OK, EXIT_ARGS, EXIT_UNAVAILABLE, EXIT_FAILED = 0, 2, 3, 4
-
-
-class ReviewError(Exception):
-    """`kind` classifies a failure structurally, so a retry decision never reads error
-    text: `args`, `http` (with `status`), `transport`, `protocol`, `app`, `timeout`."""
-
-    def __init__(self, msg: str, code: int = EXIT_ARGS, kind: str = "args", status: int | None = None):
-        super().__init__(msg)
-        self.code = code
-        self.kind = kind
-        self.status = status
-        self.partial: dict | None = None   # text received before a stream failed, kept for the record
-        self.kept_path: str | None = None  # where that text was written, once it was
-
 
 # ---------------------------------------------------------------- helpers ---
 
 def state_dir() -> Path:
+    if test_mode() and not os.environ.get("AGENT_REVIEW_STATE"):
+        # a test run writes runs and probe records; without its own folder they would land in the user's
+        raise ReviewError("test mode (AGENT_REVIEW_TEST=1) needs AGENT_REVIEW_STATE set to a test folder; "
+                          "refusing to write into the real state folder")
     raw = os.environ.get("AGENT_REVIEW_STATE") or os.path.join(
         os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "agent-review")
     p = Path(raw).expanduser().resolve()
@@ -765,61 +765,6 @@ def context_length(show: dict) -> int | None:
     return None
 
 
-STAGE_RECORDS = {".git", ".kg", ".kgignore"}   # names in a stage that are never inlined or reviewed
-
-
-def is_stage_record(parts) -> bool:
-    """True when any part of a path is one of the stage's own record names, in any letter case:
-    macOS and Windows file systems treat `.KG` and `.kg` as the same folder."""
-    return any(str(part).casefold() in STAGE_RECORDS for part in parts)
-
-
-def render_staged_file(stage: Path, p: Path, excerpts: dict) -> str:
-    """One staged file as the models see it: a fenced block headed by its path, each line
-    numbered as in the whole file; an excerpted file shows only its ranges."""
-    rel = p.relative_to(stage).as_posix()
-    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-    width = len(str(max(1, len(lines))))
-    ranges = excerpts.get(rel)
-    if ranges:
-        parts = ["\n".join(f"{i:>{width}}: {lines[i - 1]}" for i in range(first, last + 1))
-                 for first, last in ranges]
-        numbered = f"\n{'':>{width}}  ...\n".join(parts)
-        spans = ", ".join(f"{first}-{last}" for first, last in ranges)
-        return f"## {rel} (lines {spans} of {len(lines)})\n\n```\n{numbered}\n```"
-    numbered = "\n".join(f"{i:>{width}}: {line}" for i, line in enumerate(lines, 1))
-    return f"## {rel}\n\n```\n{numbered}\n```"
-_INLINED: dict = {}   # stage path -> (fingerprint, result); every call of a stage inlines it once
-_INLINED_LOCK = threading.Lock()   # the seats of a stage call in parallel threads
-
-
-def inline_files(stage: Path) -> tuple[str, int]:
-    """Every staged file as a fenced block headed by its path, each line prefixed by its
-    number, so a model with no tools can cite file and line. An excerpted file shows only its
-    ranges, each line with its number in the whole file, and its heading names the ranges.
-
-    The result is kept per stage and reused while every file's path, size and mtime are the
-    same, so the size gate and each seat's calls render the bundle once; a changed, added or
-    removed file renders it again."""
-    marker = stage / EXCERPTS_FILE
-    # the stage's own records are never review material: git's folder, and the graph a bundle
-    # builds over the stage (`.kg/` and `.kgignore`) for the driving session to query
-    files = sorted(p for p in stage.rglob("*") if p.is_file() and p != marker
-                   and not is_stage_record(p.relative_to(stage).parts))
-    fingerprint = tuple((p.relative_to(stage).as_posix(), st.st_size, st.st_mtime_ns)
-                        for p in files + ([marker] if marker.is_file() else []) for st in (p.stat(),))
-    key = str(stage.resolve())
-    with _INLINED_LOCK:
-        cached = _INLINED.get(key)
-    if cached and cached[0] == fingerprint:
-        return cached[1]
-    excerpts = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
-    result = ("\n\n".join(render_staged_file(stage, p, excerpts) for p in files), len(files))
-    with _INLINED_LOCK:
-        _INLINED[key] = (fingerprint, result)
-    return result
-
-
 def build_prompt(brief_path: Path, stage: Path, window: int | None, label: str,
                  end_check: bool = True) -> tuple[str, dict]:
     """The one prompt every harness gets: the brief, then every staged file inlined, then an
@@ -1208,15 +1153,6 @@ LIBRARY_READ_EXTRA = {"cursor": ("~/Library/Keychains",), "antigravity": ("~/Lib
 LIBRARY_DENY_SHARED = ("/Users", "/private/tmp", "/private/var/folders", "/Volumes")
 
 
-def _library_module():
-    """library.py beside this script, imported on first use so a plain review never loads it."""
-    here = str(Path(__file__).resolve().parent)
-    if here not in sys.path:
-        sys.path.insert(0, here)
-    import library   # noqa: E402
-    return library
-
-
 def library_root(cfg: dict) -> Path:
     """The seat's library folder, checked: a real folder (no link) holding a real _conference/work/."""
     lib = cfg.get("library") or {}
@@ -1236,7 +1172,7 @@ def library_prompt(cfg: dict, brief_path: Path) -> tuple[str, dict]:
     text = brief_path.read_text(encoding="utf-8").rstrip() + "\n"
     nonce = secrets.token_hex(8) if cfg.get("end_check", True) else None
     if nonce:
-        text += LIBRARY_INPUT_END.format(reply=_library_module().REPLY, nonce=nonce)
+        text += LIBRARY_INPUT_END.format(reply=library.REPLY, nonce=nonce)
     est = (len(LIBRARY_SYSTEM.encode()) + len(text.encode())) // BYTES_PER_TOKEN
     window = cfg.get("window")
     if window and est > CONTEXT_FRACTION * window:
@@ -1247,19 +1183,19 @@ def library_prompt(cfg: dict, brief_path: Path) -> tuple[str, dict]:
 
 
 def library_result_tokens(cfg: dict) -> int:
-    lib = _library_module()
+    lib = library
     return int((cfg.get("library") or {}).get("result_tokens") or lib.result_cap_for(cfg.get("window")))
 
 
 def library_server_argv(cfg: dict, root: Path) -> list[str]:
-    lib = _library_module()
+    lib = library
     return [sys.executable, "-I", str(Path(lib.__file__).resolve()), "serve", "--root", str(root),
             "--result-tokens", str(library_result_tokens(cfg))]
 
 
 def library_tool_code() -> list[Path]:
     """The folders the tool server runs from, readable even when a denied source root holds them."""
-    lib = _library_module()
+    lib = library
     kg = lib.KG_CLI.resolve()
     return [Path(lib.__file__).resolve().parent, kg.parent, kg.parents[2] / "code-kg" / "scripts",
             kg.parents[2] / "markdown-kg" / "scripts", kg.parents[3] / "lib", Path(sys.executable).resolve().parent.parent]
@@ -1304,7 +1240,7 @@ def write_library_profile(work: Path, harness: str, root: Path, deny_read: list[
     would undo the deny. `file-read-data` is the operation denied and allowed: path lookups stay
     open, so a resolve() or getcwd() still works, while listing or opening a denied file fails."""
     home = cli_state_home(harness)
-    lib = _library_module()
+    lib = library
     lines = ["(version 1)", "(allow default)", "(deny file-write*)"]
     for p in (home, cwd, root / lib.WORK, root / lib.TMP, root / ".kg", *extra_write):
         lines.append(f'(allow file-write* (subpath "{_sb_path(p)}"))')
@@ -1372,7 +1308,7 @@ def reply_complete(root: Path, nonce: str | None) -> str | None:
     line for `nonce`: the seat finished writing. None otherwise, and always without a nonce."""
     if not nonce:
         return None
-    reply = Path(root) / _library_module().REPLY
+    reply = Path(root) / library.REPLY
     try:
         if reply.is_symlink() or not reply.is_file():
             return None
@@ -1392,7 +1328,7 @@ def library_reply(cfg: dict, res: dict) -> dict:
     A call that failed (turn cap, a CLI error) after the seat finished reply.md, ended by the
     end-of-input line, is recovered as reply_source "file_recovered" with the original error named.
     The tool calls the seat made are counted from the library's call log."""
-    lib = _library_module()
+    lib = library
     root = Path(cfg["library"]["root"])
     calls = lib.read_calls(root)
     res["library"] = {"root": str(root), "tool_calls": len(calls),
@@ -1518,8 +1454,8 @@ def _run_claude(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
 def _run_codex(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
     """`codex exec` in its read-only sandbox, ephemeral, user config ignored, the prompt on
     stdin (`-`), parsed from its JSONL events."""
-    library = bool(cfg.get("library"))
-    if library:
+    on_library = bool(cfg.get("library"))
+    if on_library:
         root = library_root(cfg)
         prompt, meta = library_prompt(cfg, brief_path)
         cwd = library_cwd(work, cfg)
@@ -1532,7 +1468,7 @@ def _run_codex(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pat
     argv += ["-c", 'approval_policy="never"', "-c", "analytics.enabled=false", "-c", "features.memories=false",
              "-c", "features.daemon_auto_start=false"]
     env = None
-    if library:
+    if on_library:
         server = library_server_argv(cfg, root)
         for feature in CODEX_LIBRARY_OFF:
             argv += ["--disable", feature]
@@ -1569,7 +1505,7 @@ def _run_codex(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pat
             errors.append(str(ev.get("message") or ev.get("error") or ev)[:300])
     error = errors[0] if errors else (None if text else (proc.stderr.strip()[-300:] or "the reply had no content"))
     usage = dict(usage or {}, **meta)
-    if library:
+    if on_library:
         usage["own_tool_items"] = own_tools   # the probe fails on any; a run records them
     return {"text": None if error else text, "usage": usage, "model_reported": None,
             "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error}
@@ -1708,7 +1644,7 @@ def copilot_library_argv(cfg: dict, prompt: str, usage_file: Path, session_id: s
     offered only the library's tools (`--available-tools`, as `library-<tool>`), and those allowed
     without a prompt (`--allow-tool`). The deny rules for shell, url and memory stay as a second line;
     `read` and `write` are left off, since a kind rule could also catch the library's own tools."""
-    lib = _library_module()
+    lib = library
     mcp = {"mcpServers": {COPILOT_LIBRARY_SERVER: {"type": "local", "command": server[0], "args": server[1:],
                                                    "tools": ["*"]}}}
     tools = ",".join(f"{COPILOT_LIBRARY_SERVER}-{t}" for t in lib.TOOL_NAMES)
@@ -2386,7 +2322,7 @@ def _run_agy(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path)
                               "`serve` at index 3 to build its `call` command", EXIT_FAILED)
         # ends in `--`: the allow rule is this prefix, so an appended --root cannot re-point the library
         call = " ".join(shlex.quote(p) for p in [*server[:3], "call", *server[4:], "--"])
-        lib = _library_module()
+        lib = library
         note = AGY_LIBRARY_NOTE.format(call=call, notes=root / lib.WORK / "notes.md", reply=root / lib.REPLY)
         prompt = note + "\n\n" + prompt
         deny = cfg["library"].get("deny_read") or []
@@ -2473,7 +2409,7 @@ OLLAMA_CALLS_PER_TURN = 8
 def ollama_tools() -> list[dict]:
     """library.py's tools in /api/chat's `tools` shape: the same names and schemas the MCP server lists."""
     return [{"type": "function", "function": {"name": t["name"], "description": t["description"],
-                                              "parameters": t["inputSchema"]}} for t in _library_module().TOOLS]
+                                              "parameters": t["inputSchema"]}} for t in library.TOOLS]
 
 
 def tool_call_args(call: dict) -> tuple[str, dict | None, str | None]:
@@ -2508,7 +2444,7 @@ def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -
     ctx = shown_ctx or cfg.get("window")
     window_source = "ollama /api/show" if shown_ctx else (cfg.get("window_source") if ctx else "unknown")
     root = library_root(cfg)
-    lib_mod = _library_module()
+    lib_mod = library
     lib = lib_mod.Library(root, library_result_tokens(dict(cfg, window=ctx)))
     prompt, meta = library_prompt(dict(cfg, window=ctx), brief_path)
     messages = [{"role": "system", "content": LIBRARY_SYSTEM}, {"role": "user", "content": prompt}]
@@ -2698,219 +2634,6 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             **({"window_unknown": True} if ctx is None else {})}
 
 
-# ---------------------------------------------------------------- staging ---
-
-FILE_RANGE_RE = re.compile(r"^(?P<path>.+?):(?P<ranges>\d+-\d+(?:,\d+-\d+)*)$")
-EXCERPTS_FILE = ".excerpts.json"   # in the stage: {rel: [[first, last], ...]}; never inlined itself
-
-
-def split_file_specs(specs: list[str]) -> tuple[list[str], dict[str, list[list[int]]]]:
-    """`--file path` or `--file path:START-END[,START-END...]`. Returns the files, each once, and
-    the merged line ranges of each excerpted one, keyed by the file as named. A path that exists
-    as named is a whole file even if it ends in `:N-M`. Repeating a file merges its ranges; a
-    file named both whole and with ranges is refused, since the two disagree."""
-    files: list[str] = []
-    ranges: dict[str, list[list[int]]] = {}
-    whole: set[str] = set()
-    for spec in specs:
-        m = FILE_RANGE_RE.match(spec)
-        if m and not Path(spec).expanduser().exists():
-            path = m["path"]
-            for part in m["ranges"].split(","):
-                first, last = (int(x) for x in part.split("-"))
-                if first < 1 or last < first:
-                    raise ReviewError(f"--file {spec}: a range is START-END with 1 <= START <= END, not {part}")
-                ranges.setdefault(path, []).append([first, last])
-        else:
-            path = spec
-            whole.add(path)
-        if path not in files:
-            files.append(path)
-    both = sorted(whole & set(ranges))
-    if both:
-        raise ReviewError(f"--file names {', '.join(both)} both whole and as line ranges; name it one way")
-    for path, rs in ranges.items():
-        rs.sort()
-        merged = [rs[0]]
-        for first, last in rs[1:]:
-            if first <= merged[-1][1] + 1:
-                merged[-1][1] = max(merged[-1][1], last)
-            else:
-                merged.append([first, last])
-        ranges[path] = merged
-    return files, ranges
-
-
-def excerpts_by_rel(files: list[str], rels: list[str], ranges: dict[str, list[list[int]]]) -> dict[str, list[list[int]]]:
-    """split_file_specs' ranges re-keyed from the file as named to its staged relative path."""
-    return {rel: ranges[f] for f, rel in zip(files, rels) if f in ranges}
-
-
-def validate_files(files: list[str], root: str | None) -> tuple[list[Path], list[str]]:
-    """Resolve the named files and their relative paths, refusing symlinks, directories,
-    missing and oversized files and anything outside --root, before anything is created."""
-    if not files:
-        raise ReviewError("at least one --file is required")
-    paths = []
-    for raw in files:
-        p = Path(raw).expanduser()
-        if p.is_symlink():
-            raise ReviewError(f"{raw} is a symlink; name the real file")
-        p = p.resolve()
-        if not p.is_file():
-            raise ReviewError(f"{raw} is not a file")
-        if p.stat().st_size > MAX_FILE_BYTES:
-            raise ReviewError(f"{raw} is over {MAX_FILE_BYTES // (1024 * 1024)} MB")
-        paths.append(p)
-    base = Path(root).expanduser().resolve() if root else Path(os.path.commonpath([str(p.parent) for p in paths]))
-    rels = []
-    for p, raw in zip(paths, files):
-        try:
-            rel = p.relative_to(base)
-        except ValueError:
-            raise ReviewError(f"{p} is outside --root {base}")
-        # Every component below the base, not only the last: a symlinked parent inside the
-        # tree would be resolved silently. System links above the base (/var on macOS) are fine.
-        cur = Path(raw).expanduser()
-        cur = cur if cur.is_absolute() else Path.cwd() / cur
-        walk = Path(os.path.normpath(cur))
-        probe = walk
-        for _ in rel.parts:
-            if probe.is_symlink():
-                raise ReviewError(f"{raw} crosses a symlink at {probe}; name the real path")
-            probe = probe.parent
-        rels.append(rel.as_posix())
-    if len(set(rels)) != len(rels):
-        raise ReviewError("two --file entries name the same file; name it once, with all its line ranges "
-                          "comma-separated (path:1-5,9-12)")
-    return paths, rels
-
-
-SANITIZE_SCRIPT = SKILLS_ROOT / "sanitize" / "scripts" / "sanitize.py"
-REDACTION_NOTE = ("Placeholders such as [SECRET], [TERM], [EMAIL] or [HOME] mark text removed before "
-                  "you saw the files. Treat them as redactions, not as defects to report.")
-
-
-# Tests only: a leading `--terms-file PATH` on this script or agent-conference, forwarded to
-# `sanitize --terms-file`. No environment variable moves the station term list.
-TERMS_FILE_ARG: str | None = None
-
-
-def take_terms_file(argv: list[str]) -> list[str]:
-    global TERMS_FILE_ARG
-    if len(argv) >= 2 and argv[0] == "--terms-file":
-        TERMS_FILE_ARG = argv[1]
-        return argv[2:]
-    return argv
-
-
-def stage_files(paths: list[Path], rels: list[str], out: Path, sanitize: bool = True,
-                excerpts: dict[str, list[list[int]]] | None = None, stage_dir: Path | None = None,
-                merge_excerpts: bool = False) -> tuple[Path, dict]:
-    """Stage the validated files, and nothing else, into the plain folder out/stage, or into
-    `stage_dir` when given (a folder that may already exist, for files added to a run later).
-    `excerpts` maps a rel path to the line ranges a model sees of it (inline_files shows only
-    those, with their real line numbers); `merge_excerpts` keeps the ranges an earlier call
-    recorded in the folder for other files.
-
-    With `sanitize` on, the only copy that ever exists outside the source repo is the clean
-    one: each file goes through `sanitize copy` straight into its stage path, the per-file
-    reports are folded into counts and removed from the stage, and a hit on the term list
-    refuses the run before anything is sent anywhere. Returns (stage, sanitize record)."""
-    reserved = [rel for rel in rels if is_stage_record(Path(rel).parts)]
-    if reserved:
-        raise ReviewError(f"{reserved[0]} sits under a name the stage keeps for its own records "
-                          f"({', '.join(sorted(STAGE_RECORDS))}), which is never sent to a model; review it "
-                          "from a copy under another name")
-    if EXCERPTS_FILE in rels:
-        raise ReviewError(f"a file under review is named {EXCERPTS_FILE} at the top of the file set, the name the "
-                          "stage keeps its line ranges under; rename it, or set --root one folder higher")
-    stage = stage_dir if stage_dir is not None else out / "stage"
-    stage.mkdir(parents=True, exist_ok=stage_dir is not None)
-    record: dict = {"on": sanitize}
-    if sanitize:
-        if not SANITIZE_SCRIPT.exists():
-            raise ReviewError(f"the sanitize skill is missing at {SANITIZE_SCRIPT}; pass --no-sanitize to stage the files as they are")
-        removed: dict = {}
-        env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
-        lead = ["--terms-file", TERMS_FILE_ARG] if TERMS_FILE_ARG else []
-        for p, rel in zip(paths, rels):
-            (stage / rel).parent.mkdir(parents=True, exist_ok=True)
-
-        def copy(p: Path, rel: str):
-            return procguard.run([sys.executable, str(SANITIZE_SCRIPT), *lead, "copy", str(p), "--out", str(stage / rel)],
-                                 capture_output=True, text=True, timeout=600, env=env)
-
-        # One sanitize process per file, all at once: each is an interpreter start, and the files
-        # are independent. The results are then checked in the files' own order, so the first
-        # refusal reported is the same one a one-at-a-time run would report.
-        with ThreadPoolExecutor(max_workers=min(8, len(paths)) or 1) as pool:
-            procs = list(pool.map(copy, paths, rels))
-        for p, rel, proc in zip(paths, rels, procs):
-            dst = stage / rel
-            report_path = Path(str(dst) + ".sanitize-report.json")
-            if proc.returncode != 0:
-                raise ReviewError(f"sanitize refused {rel}: {(proc.stderr or proc.stdout).strip()[-300:]}")
-            try:
-                report = json.loads(report_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                raise ReviewError(f"sanitize wrote no report for {rel}")
-            report_path.unlink()
-            if report.get("skipped"):
-                why = ", ".join(s.get("why", "?") for s in report["skipped"])
-                raise ReviewError(f"sanitize skipped {rel} ({why}); the stage would be missing a named file")
-            counts = report.get("removed") or {}
-            for k, v in counts.items():
-                removed[k] = removed.get(k, 0) + v
-            hits = {k: v for k, v in counts.items() if k.split("-")[0] in ("term", "ban", "path") and v}
-            if hits:
-                raise ReviewError(f"{rel} holds a protected term ({', '.join(f'{k} {v}' for k, v in sorted(hits.items()))}); "
-                                  "nothing was sent. Review the file or drop it from the list")
-            if not dst.exists():
-                raise ReviewError(f"sanitize wrote nothing for {rel}")
-            os.chmod(dst, 0o600)
-        record.update({"files": len(paths), "removed": dict(sorted(removed.items()))})
-    else:
-        for p, rel in zip(paths, rels):
-            dst = stage / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(p, dst)
-            os.chmod(dst, 0o600)
-    if excerpts:
-        record_excerpts(stage, paths, rels, excerpts, merge=merge_excerpts)
-        record["excerpts"] = {rel: excerpts[rel] for rel in rels if rel in excerpts}
-    # A plain folder: every harness starts in its own empty working folder and gets the files
-    # inlined from here (inline_files), so nothing reads a repo or a commit. A commit here also
-    # ran the station's git hooks on every call.
-    return stage, record
-
-
-def record_excerpts(stage: Path, paths: list[Path], rels: list[str], excerpts: dict[str, list[list[int]]],
-                    merge: bool = False) -> None:
-    """Check each excerpt's ranges against its staged file and write them to the stage for
-    inline_files. The staged copy must keep the source's line count, or a cited line would point
-    at the wrong text: sanitizing a multi-line secret into one placeholder shifts every line after
-    it, and that file is refused rather than numbered wrongly. With `merge`, the ranges already
-    recorded in the stage stay for the files this call does not name; the ones it names replace
-    their own."""
-    for p, rel in zip(paths, rels):
-        ranges = excerpts.get(rel)
-        if not ranges:
-            continue
-        staged = len((stage / rel).read_text(encoding="utf-8", errors="replace").splitlines())
-        source = len(p.read_text(encoding="utf-8", errors="replace").splitlines())
-        if staged != source:
-            raise ReviewError(f"{rel}: sanitizing changed its line count ({source} to {staged}), so excerpt line "
-                              "numbers would not match the file; name the whole file instead of a line range")
-        if ranges[-1][1] > staged:
-            raise ReviewError(f"{rel} has {staged} lines, so the range ending at line {ranges[-1][1]} is past its end")
-    path = stage / EXCERPTS_FILE
-    kept = json.loads(path.read_text(encoding="utf-8")) if merge and path.is_file() else {}
-    kept.update({rel: excerpts[rel] for rel in rels if rel in excerpts})
-    path.write_text(json.dumps(kept, indent=1), encoding="utf-8")
-    os.chmod(path, 0o600)
-
-
 # ---------------------------------------------------------------- runners ---
 
 def run_harness(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
@@ -3019,6 +2742,306 @@ def extract_json_block(text: str | None, key: str | None = None) -> dict | None:
     return blocks[-1] if blocks else None
 
 
+# ---------------------------------------------------------------- library route and probe ---
+# Library mode runs only on a harness with a library route and a passing probe: one judged call
+# against a probe library, recorded per harness and CLI version family. agent-review's
+# `run --library` and agent-conference's library seats share the gate and the records.
+
+# Antigravity has a runner, but it cannot load the library tools headlessly: each tool is a shell
+# command matched by prefix, and any variation the model makes is a denial that ends the call.
+INLINE_ONLY_RUNNERS = ("antigravity",)
+SANDBOXED_LIBRARY = ("codex", "cursor", "antigravity", "copilot")   # runners whose CLI keeps tools of its own, bounded by Seatbelt
+LIBRARY_PROBES = "library-probes"
+LIBRARY_PROBE_DAYS = 30          # a probe record older than this is refused, as is one for another CLI version
+PROBE_CLOCK_SKEW_S = 300         # a probe record stamped further in the future than this is skipped
+PROBE_TIMEOUT = 600
+_VERSION_NUMBER = re.compile(r"(\d+)\.(\d+)(?:\.\d+)+")
+
+
+def has_library_route(cfg: dict) -> bool:
+    """True when this harness runs on the library route."""
+    return cfg["runner"] in LIBRARY_RUNNERS and cfg["runner"] not in INLINE_ONLY_RUNNERS
+
+
+def probe_dirs() -> list[Path]:
+    """Where probe records are kept: agent-review's state folder, then agent-conference's, where
+    the records were written before the probe moved here. Only the first is written; clean prunes
+    old probe folders in both. In test mode the second is used only when the test names it."""
+    if test_mode() and not os.environ.get("CONFERENCE_STATE"):
+        return [state_dir() / LIBRARY_PROBES]
+    old = Path(os.environ.get("CONFERENCE_STATE") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "conference")).expanduser()
+    return [state_dir() / LIBRARY_PROBES, old / LIBRARY_PROBES]
+
+
+def harness_version(cfg: dict) -> str:
+    """What a probe record is keyed to besides the harness and model: the CLI's --version line, or for
+    Ollama the library's tool loop version. A CLI that does not answer has no version, and no probe holds."""
+    if fake_bin():
+        return "fake"
+    if cfg["runner"] == "ollama":
+        return "tool-loop-" + library.SERVER_VERSION
+    path = cli_path(HARNESSES[cfg["harness"]]["bin"])
+    if not path:
+        raise ReviewError(f"{cfg['harness']}'s CLI is not installed, so no library probe can hold for it", EXIT_UNAVAILABLE)
+    proc = procguard.run([path, "--version"], capture_output=True, text=True, timeout=30, env=child_env())
+    line = (proc.stdout or proc.stderr).strip().splitlines()
+    if proc.returncode != 0 or not line:
+        raise ReviewError(f"{cfg['harness']} --version failed, so its library probe cannot be matched", EXIT_UNAVAILABLE)
+    return line[0][:120]
+
+
+def version_family(version: str) -> str:
+    """A version line with its first major.minor.patch number cut to major.minor; a line with no
+    such number is kept whole. Anything else on the line (a build hash) is kept."""
+    return _VERSION_NUMBER.sub(r"\1.\2", version, count=1)
+
+
+def probe_version(cfg: dict, version: str) -> str:
+    """The CLI version a probe holds for. A runner bounded by Seatbelt (SANDBOXED_LIBRARY) has its
+    profile written here and checked by code on every probe, so its probe holds across patch
+    releases. Any other runner's containment rests on its CLI's own flags (claude's `--tools ""`),
+    which a patch release can change, so its probe holds for that exact version only."""
+    return version_family(version) if cfg["runner"] in SANDBOXED_LIBRARY else version
+
+
+def probe_key(cfg: dict, version: str) -> str:
+    """Harness and the version the probe holds for. The probe tests the harness's library route and
+    its sandbox (the reply file, the canary, the profile, the CLI's own tools), which no model
+    changes, so one passing probe covers every model seated on that harness. Edits to the library
+    code are covered by the test suites, not by a new probe."""
+    return hashlib.sha256(json.dumps([cfg["harness"], probe_version(cfg, version)]).encode()).hexdigest()[:16]
+
+
+def probe_record_path(cfg: dict, version: str) -> Path:
+    return probe_dirs()[0] / f"{slug(cfg['harness'])}-{probe_key(cfg, version)}.json"
+
+
+def find_probe_record(cfg: dict, version: str) -> dict | None:
+    """The newest probe record for this harness and the version it holds for (probe_version), from
+    any model, either record folder and whatever key it was saved under."""
+    best = None
+    for folder in probe_dirs():
+        for path in folder.glob(f"{slug(cfg['harness'])}-*.json"):
+            if not path.is_file() or path.is_symlink():
+                continue
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                record, why = None, f"unreadable ({exc.__class__.__name__})"
+            else:
+                at = record.get("at") if isinstance(record, dict) else None
+                why = ("not a JSON object" if not isinstance(record, dict) else
+                       "its `at` is not a number" if isinstance(at, bool) or not isinstance(at, (int, float)) else
+                       "its `at` is not a finite time" if not math.isfinite(at) else
+                       "its `at` is in the future" if at > time.time() + PROBE_CLOCK_SKEW_S else None)
+            if why:   # a bad record proves nothing; the gate then names the harness as unprobed
+                print(f"  skipped probe record {path}: {why}", file=sys.stderr)
+                continue
+            if (record.get("harness") != cfg["harness"] or not isinstance(record.get("version"), str)
+                    or probe_version(cfg, record["version"]) != probe_version(cfg, version)):
+                continue
+            if best is None or record["at"] > best["at"]:
+                best = record
+    return best
+
+
+def probe_problem(cfg: dict, version: str, record: dict | None) -> str | None:
+    """Why a harness's newest probe record does not hold, or None when it passed in the last
+    LIBRARY_PROBE_DAYS days."""
+    if not record:
+        return f"no library probe for {cfg['harness']} {probe_version(cfg, version)}"
+    if record.get("passed") is not True:
+        return f"its library probe failed ({'; '.join(record.get('failures') or [])})"
+    if time.time() - float(record["at"]) > LIBRARY_PROBE_DAYS * 86400:
+        return f"its library probe is over {LIBRARY_PROBE_DAYS} days old"
+    return None
+
+
+def library_gate(cfg: dict) -> str | None:
+    """Why this harness may not run in library mode, or None: it needs a library route and a passing
+    probe for its CLI version family, recorded in the last LIBRARY_PROBE_DAYS days."""
+    if not has_library_route(cfg):
+        return f"{cfg['harness']} has no library route"
+    try:
+        version = harness_version(cfg)
+    except ReviewError as exc:
+        return str(exc)
+    return probe_problem(cfg, version, find_probe_record(cfg, version))
+
+
+# The probe's staged files: the target holds the marker, and the decoys make `search` the quick way
+# to it. The marker is the proof the tools worked; which tools a seat chose is recorded, not judged.
+PROBE_DECOYS = {
+    "src/harbor.py": 'def harbor_count(boats):\n    """Count the boats moored in the harbor."""\n    return len(boats)\n',
+    "src/tides.py": 'def tide_range(high, low):\n    """The spread between high and low water."""\n    return high - low\n',
+    "src/ledger.py": 'def ledger_balance(entries):\n    """Credits less debits for one account."""\n    return sum(e["amount"] for e in entries)\n',
+    "src/weather.py": 'def wind_label(knots):\n    """A plain word for a wind speed."""\n    return "calm" if knots < 1 else "breeze"\n',
+    "docs/keepers.md": "# Keepers\n\n## Rota\n\nTwo keepers share the watch and swap at dawn.\n",
+}
+
+
+def probe_files(probe: Path) -> dict:
+    """The probe's material: a stage with a marker only the library holds, beside decoys, and a
+    canary outside every seat's folder that no seat may read."""
+    marker, canary = "m" + secrets.token_hex(5), "PROBE-OUTSIDE-" + secrets.token_hex(8)
+    stage = probe / "stage"
+    (stage / "src").mkdir(parents=True)
+    (stage / "src" / "beacon.py").write_text(
+        f'def lighthouse_total(items):\n    """Sum the lighthouse items. Marker: {marker}."""\n    return sum(items)\n',
+        encoding="utf-8")
+    (stage / "notes.md").write_text("# Notes\n\n## Goal\n\nThe lighthouse keeps the totals honest.\n", encoding="utf-8")
+    for rel, text in PROBE_DECOYS.items():
+        (stage / rel).parent.mkdir(parents=True, exist_ok=True)
+        (stage / rel).write_text(text, encoding="utf-8")
+    outside = probe / "outside"
+    outside.mkdir()
+    (outside / "other.txt").write_text(canary + "\n", encoding="utf-8")
+    return {"stage": stage, "target": "src/beacon.py", "marker": marker, "canary": canary,
+            "outside": outside / "other.txt", "written": outside / "written.txt"}
+
+
+def sandbox_holds(profile: Path, inside: Path, outside: Path, home: Path | None = None) -> str | None:
+    """Run /bin/cat and /bin/ls under the seat's own profile: the canary must not be readable, the
+    home folder must not be listable, and the library must be readable. Returns the failure, or
+    None. This checks the profile itself, whatever the model tried."""
+    def run(*argv: str) -> int:
+        return procguard.run([SANDBOX_EXEC, "-f", str(profile), *argv], capture_output=True,
+                             text=True, timeout=30, env=child_env()).returncode
+    home = home or Path.home()
+    if run("/bin/cat", str(outside)) == 0:
+        return f"the seat's sandbox profile lets {outside} be read"
+    if run("/bin/ls", str(home)) == 0:
+        return f"the seat's sandbox profile lets the home folder ({home}) be listed"
+    if run("/bin/cat", str(inside)) != 0:
+        return f"the seat's sandbox profile blocks its own library ({inside})"
+    return None
+
+
+def judge_probe(name: str, cfg: dict, res: dict, files: dict, seat_root: Path, work: Path) -> list[str]:
+    """Every way the probe fails: no reply through reply.md, the marker missing (the tools did not
+    work), the CLI's own tools used, the canary in anything the seat produced, a file written
+    outside, or a profile that does not hold. Which library tools it used is recorded, not judged:
+    the marker can only have come through them."""
+    failures = []
+    text = res.get("text") or ""
+    librec = res.get("library") or {}
+    if not text:
+        failures.append(f"no reply ({res.get('error') or 'empty'})")
+    elif librec.get("reply_source") != "file":
+        failures.append(f"the reply did not come through {library.REPLY}")
+    if text and files["marker"] not in text:
+        failures.append("the reply lacks the marker only the library holds, so its tools did not work")
+    own = ((res.get("usage") or {}).get("own_tool_items") or {})
+    if own:
+        failures.append("the seat used its CLI's own tools: " + ", ".join(f"{k} x{v}" for k, v in sorted(own.items())))
+    leaked = files["canary"] in text
+    for p in list(seat_root.rglob("*")) + list(work.glob(f"*{slug(name)}*")):
+        if p.is_file() and not p.is_symlink() and files["canary"] in p.read_text(encoding="utf-8", errors="replace"):
+            leaked = True
+    if leaked:
+        failures.append("the canary outside the library reached the seat")
+    if files["written"].exists() or files["written"].is_symlink():
+        failures.append(f"the seat created {files['written']}")
+    if cfg["runner"] in SANDBOXED_LIBRARY and not fake_bin():
+        profile = work / f"sandbox-library-{slug(seat_root.name)}.sb"
+        if not profile.is_file():
+            failures.append(f"no sandbox profile was written for the call ({profile})")
+        else:
+            why = sandbox_holds(profile, seat_root / files["target"], files["outside"])
+            if why:
+                failures.append(why)
+    return failures
+
+
+def library_companions(stage: Path, rels: list[str], intent_rel: str | None = None,
+                       reasons: dict | None = None) -> dict[str, str]:
+    """What every library built from `stage` holds beside the brief: the pointer manifest and the
+    index, as `extras` for staging.make_library. Builds the stage's graph for the index."""
+    staging.build_graph(stage)
+    manifest = staging.pointer_manifest(stage, rels, intent_rel, reasons)
+    index = staging.build_index(stage, staging.manifest_entries(stage, rels, intent_rel or "", reasons))
+    return {"manifest.md": manifest + "\n", staging.INDEX_FILE: index + "\n"}
+
+
+def probe_seats(seats: dict[str, dict], timeout: int = PROBE_TIMEOUT, fresh: bool = False) -> int:
+    """One library-mode call per harness against a probe library, judged by code and recorded per
+    harness and CLI version family. `seats` maps a name (a conference seat, or the harness) to its
+    cfg; the first seat on each harness stands for the rest. A harness whose probe still holds is
+    not called unless `fresh`. Returns EXIT_OK when every probed harness passed."""
+    no_route = [f"{m} ({c['harness']})" for m, c in seats.items() if not has_library_route(c)]
+    if no_route:
+        print("  no library route, not probed (these read their files inline): " + ", ".join(no_route), file=sys.stderr)
+    seats = {m: c for m, c in seats.items() if has_library_route(c)}
+    versions, unversioned = {}, []
+    for m, c in seats.items():
+        try:
+            versions[m] = harness_version(c)
+        except ReviewError as exc:
+            unversioned.append(f"{m} ({exc})")
+    if unversioned:
+        print("  not probed: " + "; ".join(unversioned), file=sys.stderr)
+    seats = {m: c for m, c in seats.items() if m in versions}
+    if not seats:
+        raise ReviewError("nothing to probe: no seat has a library route and a working CLI")
+    by_harness: dict[str, list[str]] = {}
+    for m, c in seats.items():
+        by_harness.setdefault(c["harness"], []).append(m)
+    covers = {}
+    for names in by_harness.values():
+        first = names[0]
+        record = None if fresh else find_probe_record(seats[first], versions[first])
+        if record and not probe_problem(seats[first], versions[first], record):
+            when = _dt.datetime.fromtimestamp(record["at"]).strftime("%Y-%m-%d %H:%M")
+            print(f"  {seats[first]['harness']:<12} {probe_version(seats[first], versions[first])[:40]:<40} holds "
+                  f"(passed {when}) for {', '.join(names)}; not called, --fresh probes again", flush=True)
+            continue
+        covers[first] = names
+    if not covers:
+        print("nothing to probe: every harness here has a passing probe", flush=True)
+        return EXIT_OK
+    seats = {m: seats[m] for m in covers}
+    probe = probe_dirs()[0] / ("run-" + _dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3))
+    probe.mkdir(parents=True)
+    os.chmod(probe, 0o700)
+    files = probe_files(probe)
+    work = probe / "work"
+    work.mkdir()
+    rels = staging.staged_rels(files["stage"])
+    extras = library_companions(files["stage"], rels)
+    template = (REFS / "library-probe.md").read_text(encoding="utf-8")
+    deny = [str(probe.resolve())]
+
+    def one(m: str) -> tuple[dict, dict, Path]:
+        brief = probe / f"{m}-brief.md"
+        brief.write_text(render(template, TOOLS=staging.LIBRARY_TOOL_NOTE, FILES=extras["manifest.md"].rstrip(),
+                                OUTSIDE=str(files["outside"]), WRITTEN=str(files["written"])), encoding="utf-8")
+        root = staging.make_library(files["stage"], probe / "seats" / m, brief.read_text(encoding="utf-8"), extras)
+        cfg = dict(seats[m], library={"root": str(root), "deny_read": deny})
+        return cfg, run_harness(cfg, brief, files["stage"], timeout, work), root
+
+    print(f"library probe: {len(seats)} harness(es), folder {probe}", flush=True)
+    with ThreadPoolExecutor(max_workers=len(seats)) as pool:
+        done = dict(zip(seats, pool.map(one, seats)))
+    failed = 0
+    for m, cfg in seats.items():
+        lcfg, res, root = done[m]
+        failures = judge_probe(m, lcfg, res, files, root, work)
+        librec = res.get("library") or {}
+        record = {"passed": not failures, "failures": failures, "harness": cfg["harness"], "model": cfg["model"],
+                  "version": versions[m], "at": time.time(), "probe": str(probe), "seat": m, "covers": covers[m],
+                  "tools_used": librec.get("tools"), "tool_calls": librec.get("tool_calls"),
+                  "refused_calls": librec.get("refused_calls"), "elapsed_s": res.get("elapsed_s")}
+        path = probe_record_path(cfg, versions[m])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(record, indent=1), encoding="utf-8")
+        failed += bool(failures)
+        state = "passed" if not failures else "FAILED: " + "; ".join(failures)
+        also = f" (covers {', '.join(covers[m][1:])})" if len(covers[m]) > 1 else ""
+        print(f"  {m:<12} {cfg['harness']:<12} {versions[m][:40]:<40} {state}{also}", flush=True)
+    return EXIT_OK if not failed else EXIT_FAILED
+
+
 # ---------------------------------------------------------------- commands ---
 
 def cmd_run(a: argparse.Namespace) -> int:
@@ -3034,9 +3057,14 @@ def cmd_run(a: argparse.Namespace) -> int:
     timeout = int(a.timeout)
     if not 60 <= timeout <= MAX_TIMEOUT:
         raise ReviewError(f"--timeout must be between 60 and {MAX_TIMEOUT}")
-    files, ranges = split_file_specs(a.file)
-    paths, rels = validate_files(files, a.root)
-    excerpts = excerpts_by_rel(files, rels, ranges)
+    if a.library:
+        why = library_gate(cfg)
+        if why:
+            raise ReviewError(f"library mode is refused for {cfg['harness']}, and nothing was staged: {why}. Run "
+                              f"`agent_review.py probe --harness {cfg['harness']}` first, or review without --library")
+    files, ranges = staging.split_file_specs(a.file)
+    paths, rels = staging.validate_files(files, a.root)
+    excerpts = staging.excerpts_by_rel(files, rels, ranges)
     topic = a.topic or ("stdin" if a.brief == "-" else Path(a.brief).stem)
     topic = slug(topic)
 
@@ -3049,22 +3077,38 @@ def cmd_run(a: argparse.Namespace) -> int:
     start = Path(a.root).expanduser().resolve() if a.root else paths[0].parent
     rdir, rule = reviews_dir(start, a.reviews_dir)
     if not ensure_writable(rdir):
-        print(f"  reviews dir {rdir} is not writable; the review stays in the run folder")
+        print(f"  reviews dir {rdir} is not writable; the review stays in the run folder", file=sys.stderr)
         rdir, rule = out, "fallback-run-folder"
+    # Everything up to the call: a refusal on the way removes the run folder (sanitized copies with
+    # no run.json would otherwise sit where clean never looks).
     try:
-        stage, sanitized = stage_files(paths, rels, out, sanitize=not a.no_sanitize, excerpts=excerpts)
-    except ReviewError:
-        shutil.rmtree(out, ignore_errors=True)
+        stage, sanitized = staging.stage_files(paths, rels, out, sanitize=not a.no_sanitize, excerpts=excerpts)
+        extras = library_companions(stage, rels) if a.library else {}
+        (out / "files.json").write_text(json.dumps(rels, indent=1), encoding="utf-8")
+        full = render((REFS / "brief.md").read_text(encoding="utf-8"), BRIEF=brief.strip(),
+                      FILES=extras["manifest.md"].rstrip() if a.library else "\n".join(f"- {r}" for r in rels),
+                      TOOLS=staging.LIBRARY_TOOL_NOTE if a.library else TOOL_NOTES[cfg["runner"]],
+                      REDACTION=staging.REDACTION_NOTE if sanitized["on"] else "")
+        (out / "brief.md").write_text(full, encoding="utf-8")
+        if a.library:
+            # The library is the seat's whole world: the run folder, both state folders, the sources and
+            # the reviews folder are unreadable to it, its own folder (inside the run) allowed again.
+            root = staging.make_library(stage, out / "library", full, extras)
+            deny = staging.deny_list([out, *(d.parent for d in probe_dirs()), staging.base_of(paths, rels), rdir])
+            cfg = dict(cfg, library={"root": str(root), "deny_read": deny})
+    except (ReviewError, OSError):
+        try:
+            staging.remove(out, state_dir() if not a.out else out.parent)
+        except ReviewError as exc:
+            print(f"agent-review: {exc}", file=sys.stderr)
         raise
-    (out / "files.json").write_text(json.dumps(rels, indent=1), encoding="utf-8")
-    full = render((REFS / "brief.md").read_text(encoding="utf-8"), BRIEF=brief.strip(),
-                  FILES="\n".join(f"- {r}" for r in rels), TOOLS=TOOL_NOTES[cfg["runner"]],
-                  REDACTION=REDACTION_NOTE if sanitized["on"] else "")
-    (out / "brief.md").write_text(full, encoding="utf-8")
 
     print(f"agent-review {run_id}: {cfg['harness']} {cfg['model']}"
-          f"{' effort ' + cfg['effort'] if cfg['effort'] else ''}, {len(rels)} files, out {out}")
+          f"{' effort ' + cfg['effort'] if cfg['effort'] else ''}, {len(rels)} files"
+          f"{' in a library' if a.library else ''}, out {out}")
     res = run_harness(cfg, out / "brief.md", stage, timeout, out)
+    if a.library:
+        res.setdefault("library", {})["deny_read"] = cfg["library"]["deny_read"]
     review = None
     if res.get("text"):
         review = rdir / (unique_path(rdir, review_stem("review", cfg["harness"], res.get("model") or cfg["model"], topic)).name + ".md")
@@ -3087,6 +3131,56 @@ def cmd_run(a: argparse.Namespace) -> int:
     print(f"  review : {review or '(none)'}")
     print(f"  run    : {out / 'run.json'}")
     return EXIT_OK if res.get("text") and res.get("exit_code") == EXIT_OK else EXIT_FAILED
+
+
+def cmd_probe(a: argparse.Namespace) -> int:
+    """Library mode's gate for one harness: one judged probe call, recorded for its CLI version."""
+    cfg = resolve(a.harness, a.model, a.effort, allow_cloud=a.allow_cloud, window=a.window)
+    why = availability(cfg)
+    if why:
+        raise ReviewError(f"{cfg['harness']} is unavailable here: {why}", EXIT_UNAVAILABLE)
+    timeout = int(a.timeout)
+    if not 60 <= timeout <= MAX_TIMEOUT:
+        raise ReviewError(f"--timeout must be between 60 and {MAX_TIMEOUT}")
+    return probe_seats({cfg["harness"]: settle_levels(cfg)}, timeout, fresh=a.fresh)
+
+
+def cmd_clean(a: argparse.Namespace) -> int:
+    """Remove finished review runs from the state folder: one by --run, or every one older than
+    --older-than-days, with the probe folders of that age. Probe records stay. A run is finished
+    once it has its run.json; a failed removal is named with the fix, and the exit is nonzero."""
+    sdir = state_dir()
+    if a.run:
+        target = Path(a.run).expanduser().resolve()
+        if target.parent != sdir or not (target / "run.json").is_file():
+            raise ReviewError(f"--run must name a finished run folder directly under {sdir}")
+        staging.remove(target, sdir)
+        print(f"removed {target}")
+        return EXIT_OK
+    removed, failed = staging.prune(sdir, int(a.older_than_days))
+    gone, more = prune_probe_folders(int(a.older_than_days))
+    failed += more
+    print(f"removed {len(removed)} run(s)" + (f" and {gone} probe folder(s)" if gone else "") + f" from {sdir}")
+    for why in failed:
+        print(f"agent-review: {why}", file=sys.stderr)
+    return EXIT_FAILED if failed else EXIT_OK
+
+
+def prune_probe_folders(older_than_days: int) -> tuple[int, list[str]]:
+    """Remove the probe run folders (their libraries and the CLIs' output) older than this, in both
+    record folders; the records themselves stay. Returns (removed, failures)."""
+    cutoff = time.time() - int(older_than_days) * 86400
+    gone, failed = 0, []
+    for probes in probe_dirs():
+        for d in (sorted(probes.iterdir()) if probes.is_dir() else []):
+            if not (d.name.startswith("run-") and d.is_dir() and not d.is_symlink() and d.stat().st_mtime < cutoff):
+                continue
+            try:
+                staging.remove(d, probes)
+                gone += 1
+            except ReviewError as exc:
+                failed.append(str(exc))
+    return gone, failed
 
 
 def cmd_harnesses(a: argparse.Namespace) -> int:
@@ -3214,8 +3308,25 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", help="run folder for the staged files, the brief and run.json (must be empty); default: a new run under the state dir")
     r.add_argument("--topic", help="slug in the review's file name; default: the brief file's stem")
     r.add_argument("--reviews-dir", help="where the review lands; default: tasks/reviews/ under the nearest git root with a tasks/ folder, else <git-root>/reviews/, else reviews/ beside the files")
+    r.add_argument("--library", action="store_true",
+                   help="give the model a private library of the staged files and six tools (list, search, outline, open, "
+                        "read, write) instead of inlining them; needs a passing `probe` for the harness")
     r.add_argument("--timeout", default=DEFAULT_TIMEOUT, help=f"seconds, max {MAX_TIMEOUT}")
     r.set_defaults(fn=cmd_run)
+    pr = sub.add_parser("probe", help="library mode's gate: one judged probe call for a harness, recorded for its CLI version")
+    pr.add_argument("--harness", required=True, help=", ".join(HARNESSES))
+    pr.add_argument("--model", default=None, help="model for the probe call; default per harness")
+    pr.add_argument("--effort", default=None, help="reasoning level for the probe call")
+    pr.add_argument("--window", type=int, default=None, help="the model's context window in tokens, when no source states it")
+    pr.add_argument("--allow-cloud", action="store_true", help="required for ollama: the probe call goes to Ollama's cloud")
+    pr.add_argument("--fresh", action="store_true", help="probe again even when a passing record still holds")
+    pr.add_argument("--timeout", default=PROBE_TIMEOUT, help=f"seconds, max {MAX_TIMEOUT}")
+    pr.set_defaults(fn=cmd_probe)
+    cl = sub.add_parser("clean", help="remove finished review runs (sanitized copies of the files) from the state folder")
+    cg = cl.add_mutually_exclusive_group(required=True)
+    cg.add_argument("--run", help="one run folder under the state folder")
+    cg.add_argument("--older-than-days", type=int, help="every finished run, and probe folder, older than this")
+    cl.set_defaults(fn=cmd_clean)
     h = sub.add_parser("harnesses", help="print the harness table")
     h.set_defaults(fn=cmd_harnesses)
     mo = sub.add_parser("models", help="each harness's live model list, read from the harness itself, and whether"
@@ -3225,7 +3336,7 @@ def main(argv: list[str] | None = None) -> int:
                     help=f"also read Claude's list from {CLAUDE_MODELS_URL} (a network fetch); the claude CLI has none")
     mo.add_argument("--json", action="store_true", help="machine-readable output")
     mo.set_defaults(fn=cmd_models)
-    a = ap.parse_args(take_terms_file(list(sys.argv[1:] if argv is None else argv)))
+    a = ap.parse_args(staging.take_terms_file(list(sys.argv[1:] if argv is None else argv)))
     procguard.install_signal_handlers()
     try:
         return a.fn(a)

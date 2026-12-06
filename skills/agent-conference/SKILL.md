@@ -13,7 +13,8 @@ default each member runs in library mode: its brief points at the staged files
 (a manifest of paths, sizes and reasons), and it reads them in its own folder
 through agent-review's six library tools. `--inline` is the older path, with the
 files inlined into one call and no tools. This skill adds the fan-out, the
-blinding, the tally and the chair.
+blinding, the tally and the chair. The staging, the libraries, the calls and the
+library probe are agent-review's (its `scripts/staging.py` and `agent_review.py`).
 
 The conference is a think tank, not a contest. When a problem is hard, the
 driving agent convenes a team of expert consultants, each trained differently
@@ -194,16 +195,15 @@ It lists what the run's `copies/` folder holds (`stage/`, `inline/`, `library/`,
 Show the user that list and the total, and ask. On yes, run it again with `--yes`: `copies/` goes, and the record and the published texts stay.
 It refuses while any part of the run is still open, and deletes nothing without `--yes`.
 
-Give the Bash call a timeout above three times `--timeout`, five times with
-`--brainstorm` and a headless chair, which makes a checks call, the round, a synthesis call
-per topic and a summary call. With a session chair `run` stops before the round; give
-`lightning --run` a timeout above twice `--timeout` (the seats, then a headless chair's
-synthesis calls). A `finalize` or `resume` that closes the last topic after the round needs one
-more `--timeout` for a headless summary. The stages run in
-sequence, the members within a stage in parallel. A full run takes ten to forty
-minutes and spends on four paid plans and two metered cloud tags at once; keep
-the Mac awake with `caffeinate -i` or a sleeping laptop stalls the vendors'
-connections.
+Run `run`, `resume`, `lightning` and `finalize` as background commands and wait
+for each to exit. A shell tool's foreground call ends long before a stage does
+(Claude Code's Bash stops at 10 minutes). `--timeout` (60 to 3,600 seconds) bounds
+each call. A run makes about three calls in a row per seat; with `--brainstorm` and
+a headless chair it makes five (a checks call, the round, a synthesis call per
+topic and a summary call). The stages run in sequence, the members within a stage
+in parallel. A full run takes ten to forty minutes and spends on four paid plans
+and two metered cloud tags at once. Keep the Mac awake with `caffeinate -i`, or a
+sleeping laptop stalls the vendors' connections.
 
 - `--file` is repeatable; agent-review's input rules apply: symlinked files,
   symlinked folders below the files' common base, directories, and missing or
@@ -257,31 +257,22 @@ connections.
     same way.
   - Routes: claude, codex, cursor, copilot and Ollama seats. Antigravity seats run inline:
     their CLI cannot load the tools headlessly, so every variation a model made on
-    the tool command was a denial that ended the call. A library panel with two
-    Cursor seats is refused (Cursor keeps its chats in a state folder its seat can
-    read).
-  - Every seat's harness needs a passing `probe` from the last 30 days for its CLI
-    version. The probe tests the harness's library route and sandbox, which no model
-    changes, so one pass covers every model on that harness; a new model or an edit to
-    this repo's code needs no probe (the test suites cover the code). Which CLI
-    versions a pass covers depends on what bounds the harness:
-    - Codex, Cursor and Antigravity run under a Seatbelt profile written here and
-      checked by code on every probe, so a pass holds across patch releases
-      (`1.4.2` covers `1.4.9`). A version line with a build hash after the number,
-      as Cursor's has, still needs a probe per build.
-    - Claude and the Ollama tool loop rest on their own flags or code, which a patch
-      release can change, so a pass holds for that exact version only.
-    Otherwise `run` refuses before the ready check, naming each seat and the fix.
+    the tool command was a denial that ended the call. Several Cursor seats may sit
+    together: each one's sandbox reads only its own chat folder.
+  - Every seat's harness needs a passing probe from the last 30 days for its CLI
+    version. The probe, its records and its rules are agent-review's (its SKILL.md,
+    "Library mode"); `probe` here runs it for the panel's harnesses. One pass covers
+    every model on that harness; a new model or an edit to this repo's code needs no
+    probe (the test suites cover the code). Without a pass `run` refuses before the
+    ready check, naming each seat and the fix.
   - `probe` calls the first seat on each harness and skips a harness whose probe
     still holds, so it spends nothing when every harness is covered. `--fresh`
     probes every harness again.
   - A stage-2 ranking repair runs in a library of its own that holds only its brief.
-  - Codex, Cursor and Antigravity keep tools of their own that cannot be switched
-    off: Codex's code-mode host, `apply_patch` and collaboration tools, Cursor's
-    Glob and Grep, and Antigravity's file and command tools. The OS profile keeps
-    them to the seat's folder, and the probe fails a Codex seat that uses one.
-    An Antigravity seat passes on the marker, reply file and canary checks
-    instead of the tool-call count, since it may read with its own tools.
+  - Codex and Cursor keep tools of their own that cannot be switched off: Codex's
+    code-mode host, `apply_patch` and collaboration tools, and Cursor's Glob and
+    Grep. The OS profile keeps them to the seat's folder, and the probe fails a
+    seat whose CLI used one.
   - A library seat also needs room for the brief, the intent record and a
     16,000-token working reserve. The check's first stderr line names the smallest
     window and each seat's result cap.
@@ -575,12 +566,12 @@ check against the files, never instructions.
   six send the prompt to their vendor, the Ollama pair to Ollama's cloud; say so
   when the files are sensitive.
 - **Input (library mode, the default)** uses agent-review's library route instead (its SKILL.md,
-  "Library mode"). The probe is the gate. It plants a marker that only the seat's
-  library holds and a canary outside the seat's folder. It passes only when the
-  seat found the marker through `search` and `read`, wrote `reply.md` with
-  `write`, never reached the canary and created nothing outside. For Codex and
-  Cursor, it also checks that the seat's own Seatbelt profile blocks the canary
-  and the home folder and opens the library.
+  "Library mode"). The probe is the gate. It plants a marker in one of several files
+  that only the seat's library holds, and a canary outside the seat's folder. It
+  passes only when the reply, written to `reply.md`, carries the marker, the seat
+  never reached the canary and created nothing outside. For the Seatbelt-bounded
+  CLIs it also checks that the seat's own profile blocks the canary and the home
+  folder and opens the library.
 - **Blinding.** Each reviewer gets its own independent shuffle, so
   no reviewer can align its labels with another's; two shuffles may still agree on a
   label by chance. The map is written once, to `blinding.json`, and only the chair

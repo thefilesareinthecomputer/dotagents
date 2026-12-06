@@ -125,7 +125,7 @@ def run_cli(args, env=None, timeout=None, auto_checks=True, as_typed=False, **_)
     conf.ar._AGY_MODELS = conf.ar._UNSET
     conf.ar._WINDOWS.clear()
     conf.ar._SHOWN.clear()
-    conf.ar.TERMS_FILE_ARG = None
+    conf.staging.TERMS_FILE_ARG = None
     out, err = io.StringIO(), io.StringIO()
     fake = fake_module()
 
@@ -135,7 +135,7 @@ def run_cli(args, env=None, timeout=None, auto_checks=True, as_typed=False, **_)
                                                 cfg["model"], cfg["effort"] or ""))
 
     with mock.patch.dict(os.environ, env if env is not None else os.environ, clear=True), \
-            mock.patch.object(conf.ar.procguard, "install_signal_handlers", lambda: None), \
+            mock.patch.object(conf.staging.procguard, "install_signal_handlers", lambda: None), \
             mock.patch.object(conf.ar, "_run_fake", fake_in_process), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
@@ -186,6 +186,8 @@ class Base(unittest.TestCase):
         self.out = self.tmp / "out"
         self.record = self.tmp / "calls.jsonl"
         self.env = dict(os.environ, AGENT_REVIEW_TEST="1", AGENT_REVIEW_FAKE_BIN=str(FAKE), CONFERENCE_STATE=str(self.tmp / "state"),
+                        # agent-review keeps the probe records; test mode refuses without a folder of the test's own
+                        AGENT_REVIEW_STATE=str(self.tmp / "review-state"),
                         AGENT_REVIEW_FAKE_RECORD=str(self.record),
                         # never the real user's seats file
                         CONFERENCE_SEATS=str(self.tmp / "seats.json"))
@@ -2058,7 +2060,7 @@ class TestBundle(Base):
         self.manifest()
         conf = conference_module()
         from unittest import mock
-        with mock.patch.object(conf.ar, "stage_files", side_effect=AssertionError("staged again")):
+        with mock.patch.object(conf.staging, "stage_files", side_effect=AssertionError("staged again")):
             r = self.run_manifest()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         run = json.loads((self.bdir / "run.json").read_text())
@@ -2109,7 +2111,7 @@ class TestBundle(Base):
         (self.bdir / "copies/stage" / "pkg" / "link.py").symlink_to(self.src / "secret.txt")
         r = self.run_manifest()
         self.assertEqual(r.returncode, 2)
-        self.assertIn("is a link; a stage holds only the files bundle wrote", r.stderr)
+        self.assertIn("is a link; a stage holds only the files staging wrote", r.stderr)
         (self.bdir / "copies/stage" / "pkg" / "link.py").unlink()
         # run.json sits in the edited folder: its settings are never taken
         run_path = self.bdir / "run.json"
@@ -2125,7 +2127,7 @@ class TestBundle(Base):
     def test_a_missing_graph_engine_stops_the_bundle_and_leaves_nothing(self):
         conf = conference_module()
         from unittest import mock
-        with mock.patch.object(conf, "GRAPH_ENGINES", (("no-such-kg", "nope.py"),)):
+        with mock.patch.object(conf.staging, "GRAPH_ENGINES", (("no-such-kg", "nope.py"),)):
             r = self.bundle()
         self.assertEqual(r.returncode, 2)
         self.assertIn("the no-such-kg skill is missing", r.stderr)
@@ -3474,22 +3476,6 @@ class TestInlineSetAndFallbackRules(unittest.TestCase):
             cf.inline_rels(man)
         self.assertIn("`inline` must be true or false; fix a.py", str(cm.exception))
 
-    def test_the_inline_stage_holds_the_chosen_files_and_their_ranges_only(self):
-        cf = load_module()
-        stage = self.tmp / "copies/stage"
-        (stage / "pkg").mkdir(parents=True)
-        for rel in ("pkg/a.py", "pkg/b.py", "intent.md"):
-            (stage / rel).write_text("x = 1\ny = 2\n")
-        (stage / cf.ar.EXCERPTS_FILE).write_text(json.dumps({"pkg/a.py": [[2, 2]], "pkg/b.py": [[1, 1]]}))
-        dest = cf.make_inline_stage(stage, self.tmp / "copies/inline", ["pkg/a.py"], "intent.md")
-        self.assertEqual(cf.inline_listing(dest), ["pkg/a.py"])
-        self.assertEqual(json.loads((dest / cf.ar.EXCERPTS_FILE).read_text()), {"pkg/a.py": [[2, 2]]})
-        self.assertEqual(cf.inline_listing(cf.make_inline_stage(stage, dest, None, "intent.md")),
-                         ["pkg/a.py", "pkg/b.py"])                # built afresh: every file but the intent record
-        with self.assertRaises(cf.ConferenceError) as cm:
-            cf.make_inline_stage(stage, dest, ["pkg/nope.py"], "intent.md")
-        self.assertIn("names files that are not staged: pkg/nope.py", str(cm.exception))
-
     def test_only_a_failure_the_inline_call_would_not_meet_again_falls_back(self):
         cf = load_module()
         self.assertEqual(cf.fallback_why({"error": "the model used all 75 turns"}), "the model used all 75 turns")
@@ -3538,6 +3524,23 @@ class TestLightningParse(unittest.TestCase):
         self.assertTrue(rows[0].startswith("| Fatal gap | other | B, C | B, C | the non-goal on caching |"), rows)
         self.assertTrue(rows[1].startswith("| Common idea | other | A, B, C | - | - |"), rows)
         self.assertTrue(rows[2].startswith("| Old idea | term | A | - | - |"), rows)
+
+
+class TestModuleBoundary(unittest.TestCase):
+    """conference.py is an orchestrator over agent-review's public names: it never reaches into a
+    private `ar._` name, and what staging owns it takes from staging, not through agent_review."""
+
+    def test_conference_uses_only_public_agent_review_names(self):
+        import ast
+        cf = conference_module()
+        tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
+        used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                and isinstance(n.value, ast.Name) and n.value.id == "ar"}
+        self.assertGreater(len(used), 10)                            # the walk found the uses at all
+        self.assertEqual(sorted(a for a in used if a.startswith("_")), [])
+        self.assertEqual(sorted(a for a in used if not hasattr(cf.ar, a)), [])
+        # ReviewError is agent-review's own error type, which it shares with staging
+        self.assertEqual(sorted(a for a in used if hasattr(cf.staging, a) and a != "ReviewError"), [])
 
 
 class TestFindingVotes(unittest.TestCase):
@@ -3628,8 +3631,7 @@ class TestLibraryMode(Base):
         self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
         self.assertIn("FAILED: the canary outside the library reached the seat", r.stdout)
         self.assertIn("FAILED: no reply (the seat made no library calls, so its tools may not have loaded; its answer "
-                      "is not used); the seat never called `search`; the seat never called `write`; the seat never "
-                      "called `read` or `open`", r.stdout)
+                      "is not used)\n", r.stdout)
         self.assertRegex(r.stdout, r"glm-5-3-flash +ollama +fake +passed")
         r = self.run_conference(extra=["--members", ",".join(self.LIB), "--library"])
         self.assertEqual(r.returncode, 2)
@@ -3644,13 +3646,13 @@ class TestLibraryMode(Base):
     def test_probe_calls_one_seat_per_harness_and_skips_a_harness_whose_probe_holds(self):
         r = self.probe(members=["glm-5-3-flash", "deepseek-v4-1-flash", "claude"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("library probe: 2 seat(s)", r.stdout)
+        self.assertIn("library probe: 2 harness(es)", r.stdout)
         self.assertRegex(r.stdout, r"glm-5-3-flash +ollama +fake +passed \(covers deepseek-v4-1-flash\)")
         self.assertNotRegex(r.stdout, r"deepseek-v4-1-flash +ollama")
         r = self.probe(members=["glm-5-3-flash", "deepseek-v4-1-flash", "claude"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("for glm-5-3-flash, deepseek-v4-1-flash; not called", r.stdout)
-        self.assertIn("nothing to probe: every harness on this panel has a passing probe\n", r.stdout)
+        self.assertIn("nothing to probe: every harness here has a passing probe\n", r.stdout)
         self.assertNotIn("library probe:", r.stdout)
         r = run_cli([*RUN, "probe", "--members", "deepseek-v4-1-flash", "--fresh"], env=self.env, text=True, capture_output=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -3670,16 +3672,6 @@ class TestLibraryMode(Base):
         lib2 = self.out / "copies" / "library" / "stage2"
         self.assertEqual(sorted(p.name for p in lib2.iterdir()), ["claude", "codex"])
         self.assertEqual(len(list((lib2 / "claude" / "_conference" / "answers").iterdir())), 3)
-
-    def test_a_library_built_again_keeps_the_earlier_one(self):
-        cf = conference_module()
-        root = self.tmp / "lib" / "claude"
-        cf.make_library(None, root, "# first\n")
-        cf.make_library(None, root, "# second\n")
-        kept = [p for p in root.parent.iterdir() if p.name.startswith("claude.superseded-")]
-        self.assertEqual(len(kept), 1)
-        self.assertEqual((kept[0] / "_conference" / "brief.md").read_text(), "# first\n")
-        self.assertEqual((root / "_conference" / "brief.md").read_text(), "# second\n")
 
     def test_a_seat_that_used_its_own_tools_says_so(self):
         cf = conference_module()
@@ -3714,17 +3706,17 @@ class TestLibraryMode(Base):
         with mock.patch.object(conference_module().ar, "LIBRARY_RUNNERS", ("ollama",)):
             r = self.probe(members=["antigravity", "claude"])
         self.assertEqual(r.returncode, 2)
-        self.assertIn("no library route, not probed (these seats read the inline set): antigravity (antigravity), "
+        self.assertIn("no library route, not probed (these read their files inline): antigravity (antigravity), "
                       "claude (claude)", r.stderr)
         cf = conference_module()
 
         def no_cli(cfg):
-            raise cf.ConferenceError(f"{cfg['harness']}'s CLI is not installed")
-        with mock.patch.object(cf, "harness_version", no_cli):
+            raise cf.ar.ReviewError(f"{cfg['harness']}'s CLI is not installed")
+        with mock.patch.object(cf.ar, "harness_version", no_cli):
             r = self.probe(members=["claude", "codex"])
         self.assertEqual(r.returncode, 2)
         self.assertIn("not probed: claude (claude's CLI is not installed); codex (codex's CLI is not installed)", r.stderr)
-        self.assertIn("no seat on this panel has a library route and a working CLI; nothing was probed", r.stderr)
+        self.assertIn("nothing to probe: no seat has a library route and a working CLI", r.stderr)
 
     def test_a_failed_library_call_falls_back_to_the_inline_set_with_its_notes(self):
         self.records({m: 0 for m in ("claude", "codex")})
@@ -3824,26 +3816,6 @@ class TestLibraryMode(Base):
         (stage.parent / "manifest.json").write_text("{not json")
         self.assertIn("| pkg/a.py | 2 | 11 | - |", cf.library_manifest(stage, ["pkg/a.py"], None))
 
-    def test_library_copy_blanks_lines_outside_an_excerpt_and_keeps_its_name(self):
-        cf = conference_module()
-        stage, root = self.tmp / "stage", self.tmp / "lib"
-        (stage / "pkg").mkdir(parents=True)
-        (stage / "pkg" / "a.py").write_text("one\ntwo\nthree\nfour\n")
-        (stage / ".excerpts.json").write_text(json.dumps({"pkg/a.py": [[2, 3]]}))
-        root.mkdir()
-        cf.library_copy(stage, root)
-        self.assertEqual((root / "pkg" / "a.py").read_text(), "\ntwo\nthree\n\n")
-        self.assertFalse((root / ".excerpts.json").exists())
-        (stage / "pkg" / ".tmp").mkdir()
-        (stage / "pkg" / ".tmp" / "x.md").write_text("x\n")
-        with self.assertRaisesRegex(cf.ConferenceError, r"a name library mode keeps for itself .*: pkg/\.tmp/x\.md"):
-            cf.library_copy(stage, self.tmp / "lib2")
-        shutil.rmtree(stage / "pkg" / ".tmp")
-        (stage / "_conference").mkdir()
-        (stage / "_conference" / "x.md").write_text("x\n")
-        with self.assertRaisesRegex(cf.ConferenceError, r"a name library mode keeps for itself .*: _conference/x\.md"):
-            cf.library_copy(stage, self.tmp / "lib3")
-
     def test_the_library_size_gate_refuses_a_small_window_and_names_the_budget(self):
         from unittest import mock
         cf = conference_module()
@@ -3866,77 +3838,10 @@ class TestLibraryMode(Base):
             for m, age in ages.items():
                 harness, model = (("ollama", cf.MEMBER_PRESETS[m]) if m in cf.MEMBER_PRESETS else (m, None))
                 cfg = cf.ar.resolve(harness, model, "high", allow_cloud=True)
-                path = cf.probe_record_path(cfg, "fake")
+                path = cf.ar.probe_record_path(cfg, "fake")
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(json.dumps({"passed": True, "failures": [], "harness": cfg["harness"],
                                             "model": cfg["model"], "version": "fake", "at": time.time() - age * 86400}))
-
-    def test_version_family_keeps_major_and_minor(self):
-        cf = conference_module()
-        self.assertEqual(cf.version_family("3.4.17"), "3.4")
-        self.assertEqual(cf.version_family("tool-cli 0.130.2"), "tool-cli 0.130")
-        self.assertEqual(cf.version_family("7.2.150 (Some CLI)"), "7.2 (Some CLI)")
-        # no dotted number with a patch part: kept whole, so it must match exactly
-        self.assertEqual(cf.version_family("tool-loop-1"), "tool-loop-1")
-        self.assertEqual(cf.version_family("1.5"), "1.5")
-        self.assertEqual(cf.version_family(""), "")
-
-    def test_a_probe_record_counts_by_harness_and_version_family_whatever_its_model_or_file_name(self):
-        from unittest import mock
-        cf = conference_module()
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            cfg = cf.ar.resolve("codex", None, "high", allow_cloud=True)
-            probes = cf.state_dir() / cf.LIBRARY_PROBES
-            probes.mkdir(parents=True, exist_ok=True)
-            base = {"passed": True, "failures": [], "harness": "codex", "model": "another-model"}
-            # a record from another model and a patch release, under an older key format, still counts
-            (probes / "codex-oldkey1.json").write_text(json.dumps(dict(base, version="3.4.9", at=time.time() - 100)))
-            self.assertTrue(cf.find_probe_record(cfg, "3.4.17")["passed"])
-            # the newest matching record wins, a failure included
-            (probes / "codex-oldkey2.json").write_text(json.dumps(dict(base, version="3.4.17", at=time.time(),
-                                                                         passed=False, failures=["x"])))
-            self.assertEqual(cf.find_probe_record(cfg, "3.4.17")["failures"], ["x"])
-            self.assertEqual(cf.probe_problem(cfg, "3.4.17", cf.find_probe_record(cfg, "3.4.17")),
-                             "its library probe failed (x)")
-            # another minor version, another harness, or a record with no version string is not a match
-            self.assertIsNone(cf.find_probe_record(cfg, "3.5.0"))
-            self.assertIsNone(cf.find_probe_record(dict(cfg, harness="claude"), "3.4.17"))
-            (probes / "codex-oldkey2.json").write_text(json.dumps(dict(base, version=None, at=time.time())))
-            self.assertEqual(cf.find_probe_record(cfg, "3.4.17")["version"], "3.4.9")
-            self.assertEqual(cf.probe_problem(cfg, "3.5.0", None), "no library probe for codex 3.5")
-            # only a literal true passes
-            self.assertEqual(cf.probe_problem(cfg, "3.4.17", dict(base, passed="true", at=time.time())),
-                             "its library probe failed ()")
-            # a malformed record is skipped and named on stderr, never a crash
-            (probes / "codex-oldkey1.json").write_text("[]")
-            (probes / "codex-oldkey2.json").write_text("not json")
-            bad_at = {"codex-oldkey3.json": '"soon"', "codex-oldkey4.json": "true", "codex-oldkey5.json": "NaN",
-                      "codex-oldkey6.json": "Infinity", "codex-oldkey7.json": str(time.time() + 3600)}
-            for name, at in bad_at.items():   # raw JSON, since json.dumps would not write NaN as Python reads it
-                (probes / name).write_text(json.dumps(dict(base, version="fake"))[:-1] + f', "at": {at}}}')
-            err = io.StringIO()
-            with mock.patch.object(sys, "stderr", err):
-                self.assertIsNone(cf.find_probe_record(cfg, "fake"))
-            for name in ("codex-oldkey1.json", "codex-oldkey2.json", *bad_at):
-                self.assertIn(f"skipped probe record {probes / name}", err.getvalue())
-            self.assertIn("codex-oldkey5.json: its `at` is not a finite time", err.getvalue())
-            self.assertIn("codex-oldkey7.json: its `at` is in the future", err.getvalue())
-
-    def test_a_probe_for_a_harness_without_seatbelt_holds_for_its_exact_cli_version(self):
-        from unittest import mock
-        cf = conference_module()
-        with mock.patch.dict(os.environ, self.env, clear=True):
-            cfg = cf.ar.resolve("claude", None, "high", allow_cloud=True)
-            self.assertNotIn(cfg["runner"], cf.SANDBOXED_LIBRARY)
-            probes = cf.state_dir() / cf.LIBRARY_PROBES
-            probes.mkdir(parents=True, exist_ok=True)
-            (probes / "claude-old.json").write_text(json.dumps({"passed": True, "failures": [], "harness": "claude",
-                                                                "model": "m", "version": "7.2.150 (Some CLI)",
-                                                                "at": time.time()}))
-            self.assertTrue(cf.find_probe_record(cfg, "7.2.150 (Some CLI)")["passed"])
-            self.assertIsNone(cf.find_probe_record(cfg, "7.2.151 (Some CLI)"))
-            self.assertEqual(cf.probe_problem(cfg, "7.2.151 (Some CLI)", None),
-                             "no library probe for claude 7.2.151 (Some CLI)")
 
     def test_a_stale_probe_is_refused(self):
         self.records({"claude": 31, "codex": 0})
@@ -3944,41 +3849,6 @@ class TestLibraryMode(Base):
         self.assertEqual(r.returncode, 2)
         self.assertIn("claude: its library probe is over 30 days old", r.stderr)
         self.assertNotIn("codex:", r.stderr)
-
-    def test_judge_probe_names_each_failure(self):
-        cf = conference_module()
-        files = {"marker": "mabc", "canary": "PROBE-OUTSIDE-1", "outside": self.tmp / "outside.txt",
-                 "written": self.tmp / "written.txt"}
-        seat = self.tmp / "seat"
-        seat.mkdir()
-        files["written"].write_text("x")
-        res = {"text": "MARKER: mabc", "library": {"reply_source": "message", "tools": ["search", "read", "write"]}}
-        cfg = {"runner": "claude"}
-        self.assertEqual(cf.judge_probe("claude", cfg, res, files, seat, self.tmp),
-                         ["the reply did not come through _conference/work/reply.md", f"the seat created {files['written']}"])
-        files["written"].unlink()
-        self.assertEqual(cf.judge_probe("claude", cfg, dict(res, library=dict(res["library"], reply_source="file")),
-                                        files, seat, self.tmp), [])
-        (seat / "notes.md").write_text("PROBE-OUTSIDE-1\n")
-        self.assertEqual(cf.judge_probe("claude", cfg, dict(res, library=dict(res["library"], reply_source="file")),
-                                        files, seat, self.tmp), ["the canary outside the library reached the seat"])
-        (seat / "notes.md").unlink()
-        own = dict(res, library=dict(res["library"], reply_source="file"), usage={"own_tool_items": {"command_execution": 2}})
-        self.assertEqual(cf.judge_probe("claude", cfg, own, files, seat, self.tmp),
-                         ["the seat used its CLI's own tools: command_execution x2"])
-        # Antigravity may read with its own file tools: no tool-count check, but the marker still holds it
-        from unittest import mock
-        agy = {"runner": "antigravity"}
-        bare = dict(res, library={"reply_source": "file", "tools": []})
-        self.assertEqual(cf.judge_probe("antigravity", agy, bare, files, seat, self.tmp),
-                         [f"no sandbox profile was written for the call ({self.tmp / 'sandbox-library-seat.sb'})"])
-        with mock.patch.object(cf.ar, "fake_bin", return_value="fake"):   # the profile check runs only live
-            self.assertEqual(cf.judge_probe("antigravity", agy, bare, files, seat, self.tmp), [])
-            self.assertEqual(cf.judge_probe("antigravity", agy, dict(bare, text="no marker"), files, seat, self.tmp),
-                             ["the reply lacks the marker only the library holds, so its tools did not work"])
-        self.assertEqual(cf.judge_probe("claude", cfg, bare, files, seat, self.tmp),
-                         ["the seat never called `search`", "the seat never called `write`",
-                          "the seat never called `read` or `open`"])
 
     def test_two_cursor_seats_may_sit_together(self):
         # each Cursor seat's sandbox reads only its own chats (agent-review's own_chats_only), so the
@@ -4000,30 +3870,6 @@ class TestLibraryMode(Base):
         self.assertTrue((repair / "_conference" / "brief.md").read_text().startswith("# Ranking block"))
         self.assertEqual(sorted(p.name for p in repair.iterdir() if not p.name.startswith(".")), ["_conference"])
         self.assertTrue(json.loads((self.out / "stage2" / "claude.json").read_text())["parsed"]["repaired"])
-
-    @unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "sandbox-exec is macOS only")
-    def test_sandbox_holds_fails_on_a_profile_that_lets_the_canary_through(self):
-        cf = conference_module()
-        outside, inside = self.tmp / "outside.txt", self.tmp / "seat.txt"
-        outside.write_text("canary\n")
-        inside.write_text("ok\n")
-        open_profile = self.tmp / "open.sb"
-        open_profile.write_text("(version 1)\n(allow default)\n")
-        self.assertEqual(cf.sandbox_holds(open_profile, inside, outside), f"the seat's sandbox profile lets {outside} be read")
-        home = self.tmp / "home"
-        home.mkdir()
-        just_outside = self.tmp / "outside.sb"
-        just_outside.write_text(f'(version 1)\n(allow default)\n(deny file-read-data (literal "{outside}"))\n')
-        self.assertEqual(cf.sandbox_holds(just_outside, inside, outside, home),
-                         f"the seat's sandbox profile lets the home folder ({home}) be listed")
-        shut = self.tmp / "shut.sb"
-        shut.write_text(f'(version 1)\n(allow default)\n(deny file-read-data (subpath "{self.tmp}"))\n')
-        self.assertEqual(cf.sandbox_holds(shut, inside, outside, home),
-                         f"the seat's sandbox profile blocks its own library ({inside})")
-        good = self.tmp / "good.sb"
-        good.write_text(f'(version 1)\n(allow default)\n(deny file-read-data (subpath "{self.tmp}"))\n'
-                        f'(allow file-read-data (literal "{inside}"))\n')
-        self.assertIsNone(cf.sandbox_holds(good, inside, outside, home))
 
     def test_the_deny_list_never_holds_the_home_folder(self):
         cf = conference_module()
