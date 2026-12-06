@@ -68,7 +68,7 @@ Two optional lines follow it. `- Predecessor: STORY-{id}` appears only where som
 ## FEATURE-000000
 - [ ] {Feature Title}
 - Parent: 
-- Depends on: 
+- Predecessor: 
 
 **DESCRIPTION**
 ````
@@ -95,7 +95,7 @@ Two optional lines follow it. `- Predecessor: STORY-{id}` appears only where som
 ### STORY-000000
 - [ ] {Story Title}
 - Parent: 
-- Depends on: 
+- Predecessor: 
 
 **DESCRIPTION**
 ````
@@ -180,12 +180,11 @@ counter, keeping the six-character shape so columns line up:
     ## FEATURE-NNNN01
     - [ ] {New Feature Title}
     - Parent: EPIC-{existing id}
-    - Depends on: none
 
     ### STORY-NNNN02
     - [ ] {New Story Title}
     - Parent: FEATURE-NNNN01
-    - Depends on: STORY-{existing id}
+    - Predecessor: STORY-{existing id}
 
 The counter is unique across the file and continues across item types, so every
 parent and dependency line resolves. A new item may depend on an existing one

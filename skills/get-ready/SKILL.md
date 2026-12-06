@@ -138,8 +138,9 @@ Add one section to the run sheet, under its own H2, and never start a second fil
 
 The destination is the target vault's existing run sheet. Add new steps under a heading in that file and never start a second run sheet. A vault with two run sheets has misfiled work, since one file has room for all of it.
 
-Seven rules separate a run sheet from a document:
+Eight rules separate a run sheet from a document:
 
+- **Only what the user must do.** A step goes on the sheet only when the agent cannot do it: the user's credentials, a physical action, a login to another platform, configuring another device or an integration, an approval only they can give. Everything else the agent does itself, as a pair programmer, and keeps in its own working notes; the sheet never assigns the user homework. Its reader is busy, often interrupted and short on attention, so the fewest steps and the fewest words are the goal: cut any step or line the user could skip without the work failing.
 - **Step content.** A step gives the action, the parameter and the gotcha in one or two lines, then a `Pass:` line. The reason for the approach belongs in the decision record, because the operator cannot work quickly from a run sheet that argues for itself.
 - **UI labels.** Write each label exactly as the vendor documentation spells it, capitalization included, as a click path (`Pipelines > Library`). The operator cannot find a button whose name was paraphrased. When a path was not actually read, the step says so instead of offering a plausible one.
 - **Flat, copy-pastable steps.** Give each step its own heading (`### 4. Switch the UAT and prod stages`), then plain sentences, then any code block at the top level, never inside a list item. Anything the operator types, pastes, or finds and replaces gets its own fenced block, with "find these lines" and "replace with these" as separate blocks. `Pass:` and `Rollback:` are their own short paragraphs. A step never contains nested bullets. Busy formatting causes eye strain for an operator working from the sheet.

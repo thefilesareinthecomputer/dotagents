@@ -198,6 +198,7 @@ A model follows a skill's steps literally, and a small local model follows them 
 - **Every repeat is explicit:** what repeats, the condition that ends it, and a maximum count. "Rerun once" is a bound; "rerun until clean" is not.
 - **No step sends the model back to an earlier step** unless it states the bound, and no later section quietly changes an earlier step's order. An edit that changes the order rewrites the procedure where the order is stated, instead of appending a caveat elsewhere.
 - **A finished step stays finished.** Fixes found by a review or check are not sent back through that review; the skill says the closeout is one-way.
+- **Nothing a skill writes grows without an exit.** Every file a skill appends to - a log, a board, a ledger, a run sheet, a working record - names how it shrinks: what moves finished entries out, which step does it, and when. An append-only file with no such step grows until it is unusable, whatever its own rules say.
 
 Skills grow by appendix, and appended rules are where loops and contradictions start. Each edit re-reads the whole procedure as a first-time reader would, which is what the cold read in the completion gate does.
 

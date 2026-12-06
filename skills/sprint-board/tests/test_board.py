@@ -3,6 +3,8 @@
     python3 -m unittest discover -s tests
 """
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -1481,6 +1483,11 @@ def ticked(text, *refs):
     return text
 
 
+# FEATURE-NNNN02 and its two stories closed properly: titles and every box ticked.
+_head, _feature = CLEAN_BOARD.split("## FEATURE-NNNN02\n", 1)
+CLOSED_FEATURE = _head + "## FEATURE-NNNN02\n" + _feature.replace("- [ ] ", "- [x] ")
+
+
 class TestBoardGraduate(unittest.TestCase):
     """board_graduate moves closed items, with everything under them, to SWEEP-IN unchanged."""
 
@@ -1488,7 +1495,7 @@ class TestBoardGraduate(unittest.TestCase):
         return board_graduate.graduate(board, completed, refs, "seat-a", "delivered", T1, state)
 
     def test_a_closed_feature_moves_with_its_stories_and_the_board_still_lints(self):
-        board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        board = CLOSED_FEATURE
         new_board, new_completed, moved = self.graduate(board, ["FEATURE-NNNN02"])
 
         self.assertEqual(moved, ["FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04"])
@@ -1501,10 +1508,70 @@ class TestBoardGraduate(unittest.TestCase):
         self.assertEqual(sweep.count("- Graduated 2026-01-01 by seat-a: delivered"), 3)
         self.assertLess(sweep.index("Items cut"), sweep.index("## FEATURE-NNNN02"))
 
-    def test_a_story_its_feature_still_names_cannot_move_alone(self):
+    def test_a_closed_story_leaves_alone_and_both_halves_still_lint(self):
+        # STORY-NNNN04 depends on 03 and the open feature's criteria name 03: both resolve
+        # in the completed file once 03 has moved there.
+        board = ticked(CLEAN_BOARD, "STORY-NNNN03")
+        with self.assertRaisesRegex(board_graduate.GraduateError, "open boxes and no EXCEPTION: STORY-NNNN03"):
+            self.graduate(board, ["STORY-NNNN03"])  # closed with its boxes still open
+        board = ticked(tick_all_boxes(CLEAN_BOARD, "### STORY-NNNN03", "### STORY-NNNN04"), "STORY-NNNN03")
+        new_board, new_completed, moved = self.graduate(board, ["STORY-NNNN03"])
+        self.assertEqual(moved, ["STORY-NNNN03"])
+        live, archived = board_lint.parse(new_board)[0], board_lint.parse(new_completed)[0]
+
+        def errors(findings):
+            return sorted({code for sev, _, code, _ in findings if sev == "error"})
+        self.assertEqual(errors(board_lint.check(*board_lint.parse(new_board), other=archived)), [])
+        self.assertEqual(errors(board_lint.check(*board_lint.parse(new_completed), other=live,
+                                                 archive=True)), [])
+        # Without its other half the live board cannot see where 03 went.
+        self.assertEqual(errors(board_lint.check(*board_lint.parse(new_board))),
+                         ["criterion-misrouted", "unresolved-dependency"])
+
+    def test_finished_work_on_the_board_and_a_ready_parent_are_flagged(self):
         board = ticked(CLEAN_BOARD, "STORY-NNNN03", "STORY-NNNN04")
-        with self.assertRaisesRegex(board_graduate.GraduateError, "criterion-misrouted"):
-            self.graduate(board, ["STORY-NNNN04"])
+
+        def warnings(other):
+            return {code for sev, _, code, _ in board_lint.check(*board_lint.parse(board), other=other)
+                    if sev == "warning"}
+        self.assertTrue({"closed-on-board", "ready-to-close"} <= warnings([]))
+        self.assertNotIn("closed-on-board", warnings(None))  # no completed file to move to
+        self.assertIn("ready-to-close", warnings(None))
+
+    def test_an_empty_completed_file_lints_clean(self):
+        self.assertEqual(board_lint.check([], [], archive=True), [])
+        self.assertEqual([c for _, _, c, _ in board_lint.check([], [])], ["no-items"])
+
+    def test_only_the_file_name_makes_a_completed_file_and_a_bad_other_half_exits_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            live = Path(tmp) / "board.md"
+            live.write_text("no items here\n\n# SWEEP-IN\n", encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = board_lint.main([str(live), "--json"])
+            got = json.loads(out.getvalue())
+            self.assertEqual((rc, got["archive"]), (1, False))  # still linted as a live board
+            self.assertEqual({f["code"] for f in got["findings"]}, {"no-items", "sweep-in-on-live-board"})
+            for make in (lambda p: p.write_bytes(b"\xff\xfe\x00bad"), lambda p: p.mkdir()):
+                other = Path(tmp) / "board-completed.md"
+                make(other)
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                    self.assertEqual(board_lint.main([str(live)]), 2)
+                other.unlink() if other.is_file() else other.rmdir()
+            self.assertIn("cannot read", err.getvalue())
+            self.assertIn("not a regular file", err.getvalue())
+
+    def test_the_cli_finds_the_other_half_by_name_and_says_so(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            live, done = Path(tmp) / "user-stories.md", Path(tmp) / "user-stories-completed.md"
+            live.write_text(CLEAN_BOARD, encoding="utf-8")
+            done.write_text(COMPLETED, encoding="utf-8")
+            for path, archive, other in ((live, False, done), (done, True, live)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    board_lint.main([str(path), "--json"])
+                got = json.loads(out.getvalue())
+                self.assertEqual((got["archive"], got["with"]), (archive, str(other)))
 
     def test_an_unticked_item_is_refused_and_named(self):
         board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03")
@@ -1512,8 +1579,7 @@ class TestBoardGraduate(unittest.TestCase):
             self.graduate(board, ["FEATURE-NNNN02"])
 
     def test_state_selects_items_and_matching_nothing_is_refused(self):
-        board = ticked(with_states(CLEAN_BOARD, {"FEATURE-NNNN02": "Closed"}),
-                       "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        board = with_states(CLOSED_FEATURE, {"FEATURE-NNNN02": "Closed"})
         self.assertEqual(self.graduate(board, [], state="Closed")[2],
                          ["FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04"])
         with self.assertRaisesRegex(board_graduate.GraduateError, "no item has State 'Done'"):
@@ -1522,7 +1588,7 @@ class TestBoardGraduate(unittest.TestCase):
             self.graduate(board, [], state=" ")
 
     def test_a_subheading_inside_a_story_moves_with_it(self):
-        board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        board = CLOSED_FEATURE
         head, rest = board.split("### STORY-NNNN03\n", 1)
         body, tail = rest.split("\n---\n", 1)
         board = head + "### STORY-NNNN03\n" + body + "\n\n#### Notes\n\nkeep me\n\n---\n" + tail
@@ -1532,7 +1598,7 @@ class TestBoardGraduate(unittest.TestCase):
         self.assertLess(new_completed.index("keep me"), new_completed.index("### STORY-NNNN04"))
 
     def test_sweep_in_inside_a_fence_is_skipped_and_two_real_ones_are_refused(self):
-        board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        board = CLOSED_FEATURE
         fenced = COMPLETED.replace("Finished work.\n", "Finished work.\n\n```\n# SWEEP-IN\n```\n")
         new_completed = self.graduate(board, ["FEATURE-NNNN02"], completed=fenced)[1]
         self.assertLess(new_completed.index("Items cut"), new_completed.index("## FEATURE-NNNN02"))
@@ -1543,14 +1609,14 @@ class TestBoardGraduate(unittest.TestCase):
         self.assertEqual(board_graduate.shown("STORY-\x1b[2J1"), "STORY-\\x1b[2J1")
 
     def test_an_unknown_ref_or_a_completed_file_without_sweep_in_is_refused(self):
-        board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        board = CLOSED_FEATURE
         with self.assertRaisesRegex(board_graduate.GraduateError, "STORY-NNNN99 is not on the board"):
             self.graduate(board, ["STORY-NNNN99"])
         with self.assertRaisesRegex(board_graduate.GraduateError, "no `# SWEEP-IN` section"):
             self.graduate(board, ["FEATURE-NNNN02"], completed="# COMPLETED\n")
 
     def test_the_cli_moves_once_then_refuses_with_both_files_unchanged(self):
-        board = ticked(CLEAN_BOARD, "FEATURE-NNNN02", "STORY-NNNN03", "STORY-NNNN04")
+        board = CLOSED_FEATURE
         with tempfile.TemporaryDirectory() as tmp:
             b, c = Path(tmp) / "user-stories.md", Path(tmp) / "user-stories-completed.md"
             b.write_text(board, encoding="utf-8")

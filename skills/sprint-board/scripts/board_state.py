@@ -159,14 +159,16 @@ def title_index(lines, it):
     return None
 
 
-def error_codes(items, parse_findings):
-    return Counter(f[2] for f in board_lint.check(items, parse_findings) if f[0] == "error")
+def error_codes(items, parse_findings, other=None):
+    return Counter(f[2] for f in board_lint.check(items, parse_findings, other=other) if f[0] == "error")
 
 
-def new_errors(items, parse_findings, out):
-    """Error codes the edit adds. Errors already on the board never block a change."""
-    before = error_codes(items, parse_findings)
-    after = error_codes(*board_lint.parse(out))
+def new_errors(items, parse_findings, out, other_before=None, other_after=None):
+    """Error codes the edit adds. Errors already on the board never block a change.
+    `other_before` and `other_after` are the board's completed-file items before and
+    after the edit, so a reference to an item that moved there still resolves."""
+    before = error_codes(items, parse_findings, other_before)
+    after = error_codes(*board_lint.parse(out), other_after)
     return sorted(code for code, n in after.items() if n > before.get(code, 0))
 
 

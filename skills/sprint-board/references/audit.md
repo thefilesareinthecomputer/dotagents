@@ -197,6 +197,12 @@ directions, rather than only where it is violated.
   condition or carries an `**EXCEPTION**` section naming what is unmet, why, who
   owns it and the agreed disposition. The field set is the team's to define; that
   one exists is not. **[lint]** `done-without-exception` is an error.
+- **Finished work left on the live board.** A ticked item still on the board when
+  a completed file sits beside it, or a feature or epic whose children have all
+  closed while its own box is open. The board then grows with done work and hides
+  what is in flight. Close the parent with the user and move both with
+  `board_graduate.py` (`references/start-end.md`, End). **[lint]**
+  `closed-on-board`, `ready-to-close`.
 - **Two criteria lists in two forms.** One list supplied by whoever owns the item
   externally, as plain bullets, and a working list in checkbox form, under
   headings that differ only in case. Traceability and status read only the
