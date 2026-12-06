@@ -15,11 +15,12 @@ closing line is appended to each: `- Graduated <date> by <name>: <outcome>` (out
 
 Every moved item must have its title box ticked: a story by
 `board_state.py ... Closed --tick`, a feature or epic by hand on the user's word.
-A feature's criteria name its stories, so a story under a feature still on the board
-cannot move alone; name the feature once it closes. The move is refused, with both
-files untouched, when an item is not on the board, is unticked, or its removal would
-add a lint error to the board. The completed file is written first and the board
-second; if the board write fails, the completed file is restored.
+A story moves as soon as it closes: references to it from the live board (its open
+feature's criteria, a later story's predecessor line) resolve in the completed file.
+A feature or epic moves once ticked, with whatever is still under it. The move is
+refused, with both files untouched, when an item is not on the board, is unticked,
+or the move would add a lint error to the board. The completed file is written first
+and the board second; if the board write fails, the completed file is restored.
 
 Exit 0 moved (or, with --dry-run, would move); 1 refused, including an empty --state or
 one matching no item; 2 usage error, a symlinked file, a file that cannot be read or
@@ -30,6 +31,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -127,6 +129,14 @@ def graduate(board_text, completed_text, refs, by, outcome, now, state=None):
         raise GraduateError(f"{', '.join(unticked)} not ticked; close each against its boxes first (a story "
                             "with board_state.py BOARD STORY Closed --tick --by NAME, a feature or epic by "
                             "ticking its title box on the user's word)")
+    # Each item closes against its own boxes: every box ticked, or an EXCEPTION for the rest.
+    open_at = {f[1] for f in board_lint.check(items, [], other=board_lint.parse(completed_text)[0])
+               if f[2] in ("done-without-exception", "done-with-open-boxes")}
+    unfinished = [it.ref for it in chosen if it.line in open_at]
+    if unfinished:
+        raise GraduateError(f"{len(unfinished)} of the {len(chosen)} item(s) have open boxes and no EXCEPTION: "
+                            f"{', '.join(unfinished)}. Tick each box that passed and add an EXCEPTION for the "
+                            "rest (references/start-end.md, \"Closing an item\"), or name only the other items")
 
     nl = "\r\n" if "\r\n" in board_text else "\n"
     date = now.astimezone(timezone.utc).strftime("%Y-%m-%d")
@@ -143,12 +153,6 @@ def graduate(board_text, completed_text, refs, by, outcome, now, state=None):
     if any(spans[it.ref][1] == len(lines) for it in chosen):
         kept = trim_tail(kept) + [nl]  # the board's last story left: drop the rule left dangling
     new_board = "".join(kept)
-    added = board_state.new_errors(items, board_lint.parse(board_text)[1], new_board)
-    if added:
-        raise GraduateError(f"removing {', '.join(it.ref for it in chosen)} would add lint error(s) to the "
-                            f"board: {', '.join(added)}; an item still on the board points at them (a "
-                            "feature's criteria name its stories, a story depends on another). Close and "
-                            "move the item that points at them too, by naming its feature or epic")
 
     target = completed_text.splitlines(keepends=True)
     fenced, inside = set(), False
@@ -176,11 +180,36 @@ def graduate(board_text, completed_text, refs, by, outcome, now, state=None):
         at += 1
     insert = [line for block in moved_blocks for line in block]
     new_completed = "".join(target[:at] + insert + target[at:])
-    before = {it.ref for it in board_lint.parse(completed_text)[0]}
-    after = [it.ref for it in board_lint.parse(new_completed)[0]]
+    archived_before = board_lint.parse(completed_text)[0]
+    archived_after = board_lint.parse(new_completed)[0]
+    before = {it.ref for it in archived_before}
+    after = [it.ref for it in archived_after]
     if sorted(set(after) - before) != sorted(it.ref for it in chosen) or len(after) != len(set(after)):
         raise GraduateError("the completed file would not hold each story exactly once; "
                             "check it for a story already there or an unclosed fence")
+    # References into the completed file resolve, so a move adds an error only when
+    # something still on the board needs what left in a way the archive cannot answer.
+    added = board_state.new_errors(items, board_lint.parse(board_text)[1], new_board,
+                                   archived_before, archived_after)
+    if added:
+        raise GraduateError(f"moving {', '.join(it.ref for it in chosen)} would add lint error(s) to the "
+                            f"board: {', '.join(added)}; run board_lint.py on the board to see them, "
+                            "fix them, then move again")
+    # Nothing enters the archive broken: an item closed with an open Definition of Done
+    # box and no EXCEPTION, say, is fixed on the board before it moves.
+    live_after = board_lint.parse(new_board)[0]
+
+    def blocking(findings):
+        # Errors, plus a ticked item with an open box: it closes against its boxes or an EXCEPTION.
+        return Counter(f[2] for f in findings if f[0] == "error" or f[2] == "done-with-open-boxes")
+    before_codes = blocking(board_lint.check(archived_before, [], other=items, archive=True))
+    after_codes = blocking(board_lint.check(*board_lint.parse(new_completed), other=live_after, archive=True))
+    carried = sorted(code for code, n in after_codes.items() if n > before_codes.get(code, 0))
+    if carried:
+        raise GraduateError(f"{', '.join(it.ref for it in chosen)} would carry lint error(s) into the "
+                            f"completed file: {', '.join(carried)}; fix them on the board (the items' own findings "
+                            "in board_lint.py BOARD; a closed item needs every box ticked or an EXCEPTION), "
+                            "then move again")
     return new_board, new_completed, [it.ref for it in chosen]
 
 

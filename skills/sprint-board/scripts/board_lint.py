@@ -320,12 +320,30 @@ def classify_ids(items):
     return bool(real)
 
 
-def check(items, parse_findings, glossary=None):
+def parent_id(it):
+    """The bare ID an item's Parent line names, or None."""
+    if not it.parent:
+        return None
+    return re.sub(r"^(EPIC|FEATURE|STORY)-", "", it.parent.split()[0]).upper()
+
+
+def check(items, parse_findings, glossary=None, other=None, archive=False):
+    """Findings for one file of a board.
+
+    `other` is the items of the board's other half: the completed file when this is
+    the live board, the live board when this is the completed file. A Parent,
+    predecessor or feature-criterion reference to an item there is satisfied, so
+    closed work can leave the live board as it closes. `archive` lints a completed
+    file: items there sit in the order they left, so the position checks
+    (orphan-position, parent-mismatch, order-violation) and the spine-size warnings
+    do not apply, and an empty file is fine."""
     findings = list(parse_findings)
     add = lambda sev, line, code, msg: findings.append((sev, line, code, msg))
+    other_by_id = {it.id.upper(): it for it in (other or [])}
 
     if not items:
-        add("error", 1, "no-items", "No EPIC-, FEATURE- or STORY- headings found.")
+        if not archive:
+            add("error", 1, "no-items", "No EPIC-, FEATURE- or STORY- headings found.")
         return findings
 
     by_id = {}
@@ -349,10 +367,10 @@ def check(items, parse_findings, glossary=None):
             open_parent["feature"] = None
         elif it.kind == "feature":
             open_parent["feature"] = it
-            if open_parent["epic"] is None:
+            if open_parent["epic"] is None and not archive:
                 add("error", it.line, "orphan-position",
                     f"{it.ref} appears before any epic.")
-        elif it.kind == "story" and open_parent["feature"] is None:
+        elif it.kind == "story" and open_parent["feature"] is None and not archive:
             add("error", it.line, "orphan-position",
                 f"{it.ref} appears before any feature.")
 
@@ -395,9 +413,11 @@ def check(items, parse_findings, glossary=None):
                     f"'{prefix}{raw_parent}' so the reference is self-describing.")
             pid = raw_parent.replace(prefix, "")
             if pid not in by_id:
-                add("error", it.parent_line, "unresolved-parent",
-                    f"{it.ref} names parent {pid}, which is not an item in this file.")
-            else:
+                if pid.upper() not in other_by_id:
+                    add("error", it.parent_line, "unresolved-parent",
+                        f"{it.ref} names parent {pid}, which is not an item in this file"
+                        f"{' or its other half' if other is not None else ''}.")
+            elif not archive:
                 enclosing = containing[parent_kind]
                 if enclosing is not None and enclosing.id != pid:
                     add("error", it.parent_line, "parent-mismatch",
@@ -421,15 +441,18 @@ def check(items, parse_findings, glossary=None):
                 continue
             did = re.sub(r"^(EPIC|FEATURE|STORY)-", "", token).split()[0]
             if did not in by_id:
+                if did.upper() in other_by_id:
+                    continue  # finished and moved to the completed file, or still live
                 add("error", it.depends_line, "unresolved-dependency",
-                    f"{it.ref} depends on {did}, which is not an item in this file.")
+                    f"{it.ref} depends on {did}, which is not an item in this file"
+                    f"{' or its other half' if other is not None else ''}.")
                 continue
             if did == it.id:
                 add("error", it.depends_line, "self-dependency",
                     f"{it.ref} depends on itself.")
                 continue
             deps[it.id].append(did)
-            if by_id[did].index > it.index:
+            if by_id[did].index > it.index and not archive:
                 add("error", it.depends_line, "order-violation",
                     f"{it.ref} depends on {by_id[did].ref}, which appears later in "
                     f"the file; document order is execution order.")
@@ -459,9 +482,18 @@ def check(items, parse_findings, glossary=None):
                     f"{it.ref} title joins several outcomes; a story that needs "
                     f"'and' is usually more than one story.")
 
+    # Children by Parent line across both halves: what has left the board still counts.
+    named_kids = {}
+    for kid in list(items) + list(other or []):
+        pid = parent_id(kid)
+        if pid:
+            named_kids.setdefault(pid, []).append(kid)
+
     for it in items:
+        if archive:
+            break
         if it.kind == "feature":
-            if children[it.id] == 0:
+            if children[it.id] == 0 and not named_kids.get(it.id.upper()):
                 add("warning", it.line, "empty-feature",
                     f"{it.ref} has no stories; it is either unfinished or was a story.")
             elif children[it.id] > 8:
@@ -523,6 +555,8 @@ def check(items, parse_findings, glossary=None):
         # Traceability: a feature criterion names the stories that satisfy it, and
         # every story under the feature satisfies something the feature asked for.
         child_ids = {kid.id.upper() for kid in kids.get(it.id, [])}
+        # A story that names this feature as Parent, wherever it now sits, closes its criteria.
+        named = {kid.id.upper() for kid in named_kids.get(it.id.upper(), []) if kid.kind == "story"}
         covered = set()
         for text, lineno in section_lines(it, "DESCRIPTION", "ACCEPTANCE CRITERIA").items():
             condition, refs = split_trace(text)
@@ -535,7 +569,7 @@ def check(items, parse_findings, glossary=None):
                     f"{it.ref} criterion names no story that satisfies it; end the line "
                     f"with the story reference, as \"(STORY-123456)\".")
                 continue
-            unknown = sorted(r for r in refs if r not in child_ids)
+            unknown = sorted(r for r in refs if r not in child_ids and r not in named)
             if unknown:
                 add("error", lineno, "criterion-misrouted",
                     f"{it.ref} criterion traces to {', '.join('STORY-' + u for u in unknown)}, "
@@ -548,6 +582,21 @@ def check(items, parse_findings, glossary=None):
                 add("warning", kid.line, "story-uncovered",
                     f"{kid.ref} is not named by any {it.ref} acceptance criterion; either "
                     f"it satisfies nothing the feature asked for, or a criterion is missing.")
+
+    # Lifecycle: finished work leaves the live board, so the board stays the size of
+    # the work in flight. A parent whose children are all done is ready to close.
+    if not archive:
+        for it in items:
+            kids_all = named_kids.get(it.id.upper(), [])
+            if it.done and other is not None:
+                add("warning", it.line, "closed-on-board",
+                    f"{it.ref} is ticked and still on the live board; move it to the "
+                    f"completed file with board_graduate.py.")
+            elif not it.done and it.kind in ("feature", "epic") and kids_all \
+                    and all(kid.done for kid in kids_all):
+                add("warning", it.line, "ready-to-close",
+                    f"{it.ref} has every {'story' if it.kind == 'feature' else 'feature'} "
+                    f"done; check its own criteria with the user, tick it, and move it.")
 
     # The epic's Out of Scope is a gate every item passes, not background prose.
     exclusions = out_of_scope_terms(items)
@@ -716,10 +765,11 @@ def check(items, parse_findings, glossary=None):
                     f"{it.ref} is ticked done with {len(dod_open)} Definition of Done "
                     f"box(es) still open (line {dod_open[0]}); either finish them or "
                     f"add an **EXCEPTION** section naming what is unmet and why.")
-            if other_open:
+            if other_open and not has_exception(it):
                 add("warning", it.line, "done-with-open-boxes",
                     f"{it.ref} is ticked done but {other_open} of its own {total} "
-                    f"box(es) remain open; the title and the body disagree.")
+                    f"box(es) remain open and no EXCEPTION says why; the title and the "
+                    f"body disagree.")
         elif not it.done and total and checked == total:
             blocking = [k for k in kids.get(it.id, []) if not k.done]
             if not blocking:
@@ -1012,9 +1062,40 @@ def find_cycles(graph):
     return out
 
 
+COMPLETED_SUFFIX = "-completed"
+SWEEP_IN_HEADING_RE = re.compile(r"^#\s+SWEEP-IN\s*$", re.M)
+
+
+def other_half(path):
+    """The board's other file: `X-completed.md` for `X.md`, and back. None when absent;
+    a path that exists but is not a regular file is returned, for main() to refuse."""
+    stem = path.stem
+    name = stem[:-len(COMPLETED_SUFFIX)] if stem.endswith(COMPLETED_SUFFIX) else stem + COMPLETED_SUFFIX
+    candidate = path.with_name(name + path.suffix)
+    return candidate if candidate.exists() else None
+
+
+def is_archive(path):
+    """A completed file, known by its name alone (`*-completed.md`): what a file holds
+    must never switch off the checks that would find a problem in it."""
+    return path.stem.endswith(COMPLETED_SUFFIX)
+
+
+def read_board(path):
+    """Text of `path`, or None after saying on stderr why it cannot be read."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"error: cannot read {path}: {exc}", file=sys.stderr)
+        return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Lint a sprint-board markdown file.")
     ap.add_argument("board", help="path to the board markdown file")
+    ap.add_argument("--with", dest="other", metavar="FILE",
+                    help="the board's other half, whose items references may point at "
+                         "(default: X-completed.md beside X.md, or the reverse, when it exists)")
     ap.add_argument("--json", action="store_true", help="emit findings as JSON")
     ap.add_argument("--glossary", help="file of real identifiers, one per line; every "
                                        "story must name at least one")
@@ -1025,17 +1106,37 @@ def main(argv=None):
     if not path.is_file():
         print(f"error: no such file: {path}", file=sys.stderr)
         return 2
+    other_path = Path(args.other) if args.other else other_half(path)
+    if other_path is not None and not other_path.is_file():
+        print(f"error: {other_path} is not a regular file; the board's other half must be one",
+              file=sys.stderr)
+        return 2
 
-    items, parse_findings = parse(path.read_text(encoding="utf-8"))
+    text = read_board(path)
+    other_text = read_board(other_path) if other_path else ""
+    if text is None or other_text is None:
+        return 2
+    items, parse_findings = parse(text)
+    other = parse(other_text)[0] if other_path else None
+    archive = is_archive(path)
+    if not archive:
+        sweep = SWEEP_IN_HEADING_RE.search(text)
+        if sweep:
+            parse_findings = list(parse_findings) + [(
+                "warning", text.count("\n", 0, sweep.start()) + 1, "sweep-in-on-live-board",
+                f"a # SWEEP-IN section belongs in the completed file, "
+                f"{path.stem}{COMPLETED_SUFFIX}{path.suffix}; this file is linted as a live board")]
     glossary = None
     if args.glossary:
         gpath = Path(args.glossary)
         if not gpath.is_file():
             print(f"error: no such glossary file: {gpath}", file=sys.stderr)
             return 2
-        glossary = [ln.strip() for ln in gpath.read_text(encoding="utf-8").splitlines()
-                    if ln.strip() and not ln.startswith("#")]
-    findings = check(items, parse_findings, glossary)
+        gtext = read_board(gpath)
+        if gtext is None:
+            return 2
+        glossary = [ln.strip() for ln in gtext.splitlines() if ln.strip() and not ln.startswith("#")]
+    findings = check(items, parse_findings, glossary, other=other, archive=archive)
     findings.sort(key=lambda f: (f[1], f[2]))
 
     errors = [f for f in findings if f[0] == "error"]
@@ -1044,6 +1145,8 @@ def main(argv=None):
     if args.json:
         print(json.dumps({
             "file": str(path),
+            "with": str(other_path) if other_path else None,
+            "archive": archive,
             "items": len(items),
             "errors": len(errors),
             "warnings": len(warnings),
@@ -1055,7 +1158,9 @@ def main(argv=None):
     else:
         for sev, line, code, msg in findings:
             print(f"{path}:{line}: {sev}: [{code}] {msg}")
-        print(f"\n{len(items)} items, {len(errors)} error(s), {len(warnings)} warning(s)")
+        print(f"\n{len(items)} items, {len(errors)} error(s), {len(warnings)} warning(s)"
+              f"{'; completed file' if archive else ''}"
+              f"{f'; references also resolved in {other_path}' if other_path else ''}")
 
     if errors or (args.warnings_as_errors and warnings):
         return 1

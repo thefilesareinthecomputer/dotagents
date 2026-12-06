@@ -2,6 +2,17 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-05 (14)
+
+### Changed
+
+- `sprint-board`: closed work leaves the live board as it closes. `board_lint.py` and `board_graduate.py` resolve Parent, predecessor and feature-criterion references in the board's other half (`X-completed.md` beside `X.md`, found by name, or `--with FILE`), so a closed story moves on its own and its open feature still lints. A file named `*-completed.md` lints as an archive (no position checks; empty is fine); a `# SWEEP-IN` section in any other file is the warning `sweep-in-on-live-board`. An unreadable board, other half or glossary exits 2 with the reason.
+- `sprint-board` `board_lint.py`: new warnings `closed-on-board` (a ticked item still on the live board when a completed file exists) and `ready-to-close` (a feature or epic whose children have all closed); `done-with-open-boxes` no longer fires when an EXCEPTION records the open boxes.
+- `sprint-board` `board_graduate.py`: refuses, naming each item, an item with open boxes and no EXCEPTION, and any move that would carry a lint error into the completed file.
+- `sprint-board` SKILL.md rebuilt around the board model (two files, three levels with limits, links, IDs, lifecycle); the writing rules move unchanged to `references/writing.md`; the templates write `Predecessor:`.
+- `get-ready`: the run sheet holds only steps the agent cannot do, in the fewest words.
+- `skill-authoring`: nothing a skill writes grows without an exit.
+
 ## 2026-12-05 (13)
 
 ### Changed
