@@ -849,12 +849,23 @@ class TestStages(Base):
     def test_the_seats_file_sets_the_panel_and_each_seat(self):
         (self.tmp / "seats.json").write_text(json.dumps({
             "members": ["alpha", "beta", "cursor", "glm-5-3-flash", "deepseek-v4-1-flash"],
-            "seats": {"alpha": {"harness": "claude", "model": "claude-test-a", "effort": "high"},
+            "seats": {"alpha": {"harness": "claude", "model": "claude-test-a", "effort": "high", "max_tool_calls": 40},
                       "beta": {"harness": "codex", "model": "codex-test-b", "effort": "medium"}}}))
         run = self.default_run(["alpha", "beta", "cursor", "glm-5-3-flash", "deepseek-v4-1-flash"], self.tmp / "out2")
         self.assertEqual(sorted(run["members"]), ["alpha", "beta", "cursor", "deepseek-v4-1-flash", "glm-5-3-flash"])
         got = {m: (run["members"][m]["model"], run["members"][m]["effort"]) for m in ("alpha", "beta")}
         self.assertEqual(got, {"alpha": ("claude-test-a", "high"), "beta": ("codex-test-b", "medium")})
+        self.assertEqual((run["members"]["alpha"]["max_tool_calls"], run["members"]["beta"].get("max_tool_calls")),
+                         (40, None))
+        # a library seat's call carries the budget to its tool server
+        from unittest import mock
+        cf = conference_module()
+        brief = self.tmp / "b.md"
+        brief.write_text("x")
+        with mock.patch.object(cf.staging, "make_library", lambda stage, root, text, extras: root):
+            built = cf.library_cfgs({"alpha": run["members"]["alpha"], "beta": run["members"]["beta"]},
+                                    {"alpha": brief, "beta": brief}, None, self.tmp / "libs", {"deny_read": []})
+        self.assertEqual((built["alpha"]["library"]["max_calls"], built["beta"]["library"].get("max_calls")), (40, None))
         self.assertEqual(run["members"]["glm-5-3-flash"]["model"], "glm-5.3-flash:cloud")
 
     def test_a_bad_seats_file_stops_with_the_reason(self):
@@ -865,6 +876,11 @@ class TestStages(Base):
         (self.tmp / "seats.json").write_text(json.dumps({"seats": {"x": {"harness": "nope", "model": "m"}}}))
         r = self.check(members=["claude", "codex"])
         self.assertIn("needs `harness`", r.stderr)
+        for bad in (0, -3, "40", True, 2.5):
+            (self.tmp / "seats.json").write_text(json.dumps({"seats": {"x": {"harness": "codex", "model": "m",
+                                                                              "max_tool_calls": bad}}}))
+            r = self.check(members=["claude", "codex"])
+            self.assertIn("seat 'x' `max_tool_calls` must be a positive whole number", r.stderr, bad)
 
     def test_a_retired_family_name_is_refused_with_the_model_name_and_a_user_seat_still_resolves(self):
         from unittest import mock
@@ -2024,6 +2040,91 @@ class TestBundle(Base):
         reviews = () if "--reviews-dir" in extra else ("--reviews-dir", str(self.src / "tasks" / "reviews"))
         return run_cli([*RUN, "run", "--question", str(self.question), "--manifest", str(self.bdir / "manifest.json"),
                         *self.PANEL, *reviews, *extra], env=env)
+
+    def test_a_file_from_another_repo_that_is_not_public_waits_for_the_users_yes(self):
+        other = self.tmp / "other"
+        (other / ".git").mkdir(parents=True)                       # a repo with no remote: local only
+        (other / "layout.md").write_text("# Layout\n\nThe daemons run as root.\n")
+        r = self.bundle(files=[str(self.src / "pkg" / "a.py"), str(other / "layout.md")])
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("    src: local only (no origin remote), the review target; 1 file(s)\n", r.stdout)
+        self.assertIn("    other: local only (no origin remote); 1 file(s)\n", r.stdout)
+        self.assertIn("1 file(s) come from outside the review target. Read each for what it says about the user's "
+                      "systems", r.stdout)
+        self.assertIn("FLAGGED: 1 file(s)", r.stdout)
+        self.assertIn("    other/layout.md (other: local only (no origin remote))\n", r.stdout)
+        entry = next(e for e in json.loads((self.bdir / "manifest.json").read_text())["entries"]
+                     if e["path"] == "other/layout.md")
+        self.assertEqual((entry["source"], entry["visibility"]), ("other", "local only (no origin remote)"))
+        # marking the visibility public in the manifest does not clear the flag: the trusted record holds it
+        self.manifest(**{"other/layout.md": {"visibility": "public"}})
+        r = self.run_manifest()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("other/layout.md: from a repo that is not the review target and not known to be public", r.stderr)
+        # the user's yes, recorded on the entry, survives a refresh and lets the run go
+        self.manifest(**{"other/layout.md": {"private_ok": True}})
+        r = run_cli([*RUN, "bundle", "--refresh", str(self.bdir), *self.PANEL], env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("FLAGGED", r.stdout)
+        self.assertTrue(next(e for e in json.loads((self.bdir / "manifest.json").read_text())["entries"]
+                             if e["path"] == "other/layout.md")["private_ok"])
+        self.manifest()
+        r = self.run_manifest()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_repo_visibility_reads_github_and_never_guesses_public(self):
+        from unittest import mock
+        cf = conference_module()
+        answers = {"git": (0, "https://github.com/example/demo.git\n", ""), "gh": (0, "PRIVATE\n", "")}
+
+        def fake_run(argv, **kw):
+            code, out, err = answers["git" if argv[0] == "git" else "gh"]
+            return subprocess.CompletedProcess(argv, code, out, err)
+        root = self.tmp / "demo"
+        with mock.patch.object(cf.staging.procguard, "run", fake_run), \
+                mock.patch.object(cf.shutil, "which", lambda name: "/usr/bin/gh"):
+            self.assertEqual(cf.repo_visibility(root), ("example/demo", "private"))
+            answers["gh"] = (0, "PUBLIC\n", "")
+            self.assertEqual(cf.repo_visibility(root), ("example/demo", "public"))
+            answers["gh"] = (1, "", "HTTP 404: Not Found")
+            self.assertEqual(cf.repo_visibility(root), ("example/demo", "unknown (gh repo view: HTTP 404: Not Found)"))
+            answers["git"] = (0, "https://gitlab.example.org/team/demo.git\n", "")
+            self.assertEqual(cf.repo_visibility(root), ("demo", "not on GitHub, visibility unknown"))
+            answers["git"] = (0, "https://github.com/example/demo\n", "")
+            with mock.patch.object(cf.shutil, "which", lambda name: None):
+                self.assertEqual(cf.repo_visibility(root), ("example/demo", "unknown (the gh CLI is not installed)"))
+            # a name shaped like a flag never reaches gh's argv
+            for url in ("https://github.com/-bx/y.git", "https://github.com/--web/x"):
+                answers["git"] = (0, url + "\n", "")
+                self.assertEqual(cf.repo_visibility(root), ("demo", "not on GitHub, visibility unknown"))
+
+    def test_a_public_repos_file_is_public_only_once_committed_unchanged_and_pushed(self):
+        cf = conference_module()
+        repo = self.tmp / "pub"
+        repo.mkdir()
+        env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
+
+        def git(*args):
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                            "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, env=env, timeout=30)
+        git("init", "-q")
+        (repo / "a.md").write_text("one\n")
+        self.assertEqual(cf.published_state(repo, "a.md"), "public repo, file not committed")
+        git("add", "a.md")
+        git("commit", "-q", "-m", "a")
+        self.assertEqual(cf.published_state(repo, "a.md"), "public repo, no upstream branch to check the file was pushed")
+        (repo / "a.md").write_text("two\n")
+        self.assertEqual(cf.published_state(repo, "a.md"), "public repo, file changed since its last commit")
+        # pushed to an upstream: public; a later commit not yet pushed: not
+        subprocess.run(["git", "init", "-q", "--bare", str(self.tmp / "remote.git")], check=True, capture_output=True,
+                       env=env, timeout=30)
+        git("checkout", "--", "a.md")
+        git("remote", "add", "origin", str(self.tmp / "remote.git"))
+        git("push", "-q", "-u", "origin", "HEAD")
+        self.assertEqual(cf.published_state(repo, "a.md"), "public")
+        (repo / "a.md").write_text("three\n")
+        git("commit", "-q", "-am", "b")
+        self.assertEqual(cf.published_state(repo, "a.md"), "public repo, file has unpushed commits")
 
     def test_bundle_stages_indexes_and_reports_what_a_run_sends(self):
         long_file = self.src / "pkg" / "long.py"
@@ -3678,6 +3779,15 @@ class TestLibraryMode(Base):
         line = cf.finished_line("stage 1", "codex", {"elapsed_s": 3, "usage": {"own_tool_items": {"file_change": 1}}}, "ok")
         self.assertTrue(line.endswith("ok  [used its CLI's own tools: file_change x1]"), line)
         self.assertTrue(cf.finished_line("stage 1", "codex", {"elapsed_s": 3, "usage": None}, "ok").endswith("  ok"))
+        # the input tokens a seat spent, and a spent tool budget, ride on its line
+        spent = {"elapsed_s": 3, "input_tokens": 2_290_000, "library": {"max_calls": 40, "budget_spent": True}}
+        self.assertTrue(cf.finished_line("stage 1", "gpt", spent, "ok").endswith(
+            "ok  [input 2.29M tokens; tool budget of 40 spent]"))
+        cfgs = {"gpt": {"runner": "codex"}, "glm": {"runner": "ollama"}, "user": {"runner": "user"}}
+        answers = {"gpt": {"input_tokens": 1000, "fallback": {"library_input_tokens": 500}}, "glm": {}, "user": {}}
+        self.assertEqual(cf.input_summary(answers, {"gpt": {"input_tokens": 200}, "glm": {"input_tokens": 7}}, cfgs),
+                         {"gpt": 1700, "glm": 7})
+        self.assertEqual(cf.input_summary_line({"gpt": 1700, "glm": None}), "input tokens by seat: glm unknown, gpt 1.7K")
 
     def test_clean_ages_out_probe_folders_and_keeps_the_records(self):
         probes = self.tmp / "state" / "library-probes"

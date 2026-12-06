@@ -42,7 +42,8 @@ Add to it. Changing or removing something callers use is a breaking change, and 
 
 These rules are the ones callers break on most. The full standard, with the source for each rule, is `references/standard.md`.
 
-- `--help` and `-h` print help with an example to stdout and exit 0. `--version` prints a version.
+- `--help` and `-h` print help with an example to stdout and exit 0, and do nothing else: no file written, no network, no child program. `--version` prints a version.
+- In a sandbox, a refused read, write or connection is one stderr line naming the resource and a documented exit code, never a silent fallback (`references/standard.md` section 16).
 - stdout holds the result and nothing else. Progress, warnings, errors and prompts go to stderr.
 - Exit 0 on success, 2 on a usage error, 1 or a documented code on failure.
 - An error names what was wrong and the next thing to do. A usage error never shows a stack trace.
@@ -83,7 +84,8 @@ By default the probe makes five calls, each with stdin at end-of-file and a 10-s
 
 | Option | Effect | Use when |
 |---|---|---|
-| `--sub NAME` | Also runs `COMMAND NAME --help`, and once `COMMAND <unknown> --help` to see the valid names listed | The program has subcommands; repeat per subcommand |
+| `--sub NAME` | Also runs `COMMAND NAME --help`, and once `COMMAND <unknown> --help` to see the valid names listed; warns when the top-level help does not list NAME with a line on what it does | The program has subcommands; repeat per subcommand |
+| `--sandbox` | Also runs each help call under macOS `sandbox-exec` with no network and no writes outside a scratch `$TMPDIR`; a help that then fails was doing work | Before release on macOS, and for any program an agent's sandbox runs; skipped elsewhere |
 | `--doc PATH` | Reads PATH and runs nothing more: each long flag in its command lines must appear in the help or a `--sub` help. A command line is one that names the last word of COMMAND without its folder (`tool.py` for `-- python3 scripts/tool.py`). Repeat for more documents | The program ships a README or SKILL.md; pass every subcommand with `--sub` so table rows like `` `plan [--x]` `` count. A row that does not name the program only warns, since another program in the document may share the subcommand |
 | `--no-args` | Also runs `COMMAND` exactly as given after `--` | That call changes nothing and starts nothing heavy |
 | `--json-args 'ARGS'` | Also runs `COMMAND ARGS` and requires JSON on stdout | `ARGS` is a read-only call |
@@ -99,7 +101,7 @@ Each line of the report is a status, a check name, and what was seen.
 |---|---|---|
 | `FAIL` | A rule is broken | Fix it |
 | `WARN` | A judgment call, such as no example in the help or no `-h` | Fix it, or say why it stands |
-| `SKIP` | A check could not run: for `no-color`, no pseudo-terminal, or a `--help` that never returned, piped or there; for `doc-flags`, no help text came back | Report it as not checked |
+| `SKIP` | A check could not run: for `no-color`, no pseudo-terminal, or a `--help` that never returned, piped or there; for `doc-flags`, no help text came back; for `help-side-effects`, no `sandbox-exec` | Report it as not checked |
 | `PASS` | The check held | Nothing |
 
 With `--json` the statuses are lowercase, and the report has `command`, `results` and `summary`. Each result's `rule` is a section name in `references/standard.md`.

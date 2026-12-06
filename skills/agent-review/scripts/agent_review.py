@@ -1189,8 +1189,9 @@ def library_result_tokens(cfg: dict) -> int:
 
 def library_server_argv(cfg: dict, root: Path) -> list[str]:
     lib = library
+    budget = (cfg.get("library") or {}).get("max_calls")
     return [sys.executable, "-I", str(Path(lib.__file__).resolve()), "serve", "--root", str(root),
-            "--result-tokens", str(library_result_tokens(cfg))]
+            "--result-tokens", str(library_result_tokens(cfg)), *(["--max-calls", str(int(budget))] if budget else [])]
 
 
 def library_tool_code() -> list[Path]:
@@ -1331,9 +1332,11 @@ def library_reply(cfg: dict, res: dict) -> dict:
     lib = library
     root = Path(cfg["library"]["root"])
     calls = lib.read_calls(root)
+    budget = cfg["library"].get("max_calls")
     res["library"] = {"root": str(root), "tool_calls": len(calls),
                       "tools": sorted({c.get("tool") for c in calls if isinstance(c.get("tool"), str)}),
-                      "refused_calls": sum(1 for c in calls if not c.get("ok"))}
+                      "refused_calls": sum(1 for c in calls if not c.get("ok")),
+                      **({"max_calls": budget, "budget_spent": len(calls) >= budget} if budget else {})}
     if not calls:
         # Copilot runs on, tool-less, when its tool names match nothing; a seat that never reached its
         # library answered from the brief alone, which is not a review of the files
@@ -2445,13 +2448,14 @@ def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -
     window_source = "ollama /api/show" if shown_ctx else (cfg.get("window_source") if ctx else "unknown")
     root = library_root(cfg)
     lib_mod = library
-    lib = lib_mod.Library(root, library_result_tokens(dict(cfg, window=ctx)))
+    lib = lib_mod.Library(root, library_result_tokens(dict(cfg, window=ctx)), (cfg.get("library") or {}).get("max_calls"))
     prompt, meta = library_prompt(dict(cfg, window=ctx), brief_path)
     messages = [{"role": "system", "content": LIBRARY_SYSTEM}, {"role": "user", "content": prompt}]
     body = {"model": tag, "options": {"temperature": 0, "num_predict": OLLAMA_MAX_OUTPUT_TOKENS}, "tools": ollama_tools()}
     if think is not None:
         body["think"] = think
     turns, calls_made, warned, turns_warned, retried_after, peak = 0, 0, False, False, None, 0
+    prompt_total = 0   # every turn re-sends the conversation: the sum is what the call spent on input
     nonce = meta.get("input_end")
     text, error, cut, data = None, None, None, {}
     with ollama_turn(tag, turn_wait(cfg, timeout)) as turn:
@@ -2472,6 +2476,7 @@ def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -
                 raise
             msg = data.get("message") if isinstance(data.get("message"), dict) else {}
             peak = max(peak, int(data.get("prompt_eval_count") or 0) + int(data.get("eval_count") or 0))
+            prompt_total += int(data.get("prompt_eval_count") or 0)
             if data.get("truncated"):
                 error, cut = f"a turn passed {OLLAMA_MAX_TEXT} characters of text and was cut", "text_cap"
                 break
@@ -2507,7 +2512,8 @@ def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -
     reported = data.get("model")
     if not error and reported and reported not in (tag, tag[: -len(":cloud")]):
         error = f"model mismatch: asked {tag}, got {reported}"
-    usage = {"turns": turns, "tool_calls_sent": calls_made, "peak_context_tokens": peak, "pressure_note": warned, "turns_note": turns_warned,
+    usage = {"turns": turns, "tool_calls_sent": calls_made, "peak_context_tokens": peak, "prompt_eval_total": prompt_total,
+             "pressure_note": warned, "turns_note": turns_warned,
              "think": think, "context_length": ctx, "estimated_prompt_tokens": meta["estimated_prompt_tokens"],
              "files_inlined": 0, "input_end": meta.get("input_end"), "retried_after": retried_after,
              "turn_wait_s": turn.waited, "library": True}
@@ -2677,6 +2683,7 @@ def run_harness(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             res.update(text=None, exit_code=EXIT_FAILED, error="the output holds NUL bytes and is not text")
         else:
             res["text"] = clean
+    res["input_tokens"] = input_tokens(cfg["harness"], res.get("usage"))
     sub = res.get("model_substituted")
     model = res.get("model") or cfg["model"]   # a runner that sent a different slug says which
     res.update({"elapsed_s": round(time.time() - started, 1), "harness": cfg["harness"],
@@ -2684,6 +2691,42 @@ def run_harness(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
                 "model_effective": res.get("model_reported") or (sub or {}).get("to") or model,
                 "model_verified": bool(res.get("model_reported"))})
     return res
+
+
+def _count(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def input_tokens(harness: str, usage) -> int | None:
+    """The input tokens one call spent, as its harness reports them, cache reads included; None when
+    the harness reported none in a shape read here. Shapes from recorded runs (2026-12): Claude's
+    `input_tokens` leaves out its two cache counts, so they are added; Codex's `input_tokens` and
+    Copilot's `inputTokens` already hold the cached part; Cursor reports `inputTokens`, agy
+    `input_tokens`; an Ollama tool loop sums every turn's `prompt_eval_count`."""
+    if not isinstance(usage, dict):
+        return None
+    if harness == "claude":
+        parts = [_count(usage.get(k)) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
+        return None if parts[0] is None else sum(p or 0 for p in parts)
+    if harness in ("codex", "antigravity"):
+        return _count(usage.get("input_tokens"))
+    if harness == "cursor":
+        return _count(usage.get("inputTokens"))
+    if harness == "ollama":
+        return _count(usage.get("prompt_eval_total")) if "prompt_eval_total" in usage else _count(usage.get("prompt_eval_count"))
+    if harness == "copilot":
+        metrics = usage.get("modelMetrics")
+        rows = metrics.values() if isinstance(metrics, dict) else metrics if isinstance(metrics, list) else []
+        counts = [_count(((m or {}).get("usage") or {}).get("inputTokens")) for m in rows if isinstance(m, dict)]
+        return sum(counts) if counts and None not in counts else None
+    return None
+
+
+def tokens_text(n: int | None) -> str:
+    """A token count as a stage line shows it: 2.29M, 12.6K, 840, or `unknown`."""
+    if n is None:
+        return "unknown"
+    return f"{n / 1e6:.2f}M" if n >= 1_000_000 else f"{n / 1e3:.1f}K" if n >= 1000 else str(n)
 
 
 def confirm_input_end(text: str, nonce: str) -> tuple[str, bool]:
@@ -3057,6 +3100,8 @@ def cmd_run(a: argparse.Namespace) -> int:
     timeout = int(a.timeout)
     if not 60 <= timeout <= MAX_TIMEOUT:
         raise ReviewError(f"--timeout must be between 60 and {MAX_TIMEOUT}")
+    if a.max_tool_calls is not None and (not a.library or a.max_tool_calls < 1):
+        raise ReviewError("--max-tool-calls is a library budget: it needs --library and a count of at least 1")
     if a.library:
         why = library_gate(cfg)
         if why:
@@ -3095,7 +3140,8 @@ def cmd_run(a: argparse.Namespace) -> int:
             # the reviews folder are unreadable to it, its own folder (inside the run) allowed again.
             root = staging.make_library(stage, out / "library", full, extras)
             deny = staging.deny_list([out, *(d.parent for d in probe_dirs()), staging.base_of(paths, rels), rdir])
-            cfg = dict(cfg, library={"root": str(root), "deny_read": deny})
+            cfg = dict(cfg, library={"root": str(root), "deny_read": deny,
+                                     **({"max_calls": a.max_tool_calls} if a.max_tool_calls else {})})
     except (ReviewError, OSError):
         try:
             staging.remove(out, state_dir() if not a.out else out.parent)
@@ -3127,7 +3173,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     state = "ok" if res.get("text") else f"FAILED ({res.get('error')})"
     if res.get("text") and res.get("input_end_confirmed") is False:
         state += " (input end not confirmed: the model may not have read its whole input)"
-    print(f"  {res['elapsed_s']:>7}s  {state}{scan_note(res.get('scan'))}")
+    print(f"  {res['elapsed_s']:>7}s  {state}{scan_note(res.get('scan'))}  [input {tokens_text(res.get('input_tokens'))} tokens]")
     print(f"  review : {review or '(none)'}")
     print(f"  run    : {out / 'run.json'}")
     return EXIT_OK if res.get("text") and res.get("exit_code") == EXIT_OK else EXIT_FAILED
@@ -3311,6 +3357,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--library", action="store_true",
                    help="give the model a private library of the staged files and six tools (list, search, outline, open, "
                         "read, write) instead of inlining them; needs a passing `probe` for the harness")
+    r.add_argument("--max-tool-calls", type=int, default=None,
+                   help="with --library: the model's tool budget; past it only `write` runs, so it writes its answer "
+                        "from what it has read (each tool turn re-sends the whole conversation, so this bounds input "
+                        "tokens). Default: none")
     r.add_argument("--timeout", default=DEFAULT_TIMEOUT, help=f"seconds, max {MAX_TIMEOUT}")
     r.set_defaults(fn=cmd_run)
     pr = sub.add_parser("probe", help="library mode's gate: one judged probe call for a harness, recorded for its CLI version")

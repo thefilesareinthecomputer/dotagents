@@ -114,15 +114,45 @@ def result_cap_for(window: int | None, fraction: float = 0.04) -> int:
     return max(MIN_RESULT_TOKENS, min(DEFAULT_RESULT_TOKENS, int(window * fraction)))
 
 
+BUDGET_WARN = 0.8   # of max_calls: past it, every result says how many calls are left
+
+
 class Library:
-    def __init__(self, root: Path, result_tokens: int = DEFAULT_RESULT_TOKENS):
+    def __init__(self, root: Path, result_tokens: int = DEFAULT_RESULT_TOKENS, max_calls: int | None = None):
         root = Path(root)
         if root.is_symlink() or not root.is_dir():
             raise ToolError(f"the library root {root} is not a real folder")
+        if max_calls is not None and (isinstance(max_calls, bool) or not isinstance(max_calls, int) or max_calls < 1):
+            raise ToolError(f"max_calls must be a whole number of at least 1, not {max_calls!r}")
         self.root = root.resolve()
         self.cap = max(MIN_RESULT_TOKENS, int(result_tokens))
+        self.max_calls = max_calls
+        # calls made so far: the log's count when this front door opened, then counted here, so an
+        # edit to the log during the call (the server must be able to write it) can never lower it
+        self._used = len(read_calls(self.root)) if max_calls else 0
         self._lanes: list[str] | None = None
         self._pinned = False
+
+    def _budget(self, name: str) -> str:
+        """The tool budget: with `max_calls` set, a call past it is refused unless it is `write`, so
+        the seat ends by writing its answer from what it has; past BUDGET_WARN every result says how
+        many calls are left. A front door that lives for the whole call (the MCP server, the
+        in-process loop) counts in memory from the log's count at its start; the `call` command,
+        a new process per call, starts from the log each time. Returns the note for the result."""
+        if not self.max_calls:
+            return ""
+        # the larger of the two: the log also counts calls made through another front door at once
+        used = max(self._used, len(read_calls(self.root)))
+        self._used = used + 1
+        if used >= self.max_calls and name != "write":
+            raise ToolError(f"your tool budget of {self.max_calls} calls is spent. Write your complete answer to "
+                            f"{REPLY} now with `write` (`append` writes it in parts), from what you have read and "
+                            f"your notes; no other tool will run")
+        left = self.max_calls - used - 1
+        if used + 1 >= BUDGET_WARN * self.max_calls:
+            return (f"\n\nBudget: {max(left, 0)} of {self.max_calls} tool calls left. Write your answer to {REPLY} "
+                    "before they run out; after that only `write` runs.")
+        return ""
 
     # ---------------------------------------------------------- paths ---
     def _rel_parts(self, raw: object) -> list[str]:
@@ -376,6 +406,7 @@ class Library:
         started = time.time()
         ok, text = True, ""
         try:
+            note = self._budget(name)   # first, so every call the log records is counted, refused ones too
             if name not in TOOL_NAMES:
                 raise ToolError(f"there is no tool {name!r}; the tools are {', '.join(TOOL_NAMES)}")
             schema = next(t for t in TOOLS if t["name"] == name)["inputSchema"]
@@ -387,7 +418,7 @@ class Library:
                 raise ToolError(f"{name} needs {', '.join(missing)}")
             if any(isinstance(v, str) and len(v) > MAX_ARG_CHARS for v in args.values()):
                 raise ToolError(f"an argument passed {MAX_ARG_CHARS} characters")
-            text = json.dumps(getattr(self, name)(**args), ensure_ascii=False, indent=1)
+            text = json.dumps(getattr(self, name)(**args), ensure_ascii=False, indent=1) + note
         except ToolError as exc:
             ok, text = False, f"refused: {exc}"
         except (TypeError, ValueError) as exc:
@@ -497,16 +528,20 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--root", required=True, help="the seat's library folder")
     s.add_argument("--result-tokens", type=int, default=DEFAULT_RESULT_TOKENS,
                    help=f"the cap on one tool result, in tokens (default {DEFAULT_RESULT_TOKENS})")
+    s.add_argument("--max-calls", type=int, default=None,
+                   help="the seat's tool budget: past it every tool but `write` refuses (default: none)")
     c = sub.add_parser("call", help="run one tool and print its result: the front door for a CLI that runs commands",
                        allow_abbrev=False)
     c.add_argument("--root", required=True, action=_Once, help="the seat's library folder")
     c.add_argument("--result-tokens", type=int, default=DEFAULT_RESULT_TOKENS, action=_Once,
                    help=f"the cap on the result, in tokens (default {DEFAULT_RESULT_TOKENS})")
+    c.add_argument("--max-calls", type=int, default=None, action=_Once,
+                   help="the seat's tool budget, counted from the call log (default: none)")
     c.add_argument("tool", help=f"one of: {', '.join(TOOL_NAMES)}")
     c.add_argument("args", nargs="?", default="{}", help="the tool's arguments as one JSON object, e.g. '{\"query\": \"total\"}'")
     a = ap.parse_args(argv)
     try:
-        lib = Library(Path(a.root), a.result_tokens)
+        lib = Library(Path(a.root), a.result_tokens, a.max_calls)
     except ToolError as exc:
         print(f"library: {exc}", file=sys.stderr)
         return 2

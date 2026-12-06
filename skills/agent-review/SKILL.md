@@ -39,7 +39,7 @@ Where `docs/`, `tasks/` and `kb/` each fit is in the `repo` skill's `references/
 python3 ~/.agents/skills/agent-review/scripts/agent_review.py run \
     --harness claude|codex|cursor|antigravity|copilot|ollama [--model NAME] [--effort LEVEL] [--allow-cloud] [--fallback-model NAME] \
     --brief <file|-> --file <path> [--file <path>...] [--root <dir>] [--out <dir>] \
-    [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--library] [--timeout 1500]
+    [--topic SLUG] [--reviews-dir <dir>] [--no-sanitize] [--library [--max-tool-calls N]] [--timeout 1500]
 python3 ~/.agents/skills/agent-review/scripts/agent_review.py probe --harness NAME [--model NAME] [--allow-cloud] [--fresh]
 python3 ~/.agents/skills/agent-review/scripts/agent_review.py clean --older-than-days 30 | --run <dir>
 python3 ~/.agents/skills/agent-review/scripts/agent_review.py harnesses
@@ -57,6 +57,13 @@ the Mac awake (`caffeinate -i`) for a long one.
   mode" below): use it when the files are more than the model should hold at once,
   or when it should search and read for itself. It needs a passing `probe` for the
   harness, and is refused for Antigravity.
+- `--max-tool-calls N` (with `--library`) is the model's tool budget. Every tool turn re-sends the
+  whole conversation, so a long library session can spend millions of input tokens. Past 80% of
+  the budget each result says how many calls are left; once it is spent, every tool but `write`
+  refuses, and the model writes its answer from what it has read. `run.json` records `max_calls`
+  and `budget_spent`.
+- The result line ends with the input tokens the call spent, as the harness reports them
+  (`input_tokens` in `run.json`, `unknown` when it reports none).
 - `clean` removes finished runs from the state folder (each holds sanitized copies
   of the reviewed files) and probe folders of that age; probe records stay. A run
   is finished once it has `run.json`. A folder it cannot remove is named on stderr

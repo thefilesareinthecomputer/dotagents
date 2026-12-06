@@ -191,6 +191,10 @@ def load_seats() -> tuple[dict, list[str], str]:
         win = s.get("window")
         if win is not None and (isinstance(win, bool) or not isinstance(win, int) or win <= 0):
             raise ConferenceError(f"seats file {path}: seat {name!r} `window` must be a positive whole number of tokens")
+        budget = s.get("max_tool_calls")
+        if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0):
+            raise ConferenceError(f"seats file {path}: seat {name!r} `max_tool_calls` must be a positive whole number "
+                                  "(the seat's library tool budget per call)")
     members = data.get("members") or list(SHIPPED_MEMBERS)
     if not isinstance(members, list) or not all(isinstance(m, str) and m for m in members):
         raise ConferenceError(f"seats file {path}: `members` must be a list of seat or harness names")
@@ -321,6 +325,8 @@ def roster(members: list[str], models: dict[str, str], efforts: dict[str, str], 
                                      efforts.get(m) or s.get("effort") or effort,
                                      allow_cloud=s["harness"] == "ollama", window=s.get("window"),
                                      fallback=s.get("fallback"))
+                if s.get("max_tool_calls"):
+                    cfgs[m]["max_tool_calls"] = s["max_tool_calls"]
             elif m in RENAMED_PRESETS and not (stored and m in models):
                 raise ConferenceError(f"{m}: this seat name was retired on 2026-12-03 because it names a model family, "
                                       f"not a model; use {RENAMED_PRESETS[m]}, or name a seat in the seats file")
@@ -584,10 +590,16 @@ def wait_split(res: dict) -> str:
 
 
 def finished_line(prefix: str, m: str, res: dict, state: str) -> str:
-    """The line a call prints the moment it ends. A library seat that used its CLI's own tools says so."""
+    """The line a call prints the moment it ends, with the input tokens it spent when its harness
+    reports them and its tool budget when it ran out. A library seat that used its CLI's own tools says so."""
     own = (res.get("usage") or {}).get("own_tool_items") if isinstance(res.get("usage"), dict) else None
     note = ("  [used its CLI's own tools: " + ", ".join(f"{k} x{v}" for k, v in sorted(own.items())) + "]") if own else ""
-    return f"  {prefix} {m:<12} finished {res.get('elapsed_s', 0):>7}s{wait_split(res)}  {state}{note}"
+    spent = res.get("input_tokens")
+    budget = res.get("library") or {}
+    tokens = (f"  [input {ar.tokens_text(spent)} tokens"
+              + (f"; tool budget of {budget['max_calls']} spent" if budget.get("budget_spent") else "") + "]"
+              if spent is not None or budget.get("budget_spent") else "")
+    return f"  {prefix} {m:<12} finished {res.get('elapsed_s', 0):>7}s{wait_split(res)}  {state}{tokens}{note}"
 
 
 def call_state(res: dict) -> str:
@@ -2001,7 +2013,7 @@ def carried_work(lib_root: Path) -> str:
 def merged_fallback(first: dict, res: dict, files: int) -> dict:
     """The inline retry's result, recording the library call it replaced."""
     res["fallback"] = {"from": "library", "why": fallback_why(first), "library_elapsed_s": first.get("elapsed_s"),
-                       "inline_files": files}
+                       "library_input_tokens": first.get("input_tokens"), "inline_files": files}
     return res
 
 
@@ -2145,7 +2157,8 @@ def library_cfgs(cfgs: dict, briefs: dict[str, Path], stage: Path | None, base: 
     with ThreadPoolExecutor(max_workers=max(1, len(seats_))) as pool:
         roots = dict(zip(seats_, pool.map(build, seats_)))
     return {name: (cfg if name not in roots else
-                   dict(cfg, library={"root": str(roots[name]), "deny_read": list(lib["deny_read"])}))
+                   dict(cfg, library={"root": str(roots[name]), "deny_read": list(lib["deny_read"]),
+                                      **({"max_calls": cfg["max_tool_calls"]} if cfg.get("max_tool_calls") else {})}))
             for name, cfg in cfgs.items()}
 
 
@@ -2261,7 +2274,7 @@ def write_bundle(out: Path, manifest: dict, run: dict, index: str) -> None:
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     (out / "run.json").write_text(json.dumps(run, indent=1), encoding="utf-8")
     record = {k: run[k] for k in ("root", "files", "intent", "intent_mode", "intent_source", "sanitize", "graph",
-                                  "review_start")}
+                                  "review_start", "flagged")}
     record.update(stage=str((out / STAGE_DIR).resolve()), digest=staging.stage_digest(out / STAGE_DIR))
     bundle_record(run["run_id"]).write_text(json.dumps(record, indent=1), encoding="utf-8")
 
@@ -2308,18 +2321,147 @@ def cmd_bundle(a: argparse.Namespace) -> int:
     except (ar.ReviewError, ConferenceError) as exc:
         discard(out, out.parent)   # the folder the user named, made empty above
         raise ConferenceError(str(exc))
+    review_start = Path(a.root).expanduser().resolve() if a.root else paths[0].parent
+    sources, flagged = source_flags(paths, rels, intent_rel, review_start)
+    annotate_sources(entries, sources, set())
     manifest = {"root": str(base), "intent": intent_rel, "intent_mode": a.intent_mode, "graph": graph,
                 "index": INDEX_FILE, "entries": entries}
     run = {"status": "bundled", "run_id": _dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3),
            "root": str(base), "files": rels, "intent": intent_rel, "intent_mode": a.intent_mode,
            "intent_source": str(intent_path), "sanitize": sanitized, "graph": graph,
-           "review_start": str(Path(a.root).expanduser().resolve() if a.root else paths[0].parent)}
+           "review_start": str(review_start), "flagged": flagged}
     write_bundle(out, manifest, run, index)
     model_cfgs = {m: c for m, c in cfgs.items() if not is_user(cfgs, m)}
     for line in bundle_report(out, manifest, len(model_cfgs), bool(chair_cfg), int(a.stage1_max_words),
-                              smallest_limit(model_cfgs)):
+                              smallest_limit(model_cfgs)) + source_lines(sources, flagged, entries, out / "manifest.json"):
         print(line)
     return EXIT_OK
+
+
+def annotate_sources(entries: list[dict], sources: dict, approved: set) -> None:
+    """Each manifest entry's source repo and its visibility, and the user's `private_ok` kept on a refresh."""
+    for e in entries:
+        s = sources.get(e["path"])
+        if s:
+            e.update(source=s["repo"], visibility=s["visibility"])
+        if e["path"] in approved:
+            e["private_ok"] = True
+
+
+# owner and name each start with a letter, digit, `.` or `_`, never `-`, so neither reads as a flag
+GITHUB_REMOTE_RE = re.compile(r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                              r"([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._][A-Za-z0-9_.-]*?)(?:\.git)?/?$")
+PUBLIC = "public"
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
+    """One git query against a source repo; a timeout reads as a failed query."""
+    try:
+        return staging.procguard.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=30,
+                                     env=staging.child_env_minimal())
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", "git timed out")
+
+
+def published_state(root: Path, rel: str) -> str:
+    """For a file in a public repo: `public` only when it is committed, unchanged since, and its
+    commits are pushed. Anything else is a reason it is not public yet."""
+    if _git(root, "ls-files", "--error-unmatch", "--", rel).returncode != 0:
+        return "public repo, file not committed"
+    if _git(root, "diff", "--quiet", "HEAD", "--", rel).returncode != 0:
+        return "public repo, file changed since its last commit"
+    log = _git(root, "log", "--format=%H", "@{upstream}..HEAD", "--", rel)
+    if log.returncode != 0:
+        return "public repo, no upstream branch to check the file was pushed"
+    return "public repo, file has unpushed commits" if log.stdout.strip() else PUBLIC
+
+
+def git_root(p: Path) -> Path | None:
+    """The nearest folder at or above `p` holding .git (a folder, or a worktree's file)."""
+    for d in [p, *p.parents]:
+        if (d / ".git").exists():
+            return d
+    return None
+
+
+def repo_visibility(root: Path) -> tuple[str, str]:
+    """(name, visibility) of one source repo: its GitHub owner/name and `gh repo view`'s answer in
+    lowercase; for anything else the folder's name and why it is not known to be public. A failure
+    is never read as public."""
+    proc = _git(root, "remote", "get-url", "origin")
+    url = proc.stdout.strip() if proc.returncode == 0 else ""
+    m = GITHUB_REMOTE_RE.match(url)
+    if not url:
+        return root.name, "local only (no origin remote)"
+    if not m:
+        return root.name, "not on GitHub, visibility unknown"
+    name = m.group(1)
+    gh = shutil.which("gh")
+    if not gh:
+        return name, "unknown (the gh CLI is not installed)"
+    # the host is named, so neither GH_HOST nor a name can point the query elsewhere; gh keeps the
+    # whole environment for its own login, and sends only this name
+    try:
+        proc = staging.procguard.run([gh, "repo", "view", f"github.com/{name}", "--json", "visibility", "--jq",
+                                      ".visibility"], capture_output=True, text=True, timeout=60, env=dict(os.environ))
+    except subprocess.TimeoutExpired:
+        return name, "unknown (gh repo view timed out)"
+    if proc.returncode != 0 or not proc.stdout.strip():
+        why = " ".join((proc.stderr or "no answer").split())[:120]
+        return name, f"unknown (gh repo view: {why})"
+    return name, proc.stdout.strip().lower()
+
+
+def source_flags(paths: list[Path], rels: list[str], intent_rel: str | None, review_start: Path) -> tuple[dict, list[str]]:
+    """Each staged file's source repo and visibility, and the files to flag: from a repo that is not
+    the review target and not known to be public. Those reach every cloud seat, so they wait for the
+    user's own yes. Returns ({rel: {"repo", "visibility", "target"}}, flagged rels)."""
+    target = git_root(review_start)
+    cache: dict = {}
+    sources, flagged = {}, []
+    for p, rel in zip(paths, rels):
+        if rel == intent_rel:
+            continue
+        root = git_root(p.parent)
+        if root is None:
+            # a loose file is the target only when the review itself is outside any repo and holds it
+            inside = target is None and review_start.resolve() in p.resolve().parents
+            sources[rel] = {"repo": None, "visibility": "not in a git repo", "target": inside}
+        else:
+            if root not in cache:
+                cache[root] = repo_visibility(root)
+            name, vis = cache[root]
+            if vis == PUBLIC:   # a public repo's file is public only once committed and pushed
+                vis = published_state(root, p.relative_to(root).as_posix())
+            sources[rel] = {"repo": name, "visibility": vis, "target": root == target}
+        if not sources[rel]["target"] and sources[rel]["visibility"] != PUBLIC:
+            flagged.append(rel)
+    return sources, flagged
+
+
+def source_lines(sources: dict, flagged: list[str], entries: list[dict], manifest_path: Path) -> list[str]:
+    """The bundle report's lines on where the files come from."""
+    if not sources:
+        return []
+    repos: dict = {}
+    for rel, s in sources.items():
+        repos.setdefault((s["repo"] or "(no repo)", s["visibility"], s["target"]), []).append(rel)
+    lines = ["  sources:"] + [f"    {repo}: {vis}{', the review target' if tgt else ''}; {len(r)} file(s)"
+                              for (repo, vis, tgt), r in sorted(repos.items())]
+    outside = [rel for rel, s in sources.items() if not s["target"]]
+    if outside:
+        lines.append(f"  {len(outside)} file(s) come from outside the review target. Read each for what it says about the "
+                     "user's systems (network, daemons, privileges, where secrets live), not only for identifiers, "
+                     "before the user approves the bundle")
+    ok = {e["path"] for e in entries if e.get("private_ok") is True}
+    waiting = [rel for rel in flagged if rel not in ok]
+    if waiting:
+        lines.append(f"  FLAGGED: {len(waiting)} file(s) from repos that are not the review target and not known to be "
+                     "public; every cloud seat would read them. Ask the user about each; on their yes set "
+                     f"\"private_ok\": true on its entry in {manifest_path} (or drop it), then bundle --refresh. "
+                     "run refuses until then:")
+        lines += [f"    {rel} ({sources[rel]['repo'] or 'no repo'}: {sources[rel]['visibility']})" for rel in waiting]
+    return lines
 
 
 def load_bundle(out: Path) -> tuple[dict, dict]:
@@ -2346,6 +2488,7 @@ def refresh_bundle(out: Path, a: argparse.Namespace) -> int:
     reasons = {e["path"]: e.get("reason", "") for e in manifest.get("entries") or []}
     inline_rels(manifest)   # a malformed mark is refused before the stage is touched
     marks = {e["path"]: e["inline"] for e in manifest.get("entries") or [] if "inline" in e}
+    approved = {e["path"] for e in manifest.get("entries") or [] if e.get("private_ok") is True}
     specs = []
     for e in manifest.get("entries") or []:
         if e["path"] == intent_rel:
@@ -2369,13 +2512,15 @@ def refresh_bundle(out: Path, a: argparse.Namespace) -> int:
         index = staging.build_index(stage,entries)
     except (ar.ReviewError, ConferenceError) as exc:
         raise ConferenceError(f"{exc}; the bundle's stage was removed, fix the manifest and refresh again")
+    sources, flagged = source_flags(paths, rels, intent_rel, Path(record["review_start"]))
+    annotate_sources(entries, sources, approved)
     manifest.update(graph=graph, index=INDEX_FILE, entries=entries)
-    run.update(files=rels, sanitize=sanitized, graph=graph)
+    run.update(files=rels, sanitize=sanitized, graph=graph, flagged=flagged)
     write_bundle(out, manifest, run, index)
     members, cfgs, _, _, chair_cfg, _, _ = seats(a)
     model_cfgs = {m: c for m, c in cfgs.items() if not is_user(cfgs, m)}
     for line in bundle_report(out, manifest, len(model_cfgs), bool(chair_cfg), int(a.stage1_max_words),
-                              smallest_limit(model_cfgs)):
+                              smallest_limit(model_cfgs)) + source_lines(sources, flagged, entries, out / "manifest.json"):
         print(line)
     return EXIT_OK
 
@@ -2408,6 +2553,14 @@ def adopt_bundle(a: argparse.Namespace) -> dict:
             problems.append(f"{e['path']}: the manifest's ranges differ from the stage's")
         if not str(e.get("reason") or "").strip():
             problems.append(f"{e['path']}: no reason given")
+    # the flagged list is the trusted record's, so an edit to the manifest cannot clear it; only the
+    # user's yes, recorded as private_ok on the entry, lets a flagged file go to the panel
+    ok = {e["path"] for e in manifest.get("entries") or [] if e.get("private_ok") is True}
+    if "flagged" not in record:
+        problems.append("the bundle was made before source visibility was checked; run bundle --refresh to check it")
+    problems += [f"{rel}: from a repo that is not the review target and not known to be public; ask the user, and "
+                 "on their yes set \"private_ok\": true on its entry, or drop it"
+                 for rel in record.get("flagged", []) if rel not in ok]
     index = out / INDEX_FILE
     if index.is_symlink() or not index.is_file():
         problems.append(f"{INDEX_FILE}: missing or a link")
@@ -2831,6 +2984,7 @@ def _finish(ctx: dict, answers: dict, reviews: dict) -> int:
                      " and publishes chair-labels.json")
     else:
         say(ctx, "  order   : none (no valid ballots)")
+    say(ctx, "  " + input_summary_line(input_summary(answers, reviews, cfgs)))
     if opted:
         nxt = (f"fix {out / 'checks.md'}, then run conference.py lightning --run {run_root}" if refused else
                "the round starts once every topic holds its checks" if chair_cfg else
@@ -3029,8 +3183,29 @@ def publish_records(out: Path, folder: Path) -> None:
             ar.write_new(folder / name, ar.strip_invisible(src.read_text(encoding="utf-8"))[0].encode("utf-8"))
 
 
+def input_summary(answers: dict, reviews: dict, cfgs: dict) -> dict:
+    """Each model seat's input tokens across stages 1 and 2 as its harness reported them, the library
+    call an inline retry replaced included; None for a seat whose harness reported none of them."""
+    out: dict = {}
+    for results in (answers, reviews):
+        for m, r in results.items():
+            if m not in cfgs or is_user(cfgs, m):
+                continue
+            known = [n for n in (r.get("input_tokens"), (r.get("fallback") or {}).get("library_input_tokens"))
+                     if isinstance(n, int)]
+            out.setdefault(m, None)
+            if known:
+                out[m] = (out[m] or 0) + sum(known)
+    return out
+
+
+def input_summary_line(summary: dict) -> str:
+    return "input tokens by seat: " + ", ".join(f"{m} {ar.tokens_text(n)}" for m, n in sorted(summary.items()))
+
+
 def _write_run(out, run_id, cfgs, rels, answers, reviews, tally, synthesis, started, code, extra=None):
     run = {"run_id": run_id, "members": cfgs, "files": rels, **(extra or {}),
+           "input_tokens": input_summary(answers, reviews, cfgs),
            "stage1": {m: {k: v for k, v in r.items() if k not in ("text", "condensed_text")} for m, r in answers.items()},
            "stage2": {m: {k: v for k, v in r.items() if k != "text"} for m, r in reviews.items()},
            "tally": tally, "synthesis": synthesis, "elapsed_s": round(time.time() - started, 1), "exit_code": code}
