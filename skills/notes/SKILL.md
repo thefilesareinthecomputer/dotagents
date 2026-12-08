@@ -56,8 +56,11 @@ into the files that exist and record the conversion as a `todo.md` entry. Never
 convert a layout during a sweep.
 
 ```bash
-wc -l $(ls docs/SPEC.md SPEC.md 2>/dev/null) README.md tasks/plan.md tasks/todo.md
+wc -l $(ls docs/SPEC.md SPEC.md 2>/dev/null) README.md
+python3 "<skill-dir>/../repo/scripts/tasks_lint.py"   # exit 1: a hot file over budget, a spec (active or parked) with no dated Status: line, an active one untouched for 7 days, a parked one past 30 days or missing from backlog.md
 ```
+
+Each `tasks_lint.py` finding names its next step, and the relocation pass below carries it out: an over-budget file is cut, and a stale spec is finished, or parked in `backlog/` with a dated Status line saying what is built and what is left. Parking does not clear a spec: the lint checks `backlog/` too. A Status line is written only after the spec is checked against the code, never to clear a finding, and a parked spec past its limit goes to the user as one question (finish, fold or drop). Run the lint once more after the pass; a finding still open goes in the report with why.
 
 | File | Budget | Over |
 |------|--------|------|

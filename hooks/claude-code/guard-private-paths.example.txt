@@ -1,0 +1,12 @@
+# Station-specific private paths, read by guard-private.sh.
+#
+# The user copies this to ~/.claude/private/guard-private-paths.txt (never committed,
+# and closed to the model) and adds this machine's own entries. An absent file
+# means no station paths.
+#
+# One entry per line: a path fragment, a tab, then the reason shown when a call is
+# blocked. A shell command or search whose text contains the fragment is refused.
+# `#` comments and blank lines are ignored. Pick fragments specific enough that an
+# unrelated path cannot contain them.
+#
+# example-private-data	Only the user's local agent reads this folder; ask the user to run what you need there.

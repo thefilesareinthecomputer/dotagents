@@ -4,18 +4,20 @@ Target: the repo's hooks/claude-code/harness_version_check.py, staged as a stati
 at a station copy such as ~/.claude/hooks/harness_version_check.py (seeded per SPEC-CLAUDE-CODE.md §8).
 Run: python3 tests/station-hooks/test-harness-version-check.py   (or via unittest discover)
 
-Contract: exit 0 on every path. Runs harness-bench's `versions --quiet` at most once
+Contract: exit 0 on every path; a failure is a systemMessage naming the hook. Runs harness-bench's `versions --quiet` at most once
 per local date, decided by a stamp file written before the check, and prints a
 systemMessage plus additionalContext only when that command reports something newer.
 """
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook as stage_hook  # noqa: E402
@@ -38,6 +40,35 @@ class TestHarnessVersionCheck(unittest.TestCase):
         self.bench.write_text(FAKE_BENCH)
         (self.tmp / "reply").write_text("harness updates available: pi 1.1.0 -> 1.2.0. Re-run the egress audit.\n")
         self.stamp = self.tmp / "state" / "version-check.stamp"
+        patch = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.tmp / "xdg")})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def assert_reported(self, r, detail):
+        self.assertEqual(r.returncode, 0, r.stderr)
+        message = json.loads(r.stdout)["systemMessage"]
+        self.assertIn("harness_version_check.py failed", message)
+        self.assertIn(detail, message)
+        self.assertIn('"hook": "harness_version_check.py"', (self.tmp / "xdg/agent-hooks/failures.log").read_text())
+
+    def test_a_failing_bench_is_reported(self):
+        failing = self.tmp / "failing_bench.py"
+        failing.write_text("import sys\nprint('boom detail', file=sys.stderr)\nsys.exit(3)\n")
+        self.assert_reported(self.run_hook(bench=failing), "exited 3 (boom detail)")
+
+    def test_an_unwritable_stamp_is_reported(self):
+        self.stamp.parent.mkdir()
+        self.stamp.parent.chmod(0o500)
+        self.addCleanup(self.stamp.parent.chmod, 0o700)
+        if os.access(self.stamp.parent, os.W_OK):
+            self.skipTest("running as a user that ignores file modes")
+        self.assert_reported(self.run_hook(), "cannot write the stamp")
+
+    def test_an_unreadable_stamp_is_reported(self):
+        self.stamp.parent.mkdir()
+        self.stamp.mkdir()              # a directory where the stamp file belongs
+        self.assert_reported(self.run_hook(), "cannot read the stamp")
 
     def run_hook(self, today="2026-10-13", bench=None, project=None):
         env = dict(os.environ, HARNESS_VERSION_STAMP=str(self.stamp), HARNESS_VERSION_TODAY=today,
@@ -77,9 +108,9 @@ class TestHarnessVersionCheck(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout), (0, ""))
         self.assertEqual(self.calls(), 1)
 
-    def test_missing_bench_is_silent_and_still_stamps(self):
+    def test_missing_bench_is_reported_and_still_stamps(self):
         r = self.run_hook(bench=self.tmp / "nope.py")
-        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        self.assert_reported(r, "nope.py is missing")
         self.assertEqual(self.stamp.read_text().strip(), "2026-10-13")
 
     def test_other_projects_are_silent_and_leave_the_stamp(self):
@@ -110,7 +141,7 @@ class TestHarnessVersionCheck(unittest.TestCase):
                    HARNESS_VERSION_TIMEOUT="1")
         r = subprocess.run([sys.executable, str(TARGET)], input="{}", env=env, capture_output=True, text=True,
                            timeout=30)
-        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        self.assert_reported(r, "did not finish")
         left = subprocess.run(["pgrep", "-f", tag], capture_output=True, text=True).stdout.strip()
         self.assertEqual(left, "", "a grandchild outlived the hook's timeout")
 

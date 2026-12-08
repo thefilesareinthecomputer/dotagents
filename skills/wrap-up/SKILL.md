@@ -74,9 +74,28 @@ Only when the session-start notice reported unprocessed mail, or the user asks: 
 
 Run `notes`. Then run `reflect` through its slate (steps 1 to 3) without stopping: hold the slate for step 6. A stale in-repo claim reflect finds is fixed now, before the commit. Hold any graduation `notes` proposes (a shipped spec's or a verified learning's durable facts into `docs/`, per the `repo` skill's `references/layout.md`) for step 6 as well.
 
+## 4b. Claims audit, in the background
+
+Every status claim the session wrote is checked by someone who did not write it. Run this per repo the session touched, after `notes` has written its files, with the output in the session's scratch folder:
+
+```bash
+python3 "<skill-dir>/scripts/claims.py" extract --repo <repo> > <scratch>/claims.json   # [] ends the step; exit 3: tasks/ is gitignored, name that in the report
+git -C <repo> status --porcelain; git -C <repo> rev-parse HEAD                         # note both, to compare after the auditor
+```
+
+Spawn `claims-auditor` with the list, the repo path and a verdict file for it to write (`/tmp/claims-audit-<repo name>.json`), and nothing about what the session did. The auditor writes that file itself, and it is never edited afterwards. When it returns, run the same two git commands: any difference means it changed the tree, which fails the audit and goes to step 6.
+
+The audit is not optional at a push: in a repo that keeps `tasks/reviews/claims-latest.md`, the git pre-push hook runs `claims.py pushed` and refuses the push while claims committed since that report have no verdict.
+
 ## 5. Join and fix
 
-Take the reviewer's verdict, and the curator's report when one ran. Fix each finding with the smallest edit and a test, rerun `affected_tests.py --files` on the fixed files only, and re-sweep what changed. Only a finding the fix cannot settle goes to step 6, and nothing commits with a finding open. What the reviewer could not verify is checked here or goes to step 6.
+Take the reviewer's verdict, the claims auditor's verdicts, and the curator's report when one ran. For each `partial` or `false` claim, the default at wrap-up is to rewrite the line so it says what is not done (resolution `downgraded`) and name it in the report; a fix small enough for this step is `fixed: <what changed>`, and a real build goes to step 6, where the user's answer is recorded as `accepted: <their ruling>`. Write only the resolutions, as a JSON list of `{"id", "resolution"}`, to a file of your own; the verdicts and their evidence stay in the auditor's file. Before closing the review:
+
+```bash
+python3 "<skill-dir>/scripts/claims.py" check /tmp/claims-audit-<repo name>.json --resolutions <scratch>/resolutions.json --claims <scratch>/claims.json --repo <repo>   # exit 1 while a claim is unaudited or unresolved, or either file holds what belongs in the other
+```
+
+On a pass it writes `tasks/reviews/claims-latest.md`, which goes in the commit and marks where the next audit starts. A line rewritten in place is settled by its verdict's file and line. The audit has a fixed end: a claim written after the auditor ran (a fix's own note, a late status line) gets one follow-up auditor pass over only those claims, its file passed to `check` as a second verdicts file; `check` refuses a third. A claim still without a verdict after that goes to step 6, and the user's answer is recorded as `accepted: <their ruling>`. Never reword a line so the word rules miss it. Fix each finding with the smallest edit and a test, rerun `affected_tests.py --files` on the fixed files only, and re-sweep what changed. Only a finding the fix cannot settle goes to step 6, and nothing commits with a finding open. What the reviewer could not verify is checked here or goes to step 6.
 
 Then close the review, after the step 6 answers when a finding went to the question. Write each finding to a JSON list as `{"finding", "status": "fixed" | "dismissed", "reason"}`; a dismissal needs a reason. Write `[]` when there were no findings or the review was skipped.
 

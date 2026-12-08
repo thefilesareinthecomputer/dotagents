@@ -233,15 +233,14 @@ def parse_event(payload: dict, harness: str | None = None, environ: dict | None 
 
 
 def read_event(stream=None, harness: str | None = None) -> Event:
-    """Read and normalize the payload on stdin. A payload that is not JSON gives
-    an Event with only the harness set, so a hook can choose to allow or refuse."""
+    """Read and normalize the payload on stdin. A payload that is not a JSON object
+    raises ValueError: a hook that cannot read its input cannot do its work, and it
+    ends through _fail.py (a guard blocks, a reporting hook shows the failure),
+    never by acting on an empty event."""
     raw = (stream or sys.stdin).read()
-    try:
-        payload = json.loads(raw)
-    except (ValueError, TypeError):
-        payload = {}
+    payload = json.loads(raw)
     if not isinstance(payload, dict):
-        payload = {}
+        raise ValueError(f"hook input is a JSON {type(payload).__name__}, not an object")
     return parse_event(payload, harness)
 
 

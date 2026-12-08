@@ -11,7 +11,7 @@ another user's process, a light daemon or app, or an ignored one. An orphaned ag
 (marked by its launch flags) is reported at any CPU with its process group's totals, and so is
 an orphaned browser MCP server; the user's own browser never is. Other events print nothing;
 --report prints the same findings as plain text. Home paths and long tokens are masked.
-It only reports. Fails open.
+It only reports and never blocks; an error of its own is a systemMessage naming the hook, and a log entry.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ def run(event: str, state: Path, listing: str = LISTING) -> subprocess.Completed
     ps = state / "ps.txt"
     ps.write_text(listing)
     payload = {"hook_event_name": event, "session_id": "t", "source": "startup"}
-    env = {**os.environ, "REAPER_PS_FILE": str(ps), "REAPER_STATE_DIR": str(state),
+    env = {**os.environ, "XDG_STATE_HOME": str(state / "xdg"), "REAPER_PS_FILE": str(ps), "REAPER_STATE_DIR": str(state),
            "REAPER_SEEN_FILE": str(state / "seen.json")}
     return subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload), env=env,
                           capture_output=True, text=True, timeout=10)
@@ -198,11 +198,37 @@ class ReaperCase(unittest.TestCase):
         p = run("SessionStart", self.state, LAUNCHD)
         self.assertEqual((p.returncode, p.stdout), (0, ""))
 
-    def test_other_events_and_bad_input_fail_open(self):
+    def test_other_events_are_silent(self):
         self.assertEqual(run("PreToolUse", self.state).stdout, "")
+
+    def failed(self, p: subprocess.CompletedProcess, detail: str):
+        self.assertEqual(p.returncode, 0, p.stderr)
+        message = json.loads(p.stdout)["systemMessage"]
+        self.assertIn("reaper.py failed", message)
+        self.assertIn(detail, message)
+        log = (self.state / "xdg" / "agent-hooks" / "failures.log").read_text()
+        self.assertIn('"hook": "reaper.py"', log)
+
+    def test_bad_input_is_reported_not_swallowed(self):
+        env = {**os.environ, "XDG_STATE_HOME": str(self.state / "xdg")}
         p = subprocess.run([sys.executable, str(TARGET)], input="not json", capture_output=True,
-                           text=True, timeout=10)
-        self.assertEqual((p.returncode, p.stdout), (0, ""))
+                           text=True, timeout=10, env=env)
+        self.failed(p, "JSONDecodeError")
+
+    def test_an_unreadable_listing_is_reported_not_swallowed(self):
+        env = {**os.environ, "XDG_STATE_HOME": str(self.state / "xdg"), "REAPER_PS_FILE": str(self.state / "absent"),
+               "REAPER_STATE_DIR": str(self.state), "REAPER_SEEN_FILE": str(self.state / "seen.json")}
+        p = subprocess.run([sys.executable, str(TARGET)], input='{"hook_event_name": "SessionStart"}',
+                           capture_output=True, text=True, timeout=10, env=env)
+        self.failed(p, "FileNotFoundError")
+
+    def test_a_record_that_cannot_be_kept_is_reported(self):
+        env = {**os.environ, "XDG_STATE_HOME": str(self.state / "xdg"), "REAPER_PS_FILE": str(self.state / "ps.txt"),
+               "REAPER_STATE_DIR": str(self.state), "REAPER_SEEN_FILE": str(self.state / "nodir" / "seen.json")}
+        (self.state / "ps.txt").write_text(LISTING)
+        p = subprocess.run([sys.executable, str(TARGET)], input='{"hook_event_name": "SessionStart"}',
+                           capture_output=True, text=True, timeout=10, env=env)
+        self.failed(p, "FileNotFoundError")
 
 
 if __name__ == "__main__":

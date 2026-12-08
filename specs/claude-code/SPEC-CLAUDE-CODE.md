@@ -605,7 +605,7 @@ The wired scripts are: three Bash-write/delete guards (`deny-bash-file-writes.sh
 `guard-rm.sh`, `block-env-files.sh`), the clipboard-read prompt
 (`ask-clipboard-reads.sh`), the `~/.claude`-edit prompt
 (`ask-before-claude-folder-edits.sh`), the SessionStart inbox check
-(`agent-mail-check.sh`), the reply-length nudge (`cmon_nudge.py`), the daily
+(`agent-mail-check.sh`), the daily
 harness-release notice (`harness_version_check.py`), the large-file
 read advisory (`read-size-advisory.sh`), the two memory-write guards
 (`memory-routing.sh` advisory-routing + `memory_lint.py` post-write lint),
@@ -632,6 +632,7 @@ the test output guard (`test_output_guard.py`, refusing a test run piped into a 
 the orphan report (`reaper.py`, SessionStart), the Ollama exposure check
 (`ollama_exposure_check.py`, SessionStart), the dialog guard
 (`peer_turn_no_dialog.py`, refusing a question or plan dialog on a turn the user did not start),
+the done-claim gate (`done_claim_gate.py`, Stop and SubagentStop, refusing a "done" over a failed or running job),
 the outbound sanitize gate (`sanitize_guard.py`),
 and the three web hooks (`web_fetch_guard.py`, remembering a host's refusal and spacing page fetches;
 `download_guard.py`, governing shell fetches and where a download lands; `web_session_end.py`, scanning
@@ -639,7 +640,7 @@ the session's downloads and removing its web state), the claude-mem worker stop 
 stopping the worker once the last session closes), the plugin update notice (`plugin_update_check.py`),
 the seed drift notice (`seed_drift_check.py`), and the daily scan offer (`daily_scan_check.py`).
 The manifests mark these advisory, and they never block (`read-size-advisory`,
-`cmon_nudge`, `harness_version_check`, `plugin_update_check`, `seed_drift_check`, `daily_scan_check`, `claude_mem_health`,
+`harness_version_check`, `plugin_update_check`, `seed_drift_check`, `daily_scan_check`, `claude_mem_health`,
 `ollama_exposure_check`, `reaper`, `warn_cross_repo_git`, both `no-meta-commentary` sides
 and `reject_identifiers`). `memory_lint`'s judgment checks are advisory too, and
 `memory-routing` is advisory until a memory folder reaches its cap;
@@ -898,8 +899,9 @@ denies, never asks, never substitutes content. This is the deliberate,
 constructive inverse of claude-mem's old blocking Read hook (§3.1) - it informs,
 it does not withhold.
 
-Design constraints, all load-bearing: **fail-open** (missing jq / unreadable
-file / garbage payload → no output, never a block - enforced by the tests);
+Design constraints, all load-bearing: **never blocks, never silent** (a payload it
+cannot parse, a size it cannot read or a bad threshold shows the user a
+systemMessage naming the hook and is logged; the Read goes ahead);
 **cheap** (size from `stat`, O(1), never `wc -c` which reads the whole file -
 this runs on every Read); **quiet by default** (200KB threshold set high on
 purpose - a nudge that fires on ordinary files becomes noise and gets ignored,
@@ -908,28 +910,6 @@ so it must fire rarely to stay meaningful). Table-driven tests at
 contract); run after any edit.
 
 Script: [`hooks/claude-code/read-size-advisory.sh`](../../hooks/claude-code/read-size-advisory.sh).
-
-### `cmon_nudge.py`
-
-SessionStart (matcher `startup|resume`) and UserPromptSubmit - advisory only,
-never blocks. Keeps chat replies short by measurement rather than by standing
-instruction. At session start it injects one line saying cmon is enforced and
-naming the threshold, so the first long reply is less likely, not just the
-second. On every prompt it reads the final text block of the model's previous
-main-thread turn from the transcript, counts words outside fenced code, and if
-the count is over `CMON_WORDS` (default 150) injects one line with the count
-and a pointer at the `cmon` rules. Only the final block counts: the progress
-lines a tool-heavy turn emits between calls are asked for by the harness, and
-summing them nudged for the wrong thing. The model judges: compress, or carry
-on because the user asked for that length. Under the threshold it is silent,
-so a short session costs one line. Deliberately not a Stop hook: blocking at
-Stop would re-send the reply, which the user rejected as a waste of time; the
-nudge lands on the next reply instead. Fail-open on every path (missing
-transcript, malformed lines, sidechain rows, garbage stdin → silence, exit 0).
-Tests at `tests/station-hooks/test-cmon-nudge.py` (15 cases); run after any
-edit.
-
-Script: [`hooks/claude-code/cmon_nudge.py`](../../hooks/claude-code/cmon_nudge.py).
 
 ### `harness_version_check.py`
 
@@ -989,7 +969,7 @@ removal the user approves frees a slot. The tiers match reflect's prune table. F
 new files (an edit to an existing memory never changes the count). Below the
 cap it emits `additionalContext` with no permission decision, so the normal
 permission flow decides.
-Fail-open. Only paths under `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/`
+An error of its own (a payload it cannot parse, a projects folder it cannot enter) blocks the write and names the hook. Only paths under `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/`
 count, compared as resolved physical paths so a symlinked config dir or
 `projects/`, or a trailing slash, still matches; a repo folder with the same layout, a nested
 folder under `memory/` or a deeper slug passes silently. Tests:
@@ -1023,7 +1003,7 @@ lines never fires on every write - and
 a doc-reconcile prompt. **Footgun (verified in `skill-authoring`):** exit 2
 returns stderr to the agent; exit 1 is swallowed, and so is stderr at exit 0 -
 so fails use 2 and advisories use the context channel.
-Stdlib only; **fails OPEN** (a bug in the lint exits 0, never blocks a write).
+Stdlib only; an error of its own (input that is not JSON, an unreadable memory folder, a crash) blocks through `_fail.block`, which names the hook and logs it.
 Tests: `tests/station-hooks/test-memory-lint.py` (27 cases).
 
 Script: [`hooks/claude-code/memory_lint.py`](../../hooks/claude-code/memory_lint.py).
@@ -1039,8 +1019,9 @@ so the rule lives in one place. A description over the 1000-character house cap,
 or a plain scalar containing `: `, **FAILS LOUD** (exit 2, reason on stderr),
 because both pass Claude Code silently and break stricter harnesses such as
 Copilot's skill loader. Paths with a `tests` or `fixtures` component are skipped,
-since fixtures carry deliberately invalid skills. Stdlib only; **fails OPEN** (a
-missing checker or a bug in the hook exits 0). Tests:
+since fixtures carry deliberately invalid skills. Stdlib only; an error of its own
+(a missing checker, input that is not JSON) shows the user a systemMessage through
+`_fail.report` and is logged, since the write already happened. Tests:
 `tests/station-hooks/test-skill-description-lint.py` (9 cases).
 
 Script: [`hooks/claude-code/skill_description_lint.py`](../../hooks/claude-code/skill_description_lint.py).
@@ -1079,7 +1060,7 @@ variable. A bash substitution over a large string is quadratic, and the earlier
 version that used one ran past its 5-second budget on every write above a few
 tens of kilobytes. The suite holds a 300 KB write under 2 seconds.
 
-Fail-open on every path; the quiet path touches no disk. Tests:
+Advisory on every path: an error of its own (a missing pattern file, a payload it cannot parse) shows the user a systemMessage naming the hook and is logged, and never blocks; the quiet path touches no disk. Tests:
 `tests/station-hooks/test-no-meta-commentary.sh` (31 cases incl. the
 no-verdict contract, the large-write budget, path scoping, quoted and fenced
 text, the one-shot flag and session isolation).
@@ -1127,8 +1108,9 @@ deny creates an empty marker named `sha256(path + incoming text)` under
 `${XDG_STATE_HOME:-~/.cache}/reject-words/<session_id>/`, opened with
 `O_EXCL|O_NOFOLLOW` so a planted symlink is refused, and the matching retry
 unlinks it and is allowed once. The model certifies its own exception, so this
-is a prompt to rewrite rather than a hard wall. Fails open on a garbage or
-malformed payload, a missing or unparseable list, or an unwritable state dir.
+is a prompt to rewrite rather than a hard wall. A garbage payload, a missing or
+unparseable list, a list with no usable category, or an unwritable state dir
+refuses the write through `_fail.block`, which names the hook.
 The hook is stdlib python3 and runs on 3.9 or newer. Tests:
 `tests/station-hooks/test-reject-words.py` (25 cases, including the verbatim
 exemption, symlinks planted at the session and marker paths and an unwritable
@@ -1164,15 +1146,15 @@ This is the write-side enforcement of the invisible-instruction threat the
 `my-security-review-checklist` skill scans for: text an agent authors can never
 smuggle characters the human reviewer cannot see.
 The rejection message names each codepoint with up to five offsets, steering
-the agent to replace or drop the character. Stdlib python3; malformed stdin
-or a non-string payload passes (fail-open on harness quirks, closed on
-content). One consequence to know: a file that legitimately needs such bytes
+the agent to replace or drop the character. Stdlib python3; unreadable input
+or a codepoint table that cannot load refuses the write through `_fail.block`,
+which names the hook. One consequence to know: a file that legitimately needs such bytes
 (a Unicode fixture, an exploit test) cannot be authored through Write/Edit -
 build those bytes at runtime from `chr()` escapes instead, which is also the
 rule this script itself follows internally. Tests:
 `tests/station-hooks/test-reject-invisibles.py` (23 cases: 13 codepoint
 denials across every rejected class, old_string/MultiEdit exemption and
-coverage, clean-pass and fail-open contracts, and the missing-table note); run after any edit. Live
+coverage, clean-pass and error contracts, and the missing-table note); run after any edit. Live
 canary verified 2026-08-29: an in-session Write carrying planted invisibles
 was denied with all twelve codepoints reported.
 
@@ -1216,6 +1198,17 @@ that reaches the folder through a variable or a symlink is not caught: it guards
 the honest case and is not a sandbox. Easing a gate by touching an ack file is
 the user's call from a real shell, never an agent's. Requires `jq` via
 `_require.sh`.
+
+Station paths: the user may list more private paths for one machine in
+`~/.claude/private/guard-private-paths.txt`, one `fragment<TAB>reason` per line
+(format in `guard-private-paths.example.txt` beside the hook). The file lives in
+the private folder, so it is never committed and the model cannot read it; the
+user writes it. A Bash, Grep or Glob call naming a fragment, in any letter case,
+is blocked with its reason. A list that is not a readable file, or a line with
+whitespace inside its fragment, blocks every call. The hook does not see Read,
+Edit or Write, so each station path also gets `Read(...)` and `Edit(...)` deny
+rules in the station's own settings.json, which stays in the station's private
+repo.
 
 Script: [`hooks/claude-code/guard-private.sh`](../../hooks/claude-code/guard-private.sh).
 
@@ -1516,7 +1509,7 @@ The state is one JSON file per session, `<system temp>/web-guard-<uid>/<session 
 The state folders are used only when they are private folders this user owns; otherwise the hooks do nothing.
 That a refused fetch returns its status as `code` in an ordinary result was read from session transcripts on 2.1.310; the hook payload is assumed to match and falls back to a status named in the error text.
 The hook does not see a fetch made another way: the shell is `download_guard.py`'s, and a browser tool is not covered.
-It fails open on any error of its own.
+An error of its own blocks the fetch through `_fail.block` before the call, and shows the user a systemMessage through `_fail.report` after it.
 Tests: `tests/station-hooks/test-web-fetch-guard.py`.
 
 Script: [`../../hooks/claude-code/web_fetch_guard.py`](../../hooks/claude-code/web_fetch_guard.py).
@@ -1549,10 +1542,22 @@ The program is read as `deny_debugger_attach.py` reads it, also inside a loop or
 A Python program fed on a here-document is read from its body.
 It does not see an address held in a variable, a fetch inside a script file, a `bash -c` string, where a Python fetch writes its file, or a fetch piped into `tar`, and it does not read a command over 32,000 characters.
 A command with none of the fetch words exits before any other module is loaded.
-It fails open on any error of its own.
+An error of its own blocks the command through `_fail.block`, which names the hook.
 Tests: `tests/station-hooks/test-download-guard.py`.
 
 Script: [`../../hooks/claude-code/download_guard.py`](../../hooks/claude-code/download_guard.py).
+
+### `done_claim_gate.py`
+
+Stop and SubagentStop hook - blocks once per stop.
+A reply that says done, complete, finished, clean, passed, verified, fixed or ready (outside code) is blocked with exit 2 while a session job failed or is still running and the reply does not say so: a failed job's exit (`exit 4`, `exit code 4`) stated in this or any later reply clears it, and a running job is cleared by "running", "in progress", "in the background", "started", "launched" or "waiting" in this reply or any reply after its launch.
+Finished jobs come from the transcript's `<task-notification>` rows, as a `user` row when delivered idle and an `attachment` row (`queued_command`) when delivered mid-turn; running jobs come from the Stop payload's `background_tasks`, watchers skipped.
+On SubagentStop only the subagent's own transcript is read, since `background_tasks` there lists the whole session, the subagent included; a subagent with no transcript on disk is logged and passes.
+With `stop_hook_active` it never blocks and shows the user a systemMessage naming the jobs instead. An error of its own blocks once, then reports.
+Every decision that involves an open job goes to `agent-hooks/done-claim-gate.log` under the state folder, without the reply text.
+Tests: `tests/station-hooks/test-done-claim-gate.py`.
+
+Script: [`../../hooks/claude-code/done_claim_gate.py`](../../hooks/claude-code/done_claim_gate.py).
 
 ### `web_session_end.py`
 
@@ -1641,7 +1646,7 @@ A dialog that opens on a turn the user did not start lands over whatever the use
 The hook reads the session transcript for the latest main-thread user row that names its `origin.kind`: `human` passes, and `peer` (another session's message) or `task-notification` (a background task finishing) is refused, with a reason telling the model to answer a peer with SendMessage and to put a question for the user in its plain-text reply.
 A row with no `origin` field is judged by its opening text; skill-load, interrupt and tool-result rows leave the origin unchanged.
 A message the user types while such a turn is running does not change the turn's origin, so the dialog stays refused until the user's next turn.
-It fails open: a missing transcript, a malformed line or a transcript with no origin all pass.
+A transcript with no row that names an origin passes. Unreadable input, no transcript path, a missing transcript, or one whose user rows are all corrupt refuses the dialog through `_fail.block`; a corrupt row among readable ones is named in a systemMessage.
 Tests: `tests/station-hooks/test-peer-turn-no-dialog.py`.
 
 Script: [`hooks/claude-code/peer_turn_no_dialog.py`](../../hooks/claude-code/peer_turn_no_dialog.py).

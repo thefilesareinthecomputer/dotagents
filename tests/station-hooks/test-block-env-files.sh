@@ -14,6 +14,8 @@ REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
 HOOK="${HOOK_UNDER_TEST:-$(python3 "$REPO/tests/hook_stage.py" --into "$stage" block-env-files.sh)}"
 [ -f "$HOOK" ] || { echo "FATAL: hook not found at $HOOK"; exit 2; }
+mkdir -p "$stage/home"; export HOME="$stage/home" XDG_STATE_HOME="$stage/state"   # a hook failure log never reaches the real one
+. "$(dirname "${BASH_SOURCE[0]}")/hook-fail-lib.sh"
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq required"; exit 2; }
 
 pass=0; fail=0
@@ -21,7 +23,7 @@ pass=0; fail=0
 # outcome(): the permissionDecision, or "silent" when the hook says nothing.
 outcome() {
   local out
-  out="$(printf '%s' "$1" | bash "$HOOK" 2>/dev/null)"
+  out="$(printf '%s' "$1" | hook_stdout)"
   [ -z "$out" ] && { echo "silent"; return; }
   printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // "?"' 2>/dev/null
 }
@@ -69,7 +71,12 @@ check silent "bash-plain"         "$(bash_payload 'git status --short')"
 
 # ---- other tools and garbage: silent ---------------------------------------
 check silent "agent-tool"         '{"tool_name":"Agent","tool_input":{"prompt":"read .env"}}'
-check silent "garbage-payload"    'not even json'
+
+# ---- error paths: the guard blocks (exit 2 plus the stderr line) and logs ---------
+fail_init
+guard_error_paths "$(bash_payload 'ls')"
+expect_block "err-basename-fails" "$(bash_payload 'cat .env')" "$HOOK" "$(fail_path_broken basename)"
+fail_done
 
 echo
 echo "block-env-files: $pass passed, $fail failed"

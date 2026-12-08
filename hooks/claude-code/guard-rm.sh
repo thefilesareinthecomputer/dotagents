@@ -25,20 +25,22 @@
 # (the normpath climb check). A missing dependency denies the call instead of
 # allowing it; see _require.sh.
 
-. "$(dirname "$0")/_require.sh" 2>/dev/null || { printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hook preamble missing: _require.sh. This guard cannot evaluate the call, so it refuses."}}\n'; exit 0; }
+HOOK_KIND=guard
+. "$(dirname "$0")/_require.sh" 2>/dev/null || { echo "blocked: ${0##*/} could not check this call (_require.sh is missing), so it refuses it rather than let it through unchecked. Next step: fix the hook, or the user switches it off in the harness's hook settings until it is fixed; never retry the call another way." >&2; exit 2; }
 require_deps jq perl python3
 
 input=$(cat)
-tool=$(printf '%s' "$input" | jq -r '.tool_name // ""')
+[ -n "$input" ] || hook_fail "the payload is empty"
+tool=$(printf '%s' "$input" | jq -r '.tool_name // ""' 2>/dev/null) || hook_fail "jq could not parse the payload"
 [ "$tool" = "Bash" ] || exit 0
 
-cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
+cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null) || hook_fail "jq could not read the command"
 [ -z "$cmd" ] && exit 0
 # A payload with agent_id is a subagent's call. Subagents get no ask tier: a recursive, glob,
 # bulk or folder delete outside this session's scratchpad is denied, so it never reaches the
 # user as a prompt. The session id anchors the scratchpad lane (see scratch_lane below).
-agent_id=$(printf '%s' "$input" | jq -r '.agent_id // ""')
-session_id=$(printf '%s' "$input" | jq -r '.session_id // ""')
+agent_id=$(printf '%s' "$input" | jq -r '.agent_id // ""' 2>/dev/null) || hook_fail "jq could not read the agent id"
+session_id=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null) || hook_fail "jq could not read the session id"
 
 # Unquoted view via a shell quote state machine (identical quoting rules to
 # deny-bash-file-writes.sh): emit only characters OUTSIDE quotes and not
@@ -64,7 +66,7 @@ shellview=$(printf '%s' "$cmd" | perl -0777 -ne '
     }
   }
   print join("", @o);
-')
+') || hook_fail "perl failed building the unquoted view"
 
 # Collect the argument text of every real `rm` command word (from the rm up to
 # the next unquoted separator), so flags/targets of OTHER commands in a chain
@@ -79,7 +81,7 @@ rmargs=$(printf '%s' "$shellview" | perl -0777 -ne '
     push @segs, $1;
   }
   print join(" ", @segs);
-')
+') || hook_fail "perl failed reading the rm arguments"
 
 # The same for rmdir, which removes a folder: a subagent's rmdir is held to the lane.
 rmdirargs=$(printf '%s' "$shellview" | perl -0777 -ne '
@@ -88,7 +90,7 @@ rmdirargs=$(printf '%s' "$shellview" | perl -0777 -ne '
     push @segs, $1;
   }
   print join(" ", @segs);
-')
+') || hook_fail "perl failed reading the rmdir arguments"
 
 # Delete forms that are not rm: find -delete, a forced git clean, rsync --delete, and an
 # interpreter one-liner calling a tree-delete API. Asked in the main session, denied in a
@@ -141,7 +143,7 @@ catargs=$(printf '%s' "$cmd" | tr -d '\42\47' | perl -0777 -ne '
     push @segs, $1;
   }
   print join(" ", @segs);
-')
+') || hook_fail "perl failed reading the rm arguments for the root check"
 
 catastrophic=0
 if printf '%s' "$catargs" | grep -qE '(^|[[:space:]])/([[:space:]]|$)' \
@@ -159,10 +161,10 @@ fi
 # destination - and, crucially, this does NOT flag a genuine subdir reached
 # through .. (rm -rf $HOME/projects/../old -> $HOME/old, left as ASK). Only
 # absolute / ~ / $HOME-anchored tokens are resolved (relative paths need a cwd
-# we don't trust). python3 is a §2 dep; if absent, the lexical checks above
-# still stand and a climb simply falls to ASK.
-if [ "$catastrophic" -eq 0 ] && command -v python3 >/dev/null 2>&1; then
-  if printf '%s' "$catargs" | python3 -c '
+# we don't trust). python3 is a §2 dep; require_deps blocks the call without it,
+# and a python3 crash blocks too (exit 3, not 1, means "no hit").
+if [ "$catastrophic" -eq 0 ]; then
+  printf '%s' "$catargs" | python3 -c '
 import os, sys, shlex
 home = os.path.expanduser("~")
 data = sys.stdin.read()
@@ -183,10 +185,11 @@ for t in toks:
     if n == "/" or n == home or home.startswith(n + "/"):
         hit = True
         break
-sys.exit(0 if hit else 1)
-'; then
-    catastrophic=1
-  fi
+sys.exit(0 if hit else 3)
+'
+  rc=$?   # 0 hit, 3 no hit; 1 is a python crash, which must not read as "no hit"
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || hook_fail "python3 failed resolving the rm targets"
+  [ "$rc" -eq 0 ] && catastrophic=1
 fi
 
 if [ "$recursive" -eq 1 ] && [ "$catastrophic" -eq 1 ]; then
@@ -205,7 +208,7 @@ fi
 # (a planted link) keeps the call out of the lane.
 scratch_lane=0
 if [ -n "$session_id" ] && [ "$dynamic" -eq 0 ] && [ "$otherdel" -eq 0 ] && [ "$glob" -eq 0 ]; then
-  if printf '%s %s' "$rmargs" "$rmdirargs" | SCRATCH_SID="$session_id" python3 -c '
+  printf '%s %s' "$rmargs" "$rmdirargs" | SCRATCH_SID="$session_id" python3 -c '
 import os, re, sys
 sid = os.environ.get("SCRATCH_SID", "")
 uid = str(os.getuid())
@@ -221,10 +224,11 @@ for t in paths:
     if not os.path.realpath(t).startswith(root + "/"):
         ok = False
         break
-sys.exit(0 if ok else 1)
-'; then
-    scratch_lane=1
-  fi
+sys.exit(0 if ok else 3)
+'
+  rc=$?   # 0 in the lane, 3 not in it; 1 is a python crash
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || hook_fail "python3 failed checking the scratchpad lane"
+  [ "$rc" -eq 0 ] && scratch_lane=1
 fi
 [ "$scratch_lane" -eq 1 ] && exit 0
 

@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""Claims audit for wrap-up: list the status claims a session wrote, then hold the close until each
+one is verified, fixed or rewritten.
+
+  claims.py extract [--repo PATH] [--base REV]          the claims, as JSON on stdout
+  claims.py check VERDICTS.json [--repo PATH] [--base REV]
+  claims.py pushed [--repo PATH] < pre-push lines       the git pre-push check (hooks/dispatch runs it)
+
+`pushed` reads git's pre-push lines (`<local ref> <local sha> <remote ref> <remote sha>`) and, for each
+ref being pushed, lists the claims committed since the last audit that it did not settle. Any such
+claim has no verdict, so the push is refused (exit 1) until the audit runs and its report is
+committed. The starting commit and the settled claims are read from the report exactly as `extract`
+reads them (`resolve_start`), so the two never disagree, and a claim the push refuses is always one
+the next audit lists. A repo with no committed report has not taken up the audit and is not checked.
+
+The report records the commit `check` ran at and the ids of the claims it settled that were not yet
+committed. Counting from there means a claim written after `check`, whether it lands in the
+report's own commit or before a hand edit of the report, still has no verdict.
+
+A claim is an added or changed line, in tasks/**/*.md, README.md or docs/SPEC.md, that is a checked
+box, a `Status:` line, says built, done, shipped, fixed, merged, landed, passes, passed, verified,
+complete or completed, or sits under a heading that says built, done, shipped or status. Lines inside fenced code, headings,
+and lines that only moved (the same text was removed elsewhere in the diff) are not claims. Dated
+records (tasks/reviews, tasks/supervisor, tasks/lessons, tasks/research) are not scanned.
+
+The base is --base, else the commit that recorded the last claims report (tasks/reviews/claims-latest.md),
+else where HEAD meets its upstream. So every claim is audited once, whether or not it was pushed.
+
+VERDICTS.json is the auditor's own file, passed unedited: a list of {"id", "file", "line", "verdict":
+"confirmed"|"partial"|"false", "evidence"}. What the session did about a partial or false claim goes
+in a second file, `--resolutions`: a list of {"id", "resolution"}, the resolution being "fixed: <what
+changed>", "downgraded" (the line was rewritten to say it is not done) or "accepted: <the user's
+ruling>" (asked in wrap-up's one question). A resolution inside the auditor's file, or a verdict or
+evidence inside the resolutions file, fails the check. `check` re-extracts the claims and fails when a
+claim has no verdict, a verdict has no evidence, a partial or false claim is unresolved, or a
+downgraded claim's line still reads the same. A line rewritten in place by a fix or a downgrade needs
+no second verdict: the resolved verdict's file and line cover it (`--claims`, the extract output the
+auditor was given, fills them in when the auditor's file does not echo them). On a pass it writes
+tasks/reviews/claims-latest.md (evidence cut to 300 characters, and the sha256 of the auditor's file)
+and prints its path.
+
+The session no longer retypes verdicts, but nothing here proves who wrote the auditor's file: that
+needs a record the harness writes, which no part of this script has. Claims made only in chat are
+out of reach; the Stop hook covers job results.
+
+Exit 0 pass (or no claims), 1 findings, 2 usage or git error, 3 tasks/ is gitignored so its claims
+were not scanned (said on stderr). Stdlib only, Python 3.9 or newer.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+SKIP_DIRS = ("tasks/reviews/", "tasks/supervisor/", "tasks/lessons/", "tasks/research/")
+WORDS = re.compile(r"\b(built|done|shipped|fixed|merged|landed|passes|passed|verified|complete|completed)\b", re.I)
+HEADING_WORDS = re.compile(r"\b(built|done|shipped|status)\b", re.I)
+STATUS_LINE = re.compile(r"^\W*status\b.*:", re.I)      # a spec's own statement of its state
+ZERO_SHA = re.compile(r"^0+$")
+SHA = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+HEAD_LINE = re.compile(r"\bHEAD ([0-9a-f]{7,64})\b")
+COVERED_LINE = re.compile(r"^Covered claim ids:(.*)$", re.M)
+CHECKED = re.compile(r"^\s*[-*+]\s*\[[xX]\]")
+FENCE = re.compile(r"^\s*(```|~~~)")
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+VERDICTS = {"confirmed", "partial", "false", "not-a-claim"}   # not-a-claim: the auditor's ruling that a line
+                                                              # the word rules picked up states no checkable status
+REPORT = "tasks/reviews/claims-latest.md"
+EVIDENCE_CAP = 300
+
+
+class Usage(Exception):
+    pass
+
+
+def git(repo: Path, *args: str) -> str:
+    p = subprocess.run(["git", "-c", "core.quotePath=false", "-C", str(repo), *args],
+                       capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+    if p.returncode:
+        raise Usage(f"git {' '.join(args)} failed: {p.stderr.strip() or p.returncode}")
+    return p.stdout
+
+
+def tasks_ignored(repo: Path) -> bool:
+    """True when the repo gitignores tasks/ (the rule for public repos), so git cannot diff its claims."""
+    p = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", "tasks/"], capture_output=True, timeout=30)
+    if p.returncode not in (0, 1):
+        raise Usage(f"git check-ignore failed: {p.stderr.decode(errors='replace').strip() or p.returncode}")
+    return p.returncode == 0
+
+
+def in_scope(path: str) -> bool:
+    if path in ("README.md", "docs/SPEC.md"):
+        return True
+    return path.startswith("tasks/") and path.endswith(".md") and not path.startswith(SKIP_DIRS)
+
+
+def resolve_base(repo: Path, base: str | None, rev: str = "HEAD") -> str:
+    if base:
+        return git(repo, "rev-parse", "--verify", base + "^{commit}").strip()
+    last = git(repo, "log", "-1", "--format=%H", rev, "--", REPORT).strip()
+    if last:
+        return last
+    try:
+        return git(repo, "merge-base", "HEAD", "@{upstream}").strip()
+    except Usage:
+        raise Usage("no earlier claims report and no upstream branch to start from; pass --base <commit>")
+
+
+def report_mark(repo: Path, rev: str) -> tuple[str, frozenset] | None:
+    """Where the claims report at commit `rev` says the next audit starts: the commit `check` ran at,
+    and the ids of the claims it settled that were not committed yet. None when `rev` has no report,
+    the report was written before it recorded this, or the commit it names is not in `rev`'s history."""
+    p = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{REPORT}"], capture_output=True, timeout=60)
+    if p.returncode:
+        return None
+    text = p.stdout.decode("utf-8", errors="replace")
+    head, covered = HEAD_LINE.search(text), COVERED_LINE.search(text)
+    if not head or not covered:
+        return None
+    known = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", head.group(1), rev],
+                           capture_output=True, timeout=60)
+    if known.returncode:
+        return None
+    return git(repo, "rev-parse", "--verify", head.group(1) + "^{commit}").strip(), frozenset(covered.group(1).split())
+
+
+def resolve_start(repo: Path, base: str | None, rev: str = "HEAD") -> tuple[str, frozenset]:
+    """The commit to diff from and the claim ids already settled. With no --base, both come from the
+    report at `rev`: the commit its `check` ran at, and the claims settled then. Counting from that
+    commit, not from the commit that recorded the report, is what keeps a claim written after `check`
+    (in the report's own commit, or before a hand edit of the report) from counting as audited. A
+    report without that record falls back to the commit that recorded it."""
+    if not base:
+        mark = report_mark(repo, rev)
+        if mark:
+            return mark
+    return resolve_base(repo, base, rev), frozenset()
+
+
+def context(lines: list[str]) -> tuple[set[int], dict[int, str]]:
+    """Line numbers (1-based) inside fenced code, and the nearest heading above each line."""
+    fenced, heading, inside, current = set(), {}, False, ""
+    for n, line in enumerate(lines, 1):
+        if FENCE.match(line):
+            inside = not inside
+            fenced.add(n)
+            continue
+        if inside:
+            fenced.add(n)
+        elif line.startswith("#"):
+            current = line
+        heading[n] = current
+    return fenced, heading
+
+
+def claim_id(path: str, text: str) -> str:
+    return hashlib.sha1(f"{path}\0{text.strip()}".encode()).hexdigest()[:12]
+
+
+def lines_of(repo: Path, path: str, head: str | None) -> list[str] | None:
+    """A file's lines in the working tree, or at commit `head`; None when it is not a file there."""
+    if head is None:
+        file = repo / path
+        return file.read_text(encoding="utf-8", errors="replace").splitlines() if file.is_file() else None
+    p = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{path}"], capture_output=True, timeout=60)
+    return p.stdout.decode("utf-8", errors="replace").splitlines() if p.returncode == 0 else None
+
+
+def extract(repo: Path, base: str, head: str | None = None) -> list[dict]:
+    """The claims added between `base` and the working tree, or between `base` and commit `head`."""
+    added: dict[str, list[tuple[int, str]]] = {}
+    removed: set[str] = set()
+    diff = git(repo, "diff", "-M", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", base,
+               *([head] if head else []), "--", "README.md", "docs/SPEC.md", "tasks")
+    path = None
+    lineno = 0
+    header = False                          # between "diff --git" and the first hunk, +++/--- are headers
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            header, path = True, None
+        elif header and line.startswith("+++ "):
+            # git adds a tab after a path that holds a space, and quotes one that holds a quote,
+            # a backslash or a control character; a quoted name that cannot be read is said, not skipped
+            name = line[4:].rstrip("\t")
+            if name.startswith('"'):
+                try:
+                    name = json.loads(name)
+                except ValueError:
+                    raise Usage(f"cannot read the changed path in the diff line {line[:80]!r}")
+            path = name[2:] if name.startswith("b/") else None
+        elif (m := HUNK.match(line)):
+            header, lineno = False, int(m.group(1))
+        elif header:
+            continue
+        elif line.startswith("+") and path:
+            added.setdefault(path, []).append((lineno, line[1:]))
+            lineno += 1
+        elif line.startswith("-"):
+            removed.add(line[1:].strip())
+    untracked = "" if head else git(repo, "ls-files", "-z", "--others", "--exclude-standard", "--",
+                                    "README.md", "docs/SPEC.md", "tasks")
+    for path in filter(None, untracked.split("\0")):
+        file = repo / path
+        if in_scope(path) and file.is_file() and not file.is_symlink():
+            added[path] = list(enumerate(file.read_text(encoding="utf-8", errors="replace").splitlines(), 1))
+    claims = []
+    for path in sorted(p for p in added if in_scope(p)):
+        lines = lines_of(repo, path, head)
+        if lines is None:
+            continue
+        fenced, heading = context(lines)
+        for n, text in added[path]:
+            body = text.strip()
+            under_status = bool(HEADING_WORDS.search(heading.get(n, "")))
+            # A moved line is not a new claim, unless it moved under a Done, Built or Status heading,
+            # which is how a todo item is usually marked done.
+            if not body or body.startswith("#") or n in fenced or (body in removed and not under_status):
+                continue
+            if CHECKED.match(text) or WORDS.search(body) or under_status or STATUS_LINE.search(body):
+                claims.append({"id": claim_id(path, body), "file": path, "line": n, "text": body[:400]})
+    return claims
+
+
+def pushed(repo: Path, lines: list[str]) -> tuple[list[dict], str]:
+    """The unaudited claims a push would publish, and the commit they are counted from. For each pushed
+    ref that holds a claims report: the claims committed since the commit that report's `check` ran at,
+    less the claims it settled. A ref whose tree holds no report belongs to a repo that has not taken
+    up the audit, and is skipped (one object lookup, whatever the size of the history)."""
+    found: list[dict] = []
+    seen: set[str] = set()
+    since = ""
+    for line in lines:
+        parts = line.split()
+        if not parts:
+            continue
+        if len(parts) != 4:
+            raise Usage(f"not a pre-push line (local ref, local sha, remote ref, remote sha): {line[:80]!r}")
+        local = parts[1]
+        if ZERO_SHA.match(local):       # a deleted ref publishes nothing
+            continue
+        if not SHA.match(local):        # git writes a full hex sha here; anything else is not from git
+            raise Usage(f"the pre-push line names {local[:60]!r} where a commit sha belongs")
+        if subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{local}:{REPORT}"],
+                          capture_output=True, timeout=60).returncode:
+            continue
+        base, covered = resolve_start(repo, None, local)
+        since = base
+        for claim in extract(repo, base, head=local):
+            if claim["id"] not in covered and claim["id"] not in seen:
+                seen.add(claim["id"])
+                found.append(claim)
+    return found, since
+
+
+def read_list(path: Path) -> list[dict]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Usage(f"cannot read {path}: {exc}")
+    if not isinstance(data, list) or not all(isinstance(v, dict) for v in data):
+        raise Usage(f"{path} must hold a JSON list of objects")
+    return data
+
+
+def check(repo: Path, base: str, verdicts_file: Path | list, resolutions_file: Path | None = None,
+          claims_file: Path | None = None, covered: frozenset = frozenset()) -> tuple[list[str], list[dict]]:
+    """Problems that hold the close, and the verdicts with their resolutions joined on. A verdicts
+    file is the auditor's own, passed unedited; what the session did about a partial or false claim
+    comes from the resolutions file, so the session never rewrites a verdict or its evidence.
+
+    The audit has a fixed end. There are at most two auditor files: the audit, and one follow-up
+    pass over claims written after it. A claim still without a verdict after that is settled only by
+    the user, recorded as an `accepted: <their ruling>` resolution; it is never reworded to slip past."""
+    files = [verdicts_file] if isinstance(verdicts_file, Path) else list(verdicts_file)
+    if len(files) > 2:
+        raise Usage("a third auditor pass is not run: after the audit and one follow-up, take each claim "
+                    "still without a verdict to the user and record 'accepted: <their ruling>' for it")
+    given = {}
+    for c in read_list(claims_file) if claims_file else []:
+        # `extract` cuts a claim's text at 400 characters, so only a shorter text can be re-hashed
+        if len(str(c.get("text"))) < 400 and claim_id(str(c.get("file")), str(c.get("text"))) != str(c.get("id")):
+            raise Usage(f"{claims_file} is not an unedited `extract` output: entry {c.get('id')} does not "
+                        "match its own file and text")
+        given[str(c["id"])] = c
+    audit, seen_ids = [], set()
+    for v in (v for f in files for v in read_list(f)):
+        vid = str(v.get("id"))
+        if vid not in seen_ids:         # the first auditor file to rule on a claim stands
+            seen_ids.add(vid)
+            audit.append({**{k: given[vid][k] for k in ("file", "line") if vid in given}, **v})
+    problems = [f"[{v.get('id')}] the auditor's file carries a resolution; pass that file unedited and put "
+                "resolutions in the --resolutions file" for v in audit if str(v.get("resolution") or "").strip()]
+    resolved: dict[str, str] = {}
+    for r in read_list(resolutions_file) if resolutions_file else []:
+        extra = sorted(set(r) - {"id", "resolution"})
+        if extra:
+            problems.append(f"[{r.get('id')}] a resolution entry holds {', '.join(extra)}; it may hold only id "
+                            "and resolution, since verdicts and evidence are the auditor's")
+        resolved[str(r.get("id"))] = str(r.get("resolution") or "")
+    current = {c["id"]: c for c in extract(repo, base) if c["id"] not in covered}
+    unknown = sorted(set(resolved) - seen_ids - set(current))
+    if unknown:
+        problems.append(f"resolution(s) for {', '.join(unknown)}, which is neither in an auditor's file nor "
+                        "a current claim")
+    verdicts = [{**v, "resolution": resolved.get(str(v.get("id")), "")} for v in audit]
+    by_id = {str(v.get("id")): v for v in verdicts}
+    # A line rewritten in place by a fix or a downgrade is a new claim with no verdict of its own; it is
+    # settled by the resolved verdict for the same file and line, so the auditor never runs twice.
+    rewritten = {(v.get("file"), v.get("line")) for v in verdicts
+                 if str(v.get("resolution") or "").strip() == "downgraded"
+                 or re.match(r"fixed:\s*\S", str(v.get("resolution") or ""))}
+    for cid, c in current.items():
+        if cid in by_id or (c["file"], c["line"]) in rewritten:
+            continue
+        if re.match(r"accepted:\s*\S", resolved.get(cid, "")):      # the user ruled on an unaudited claim
+            verdicts.append({"id": cid, "file": c["file"], "line": c["line"], "verdict": "unaudited",
+                             "evidence": "no auditor verdict; settled by the user's ruling",
+                             "resolution": resolved[cid]})
+            continue
+        problems.append(f"{c['file']}:{c['line']} [{cid}] has no verdict: {c['text'][:120]}. Next step: one "
+                        "follow-up auditor pass over the claims written after the audit (pass its file as a "
+                        "second verdicts file); after that, the user's ruling as 'accepted: <ruling>'")
+    for cid, v in by_id.items():
+        verdict, evidence = v.get("verdict"), str(v.get("evidence") or "").strip()
+        resolution = str(v.get("resolution") or "").strip()
+        where = f"[{cid}]"
+        if verdict not in VERDICTS:
+            problems.append(f"{where} verdict {verdict!r} is not confirmed, partial, false or not-a-claim")
+            continue
+        if not evidence:
+            problems.append(f"{where} has no evidence (the command run and the output that decides it)")
+        if verdict in ("confirmed", "not-a-claim"):
+            continue
+        if resolution == "downgraded":
+            if cid in current:
+                problems.append(f"{where} is marked downgraded but the line still reads the same: "
+                                f"{current[cid]['text'][:120]}")
+        elif not re.match(r"(fixed|accepted):\s*\S", resolution):
+            problems.append(f"{where} is {verdict} and unresolved: fix it and record 'fixed: <what changed>', "
+                            "rewrite the line to say it is not done and record 'downgraded', or ask the user "
+                            "and record 'accepted: <their ruling>', in the --resolutions file")
+    return problems, verdicts
+
+
+def write_report(repo: Path, base: str, verdicts: list[dict], audit_files: list) -> Path:
+    """The report, which also marks where the next audit starts: the commit this check ran at (HEAD)
+    and the ids of every claim settled now that is not committed yet (`report_mark` reads both back)."""
+    head = git(repo, "rev-parse", "HEAD").strip()
+    settled = " ".join(sorted({c["id"] for c in extract(repo, head)}))
+    out = repo / REPORT
+    out.parent.mkdir(parents=True, exist_ok=True)
+    digest = ", ".join(hashlib.sha256(Path(f).read_bytes()).hexdigest()[:16] for f in audit_files)
+    verdicts = [{**v, "evidence": str(v.get("evidence") or "")[:EVIDENCE_CAP]} for v in verdicts]
+    rows = "\n".join(f"| {v.get('id')} | {v.get('verdict')} | {str(v.get('resolution') or '').replace('|', '/')} |"
+                     for v in verdicts)
+    out.write_text(f"# Claims audit {time.strftime('%Y-%m-%d')}\n\nStation: all\n\nBase {base[:12]}, HEAD {head}. "
+                   f"{len(verdicts)} claim(s). Auditor's file sha256 {digest}.\n\n"
+                   f"Covered claim ids: {settled}\n\n"
+                   f"| id | verdict | resolution |\n|----|---------|------------|\n"
+                   f"{rows}\n\n```json\n{json.dumps(verdicts, indent=1)}\n```\n", encoding="utf-8")
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="List a session's status claims, and gate the close on their audit.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("extract", "check", "pushed"):
+        p = sub.add_parser(name)
+        if name == "check":
+            p.add_argument("verdicts", type=Path, nargs="+",
+                           help="the auditor's own JSON list of verdicts, unedited; a second file is the one "
+                                "follow-up pass over claims written after the audit")
+            p.add_argument("--resolutions", type=Path,
+                           help="JSON list of {id, resolution} for the partial and false claims")
+            p.add_argument("--claims", type=Path,
+                           help="the extract output the auditor was given, for each verdict's file and line")
+        p.add_argument("--repo", type=Path, default=Path("."), help="repo root (default: the current folder)")
+        if name != "pushed":
+            p.add_argument("--base", help="commit to diff from (default: the last claims report, else the upstream)")
+    args = ap.parse_args(argv)
+    repo = args.repo.resolve()
+    if args.cmd == "pushed":
+        try:
+            found, since = pushed(repo, sys.stdin.read().splitlines())
+        except (Usage, OSError, subprocess.SubprocessError) as exc:
+            print(f"claims: the push check could not run, so the push is refused: {exc}. Next step: fix the "
+                  "cause named here and push again.", file=sys.stderr)
+            return 2
+        if not found:
+            return 0
+        shown = "\n".join(f"  {c['file']}:{c['line']}  {c['text'][:110]}" for c in found[:10])
+        more = f"\n  and {len(found) - 10} more (`claims.py extract` lists them all)" if len(found) > 10 else ""
+        print(f"claims: push refused. {len(found)} status claim(s) committed since the last claims audit "
+              f"({since[:12]}) have no verdict:\n{shown}{more}\nNext step: run this repo's claims audit "
+              "(wrap-up steps 4b and 5: `claims.py extract`, the claims-auditor subagent, `claims.py check`), "
+              "commit tasks/reviews/claims-latest.md with its fixes, and push again. Where the auditor "
+              "cannot run, tell the user the push is waiting on the audit.", file=sys.stderr)
+        return 1
+    unscanned = ("claims: tasks/ is gitignored in this repo, so git cannot diff it and its claims were not "
+                 "scanned (README.md and docs/SPEC.md were). Next step: name the tasks/ status lines this "
+                 "session wrote and check them by hand, or say so in the wrap-up report.")
+    try:
+        base, covered = resolve_start(repo, args.base)
+        ignored = tasks_ignored(repo)
+        if args.cmd == "extract":
+            claims = [c for c in extract(repo, base) if c["id"] not in covered]
+            print(json.dumps(claims, indent=1))
+            print(f"claims: {len(claims)} claim(s) since {base[:12]}" + ("; nothing to audit." if not claims else "."),
+                  file=sys.stderr)
+            if ignored:
+                print(unscanned, file=sys.stderr)
+            return 3 if ignored else 0
+        problems, verdicts = check(repo, base, args.verdicts, args.resolutions, args.claims, covered)
+        if not problems:
+            report = write_report(repo, base, verdicts, args.verdicts)
+    except (Usage, OSError, subprocess.SubprocessError) as exc:
+        print(f"claims: {exc}", file=sys.stderr)
+        return 2
+    if problems:
+        for line in problems:
+            print(line)
+        print(f"claims: {len(problems)} problem(s); the close waits until each is settled.", file=sys.stderr)
+        return 1
+    print(report)
+    if ignored:
+        print(unscanned, file=sys.stderr)
+        return 3
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

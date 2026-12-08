@@ -20,7 +20,8 @@ Checks, against the host and port in claude-mem's settings.json:
      current one, a leftover bin/ folder in the data dir or a CLAUDE_MEM_CHROMA_UVX_PATH
      key (in the environment or claude-mem's settings) is reported for removal.
 No claude-mem settings file means claude-mem is not installed here: exit 0 silently.
-Exit 0 on every path.
+Exit 0 on every path. A failure of the hook itself (unreadable or malformed settings.json, a crash) goes
+through _fail.report: a systemMessage naming the hook, and a log entry.
 
 Environment overrides (tests):
   CLAUDE_MEM_HEALTH_HOME   claude-mem data dir (default $CLAUDE_MEM_DATA_DIR, then ~/.claude-mem)
@@ -36,6 +37,10 @@ import time
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fail  # noqa: E402
+
+HOOK = "claude_mem_health.py"
 HOME = Path(os.environ.get("CLAUDE_MEM_HEALTH_HOME") or os.environ.get("CLAUDE_MEM_DATA_DIR")
             or Path.home() / ".claude-mem")
 WARMUP_S = 120
@@ -65,13 +70,13 @@ def last_chroma_warning() -> str:
     date, so the local date is the wrong key for part of every day; mtime is not."""
     try:
         logs = sorted((HOME / "logs").glob("claude-mem-*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
-    except OSError:
-        return ""
+    except FileNotFoundError:
+        return ""                       # no logs yet, or one rotated away mid-sort
     for log in logs[:2]:
         try:
             lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            continue
+        except FileNotFoundError:
+            continue                    # rotated away between the listing and the read
         for line in reversed(lines[-5000:]):
             if CHROMA_WARN.search(line):
                 m = re.search(r"error=([^,}]+)", line)
@@ -152,12 +157,16 @@ def emit(lines: list[str]) -> None:
 
 
 def main() -> int:
+    if os.environ.get("CLAUDE_HOOKS_PROBE") == "1":
+        return 0    # a test probe session: no person reads this notice
     try:
         settings = json.loads((HOME / "settings.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return 0
+    except FileNotFoundError:
+        return 0                        # no settings file: claude-mem is not installed here
+    except (OSError, ValueError) as exc:
+        _fail.report(HOOK, f"cannot read {HOME}/settings.json: {exc}")
     if not isinstance(settings, dict):
-        return 0
+        _fail.report(HOOK, f"{HOME}/settings.json is not a JSON object")
     global TOKEN
     host = settings.get("CLAUDE_MEM_WORKER_HOST") or "127.0.0.1"
     token = settings.get("CLAUDE_MEM_LOCAL_API_TOKEN")
@@ -170,10 +179,7 @@ def main() -> int:
 
     health = get_json(f"{base}/api/health", 2)
     if health is None:
-        try:
-            time.sleep(float(os.environ.get("CLAUDE_MEM_HEALTH_RETRY") or 3))
-        except ValueError:
-            time.sleep(3)
+        time.sleep(float(os.environ.get("CLAUDE_MEM_HEALTH_RETRY") or 3))
         health = get_json(f"{base}/api/health", 2)
     if health is None:
         emit([f"claude-mem worker is not answering at {base}: memory capture and search are down. "
@@ -213,4 +219,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:  # advisory: never block a session, but never stay silent either
+        _fail.report(HOOK, exc)

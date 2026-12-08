@@ -9,9 +9,12 @@ Hook mode (SessionStart, startup): the first session of the day runs
   - exit 0 (station matches the checkout): prints nothing;
   - exit 1 with the plan's `check: needs action:` line: prints a systemMessage with the plan's
     action lines and the two apply commands;
-  - anything else (no checkout, a crash, the deadline, an unreadable payload): prints a
-    systemMessage saying the check could not run and why, so a check that did not run never
-    passes for a clean one.
+  - anything else (no checkout, a crash, the deadline, an unreadable payload): a failure through
+    _fail.report (a systemMessage saying the check did not run and why, and a log entry), so a
+    check that did not run never passes for a clean one.
+At every session start, whether or not the check is due, it also shows the failures other hooks
+logged (_fail.unread) that no session start has shown: one line per hook with a count, the latest
+error and the log path, in the same systemMessage as the drift or failure text.
 Later sessions that day print nothing: the day is recorded in ~/.claude/state/seed-drift-check/,
 resolved from the account's home in the password database, so no environment variable moves it.
 It compares the station with the local checkout only; whether the checkout is behind origin is
@@ -23,6 +26,11 @@ touching the once-a-day state.
 
 Exit 0 on every hook path: the hook is advisory and never blocks a session.
 
+Probe case: with CLAUDE_HOOKS_PROBE=1 in the environment (set by the skill trigger tester for its
+headless probe sessions, whose output nobody reads) it exits 0 at once and touches no state: it
+marks no failure-log entry shown and stamps no drift check as done, so the user's real session
+still sees both. This is the one environment variable it reads.
+
 Test inputs are flags, never environment variables, so nothing a settings file or a shell
 profile sets can change where it looks or what day it thinks it is; the installed binding
 passes none of them: --repo DIR, --state DIR, --today YYYY-MM-DD, --deadline SECONDS (at most 7).
@@ -30,6 +38,8 @@ passes none of them: --repo DIR, --state DIR, --today YYYY-MM-DD, --deadline SEC
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import pwd
@@ -41,6 +51,11 @@ import sys
 from datetime import date
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fail  # noqa: E402
+
+HOOK = "seed_drift_check.py"
+NEXT_STEP = "run python3 ~/.claude/hooks/seed_drift_check.py --report"
 DEADLINE_S = 7.0        # with GRACE_S, under the binding's 10 s hook timeout
 GRACE_S = 1.0
 REPORT_DEADLINE_S = 120.0
@@ -125,30 +140,75 @@ def emit(text: str) -> None:
     print(json.dumps({"systemMessage": text}))
 
 
-def hook(a: argparse.Namespace) -> int:
+def failure(detail: list[str]) -> list[str]:
+    """Log a failure of this hook through _fail.report (which prints and exits, so its output is captured)
+    and return the message lines: its systemMessage text, then one line for any other unread entries
+    marked shown by this call. Everything marked shown is in the returned lines."""
+    what = "; ".join(detail)
+    out = io.StringIO()
     try:
-        payload = json.load(sys.stdin)
-    except ValueError as e:
-        emit(message(a.repo, "error", [f"the SessionStart payload is not JSON ({e})"]))
-        return 0
-    if not isinstance(payload, dict):
-        emit(message(a.repo, "error", ["the SessionStart payload is not a JSON object"]))
-        return 0
-    if payload.get("hook_event_name") != "SessionStart" or payload.get("source", "startup") != "startup":
-        return 0
+        with contextlib.redirect_stdout(out):
+            _fail.report(HOOK, what, next_step=NEXT_STEP)
+    except SystemExit:
+        pass
+    text = json.loads(out.getvalue())["systemMessage"]
+    # Marking this hook's own entry shown (it is in `text`) marks every unread entry; the others go out too.
+    return [text] + unread_lines(own=what[:300])
+
+
+def unread_lines(own: str | None = None) -> list[str]:
+    """One line per hook that logged failures no session start has shown yet, marking them shown.
+    `own` is this hook's just-logged failure, shown in full elsewhere, so it gets no line here."""
+    by_hook: dict[str, list[dict]] = {}
+    for entry in _fail.unread():
+        if own is not None and entry.get("hook") == HOOK and entry.get("what") == own:
+            continue
+        by_hook.setdefault(str(entry.get("hook", "?")), []).append(entry)
+    lines = []
+    for name, entries in by_hook.items():
+        latest = "".join(ch for ch in str(entries[-1].get("what", "?")) if ch.isprintable())[:200]
+        lines.append(f"{name}: {len(entries)} failure(s) logged since last shown; latest: {latest} "
+                     f"(log: {_fail.LOG})")
+    return lines
+
+
+def show(lines: list[str]) -> int:
+    if lines:
+        emit("\n".join(lines))
+    return 0
+
+
+def run_check(a: argparse.Namespace) -> list[str]:
+    """The message lines of the once-a-day drift check: none when it is not due or the station matches."""
     checked = a.state / "checked"
     try:
         private_dir(a.state)
         if checked.is_file() and checked.read_text(encoding="utf-8").strip() == a.today:
-            return 0
+            return []
         checked.write_text(a.today, encoding="utf-8")    # first, so a crash below cannot retry every session
     except OSError as e:
-        emit(message(a.repo, "error", [f"state folder unusable: {e}"]))
-        return 0
+        return failure([f"state folder unusable: {e}"])
     status, detail = check(a.repo, a.deadline)
-    if status != "clean":
-        emit(message(a.repo, status, detail))
-    return 0
+    if status == "clean":
+        return []
+    return [message(a.repo, status, detail)] if status == "drift" else failure(detail)
+
+
+def hook(a: argparse.Namespace) -> int:
+    try:
+        payload = json.load(sys.stdin)
+    except ValueError as e:
+        return show(unread_lines() + failure([f"the SessionStart payload is not JSON ({e})"]))
+    if not isinstance(payload, dict):
+        return show(unread_lines() + failure(["the SessionStart payload is not a JSON object"]))
+    if payload.get("hook_event_name") != "SessionStart" or payload.get("source", "startup") != "startup":
+        return 0
+    lines = unread_lines()      # earlier failures of any hook, shown at every session start
+    try:
+        lines += run_check(a)
+    except Exception as e:      # the unread lines were marked shown, so they go out with this failure
+        lines += failure([f"{type(e).__name__}: {e}"])
+    return show(lines)
 
 
 def report(a: argparse.Namespace) -> int:
@@ -179,11 +239,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--today", default=date.today().isoformat(), help=argparse.SUPPRESS)
     ap.add_argument("--deadline", type=deadline_arg, default=DEADLINE_S, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)     # a bad flag exits 2: flags come only from a person or a test
+    if os.environ.get("CLAUDE_HOOKS_PROBE") == "1":
+        return 0                # a headless probe session (the skill trigger tester): nobody reads its output
     try:
         return report(a) if a.report else hook(a)
     except Exception as e:  # advisory: never block a session, but never pass silently either
-        emit(f"The seed drift check failed: {type(e).__name__}: {e}")
-        return 0
+        return show(failure([f"{type(e).__name__}: {e}"]))
 
 
 if __name__ == "__main__":

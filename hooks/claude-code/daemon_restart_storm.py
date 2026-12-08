@@ -12,7 +12,9 @@ additionalContext for the model. Exit 0 either way.
 UserPromptSubmit: over threshold exits 2, which blocks the prompt and shows
 stderr to the user, until the storm stops or the user acknowledges it by
 touching the ack file (silences the block for ACK_MINUTES).
-A missing or unreadable log never blocks anything.
+A missing log folder is silent (nothing to count). A failure of the check itself (hook input that is
+not JSON, an unreadable log, a bad override) never blocks anything: _fail.report shows the user a
+systemMessage naming the hook, and logs it.
 
 Environment overrides, mainly for tests:
   DAEMON_STORM_LOG_DIR      directory of worker logs (default ~/.claude-mem/logs)
@@ -28,6 +30,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fail  # noqa: E402
+
+HOOK = 'daemon_restart_storm.py'
 START_MARKERS = ('Worker started', 'Worker version mismatch')
 STAMP = re.compile(r'^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})')
 TAIL_BYTES = 2_000_000
@@ -35,10 +41,11 @@ ACK_MINUTES = 60
 
 
 def _env_int(name, default):
+    raw = os.environ.get(name, default)
     try:
-        return int(os.environ.get(name, default))
+        return int(raw)
     except ValueError:
-        return default
+        raise ValueError(f'{name} must be a whole number, got {raw!r}') from None
 
 
 def recent_starts(log_dir, window_min, now=None):
@@ -52,8 +59,8 @@ def recent_starts(log_dir, window_min, now=None):
     for path in Path(log_dir).glob('*.log'):
         try:
             stamped.append((path.stat().st_mtime, path))
-        except OSError:
-            continue
+        except FileNotFoundError:
+            continue                    # rotated away while listing
     logs = [path for _, path in sorted(stamped)]
     count = 0
     for path in logs[-2:]:
@@ -61,8 +68,8 @@ def recent_starts(log_dir, window_min, now=None):
             with open(path, 'rb') as fh:
                 fh.seek(max(0, path.stat().st_size - TAIL_BYTES))
                 text = fh.read().decode('utf-8', 'replace')
-        except OSError:
-            continue
+        except FileNotFoundError:
+            continue                    # rotated away between the listing and the read
         for line in text.splitlines():
             if not any(marker in line for marker in START_MARKERS):
                 continue
@@ -82,8 +89,8 @@ def recent_starts(log_dir, window_min, now=None):
 def acknowledged(ack_file):
     try:
         return time.time() - os.stat(ack_file).st_mtime < ACK_MINUTES * 60
-    except OSError:
-        return False
+    except FileNotFoundError:
+        return False                    # no ack file: not acknowledged
 
 
 def condition(count, window_min, log_dir):
@@ -120,21 +127,20 @@ def for_model(count, window_min, log_dir):
 def main():
     try:
         payload = json.load(sys.stdin)
-    except ValueError:
-        payload = {}
-    event = payload.get('hook_event_name', '')
+    except ValueError as exc:
+        _fail.report(HOOK, f'hook input is not JSON ({exc})')
+    event = payload.get('hook_event_name', '') if isinstance(payload, dict) else ''
     log_dir = Path(os.environ.get('DAEMON_STORM_LOG_DIR',
                                   Path.home() / '.claude-mem' / 'logs'))
     ack_file = Path(os.environ.get('DAEMON_STORM_ACK_FILE',
                                    Path.home() / '.claude' / 'state' / 'daemon-storm-ack'))
     threshold = _env_int('DAEMON_STORM_THRESHOLD', 5)
     window_min = _env_int('DAEMON_STORM_WINDOW_MIN', 5)
+    if not log_dir.exists():
+        return 0                        # no worker logs: the plugin is not installed or has not run
     if not log_dir.is_dir():
-        return 0
-    try:
-        count = recent_starts(log_dir, window_min)
-    except OSError:
-        return 0
+        _fail.report(HOOK, f'{log_dir} is not a folder')
+    count = recent_starts(log_dir, window_min)
     if count < threshold:
         return 0
     if event == 'UserPromptSubmit' and not acknowledged(ack_file):
@@ -151,4 +157,7 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:  # a broken storm check never blocks a prompt, and never stays silent
+        _fail.report(HOOK, exc)

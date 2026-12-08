@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "harness": "claude-code",
+  "about": "Invented stand-in for trigger evals: hooks bound to Claude Code.",
+  "entries": [
+    {"script": "deny-bash-file-writes.sh", "bindings": [{"event": "PreToolUse", "matcher": ["shell"], "timeout": 10}], "contract": "pending"},
+    {"script": "guard-rm.sh", "bindings": [{"event": "PreToolUse", "matcher": ["shell"], "timeout": 10}], "contract": "pending"},
+    {"script": "test_output_guard.py", "bindings": [{"event": "PreToolUse", "matcher": ["shell"], "timeout": 5}], "contract": "pending"},
+    {"script": "memory_lint.py", "bindings": [{"event": "PostToolUse", "matcher": ["file-write"], "timeout": 10}], "contract": "pending"}
+  ]
+}

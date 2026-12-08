@@ -109,7 +109,7 @@ class Station(unittest.TestCase):
         self.assertEqual(sh.tuples(doc["hooks"], hi), sh.tuples(ORACLE, hi))
         self.assertTrue((self.hooks / "guard-rm.sh").is_file())
         self.assertTrue((self.hooks / "_require.sh").is_file())
-        self.assertTrue((self.hooks / "cmon_nudge.py").is_file())
+        self.assertTrue((self.hooks / "daily_scan_check.py").is_file())
         self.assertFalse((self.hooks / "manifest.json").exists())
         ledger = json.loads((self.hooks / sh.LEDGER_NAME).read_text())
         self.assertEqual(len(ledger["entries"]), 46)

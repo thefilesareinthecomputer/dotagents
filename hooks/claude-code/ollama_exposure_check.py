@@ -37,6 +37,9 @@ to printable ASCII. Never changes anything. All checks share one deadline below 
 hook's timeout, so a slow command reports unverified instead of being killed into
 silence.
 
+A crash of the hook itself, or hook input that is not JSON, goes through _fail.report: a systemMessage
+naming the hook, and a log entry. (`--report` keeps its own "unverified" finding and exit 1.)
+
 `--report` prints the same findings as plain text and exits 1 on any. When all pass it
 prints nothing and exits 0. Wrap-up's resource step and the security reviewer run it.
 
@@ -57,6 +60,10 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fail  # noqa: E402
+
+HOOK = "ollama_exposure_check.py"
 OLLAMA_CMD = re.compile(r"^(ollama|llama-server|llama)", re.IGNORECASE)
 FORWARDERS = {"ssh", "autossh", "socat", "ngrok", "cloudflared", "tailscale", "tailscaled",
               "frpc", "nginx", "caddy", "haproxy", "traefik", "inlets", "bore", "lt",
@@ -315,6 +322,8 @@ def parse_args(argv: list[str]) -> tuple[bool, Path | None]:
 
 def main() -> int:
     report, canned_dir = parse_args(sys.argv[1:])
+    if os.environ.get("CLAUDE_HOOKS_PROBE") == "1" and not report:
+        return 0    # a test probe session: no person reads this notice
     if report:
         found = safe_collect(canned_dir)
         if not found:
@@ -325,12 +334,15 @@ def main() -> int:
         return 1
     try:
         payload = json.load(sys.stdin)
-    except ValueError:
-        return 0
+    except ValueError as exc:
+        _fail.report(HOOK, f"hook input is not JSON ({exc})")
     event = payload.get("hook_event_name") if isinstance(payload, dict) else None
     if event != "SessionStart":
         return 0
-    found = safe_collect(canned_dir)
+    try:
+        found = collect(canned_dir)
+    except Exception as exc:  # a crash is a failed hook, not an "unverified" finding that hides in the list
+        _fail.report(HOOK, exc)
     if not found:
         return 0
     lines = "\n".join(f"- {f}" for f in found)
@@ -354,5 +366,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception:                                         # a report hook never blocks a session
-        sys.exit(0)
+    except Exception as exc:                                  # a report hook never blocks, and never hides
+        _fail.report(HOOK, exc)

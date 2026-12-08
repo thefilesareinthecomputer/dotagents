@@ -27,7 +27,9 @@ a variable, a fetch inside a script file, a `bash -c` string, where a Python fet
 its file, and a fetch piped into `tar` are not seen: this guards the honest case. A command with none of the fetch words exits in
 the first lines, before any other module is loaded.
 
-Fails open: any error of its own exits 0 with no output.
+Fails closed: an error of its own (unreadable input, a missing companion file) refuses the call
+through _fail.block. A command with a fetch word that is longer than MAX_COMMAND is not read and is
+refused with its reason (a limit, not a failure).
 """
 from __future__ import annotations
 
@@ -106,6 +108,18 @@ def sibling(name: str):
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def fail_helper():
+    """The shared failure helper; a hook that cannot load it still refuses the call."""
+    try:
+        return sibling("_fail")
+    except Exception as exc:
+        print(f"blocked: download_guard.py could not load _fail.py ({type(exc).__name__}), so it refuses "
+              "this call rather than let it through unchecked. Next step: restore _fail.py beside the "
+              "hook, or the user switches the hook off in the harness's hook settings until it is fixed.",
+              file=sys.stderr)
+        sys.exit(2)
 
 
 def downloader() -> str:
@@ -398,18 +412,22 @@ def emit(payload: dict) -> None:
 
 
 def main() -> int:
-    try:
-        payload = json.load(sys.stdin)
-    except ValueError:
-        return 0
-    if not isinstance(payload, dict) or payload.get("hook_event_name") != "PreToolUse":
+    payload = json.load(sys.stdin)
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
+    if payload.get("hook_event_name") != "PreToolUse":
         return 0
     tool_input = payload.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if not isinstance(command, str) or len(command) > MAX_COMMAND:
-        return 0
+    if not isinstance(command, str):
+        raise ValueError("tool_input.command is missing or is not text")
     if not any(word in command for word in QUICK):
         return 0
+    if len(command) > MAX_COMMAND:
+        # Policy, not a failure: too long to read in the hook's budget, so it is refused with its reason.
+        print(f"Blocked: command too long to check (over {MAX_COMMAND} characters); split it into shorter commands.",
+              file=sys.stderr)
+        return 2
 
     guard = sibling("_web_guard")
     cwd = str(payload.get("cwd") or os.getcwd())
@@ -451,6 +469,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception as exc:                                  # never brick the shell on a bug here
-        print(f"download_guard error, command allowed: {type(exc).__name__}", file=sys.stderr)
-        sys.exit(0)
+    except Exception as exc:                                  # an error of its own refuses the call
+        fail_helper().block("download_guard.py", exc)

@@ -108,7 +108,9 @@ class TestClaudeMemHealth(unittest.TestCase):
         # The running session may itself carry the retired key; the hook must not see it unless a test sets it.
         env = {k: v for k, v in os.environ.items()
                if k not in ("CLAUDE_MEM_HEALTH_HOME", "CLAUDE_MEM_DATA_DIR", UVX_KEY)}
-        env.update(CLAUDE_MEM_HEALTH_BASE=base or self.base, CLAUDE_MEM_HEALTH_RETRY="0", **extra)
+        env.update(CLAUDE_MEM_HEALTH_BASE=base or self.base, CLAUDE_MEM_HEALTH_RETRY="0",
+                   XDG_STATE_HOME=str(self.home / "xdg"))
+        env.update(extra)
         if env_home:
             env["CLAUDE_MEM_HEALTH_HOME"] = str(self.home)
         else:
@@ -136,6 +138,30 @@ class TestClaudeMemHealth(unittest.TestCase):
     def test_absent_claude_mem_is_silent(self):
         (self.home / "settings.json").unlink()
         self.assertIsNone(self.message(self.run_hook()))
+
+    def assert_reported(self, r, detail):
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = json.loads(r.stdout)["systemMessage"]
+        self.assertIn("claude_mem_health.py failed", text)
+        self.assertIn(detail, text)
+        self.assertIn('"hook": "claude_mem_health.py"', (self.home / "xdg/agent-hooks/failures.log").read_text())
+
+    def test_malformed_settings_are_reported_not_skipped(self):
+        for body, detail in (("{not json", "cannot read"), ("[1, 2]", "not a JSON object")):
+            with self.subTest(body=body):
+                (self.home / "settings.json").write_text(body)
+                self.assert_reported(self.run_hook(), detail)
+
+    def test_unreadable_settings_are_reported_not_skipped(self):
+        settings = self.home / "settings.json"
+        settings.chmod(0)
+        self.addCleanup(settings.chmod, 0o600)
+        if os.access(settings, os.R_OK):
+            self.skipTest("running as a user that ignores file modes")
+        self.assert_reported(self.run_hook(), "cannot read")
+
+    def test_a_crash_in_the_hook_is_reported(self):
+        self.assert_reported(self.run_hook(CLAUDE_MEM_HEALTH_RETRY="soon", base="http://127.0.0.1:9"), "ValueError")
 
     def test_healthy_is_silent(self):
         Stub.routes = {"/api/health": OK_HEALTH, "/api/chroma/status": {"status": "healthy", "connected": True}}

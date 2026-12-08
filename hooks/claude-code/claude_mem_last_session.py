@@ -33,7 +33,13 @@ When claude-mem's CLAUDE_MEM_LOCAL_API_TOKEN is set in its settings file, every 
 carries it in the X-Claude-Mem-Token header; the hook never prints or logs it.
 
 It never signals a process; the worker stops itself on request. Each decision is one line
-in <temp>/claude-mem-last-session-<uid>.log. Fails open: exit 0 on every path.
+in <temp>/claude-mem-last-session-<uid>.log. Never holds a session closing: exit 0 on every path.
+SessionEnd output reaches no one, so an error of its own (input that is not JSON, unreadable or
+malformed claude-mem settings, a port that is not a port, no readable session list, a missing
+procguard.py, a worker that ignores the shutdown request, a crash) goes through _fail.report, whose
+log entry is what counts: the next session start shows it. Silent by design: an event that is not
+SessionEnd, a session that carries on, claude-mem not installed, a worker that is already stopped,
+another session still open.
 
 Environment overrides (tests):
   CLAUDE_MEM_LAST_HOME    claude-mem data dir (default $CLAUDE_MEM_DATA_DIR, then ~/.claude-mem)
@@ -57,6 +63,10 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fail  # noqa: E402
+
+HOOK = "claude_mem_last_session.py"
 SETTLE, POLL, DRAIN_LIMIT, IDLE_POLLS = 15.0, 5.0, 300.0, 3
 MARGIN = 60
 LOG_CAP = 256 * 1024
@@ -78,17 +88,19 @@ def log(message: str) -> None:
             os.write(fd, line.encode("utf-8"))
         finally:
             os.close(fd)
-    except OSError:
-        pass
+    except OSError as exc:
+        print(f"{HOOK}: could not write its decision log {path}: {exc}", file=sys.stderr)
 
 
 def timing() -> tuple[float, float, float, int]:
     raw = os.environ.get("CLAUDE_MEM_LAST_TIMING", "")
+    if not raw:
+        return SETTLE, POLL, DRAIN_LIMIT, IDLE_POLLS
     try:
         settle, poll, limit, polls = raw.split(",")
         return float(settle), float(poll), float(limit), int(polls)
     except ValueError:
-        return SETTLE, POLL, DRAIN_LIMIT, IDLE_POLLS
+        raise ValueError(f'CLAUDE_MEM_LAST_TIMING must be "settle,poll,limit,idle_polls", got {raw!r}') from None
 
 
 def data_dir() -> Path:
@@ -102,11 +114,15 @@ def base_url(settings: dict) -> str:
     # claude-mem's own default port is 37700 plus the uid mod 100. The admin routes answer
     # loopback callers only, so the hook always connects to 127.0.0.1.
     port = 37700 + os.getuid() % 100
-    try:
-        configured = int(str(settings.get("CLAUDE_MEM_WORKER_PORT") or port))
-        port = configured if 1 <= configured <= 65535 else port
-    except ValueError:
-        pass
+    raw = settings.get("CLAUDE_MEM_WORKER_PORT")
+    if raw:
+        try:
+            port = int(str(raw))
+        except ValueError:
+            port = 0
+        if not 1 <= port <= 65535:
+            # Falling back to the default port would ask the wrong worker, or none, and read "stopped".
+            raise ValueError(f"CLAUDE_MEM_WORKER_PORT in claude-mem's settings is not a port: {raw!r}")
     return f"http://127.0.0.1:{port}"
 
 
@@ -143,8 +159,11 @@ def processes() -> dict[int, tuple[int, str]]:
     if fake:
         text = Path(fake).read_text(encoding="utf-8")
     else:
-        text = subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,ppid=,comm="],
-                              capture_output=True, text=True, timeout=5).stdout
+        done = subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,ppid=,comm="],
+                              capture_output=True, text=True, timeout=5)
+        if done.returncode != 0:
+            raise RuntimeError(f"ps exited {done.returncode}: {done.stderr.strip()[:150]}")
+        text = done.stdout
     table = {}
     for line in text.splitlines():
         parts = line.split(None, 2)
@@ -189,7 +208,7 @@ def start_drain(ended: int | None) -> bool:
     guard = Path(__file__).with_name("procguard.py")
     if not guard.exists():
         log("procguard.py missing beside the hook; leaving the worker to its idle exit")
-        return False
+        _fail.report(HOOK, f"{guard} is missing, so the worker cannot be drained; it is left to its idle exit")
     settle, poll, limit, _ = timing()
     argv = [sys.executable, "-I", str(guard), "--detached", "--timeout", str(int(settle + limit + MARGIN)),
             "--", sys.executable, "-I", str(Path(__file__).resolve()), "--drain", "--ended", str(ended or 0)]
@@ -199,23 +218,31 @@ def start_drain(ended: int | None) -> bool:
     return True
 
 
+def read_settings(path: Path) -> dict:
+    """claude-mem's settings. Unreadable or malformed ones are an error: the token and port in them
+    decide whether the worker can be asked at all."""
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _fail.report(HOOK, f"cannot read {path}: {exc}")
+    if not isinstance(settings, dict):
+        _fail.report(HOOK, f"{path} is not a JSON object")
+    return settings
+
+
 def hook() -> int:
     try:
         payload = json.load(sys.stdin)
-    except ValueError:
-        return 0
+    except ValueError as exc:
+        _fail.report(HOOK, f"hook input is not JSON ({exc})")
     if not isinstance(payload, dict) or payload.get("hook_event_name") != "SessionEnd":
         return 0
     if payload.get("reason") in CONTINUING:
         return 0
     settings_file = data_dir() / "settings.json"
     if not settings_file.is_file():
-        return 0
-    try:
-        settings = json.loads(settings_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        settings = {}
-    settings = settings if isinstance(settings, dict) else {}
+        return 0                        # no settings file: claude-mem is not installed
+    settings = read_settings(settings_file)
     use_token(settings)
     base = base_url(settings)
     health = request(f"{base}/api/health", timeout=2)
@@ -228,7 +255,8 @@ def hook() -> int:
         # Without a process list, or without finding the ending session in it, "no other
         # session open" cannot be shown, so the worker stays; its idle exit still applies.
         log("could not read the session list; worker stays")
-        return 0
+        _fail.report(HOOK, "could not read the session list or find the ending session in it, "
+                           "so the worker stays up until its idle exit")
     if ended and worker and worker in ancestors(table, ended):
         return 0
     others = other_sessions(table, worker, {ended} if ended else set())
@@ -242,12 +270,7 @@ def hook() -> int:
 
 def drain(ended: int) -> int:
     settle, poll, limit, needed = timing()
-    settings = {}
-    try:
-        settings = json.loads((data_dir() / "settings.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        pass
-    settings = settings if isinstance(settings, dict) else {}
+    settings = read_settings(data_dir() / "settings.json")
     use_token(settings)
     base = base_url(settings)
     time.sleep(settle)
@@ -262,7 +285,7 @@ def drain(ended: int) -> int:
         table = processes()
         if not table:
             log("drain: could not read the session list; worker stays")
-            return 0
+            _fail.report(HOOK, "drain could not read the session list, so the worker stays up until its idle exit")
         others = other_sessions(table, worker, {ended})
         if others:
             log(f"drain: a session started ({others[0]}), worker stays")
@@ -279,7 +302,7 @@ def drain(ended: int) -> int:
                     return 0
                 time.sleep(min(poll, 1.0))
             log(f"drain: worker {worker} still answering after shutdown request; idle exit will retry")
-            return 0
+            _fail.report(HOOK, f"worker {worker} still answers after the shutdown request; its idle exit will retry")
         time.sleep(poll)
     log(f"drain: still busy after {int(limit)}s; leaving the worker to its idle exit")
     return 0
@@ -291,9 +314,9 @@ def main(argv: list[str]) -> int:
             ended = int(argv[argv.index("--ended") + 1]) if "--ended" in argv else 0
             return drain(ended)
         return hook()
-    except Exception as exc:  # fail open: a broken hook must never block a session from closing
+    except Exception as exc:  # a broken hook never holds a session closing, and is never silent
         log(f"error: {type(exc).__name__}: {exc}")
-        return 0
+        _fail.report(HOOK, exc)
 
 
 if __name__ == "__main__":

@@ -16,8 +16,10 @@ tracks are never followed), checks that `agent` still runs the Cursor CLI, and p
 line only when something needs attention.
 
 The line goes to the user as a systemMessage and to the model as additionalContext.
-It never upgrades anything. A missing bench, a timeout or a network failure is
-silent: the stamp is already written, so a failure does not retry until tomorrow.
+It never upgrades anything. A missing bench, a timeout, a failed bench run or an unwritable stamp
+goes through _fail.report (a systemMessage naming the hook, and a log entry); the stamp is already
+written, so a failure does not retry until tomorrow. A project that is not the bench repo, a stamp
+for today, and a check with nothing to say stay silent.
 
 Environment overrides (tests):
   HARNESS_VERSION_STAMP    stamp file (default ~/.local/state/harness-bench/version-check.stamp)
@@ -44,6 +46,9 @@ def sibling(name: str):
     spec.loader.exec_module(module)
     return module
 
+
+_fail = sibling("_fail")
+HOOK = "harness_version_check.py"
 HOME = Path.home()
 STAMP = Path(os.environ.get("HARNESS_VERSION_STAMP") or HOME / ".local/state/harness-bench/version-check.stamp")
 SCRIPT = Path(os.environ.get("HARNESS_BENCH_SCRIPT") or HOME / ".agents/skills/task/tryout/scripts/harness_bench.py")
@@ -66,31 +71,38 @@ def in_bench_repo() -> bool:
 
 
 def main() -> int:
+    if os.environ.get("CLAUDE_HOOKS_PROBE") == "1":
+        return 0    # a test probe session: it must not stamp the user's once-a-day check
     if not in_bench_repo():
         return 0
     today = os.environ.get("HARNESS_VERSION_TODAY") or datetime.date.today().isoformat()
     try:
         if STAMP.read_text(encoding="utf-8").strip() == today:
             return 0
-    except OSError:
-        pass
+    except FileNotFoundError:
+        pass                            # no stamp yet: first run
+    except (OSError, ValueError) as exc:
+        _fail.report(HOOK, f"cannot read the stamp {STAMP}: {exc}")
     try:
         STAMP.parent.mkdir(parents=True, exist_ok=True)
         STAMP.write_text(today + "\n", encoding="utf-8")
-    except OSError:
-        return 0
+    except OSError as exc:
+        _fail.report(HOOK, f"cannot write the stamp {STAMP}: {exc}")
     if not SCRIPT.is_file():
-        return 0
+        _fail.report(HOOK, f"the bench script {SCRIPT} is missing")
     try:
         # Under procguard: a slow `brew info` or `--version` grandchild stops with it at the
         # timeout, and the whole group stops if the harness kills this hook first.
-        out = sibling("procguard").run([sys.executable, str(SCRIPT), "versions", "--quiet"],
-                                       capture_output=True, text=True, timeout=timeout_s(),
-                                       grace=0.5).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return 0
+        done = sibling("procguard").run([sys.executable, str(SCRIPT), "versions", "--quiet"],
+                                        capture_output=True, text=True, timeout=timeout_s(), grace=0.5)
+    except (OSError, subprocess.SubprocessError) as exc:
+        _fail.report(HOOK, f"the version check did not finish ({type(exc).__name__}: {exc})")
+    if done.returncode != 0:
+        tail = (done.stderr or "").strip().splitlines()[-1:] or [f"exit {done.returncode}"]
+        _fail.report(HOOK, f"the version check exited {done.returncode} ({tail[0][:150]})")
+    out = done.stdout.strip()
     if not out:
-        return 0
+        return 0                        # nothing needs attention: the documented silent path
     line = "".join(ch for ch in out.splitlines()[-1] if ch.isprintable())[:400]
     print(json.dumps({"systemMessage": line, "suppressOutput": True,
                       "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": line}}))
@@ -98,4 +110,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:  # advisory: never block a session, but never stay silent either
+        _fail.report(HOOK, exc)

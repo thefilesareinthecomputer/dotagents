@@ -104,12 +104,15 @@ class SeedDriftCheck(unittest.TestCase):
 
     def setUp(self):
         self.state = self.tmp / f"state-{uuid.uuid4().hex}"
+        self.xdg = self.tmp / f"xdg-{uuid.uuid4().hex}"
+        self.log = self.xdg / "agent-hooks" / "failures.log"
 
     def run_hook(self, mode="clean", payload=STARTUP, stdin=None, today="2026-12-01", repo=None,
-                 extra=(), **env):
+                 extra=(), target=None, **env):
         args = ["--repo", str(repo or self.repo), "--state", str(self.state), "--today", today, *extra]
-        e = dict(os.environ, FAKE_SEED_MODE=mode, **env)
-        return subprocess.run([sys.executable, str(TARGET), *args],
+        e = {k: v for k, v in os.environ.items() if k != "CLAUDE_HOOKS_PROBE"}   # a probe session must not mute the suite
+        e.update(FAKE_SEED_MODE=mode, XDG_STATE_HOME=str(self.xdg), **env)
+        return subprocess.run([sys.executable, str(target or TARGET), *args],
                               input=stdin if stdin is not None else json.dumps(payload),
                               env=e, capture_output=True, text=True, timeout=60)
 
@@ -163,14 +166,15 @@ class SeedDriftCheck(unittest.TestCase):
 
     def test_a_failing_plan_says_the_check_could_not_run(self):
         msg = self.message(self.run_hook("error"))
-        self.assertIn("The seed drift check could not run: seed.py plan --check exited 3: Traceback: boom detail",
-                      msg)
+        self.assertIn("seed_drift_check.py failed and did not do its job (seed.py plan --check exited 3: "
+                      "Traceback: boom detail)", msg)
         self.assertIn("seed_drift_check.py --report", msg)
+        self.assertIn('"hook": "seed_drift_check.py"', self.log.read_text())
 
     def test_exit_1_without_the_plans_verdict_is_an_error_not_drift(self):
         msg = self.message(self.run_hook("traceback"))
-        self.assertIn("could not run: seed.py plan --check exited 1: ImportError: no module named harness_probe",
-                      msg)
+        self.assertIn("did not do its job (seed.py plan --check exited 1: ImportError: no module named "
+                      "harness_probe)", msg)
         self.assertNotIn("is behind", msg)
 
     def test_a_hung_plan_is_stopped_with_its_children_at_the_deadline(self):
@@ -178,7 +182,7 @@ class SeedDriftCheck(unittest.TestCase):
         started = time.monotonic()
         msg = self.message(self.run_hook("hang", extra=["--deadline", "1"], FAKE_SEED_TOKEN=token))
         self.assertLess(time.monotonic() - started, 8)
-        self.assertIn("could not run: seed.py plan took longer than 1 s", msg)
+        self.assertIn("did not do its job (seed.py plan took longer than 1 s)", msg)
         end = time.monotonic() + 5
         while tagged(token) and time.monotonic() < end:
             time.sleep(0.05)
@@ -187,7 +191,7 @@ class SeedDriftCheck(unittest.TestCase):
     def test_a_missing_checkout_says_where_it_looked(self):
         nowhere = self.tmp / "nowhere"
         msg = self.message(self.run_hook("clean", repo=nowhere))
-        self.assertIn(f"could not run: {nowhere}/skills/agent-cc-configs-sync/scripts/seed.py not found", msg)
+        self.assertIn(f"did not do its job ({nowhere}/skills/agent-cc-configs-sync/scripts/seed.py not found)", msg)
 
     def test_a_bad_deadline_is_a_usage_error(self):
         for raw in ("0", "8", "soon"):
@@ -200,11 +204,97 @@ class SeedDriftCheck(unittest.TestCase):
         for payload in ({"hook_event_name": "SessionStart", "source": "resume"}, {"hook_event_name": "PreToolUse"}):
             with self.subTest(payload=payload):
                 self.assertEqual(self.message(self.run_hook("drift", payload=payload)), "")
-        self.assertIn("could not run: the SessionStart payload is not a JSON object",
+        self.assertIn("did not do its job (the SessionStart payload is not a JSON object)",
                       self.message(self.run_hook("drift", payload=["not", "a", "dict"])))
-        self.assertIn("could not run: the SessionStart payload is not JSON",
+        self.assertIn("did not do its job (the SessionStart payload is not JSON",
                       self.message(self.run_hook("drift", stdin="not json")))
         self.assertEqual(self.checked(), "")
+
+    def test_a_crash_in_the_hook_is_reported_and_logged(self):
+        self.state.write_text("a file where the state folder belongs")   # mkdir under it raises OSError
+        msg = self.message(self.run_hook("clean"))
+        self.assertIn("seed_drift_check.py failed and did not do its job (state folder unusable", msg)
+        self.assertEqual(len(self.log.read_text().splitlines()), 1)
+
+    def write_log(self, *entries):
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        self.log.write_text("".join(json.dumps(e) + "\n" for e in entries))
+
+    def test_no_logged_failures_adds_nothing(self):
+        self.assertEqual(self.message(self.run_hook("clean")), "")
+        self.assertNotIn("failure(s) logged", self.message(self.run_hook("drift", today="2026-12-02")))
+
+    def test_unread_failures_are_shown_one_line_per_hook_merged_with_the_drift_text(self):
+        self.write_log({"hook": "reaper.py", "kind": "failed", "what": "OSError: first"},
+                       {"hook": "memory_lint.py", "kind": "blocked", "what": "OSError: lint"},
+                       {"hook": "reaper.py", "kind": "failed", "what": "ValueError: latest one"})
+        msg = self.message(self.run_hook("drift"))
+        lines = msg.splitlines()
+        self.assertEqual(lines[0], f"reaper.py: 2 failure(s) logged since last shown; latest: ValueError: "
+                                   f"latest one (log: {self.log})")
+        self.assertEqual(lines[1], f"memory_lint.py: 1 failure(s) logged since last shown; latest: OSError: lint "
+                                   f"(log: {self.log})")
+        self.assertIn("This station's installed seed is behind", msg)      # merged, not replaced
+
+    def test_failures_are_shown_even_when_the_check_is_not_due_and_only_once(self):
+        self.run_hook("clean")
+        self.write_log({"hook": "reaper.py", "kind": "failed", "what": "OSError: late"})
+        msg = self.message(self.run_hook("clean"))                          # the same day: check not due
+        self.assertEqual(msg, f"reaper.py: 1 failure(s) logged since last shown; latest: OSError: late "
+                              f"(log: {self.log})")
+        self.assertEqual(self.message(self.run_hook("clean")), "")          # already shown
+        with self.log.open("a") as fh:
+            fh.write(json.dumps({"hook": "reaper.py", "kind": "failed", "what": "OSError: newer"}) + "\n")
+        self.assertIn("1 failure(s) logged since last shown; latest: OSError: newer",
+                      self.message(self.run_hook("clean")))
+
+    def test_a_probe_session_exits_silently_and_touches_no_state(self):
+        self.write_log({"hook": "reaper.py", "kind": "failed", "what": "OSError: x"})
+        before = self.log.read_text()
+        r = self.run_hook("drift", CLAUDE_HOOKS_PROBE="1")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+        self.assertFalse(self.state.exists())                              # today's check not stamped
+        self.assertFalse((self.xdg / "agent-hooks" / "failures.seen").exists())   # nothing marked shown
+        self.assertEqual(self.log.read_text(), before)
+        # The real session that follows still sees both the entry and the drift.
+        msg = self.message(self.run_hook("drift"))
+        self.assertIn("reaper.py: 1 failure(s)", msg)
+        self.assertIn("This station's installed seed is behind", msg)
+
+    def test_only_the_value_1_means_a_probe(self):
+        self.assertIn("is behind", self.message(self.run_hook("drift", CLAUDE_HOOKS_PROBE="0")))
+
+    def test_the_crash_handler_shows_every_entry_it_marks_shown(self):
+        # A copy whose hook() crashes at once, so the handler in main() runs with entries still unread.
+        crashing = self.tmp / f"crashing-{uuid.uuid4().hex}"
+        shutil.copytree(TARGET.parent, crashing, ignore=shutil.ignore_patterns("__pycache__"))
+        source = TARGET.read_text()
+        marker = "def hook(a: argparse.Namespace) -> int:\n"
+        self.assertIn(marker, source)
+        (crashing / TARGET.name).write_text(source.replace(marker, marker + "    raise RuntimeError('boom')\n"))
+        self.write_log({"hook": "reaper.py", "kind": "failed", "what": "OSError: unseen one"},
+                       {"hook": "reaper.py", "kind": "failed", "what": "OSError: unseen two"},
+                       {"hook": "memory_lint.py", "kind": "blocked", "what": "OSError: lint"})
+        msg = self.message(self.run_hook("clean", target=crashing / TARGET.name))
+        lines = msg.splitlines()
+        self.assertIn("seed_drift_check.py failed and did not do its job (RuntimeError: boom)", lines[0])
+        self.assertEqual(sorted(lines[1:]), sorted([
+            f"reaper.py: 2 failure(s) logged since last shown; latest: OSError: unseen two (log: {self.log})",
+            f"memory_lint.py: 1 failure(s) logged since last shown; latest: OSError: lint (log: {self.log})"]))
+        # Everything marked shown was in that message: nothing more to show, and the own failure is not repeated.
+        self.assertEqual(self.message(self.run_hook("clean")), "")
+        self.assertEqual((self.xdg / "agent-hooks" / "failures.seen").read_text().strip(),
+                         str(len(self.log.read_text().splitlines())))
+
+    def test_this_hooks_own_failure_is_not_shown_again_next_session(self):
+        self.assertIn("did not do its job", self.message(self.run_hook("error")))
+        self.assertEqual(self.message(self.run_hook("error")), "")          # same day: not due, nothing unread
+
+    def test_other_events_leave_unread_failures_for_a_startup(self):
+        self.write_log({"hook": "reaper.py", "kind": "failed", "what": "OSError: x"})
+        resume = {"hook_event_name": "SessionStart", "source": "resume"}
+        self.assertEqual(self.message(self.run_hook("clean", payload=resume)), "")
+        self.assertIn("reaper.py: 1 failure(s)", self.message(self.run_hook("clean")))
 
     def test_report_prints_the_result_and_leaves_the_day_alone(self):
         r = self.run_hook("drift", extra=["--report"])

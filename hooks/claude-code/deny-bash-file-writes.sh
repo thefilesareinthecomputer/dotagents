@@ -14,14 +14,16 @@
 # Needs jq (payload parsing) and perl (the shell-quote state machine). A
 # missing dependency denies the call instead of allowing it; see _require.sh.
 
-. "$(dirname "$0")/_require.sh" 2>/dev/null || { printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hook preamble missing: _require.sh. This guard cannot evaluate the call, so it refuses."}}\n'; exit 0; }
+HOOK_KIND=guard
+. "$(dirname "$0")/_require.sh" 2>/dev/null || { echo "blocked: ${0##*/} could not check this call (_require.sh is missing), so it refuses it rather than let it through unchecked. Next step: fix the hook, or the user switches it off in the harness's hook settings until it is fixed; never retry the call another way." >&2; exit 2; }
 require_deps jq perl
 
 input=$(cat)
-tool=$(printf '%s' "$input" | jq -r '.tool_name // ""')
+[ -n "$input" ] || hook_fail "the payload is empty"
+tool=$(printf '%s' "$input" | jq -r '.tool_name // ""' 2>/dev/null) || hook_fail "jq could not parse the payload"
 [ "$tool" = "Bash" ] || exit 0
 
-cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
+cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null) || hook_fail "jq could not read the command"
 [ -z "$cmd" ] && exit 0
 
 # Two scanning views of the command:
@@ -45,10 +47,11 @@ cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
 # character only when it sits outside quotes and is not backslash-escaped, so
 # those redirects survive into the view and are caught.
 #
-# It also strips heredoc BODIES first (keeping the command line and the
-# <<WORD marker) so a '>' in heredoc DATA is not misread as a redirect, while
-# a redirect ON the heredoc command line (cat > f <<EOF) is still caught, and
-# heredoc-fed patch/apply is still detected via the <<-in-raw check below.
+# It reads the command with heredoc BODIES removed (NOHD below, which keeps the
+# command line and the <<WORD marker) so a '>' in heredoc DATA is not misread as
+# a redirect, while a redirect ON the heredoc command line (cat > f <<EOF) is
+# still caught, and heredoc-fed patch/apply is still detected via the <<-in-raw
+# check below.
 #
 # Finally it scrubs harmless redirects: /dev/null sinks and fd-to-fd
 # duplications (2>&1, >&2). Boundaries required so `/dev/nullish` and
@@ -71,47 +74,90 @@ cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
 #
 # A second lane: a > or >> whose literal target sits in the system temp roots
 # (/tmp, /private/tmp, or macOS's per-user /var/folders/<a>/<b>/T), outside the
-# /tmp/claude-* tree above. Most denied shell writes were scratch output bound
+# /tmp/claude-* tree above, except that a file directly in /tmp/claude-<uid>/
+# passes like any file in an existing temp folder; a folder under it does not
+# (other sessions' scratchpads, the tasks/ symlink farm). Most denied shell writes were scratch output bound
 # for exactly these paths, and none of them has a diff to review. The target
 # must not be a symlink or a hard link and its parent must resolve inside the
 # same temp root, so a link planted before the call cannot turn the lane into a
 # write elsewhere, and a command that makes a link gets no lane at all.
-scratch_uid=$(id -u 2>/dev/null)
-[ -z "$scratch_uid" ] && scratch_uid="no-such-uid"   # fail closed: never matches
-scratch_sid=$(printf '%s' "$input" | jq -r '.session_id // ""')
+scratch_uid=$(id -u 2>/dev/null) && [ -n "$scratch_uid" ] || hook_fail "id -u failed"
+scratch_sid=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null) || hook_fail "jq could not read the session id"
 [ -z "$scratch_sid" ] && scratch_sid="no-such-session"
 
 raw="$cmd"
-shell_view() {
-  printf '%s' "$cmd" | perl -0777 -ne '
-  my $s = $_;
-  # (1) remove heredoc bodies: <<WORD / <<-WORD / <<"WORD" / <<\x27WORD\x27.
-  # Keep group 1 (the command line up to and including its newline) and the
-  # <<WORD marker; drop the body and the terminator line.
-  $s =~ s/(<<-?[ \t]*(["\x27]?)([A-Za-z_]\w*)\2[^\n]*\n)(.*?)(\n[ \t]*\3\b[^\n]*)/$1/gs;
-  # (2) emit only unquoted, unescaped characters (shell quoting state machine).
-  # A quoted section and an escaped character each leave one $DQ placeholder,
-  # so text on either side never joins into a path the shell will not open:
-  # > /tmp/."./../x" reads as /tmp/." and misses both lanes, and >"f" keeps a
-  # character after the > for check 1.
-  my $SQ = chr(39); my $DQ = chr(34); my $BS = chr(92);
-  my @o; my $n = length($s); my $i = 0; my $st = 0;  # st: 0 normal, 1 single, 2 double
-  while ($i < $n) {
-    my $c = substr($s, $i, 1);
-    if ($st == 0) {
-      if    ($c eq $BS) { push @o, $DQ; $i += 2; next; }   # escape: next char is literal
-      elsif ($c eq $SQ) { push @o, $DQ; $st = 1; $i++; next; }
-      elsif ($c eq $DQ) { push @o, $DQ; $st = 2; $i++; next; }
-      else { push @o, $c; $i++; next; }
-    } elsif ($st == 1) {                             # single quotes: literal, no escapes
-      $st = 0 if $c eq $SQ; $i++; next;
-    } else {                                         # double quotes: \ escapes next
-      if ($c eq $BS) { $i += 2; next; }
-      $st = 0 if $c eq $DQ; $i++; next;
-    }
+# has TEXT PATTERN: grep -qE, with a grep failure told apart from "no match". A guard never reads
+# its own error as a pass; inside $( ) the caller checks the status.
+has() {
+  printf '%s' "$1" | grep -qE -- "$2"
+  local rc=$?
+  [ "$rc" -le 1 ] || hook_fail "grep failed on a guard pattern"
+  return "$rc"
+}
+
+# NOHD: the command with its DATA heredoc bodies removed (<<WORD / <<-WORD / <<"WORD" / <<'WORD').
+# The command line up to its newline and the <<WORD marker stay; the body and the terminator line
+# go. A body fed to a program that is not a shell (python3 - <<EOF, git commit -F -) is that
+# program's data, so every check below except the interpreter checks (6 to 8) reads this copy.
+# A body a shell may read is shell text and stays: the line that opens the heredoc names a shell,
+# eval or a source of inline code, or ends in a pipe, or the command pipes into a shell anywhere
+# outside the bodies. A here-string (<<<) is not a heredoc.
+case "$cmd" in
+  *'<<'*) nohd=$(printf '%s' "$cmd" | perl -0777 -pe '
+      my $HD = qr/(?<![<\\])(<<-?[ \t]*(["\x27]?)([A-Za-z_]\w*)\2([^\n]*)\n)(.*?)(\n[ \t]*\3\b[^\n]*)/s;
+      my $SHW = qr/(?:^|[\s|;&(\x60])["\x27\\]?(?:\S*\/)?(?:bash|sh|zsh|dash|ksh|fish|eval)["\x27]?(?:\s|$)|(?:^|[\s;&|(\x60])["\x27\\]?(?:source|\.)["\x27]?\s+["\x27\$]*(?:\/+(?:\.\/+)*(?:dev|proc)\/|<\(|=\()|\$\{?SHELL/;
+      (my $bare = $_) =~ s/$HD/$1/g;
+      my $piped = $bare =~ /\|(?:[^|;&\n]*?[\s\/])?(?:bash|sh|zsh|dash|ksh|fish)(?:\s|$)/m ? 1 : 0;
+      s{$HD}{
+        my ($head, $rest, $whole) = ($1, $4, $&);
+        my ($pre) = substr($_, 0, $-[0]) =~ /([^\n]*)\z/;
+        ($piped || ($pre . $head) =~ $SHW || $rest =~ /\|\s*\z/) ? $whole : $head
+      }ge;
+    ') || hook_fail "the heredoc strip (perl) failed" ;;
+  *) nohd="$cmd" ;;
+esac
+# The shell quoting state machine, as perl source both views load: unquoted()
+# returns only the unquoted, unescaped characters of shell text. A quoted
+# section and an escaped character each leave one $DQ placeholder, so text on
+# either side never joins into a path the shell will not open:
+# > /tmp/."./../x" reads as /tmp/." and misses both lanes, and >"f" keeps a
+# character after the > for check 1. (No apostrophe may appear in this source.)
+UNQUOTED='
+  my $SQ = chr(39); my $DQ = chr(34); my $BS = chr(92); my $BT = chr(96);
+  # A "#" that starts a word opens a comment, which runs to the end of its line: an apostrophe in
+  # a comment is not a quote, and must not hide the lines after it.
+  sub comment_at {
+    my ($s, $i) = @_;
+    return substr($s, $i, 1) eq "#" && ($i == 0 || substr($s, $i - 1, 1) =~ /[\s;&|(]/);
   }
-  print join("", @o);
-' | scrub
+  sub unquoted {
+    my ($s) = @_;
+    my @o; my $n = length($s); my $i = 0; my $st = 0;  # st: 0 normal, 1 single, 2 double, 3 ANSI-C
+    while ($i < $n) {
+      my $c = substr($s, $i, 1);
+      if ($st == 0) {
+        if (comment_at($s, $i)) { my $e = index($s, "\n", $i); $i = $e < 0 ? $n : $e; next; }
+        if    ($c eq $BS) { push @o, $DQ; $i += 2; next; }   # escape: next char is literal
+        elsif ($c eq "\$" && substr($s, $i + 1, 1) eq $SQ) { push @o, $DQ; $st = 3; $i += 2; next; }
+        elsif ($c eq $SQ) { push @o, $DQ; $st = 1; $i++; next; }
+        elsif ($c eq $DQ) { push @o, $DQ; $st = 2; $i++; next; }
+        else { push @o, $c; $i++; next; }
+      } elsif ($st == 1) {                             # single quotes: literal, no escapes
+        $st = 0 if $c eq $SQ; $i++; next;
+      } elsif ($st == 3) {                             # ANSI-C quotes: \ escapes next, also a quote
+        if ($c eq $BS) { $i += 2; next; }
+        $st = 0 if $c eq $SQ; $i++; next;
+      } else {                                         # double quotes: \ escapes next
+        if ($c eq $BS) { $i += 2; next; }
+        $st = 0 if $c eq $DQ; $i++; next;
+      }
+    }
+    return join("", @o);
+  }
+'
+shell_view() {
+  set -o pipefail   # only ever called inside $( ), so a failed perl or sed is the status the caller sees
+  printf '%s' "$nohd" | perl -0777 -ne "$UNQUOTED"' print unquoted($_);' | scrub
 }
 
 # The scrub: harmless redirects, then the two sanctioned lanes. A function so
@@ -140,11 +186,15 @@ scrub() {
         my ($p) = @_;
         return 0 if $main::makes_link || index($p, "..") >= 0 || -l $p;
         return 0 if -e $p && (stat($p))[3] > 1;
-        return 0 if $p =~ m{^(?:/private)?/tmp/claude-};
+        # /tmp/claude-<uid>/ holds other sessions scratchpads and a tasks/ folder of
+        # symlinks, so only a file directly in it (not in a folder under it) passes.
+        my $uid = quotemeta($ENV{SCRATCH_UID});   # this user only, never a folder of another user
+        my $direct = $p =~ m{^(?:/private)?/tmp/claude-$uid/[A-Za-z0-9._-]+\z};
+        return 0 if $p =~ m{^(?:/private)?/tmp/claude-} && !$direct;
         return 0 unless -d dirname($p);
         my $d = realpath(dirname($p));
         return 0 unless defined $d;
-        return 0 if $d =~ m{^(?:/private)?/tmp/claude-};
+        return 0 if $d =~ m{^(?:/private)?/tmp/claude-} && !($direct && $d =~ m{^(?:/private)?/tmp/claude-$uid\z});
         return 1 if $p =~ m{^(?:/private)?/tmp/} && $d =~ m{^(?:/private)?/tmp(?:/|\z)};
         return 1 if $p =~ m{^(?:/private)?/var/folders/[A-Za-z0-9_+-]+/[A-Za-z0-9_+-]+/T/}
                  && $d =~ m{^(?:/private)?/var/folders/[A-Za-z0-9_+-]+/[A-Za-z0-9_+-]+/T(?:/|\z)};
@@ -159,25 +209,24 @@ scrub() {
 shell_checks() {
   local v="$1"
   # 1. Remaining > or >> redirect (writes/truncates a file)
-  if printf '%s' "$v" | grep -qE '(^|[^<>])>{1,2}([^>]|$)'; then
+  if has "$v" '(^|[^<>])>{1,2}([^>]|$)'; then
     echo "output redirection (> / >>)"
   # 1b. <> read-write open (the > is preceded by <, so check 1's boundary misses it)
-  elif printf '%s' "$v" | grep -qE '<>'; then
+  elif has "$v" '<>'; then
     echo "read-write redirect (<>)"
   # 2. tee (writes its stdin to files)
-  elif printf '%s' "$v" | grep -qE '(^|[|&;[:space:]])tee([[:space:]]|$)'; then
+  elif has "$v" '(^|[|&;[:space:]])tee([[:space:]]|$)'; then
     echo "tee"
   # 3. in-place editors (bundled flags like -pi count; gsed = GNU sed)
-  elif printf '%s' "$v" | grep -qE '(^|[|&;[:space:]])(sed|gsed|perl)[^|;&]*[[:space:]](-[a-zA-Z]*i[^|;&[:space:]]*|--in-place(=[^|;&[:space:]]*)?)([[:space:]]|$)'; then
+  elif has "$v" '(^|[|&;[:space:]])(sed|gsed|perl)[^|;&]*[[:space:]](-[a-zA-Z]*i[^|;&[:space:]]*|--in-place(=[^|;&[:space:]]*)?)([[:space:]]|$)'; then
     echo "in-place edit (sed/gsed/perl -i)"
   # 4. inline patch application (heredoc-authored diffs bypass Edit review)
-  elif printf '%s' "$v" | grep -qE '(^|[|&;[:space:]])(git[[:space:]]+apply|patch)([[:space:]]|$)' \
-    && printf '%s' "$raw" | grep -q '<<'; then
+  elif has "$v" '(^|[|&;[:space:]])(git[[:space:]]+apply|patch)([[:space:]]|$)' && has "$raw" '<<'; then
     echo "inline patch (git apply/patch fed by heredoc)"
   # 5. raw writers
-  elif printf '%s' "$v" | grep -qE '(^|[|&;[:space:]])dd[[:space:]][^|;&]*of='; then
+  elif has "$v" '(^|[|&;[:space:]])dd[[:space:]][^|;&]*of='; then
     echo "dd of="
-  elif printf '%s' "$v" | grep -qE '(^|[|&;[:space:]])truncate([[:space:]]|$)'; then
+  elif has "$v" '(^|[|&;[:space:]])truncate([[:space:]]|$)'; then
     echo "truncate"
   fi
 }
@@ -186,61 +235,114 @@ shell_checks() {
 # starts: bash/sh -c, eval, a script piped or fed by heredoc into a shell, and
 # $(...) or backticks, which run even inside double quotes. When the raw
 # command has one, the code it runs is scanned again with its quotes taken
-# off: the whole command for a nested shell (heredoc bodies kept when a shell
-# reads them), the substitution bodies alone for $(...) and backticks, so a
-# quoted ">" elsewhere in the command is not read as a redirect.
+# off: the whole command for a nested shell, the substitution bodies alone for
+# $(...) and backticks, so a quoted ">" elsewhere in the command is not read
+# as a redirect.
+#
+# Every trigger reads NOHD: the word "eval" or a lone "." inside a python or
+# commit-message heredoc body starts no shell, and a body a shell reads is
+# still in that copy.
+#
+# "source" and "." run inline code only when they read it from a /dev or /proc
+# path (stdin, a file descriptor) or a process substitution (INLINE). Sourcing
+# a file is a script run, the same out-of-reach class as `bash file`; and a
+# lone "." is far more often an argument (find . -name, grep -r x .), which
+# must not flip a command to the quotes-off view, where every quoted ">" would
+# read as a redirect. A source path held in a variable is out of reach.
 SH='([^[:space:]]*/)?(bash|sh|zsh|dash|ksh|fish)'
-nested_whole=""; nested_subst=""; keep_hd=0
-if printf '%s' "$raw" | grep -qE "(^|[^A-Za-z0-9_.-])${SH}([[:space:]]+--?[A-Za-z-]+)*[[:space:]]+-[A-Za-z]*c([[:space:]]|\$)|(^|[;&|(\`[:space:]])(eval|source|\\.)([[:space:]]|\$)|\\\$\\{?SHELL"; then
-  nested_whole=1; keep_hd=1
+INLINE='(/+(\./+)*(dev|proc)/|<\(|=\()'
+nested_whole=""; nested_subst=""
+if has "$nohd" "(^|[^A-Za-z0-9_.-])${SH}([[:space:]]+--?[A-Za-z-]+)*[[:space:]]+-[A-Za-z]*c([[:space:]]|\$)|(^|[;&|(\`[:space:]])eval([[:space:]]|\$)|(^|[;&|(\`[:space:]])(source|\\.)[[:space:]]+[\"'\$]*${INLINE}|\\\$\\{?SHELL"; then
+  nested_whole=1
 fi
-if printf '%s' "$raw" | grep -qE "\|[[:space:]]*${SH}([[:space:]]|\$)|(^|[;&|(\`[:space:]])${SH}([[:space:]]+--?[A-Za-z-]+)*[[:space:]]*<"; then
-  nested_whole=1; keep_hd=1
+if has "$nohd" "\|[[:space:]]*${SH}([[:space:]]|\$)|(^|[;&|(\`[:space:]])${SH}([[:space:]]+--?[A-Za-z-]+)*[[:space:]]*<"; then
+  nested_whole=1
 fi
 # The same builtins spelled so the trigger above misses them: quoted or
 # escaped ('.', \., "source"), joined to ${IFS}, or renamed by an alias.
-if printf '%s' "$raw" | grep -qE "(^|[;&|(\`[:space:]])(\\\\(\\.|eval|source)|'(\\.|eval|source)'|\"(\\.|eval|source)\")([[:space:]]|\$)|(^|[;&|(\`[:space:]])(\\.|eval|source)\\\$\\{?IFS|(^|[;&|(\`[:space:]])alias[[:space:]]"; then
-  nested_whole=1; keep_hd=1
+if has "$nohd" "(^|[;&|(\`[:space:]])(\\\\eval|'eval'|\"eval\")([[:space:]]|\$)|(^|[;&|(\`[:space:]])(\\\\(\\.|source)|'(\\.|source)'|\"(\\.|source)\")[[:space:]]+[\"'\$]*${INLINE}|(^|[;&|(\`[:space:]])(\\.|eval|source)\\\$\\{?IFS|(^|[;&|(\`[:space:]])alias[[:space:]]"; then
+  nested_whole=1
 fi
-if printf '%s' "$raw" | grep -qE '\$\(|`'; then
+if has "$nohd" '\$\(|`'; then
   nested_subst=1
 fi
 inner_view() {
-  printf '%s' "$cmd" | INNER="$1" KEEP_HD="$keep_hd" perl -0777 -ne '
-    my $s = $_;
-    $s =~ s/(<<-?[ \t]*(["\x27]?)([A-Za-z_]\w*)\2[^\n]*\n)(.*?)(\n[ \t]*\3\b[^\n]*)/$1/gs unless $ENV{KEEP_HD};
-    if ($ENV{INNER} eq "subst") {
-      my @parts; my $n = length($s); my $BT = chr(96);
-      for (my $i = 0; $i < $n; $i++) {
-        if (substr($s, $i, 2) eq "\$(") {
-          my $d = 1; my $j = $i + 2;
-          while ($j < $n && $d > 0) { my $c = substr($s, $j, 1); $d++ if $c eq "("; $d-- if $c eq ")"; $j++; }
-          push @parts, substr($s, $i + 2, $j - $i - 2); $i = $j - 1;
-        } elsif (substr($s, $i, 1) eq $BT) {
-          my $j = index($s, $BT, $i + 1); $j = $n if $j < 0;
-          push @parts, substr($s, $i + 1, $j - $i - 1); $i = $j;
+  set -o pipefail   # only ever called inside $( ), as shell_view above
+  printf '%s' "$nohd" | INNER="$1" perl -0777 -ne "$UNQUOTED"'
+    # level(): walk one level of shell text from $i, collecting the body of every $(...) and
+    # backtick pair the shell will run, innermost first. Single-quoted text holds none; inside
+    # double quotes they still run; an escaped one does not. Inside a substitution it returns at
+    # the unquoted ")" that closes it.
+    sub level {
+      my ($s, $i, $inner, $out) = @_;
+      my $n = length($s); my $dq = 0; my $d = 0;
+      while ($i < $n) {
+        my $c = substr($s, $i, 1);
+        if ($c eq $BS) { $i += 2; next; }
+        if (!$dq && comment_at($s, $i)) { my $e = index($s, "\n", $i); $i = $e < 0 ? $n : $e; next; }
+        if (!$dq && $c eq "\$" && substr($s, $i + 1, 1) eq $SQ) {      # ANSI-C quotes: \ escapes a quote
+          my $j = $i + 2;
+          while ($j < $n && substr($s, $j, 1) ne $SQ) { $j += substr($s, $j, 1) eq $BS ? 2 : 1; }
+          $i = $j + 1; next;
         }
+        if (!$dq && $c eq $SQ) { my $e = index($s, $SQ, $i + 1); $i = $e < 0 ? $n : $e + 1; next; }
+        if ($c eq $DQ) { $dq = !$dq; $i++; next; }
+        if (substr($s, $i, 2) eq "\$(") {
+          my $e = level($s, $i + 2, 1, $out);
+          push @$out, substr($s, $i + 2, $e - $i - 2);
+          $i = $e + 1; next;
+        }
+        if ($c eq $BT) {
+          my $j = $i + 1;
+          while ($j < $n && substr($s, $j, 1) ne $BT) { $j += substr($s, $j, 1) eq $BS ? 2 : 1; }
+          push @$out, substr($s, $i + 1, $j - $i - 1);
+          $i = $j + 1; next;
+        }
+        if (!$dq) {
+          $d++ if $c eq "(";
+          if ($c eq ")") { return $i if $inner && $d == 0; $d--; }
+        }
+        $i++;
       }
-      $s = join("\n", @parts);
+      return $n;
     }
-    $s =~ s/\\(.)/$1/gs;
-    $s =~ tr/\x22\x27//d;
-    print $s;
+    my $s = $_;
+    if ($ENV{INNER} eq "subst") {
+      # Quoting starts afresh inside a substitution, so each body is reduced to its own unquoted
+      # characters: a ">" quoted inside $(awk ...) is data, one outside quotes there is a redirect.
+      my @bodies; level($s, 0, 0, \@bodies);
+      print join("\n", map { unquoted($_) } @bodies);
+    } else {
+      # A nested shell runs its quoted argument as code, so the whole command loses its quotes.
+      $s =~ s/\\(.)/$1/gs;
+      $s =~ tr/\x22\x27//d;
+      print $s;
+    }
   ' | scrub
 }
 
-shellview=$(shell_view)
-hit=$(shell_checks "$shellview")
+shellview=$(shell_view) || hook_fail "the shell view (perl or sed) failed"
+hit=$(shell_checks "$shellview") || hook_fail "a shell check on the shell view failed"
 if [ -z "$hit" ] && [ -n "$nested_whole" ]; then
-  h=$(shell_checks "$(inner_view whole)"); [ -n "$h" ] && hit="$h inside a nested shell or eval"
+  iv=$(inner_view whole) || hook_fail "the nested view (perl or sed) failed"
+  h=$(shell_checks "$iv") || hook_fail "a shell check on the nested view failed"
+  [ -n "$h" ] && hit="$h inside a nested shell or eval"
 fi
 if [ -z "$hit" ] && [ -n "$nested_subst" ]; then
-  h=$(shell_checks "$(inner_view subst)"); [ -n "$h" ] && hit="$h inside a command substitution"
+  iv=$(inner_view subst) || hook_fail "the substitution view (perl or sed) failed"
+  h=$(shell_checks "$iv") || hook_fail "a shell check on the substitution view failed"
+  [ -n "$h" ] && hit="$h inside a command substitution"
 fi
 # COPY-OUT: a copy, link, extract or patch that carries temp content to a real
-# path launders a temp write into it (_copy_out.py has the full rule).
-if [ -z "$hit" ] && printf '%s' "$raw" | grep -qE '(^|[^A-Za-z0-9_-])(cp|gcp|mv|gmv|install|rsync|ditto|ln|tar|gtar|bsdtar|unzip|cpio|pax|patch|apply)([^A-Za-z0-9_-]|$)'; then
-  h=$(printf '%s' "$input" | python3 "$(dirname "$0")/_copy_out.py" 2>/dev/null) || h="the copy check failed to run"
+# path launders a temp write into it (_copy_out.py has the full rule). It is
+# handed NOHD as the command, so a copier word in a data heredoc body is not a
+# command, and one in a body a shell reads still is.
+if [ -z "$hit" ] && has "$nohd" '(^|[^A-Za-z0-9_-])(cp|gcp|mv|gmv|install|rsync|ditto|ln|tar|gtar|bsdtar|unzip|cpio|pax|patch|apply)([^A-Za-z0-9_-]|$)'; then
+  copy_in="$input"
+  if [ "$nohd" != "$cmd" ]; then
+    copy_in=$(printf '%s' "$input" | jq -c --arg c "$nohd" '.tool_input.command = $c' 2>/dev/null) || hook_fail "jq could not build the copy check input"
+  fi
+  h=$(printf '%s' "$copy_in" | python3 "$(dirname "$0")/_copy_out.py" 2>/dev/null) || hook_fail "the copy check _copy_out.py failed to run"
   [ -n "$h" ] && hit="copy out of the temp folder: $h"
 fi
 
@@ -248,13 +350,13 @@ if [ -n "$hit" ]; then
   :
 # --- RAW view: interpreter one-liners and heredoc bodies ---
 # 6. python file-write: open() with write/append/exclusive-create mode
-elif printf '%s' "$raw" | grep -qE "open\([^)]*['\"](w|a|x|r\+|w\+|a\+|x\+|wb|ab|xb)"; then
+elif has "$raw" "open\([^)]*['\"](w|a|x|r\+|w\+|a\+|x\+|wb|ab|xb)"; then
   hit="python open() in write mode"
 # 7. pathlib writes
-elif printf '%s' "$raw" | grep -qE '\.write_text\(|\.write_bytes\('; then
+elif has "$raw" '\.write_text\(|\.write_bytes\('; then
   hit="pathlib write_text/write_bytes"
 # 8. node fs writes
-elif printf '%s' "$raw" | grep -qE '(writeFile|appendFile)(Sync)?[[:space:]]*\('; then
+elif has "$raw" '(writeFile|appendFile)(Sync)?[[:space:]]*\('; then
   hit="node fs write (writeFile/appendFile)"
 fi
 

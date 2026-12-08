@@ -22,14 +22,16 @@ core for 40 hours. This hook enforces the house lifecycle standard
    falls back to a plain scan for a lone `&`.
 
 Quoted text, `&&`, `2>&1`, `&>` and here-document bodies never count. A command longer than
-MAX_COMMAND characters is not read. Exit 2 with the reason on stderr to refuse; exit 0
-otherwise, including on any error of its own. This guards the honest case: an alias, a
+MAX_COMMAND characters is not read and is refused with its reason (a limit, not a failure). Exit 2 with the reason on stderr to refuse; exit 0
+otherwise. An error of its own (unreadable input, a missing companion file) refuses the call through
+_fail.block, since a guard that cannot check must not let the call through. This guards the honest case: an alias, a
 variable, `eval` or a script file that detaches is not seen, and the reaper reports what
 gets through.
 """
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import shlex
 import sys
@@ -54,6 +56,7 @@ REASON_FORM = (
     f"  {FORM}\n"
     "with the shortest timeout that fits the work. {detail}"
 )
+TOO_LONG = "Blocked: command too long to check (over {limit} characters); split it into shorter commands."
 REASON_DETACH = (
     "Blocked: `{what}` detaches work from this session, so nothing would stop it or report "
     "it. Use the Bash tool's run_in_background with the process guard instead:\n"
@@ -67,6 +70,26 @@ def sibling(name: str):
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def fail_helper():
+    """The shared failure helper; a hook that cannot load it still refuses the call."""
+    try:
+        return sibling("_fail")
+    except Exception as exc:
+        print(f"blocked: background_guard.py could not load _fail.py ({type(exc).__name__}), so it refuses "
+              "this call rather than let it through unchecked. Next step: restore _fail.py beside the "
+              "hook, or the user switches the hook off in the harness's hook settings until it is fixed.",
+              file=sys.stderr)
+        sys.exit(2)
+
+
+def read_event():
+    """The event on stdin. A payload that is not a JSON object is an error, not a call to skip."""
+    payload = json.loads(sys.stdin.read())
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
+    return sibling("_input").parse_event(payload)
 
 
 def tokens(command: str) -> list[str]:
@@ -159,21 +182,17 @@ def is_procguard(path: str) -> bool:
     the command's `cd` target, so the file checked could differ from the one run."""
     if not path.startswith(("/", "~/")):
         return False
+    mine = Path(__file__).with_name("procguard.py").read_bytes()   # missing: the hook cannot judge, so it errors
     try:
         theirs = Path(path).expanduser().resolve().read_bytes()
-        mine = Path(__file__).with_name("procguard.py").read_bytes()
     except OSError:
-        return False
+        return False                                               # the named script is not there: not procguard
     return theirs == mine
 
 
 def check(command: str, background: bool) -> str:
     if not command:
         return ""
-    if len(command) > MAX_COMMAND:
-        # Too long to parse in the hook's budget: a foreground command passes, a
-        # background one is refused rather than run unchecked.
-        return REASON_FORM.format(detail="The command is too long to check.") if background else ""
     text = sibling("deny_debugger_attach").without_heredocs(command)
     segments = sibling("guard_git_bypass").segments
     what = detacher(text, segments)
@@ -187,9 +206,13 @@ def check(command: str, background: bool) -> str:
 
 
 def main() -> int:
-    ev = sibling("_input").read_event()
+    ev = read_event()
     if ev.tool_class != "shell" or not ev.command:
         return 0
+    if len(ev.command) > MAX_COMMAND:
+        # Policy, not a failure: too long to parse in the hook's budget, so it is refused with its reason.
+        print(TOO_LONG.format(limit=MAX_COMMAND), file=sys.stderr)
+        return 2
     tool_input = (ev.raw or {}).get("tool_input") or {}
     reason = check(ev.command, bool(tool_input.get("run_in_background")))
     if not reason:
@@ -201,6 +224,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception as exc:                                  # never brick the shell on a bug here
-        print(f"background_guard error, command allowed: {type(exc).__name__}", file=sys.stderr)
-        sys.exit(0)
+    except Exception as exc:                                  # an error of its own refuses the call
+        fail_helper().block("background_guard.py", exc)

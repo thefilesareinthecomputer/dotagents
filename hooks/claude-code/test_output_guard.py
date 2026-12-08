@@ -20,6 +20,7 @@ including on any error of its own.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -52,6 +53,26 @@ def sibling(name: str):
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def fail_helper():
+    """The shared failure helper; a hook that cannot load it still refuses the call."""
+    try:
+        return sibling("_fail")
+    except Exception as exc:
+        print(f"blocked: test_output_guard.py could not load _fail.py ({type(exc).__name__}), so it refuses "
+              "this call rather than let it through unchecked. Next step: restore _fail.py beside the "
+              "hook, or the user switches the hook off in the harness's hook settings until it is fixed.",
+              file=sys.stderr)
+        sys.exit(2)
+
+
+def read_event():
+    """The event on stdin. A payload that is not a JSON object is an error, not a call to skip."""
+    payload = json.loads(sys.stdin.read())
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
+    return sibling("_input").parse_event(payload)
 
 
 def command_words(stage: str) -> list[str]:
@@ -105,7 +126,7 @@ def program(stage: str) -> str:
 def check(command: str) -> str:
     """The refusal for a command that pipes a test run into a filter, else "". One pass per
     statement: a filter stage after a test-run stage refuses."""
-    if len(command) > MAX_COMMAND:
+    if len(command) > MAX_COMMAND:      # main refuses these with a reason; direct callers get no verdict
         return ""
     text = QUOTED.sub("''", sibling("deny_debugger_attach").without_heredocs(command))
     for statement in STATEMENTS.split(text):
@@ -121,9 +142,14 @@ def check(command: str) -> str:
 
 
 def main() -> int:
-    ev = sibling("_input").read_event()
+    ev = read_event()
     if ev.tool_class != "shell" or not ev.command:
         return 0
+    if len(ev.command) > MAX_COMMAND:
+        # Policy, not a failure: too long to read in the hook's budget, so it is refused with its reason.
+        print(f"Blocked: command too long to check (over {MAX_COMMAND} characters); split it into shorter commands.",
+              file=sys.stderr)
+        return 2
     reason = check(ev.command)
     if not reason:
         return 0
@@ -134,6 +160,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception as exc:                                  # never brick the shell on a bug here
-        print(f"test_output_guard error, command allowed: {type(exc).__name__}", file=sys.stderr)
-        sys.exit(0)
+    except Exception as exc:                                  # an error of its own refuses the call
+        fail_helper().block("test_output_guard.py", exc)

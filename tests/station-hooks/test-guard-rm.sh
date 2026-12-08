@@ -14,6 +14,8 @@ REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
 HOOK="${HOOK_UNDER_TEST:-$(python3 "$REPO/tests/hook_stage.py" --into "$stage" guard-rm.sh)}"
 [ -f "$HOOK" ] || { echo "FATAL: hook not found at $HOOK"; exit 2; }
+mkdir -p "$stage/home"; export HOME="$stage/home" XDG_STATE_HOME="$stage/state"   # a hook failure log never reaches the real one
+. "$(dirname "${BASH_SOURCE[0]}")/hook-fail-lib.sh"
 
 pass=0; fail=0
 
@@ -21,8 +23,7 @@ check() {
   local expected="$1" label="$2" cmd="$3"
   local payload decision
   payload=$(jq -cn --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}')
-  decision=$(printf '%s' "$payload" | bash "$HOOK" | jq -r '.hookSpecificOutput.permissionDecision // "pass"' 2>/dev/null)
-  [ -z "$decision" ] && decision="pass"
+  decision=$(printf '%s' "$payload" | hook_decision)
   if [ "$decision" = "$expected" ]; then
     pass=$((pass+1))
   else
@@ -109,8 +110,7 @@ subcheck() {
   local expected="$1" label="$2" cmd="$3" sid="${4:-$SID}"
   local payload decision
   payload=$(jq -cn --arg c "$cmd" --arg s "$sid" '{tool_name:"Bash",tool_input:{command:$c},agent_id:"a1b2c3",session_id:$s,cwd:"/tmp"}')
-  decision=$(printf '%s' "$payload" | bash "$HOOK" | jq -r '.hookSpecificOutput.permissionDecision // "pass"' 2>/dev/null)
-  [ -z "$decision" ] && decision="pass"
+  decision=$(printf '%s' "$payload" | hook_decision)
   if [ "$decision" = "$expected" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [sub-$label] expected=$expected got=$decision :: $cmd"; fi
 }
 subcheck deny "rf-tmp"          'rm -rf /tmp/arbase'
@@ -139,8 +139,7 @@ subcheck pass "no-delete"       'git status'
 # cannot be anchored, so the delete is asked
 for row in "pass|$SID" "ask|"; do
   want=${row%%|*}; sid=${row#*|}
-  got=$(jq -cn --arg c "rm -rf $LANE/out" --arg s "$sid" '{tool_name:"Bash",tool_input:{command:$c},session_id:$s}' | bash "$HOOK" | jq -r '.hookSpecificOutput.permissionDecision // "pass"')
-  [ -z "$got" ] && got=pass
+  got=$(jq -cn --arg c "rm -rf $LANE/out" --arg s "$sid" '{tool_name:"Bash",tool_input:{command:$c},session_id:$s}' | hook_decision)
   if [ "$got" = "$want" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [main-lane sid=$sid] expected=$want got=$got"; fi
 done
 out=$(jq -cn --arg c 'rm -rf /tmp/arbase' '{tool_name:"Bash",tool_input:{command:$c},agent_id:"a1",session_id:"s"}' | bash "$HOOK" | jq -r '.hookSpecificOutput.permissionDecisionReason')
@@ -157,6 +156,14 @@ if printf '%s' "$out" | jq -e '.hookSpecificOutput.permissionDecision == "deny" 
 else
   fail=$((fail+1)); echo "FAIL [deny-json-shape] $out"
 fi
+
+# ---- error paths: the guard blocks (exit 2 plus the stderr line) and logs ---------
+fail_init
+RMPAY='{"tool_name":"Bash","tool_input":{"command":"rm a.txt"}}'
+guard_error_paths "$RMPAY"
+expect_block "err-perl-fails"    "$RMPAY" "$HOOK" "$(fail_path_broken perl)"
+expect_block "err-python-fails"  "$RMPAY" "$HOOK" "$(fail_path_broken python3)"
+fail_done
 
 echo "----"
 echo "passed=$pass failed=$fail"

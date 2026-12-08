@@ -161,10 +161,10 @@ def locked(sid: str):
         try:
             with open(path, encoding="utf-8") as fh:
                 state = json.load(fh)
-            if not isinstance(state, dict) or not isinstance(state.get("hosts"), dict):
-                state = _empty()
-        except (OSError, ValueError):
-            state = _empty()
+        except FileNotFoundError:
+            state = _empty()                      # the session's first fetch: nothing recorded yet
+        else:
+            _check_shape(state, path)
         before = json.dumps(state, sort_keys=True)
         yield state
         after = json.dumps(state, sort_keys=True)
@@ -175,16 +175,27 @@ def locked(sid: str):
             os.replace(tmp, path)
 
 
+def _check_shape(state: object, path: str) -> None:
+    """A state file that exists but is not the recorded shape is a failure, never a reset: a reset
+    would silently forget which hosts are blocked."""
+    if not isinstance(state, dict) or not isinstance(state.get("hosts"), dict):
+        raise ValueError(f"web-guard state {path} is not in the recorded shape")
+
+
 def read(sid: str) -> dict:
-    """The state without taking the lock, for a reader that changes nothing."""
+    """The state without taking the lock, for a reader that changes nothing. No state yet (no
+    folder or no file) is an empty state; an unreadable, foreign or garbled one raises, so the
+    caller ends through _fail.py instead of acting on a state it could not read."""
+    path = os.path.join(state_dir(sid), "state.json")
     try:
         _own(state_root())
         _own(state_dir(sid))
-        with open(os.path.join(state_dir(sid), "state.json"), encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             state = json.load(fh)
-        return state if isinstance(state, dict) and isinstance(state.get("hosts"), dict) else _empty()
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return _empty()
+    _check_shape(state, path)
+    return state
 
 
 def _entry(state: dict, host: str) -> dict:

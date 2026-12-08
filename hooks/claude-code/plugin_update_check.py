@@ -22,7 +22,10 @@ Marketplaces from other sources are listed as not checked. The report is written
 api.github.com, unauthenticated, once a day.
 
 --report runs a refresh in the foreground and prints the result as plain text.
-Fails open: exit 0 on every path.
+Exit 0 on every path, never blocking a session. A failure (bad hook input, a missing or malformed registry,
+a state folder that is not private, a plugin that could not be checked, a missing procguard.py) goes through
+_fail.report: a systemMessage naming the hook, and a log entry, which is how a detached refresh's failure
+reaches the user. An event that is not a startup SessionStart is silent.
 
 Environment overrides (tests):
   PLUGIN_UPDATE_HOME   Claude Code plugins dir (default ~/.claude/plugins)
@@ -46,6 +49,10 @@ import urllib.request
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fail  # noqa: E402
+
+HOOK = "plugin_update_check.py"
 REFRESH_TIMEOUT = 180
 HTTP_TIMEOUT = 15
 AGENT = "plugin-update-check"
@@ -68,10 +75,19 @@ def state_dir() -> Path:
 
 
 def read_json(path: Path):
+    """The parsed file, or None when it does not exist; an unreadable or malformed file raises."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return None
+
+
+def read_required(path: Path):
+    """A file the check cannot run without: a missing one is an error, not an empty answer."""
+    doc = read_json(path)
+    if doc is None:
+        raise FileNotFoundError(f"{path} does not exist, so installed plugins cannot be listed")
+    return doc
 
 
 def private_dir(folder: Path) -> None:
@@ -116,8 +132,8 @@ def folder_of(entry: dict, catalog: dict):
 def check() -> dict:
     raw_base = os.environ.get("PLUGIN_UPDATE_RAW", "https://raw.githubusercontent.com").rstrip("/")
     api_base = os.environ.get("PLUGIN_UPDATE_API", "https://api.github.com").rstrip("/")
-    installed = (read_json(plugins_dir() / "installed_plugins.json") or {}).get("plugins") or {}
-    markets = read_json(plugins_dir() / "known_marketplaces.json") or {}
+    installed = read_required(plugins_dir() / "installed_plugins.json").get("plugins") or {}
+    markets = read_required(plugins_dir() / "known_marketplaces.json")
     report = {"date": today(), "checked": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "outdated": [], "not_checked": [], "errors": []}
     catalogs: dict = {}
@@ -173,21 +189,31 @@ def summary(report: dict) -> str:
 def refresh() -> int:
     report = check()
     write_text(state_dir() / "report.json", json.dumps(report, indent=1))
+    if report["errors"]:
+        # The refresh runs detached and nobody reads its output, so the log entry is how the user hears of it.
+        _fail.report(HOOK, f"{len(report['errors'])} plugin(s) could not be checked, e.g. {report['errors'][0]}")
     return 0
 
 
 def hook() -> int:
     try:
         payload = json.load(sys.stdin)
-    except ValueError:
-        return 0
+    except ValueError as exc:
+        _fail.report(HOOK, f"hook input is not JSON ({exc})")
     if not isinstance(payload, dict) or payload.get("hook_event_name") != "SessionStart":
         return 0
     if payload.get("source", "startup") != "startup":
         return 0
     state = state_dir()
-    private_dir(state)          # a planted or foreign folder raises here, and main() stays silent
-    report = read_json(state / "report.json")
+    private_dir(state)          # a planted or foreign folder raises here, and main() reports it
+    guard = Path(__file__).with_name("procguard.py")
+    if not guard.exists():
+        _fail.report(HOOK, f"{guard} is missing, so the daily refresh cannot start")
+    problem = None
+    try:
+        report = read_json(state / "report.json")
+    except (OSError, ValueError) as exc:
+        report, problem = None, f"cannot read {state / 'report.json'}: {exc}"   # the refresh below rewrites it
     shown = state / "shown"
     message = None
     if isinstance(report, dict) and report.get("outdated") and \
@@ -197,19 +223,21 @@ def hook() -> int:
     started = state / "started"
     if (started.read_text().strip() if started.exists() else "") != today():
         write_text(started, today())
-        guard = Path(__file__).with_name("procguard.py")
-        if guard.exists():
-            argv = [sys.executable, "-I", str(guard), "--detached", "--timeout", str(REFRESH_TIMEOUT),
-                    "--", sys.executable, "-I", str(Path(__file__).resolve()), "--refresh"]
-            # procguard: exempt - the watchdog itself is started here; it leads its own group and caps the check
-            subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+        argv = [sys.executable, "-I", str(guard), "--detached", "--timeout", str(REFRESH_TIMEOUT),
+                "--", sys.executable, "-I", str(Path(__file__).resolve()), "--refresh"]
+        # procguard: exempt - the watchdog itself is started here; it leads its own group and caps the check
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    if problem:
+        _fail.report(HOOK, problem)
     if message:
         print(json.dumps({"systemMessage": message}))
     return 0
 
 
 def main(argv: list[str]) -> int:
+    if os.environ.get("CLAUDE_HOOKS_PROBE") == "1":
+        return 0    # a test probe session: no notice, and no network refresh per probe
     try:
         if argv[:1] == ["--refresh"]:
             return refresh()
@@ -222,8 +250,8 @@ def main(argv: list[str]) -> int:
                     print(f"{key.replace('_', ' ')}: {', '.join(report[key])}")
             return 0
         return hook()
-    except Exception:  # fail open: an update notice must never block a session
-        return 0
+    except Exception as exc:  # an update notice never blocks a session, and a failure of it is never silent
+        _fail.report(HOOK, exc)
 
 
 if __name__ == "__main__":

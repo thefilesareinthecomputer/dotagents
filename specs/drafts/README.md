@@ -6,4 +6,4 @@ Drafts are laid out one subfolder per target harness, mirroring `specs/`. A draf
 
 | Harness | Draft | Gate | Spec |
 |---|---|---|---|
-| `claude-code/` | `decision-hook/` | its judgment clears recall 0.80 and the base-rate false-escalation budget on the held-out fifth of the user's real labels | `tasks/SPEC-DECISION-HOOK.md` |
+| `claude-code/` | `decision-hook/` | its judgment clears recall 0.80 and the base-rate false-escalation budget on the held-out fifth of the user's real labels | `tasks/backlog/SPEC-DECISION-HOOK.md` |

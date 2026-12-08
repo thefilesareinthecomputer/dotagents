@@ -15,6 +15,8 @@ REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
 HOOK="${HOOK_UNDER_TEST:-$(python3 "$REPO/tests/hook_stage.py" --into "$stage" ask-clipboard-reads.sh)}"
 [ -f "$HOOK" ] || { echo "FATAL: hook not found at $HOOK"; exit 2; }
+mkdir -p "$stage/home"; export HOME="$stage/home" XDG_STATE_HOME="$stage/state"   # a hook failure log never reaches the real one
+. "$(dirname "${BASH_SOURCE[0]}")/hook-fail-lib.sh"
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq required"; exit 2; }
 
 pass=0; fail=0
@@ -22,7 +24,7 @@ pass=0; fail=0
 # outcome(): the permissionDecision, or "silent" when the hook says nothing.
 outcome() {
   local out
-  out="$(printf '%s' "$1" | bash "$HOOK" 2>/dev/null)"
+  out="$(printf '%s' "$1" | hook_stdout)"
   [ -z "$out" ] && { echo "silent"; return; }
   printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // "?"' 2>/dev/null
 }
@@ -57,7 +59,11 @@ check silent "word-clipboard"       "$(bash_payload 'echo copied to the system c
 check silent "plain-command"        "$(bash_payload 'ls -la')"
 check silent "pbpastel-substring"   "$(bash_payload 'echo pbpastel')"
 check silent "read-tool"            "$(jq -cn '{tool_name:"Read",tool_input:{file_path:"/tmp/pbpaste.txt"}}')"
-check silent "garbage-input"        "not json"
+
+# ---- error paths: the guard blocks (exit 2 plus the stderr line) and logs ---------
+fail_init
+guard_error_paths "$(bash_payload 'pbpaste')"
+fail_done
 
 echo "ask-clipboard-reads: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

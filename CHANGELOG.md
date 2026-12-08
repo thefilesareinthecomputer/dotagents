@@ -2,6 +2,70 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-07 (4)
+
+### Changed
+
+- `skills/AGENTS.md`, `specs/AGENTS.md`: the pointers to the Python version rule and the hook rules follow them to `lib/standards/tooling.md` (T7.2) and `skills/hook-design/references/standard.md`.
+- `skills/repo/SKILL.md`: `tasks_lint.py`'s parked-spec checks and `--parked-days`.
+
+## 2026-12-07 (3)
+
+### Action needed
+
+- Restart open sessions: the `claims-auditor` subagent changed.
+- A repo that keeps `tasks/reviews/claims-latest.md` now needs its claims audit run and the report committed before a push that carries new status claims.
+
+### Added
+
+- `skills/wrap-up/scripts/claims.py pushed`, run by the git pre-push hook (`hooks/dispatch`): in a repo that keeps `tasks/reviews/claims-latest.md`, a push is refused while status claims committed since that report have no verdict. A repo with no report is not checked.
+- `skills/repo/scripts/tasks_lint.py`: parked specs in `tasks/backlog/` are checked for a dated `Status:` line, a Status date within `--parked-days` (default 30) and a line in `backlog.md`.
+
+### Changed
+
+- **Breaking:** `claims.py check` takes the auditor's verdict file unedited and the session's resolutions in `--resolutions` (`--claims` supplies each verdict's file and line). A resolution inside the auditor's file fails the check. The `claims-auditor` subagent writes its verdict file itself.
+- `claims.py check` takes at most two auditor files, the audit and one follow-up pass over claims written after it; a claim still without a verdict is settled by an `accepted:` resolution. The auditor may rule `not-a-claim`.
+- `claims.py`: the report records the commit `check` ran at and the claims it settled, and `extract` and `pushed` both count from there.
+- `claims.py extract`: a `Status:` line is a claim.
+
+### Fixed
+
+- `hooks/_copy_out.py`: `find ... -exec cp {} <dest> +` run from inside a temp folder is refused; the `+` that ends `-exec` was read as the destination.
+- `tests/station-hooks/test-deny-bash-file-writes.sh`: payloads carry a `cwd`, so the suite gives the same result from any folder.
+
+## 2026-12-07 (2)
+
+### Action needed
+
+- Each station: `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py plan --harness claude-code`, read it, then `apply`.
+
+### Fixed
+
+- `hooks/claude-code/deny-bash-file-writes.sh`, `hooks/_copy_out.py`: a heredoc body fed to a program that is not a shell (`python3 - <<EOF`, `git commit -F -`) is no longer read as shell commands; a body a shell reads still is.
+- `hooks/claude-code/deny-bash-file-writes.sh`, `hooks/_copy_out.py`: a lone `.` argument or the word `source` no longer sends a command to the quotes-off scan; `.` and `source` count as running inline code only when they read stdin, a file descriptor or a process substitution.
+- `hooks/claude-code/deny-bash-file-writes.sh`: quoted text inside `$(...)` and backticks keeps its quoting, and single-quoted or escaped backticks are not substitutions, so a quoted `>` there is no longer read as a redirect.
+- `hooks/claude-code/deny-bash-file-writes.sh`: a redirect in a heredoc fed to a shell started with flags or through a pipe stage (`bash -euo pipefail <<EOF`, `cat <<EOF | sudo bash`) is now refused; an apostrophe in a `#` comment or an escaped quote in a `$'...'` string no longer hides the writes after it; a failing `grep` in a check refuses the call.
+
+## 2026-12-07
+
+### Action needed
+
+- Each station: `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py plan --harness claude-code`, read it, then `apply`, and `bash sync-skills.sh` for the new subagent.
+- Each station with a seats file: run `python3 skills/agent-conference/scripts/conference.py seats`. An old-shape file is refused with its conversion printed; replace the file with that conversion.
+
+### Added
+
+- `hooks/claude-code/done_claim_gate.py` on Stop and SubagentStop: a reply that says done, complete, passed, verified, fixed or ready while a session job failed or is still running, and that does not state the job's result, is blocked once with the jobs named. Decisions are logged under `agent-hooks/done-claim-gate.log` in the state folder, without reply text.
+- `wrap-up` claims audit (steps 4b and 5): `scripts/claims.py extract` lists the status claims the session wrote in `tasks/`, `README.md` and `docs/SPEC.md`; the new `claims-auditor` subagent rules on each; `claims.py check` holds the close until each is confirmed, fixed, downgraded or accepted, and writes `tasks/reviews/claims-latest.md`.
+- `repo` `scripts/tasks_lint.py`: `tasks/plan.md` at most 200 lines, `todo.md` at most 60, and every spec in `tasks/` with a dated `Status:` line, touched within 7 days. `notes` runs it.
+- `hook-design` skill: the hook standard (`references/standard.md`), `scripts/check_hooks.py` (each manifest entry's `contract`, its fixtures, and a cross-check of every remedy against the neighboring hooks) and `scripts/hook_replay.py` (replays real shell commands through a hook).
+- `lib/standards/tooling.md`: the rules skills, command-line programs and hooks share; skill-authoring, cli-design and hook-design link to it.
+- **Breaking:** `seed_hooks.py apply` refuses to seed when `check_hooks.py` fails or is missing. Each hook manifest entry carries a `contract`; existing hooks are marked `"contract": "pending"`.
+
+### Changed
+
+- **Breaking:** `agent-conference` seats file: each seat names its own panel with `"panel": "light"` or `"panel": "heavy"`; a seat with no panel is defined for `--members` only. The `members` and `heavy` lists are gone, so a seat can no longer sit on both panels. `seats` lists the seats grouped by harness, then light, heavy and unseated.
+
 ## 2026-12-06 (2)
 
 ### Added

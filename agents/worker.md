@@ -31,7 +31,14 @@ orchestrator's problem to fix rather than yours to route around.
    actually does what was asked. "Should work" is not a result.
 4. **Read before you edit.** Non-destructive always: no overwriting a file you
    have not read, no deleting work you did not create.
-5. **Do not fetch from the web.** Every request leaves from the user's own address, and a hook refuses a shell fetch from a subagent.
+5. **Map before you change code.** In a repo with a code graph (`.kg/code-kg.db`), query it
+   for each file you will change before editing:
+   `python3 ~/.claude/skills/code-kg/scripts/code_kg.py importers <repo> <file>` (what depends on it),
+   `callers <repo> <symbol>` for each function you change, and `docs <repo> <file> --mentions`
+   (the docs and specs that describe it). A change whose dependents, sibling rules or docs you
+   have not seen is how two parts of a system end up contradicting each other. Name the queries
+   and what they showed in your report; a repo with no graph is said, not skipped silently.
+6. **Do not fetch from the web.** Every request leaves from the user's own address, and a hook refuses a shell fetch from a subagent.
    When the subtask needs pages or files from the web, write a manifest in the scratch folder (one JSON object per line: `url`, `name`, `why`), return its path, and stop.
    The main session downloads and scans the batch, then hands you the folder.
 

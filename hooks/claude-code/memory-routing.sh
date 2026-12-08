@@ -16,12 +16,18 @@
 # no permissionDecision, so the normal permission flow decides; an "allow"
 # would skip the prompt.
 #
-# Fail-open: missing jq / bad payload / non-memory path → no output.
+# A non-memory path exits 0 in silence. This hook can deny (the cap), so it is a guard:
+# a missing jq, an unparseable payload or a config projects folder it cannot enter blocks
+# the call with exit 2 and a stderr line (see _require.sh).
 
 set -u
-command -v jq >/dev/null 2>&1 || exit 0
+HOOK_KIND=guard
+. "$(dirname "$0")/_require.sh" 2>/dev/null || { echo "blocked: ${0##*/} could not check this call (_require.sh is missing), so it refuses it rather than let it through unchecked. Next step: fix the hook, or the user switches it off in the harness's hook settings until it is fixed; never retry the call another way." >&2; exit 2; }
+require_deps jq
 
-file="$(cat | jq -r '.tool_input.file_path // empty' 2>/dev/null)"
+input="$(cat)"
+[ -n "$input" ] || hook_fail "the payload is empty"
+file="$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty' 2>/dev/null)" || hook_fail "jq could not parse the payload"
 
 # Memory files only: <config dir>/projects/<slug>/memory/<name>.md, anchored on the
 # harness config dir so a repo folder with the same layout is never mistaken for
@@ -31,7 +37,13 @@ file="$(cat | jq -r '.tool_input.file_path // empty' 2>/dev/null)"
 case "$file" in */projects/*/memory/*.md) ;; *) exit 0 ;; esac
 memdir="${file%/*}"
 [ "${memdir##*/}" = memory ] || exit 0
-projects="$(cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" 2>/dev/null && pwd -P)" || exit 0
+projdir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
+# No projects folder means no path can be a memory path: not applicable. One that exists
+# but cannot be entered is an error.
+[ -e "$projdir" ] || [ -L "$projdir" ] || exit 0
+projects="$(cd "$projdir" 2>/dev/null && pwd -P)" || hook_fail "the config projects folder cannot be entered"
+# A project folder that does not exist cannot sit directly under the config projects folder
+# (which exists, entered above), so such a path is not a memory path: not applicable.
 slugdir="$(cd "${memdir%/*}" 2>/dev/null && pwd -P)" || exit 0
 [ "${slugdir%/*}" = "$projects" ] || exit 0
 # MEMORY.md is the index, not a belief; and an existing file is already routed.
@@ -48,7 +60,7 @@ after=$((count + 1))
 
 if [ "$after" -ge 101 ]; then
   reason="MEMORY CAP: this folder already holds $count memories and the cap is 100. A fully new memory needs a slot: propose a stale, duplicate or rule-covered memory for removal or merge (the /reflect prune does this) and wait for the user's approval before deleting anything, then write. Extending an existing memory is always allowed, and is usually the better home."
-  jq -n --arg r "$reason" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+  jq -n --arg r "$reason" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}' || hook_fail "jq could not write the deny answer"
   exit 0
 fi
 
@@ -83,4 +95,4 @@ elif [ "$after" -ge 50 ]; then
 MEMORY COUNT: this write makes $after. Time for a hygiene check - run the /reflect prune and look for stale, duplicate or rule-covered memories. $hygiene"
 fi
 
-jq -n --arg m "$msg" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $m}}'
+jq -n --arg m "$msg" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $m}}' || hook_fail "jq could not write the nudge"

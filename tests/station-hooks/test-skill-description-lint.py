@@ -6,13 +6,16 @@ Run: python3 tests/station-hooks/test-skill-description-lint.py
 
 Contract: a SKILL.md whose description breaks the cap or the colon rule exits 2
 with the reason on stderr; a clean SKILL.md, any other file, and fixture paths
-exit 0; a missing checker or unreadable payload fails OPEN (exit 0).
+exit 0; a failure of the hook itself (a missing checker, unreadable payload, a crash) never
+blocks: exit 0 with a systemMessage naming the hook, and a log entry.
 """
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,11 +29,20 @@ HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("skill_description_l
 CHECKER = Path(__file__).resolve().parents[2] / "skills" / "skill-authoring" / "scripts" / "check_descriptions.py"
 
 
-def run(file_path: str, checker: Path | None = CHECKER, raw: str | None = None) -> tuple[int, str]:
-    env = dict(os.environ)
+XDG = tempfile.mkdtemp(prefix="sdl-xdg-")     # the hook failure log lands here, never in the real state folder
+atexit.register(shutil.rmtree, XDG, True)
+
+
+def run_full(file_path: str, checker: Path | None = CHECKER, raw: str | None = None):
+    env = dict(os.environ, XDG_STATE_HOME=XDG)
     env["SKILL_DESCRIPTION_CHECKER"] = str(checker) if checker else "/nonexistent/check_descriptions.py"
     payload = raw if raw is not None else json.dumps({"tool_name": "Edit", "tool_input": {"file_path": file_path}})
-    p = subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True, text=True, env=env, timeout=30)
+    return subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True, text=True, env=env,
+                          timeout=30)
+
+
+def run(file_path: str, checker: Path | None = CHECKER, raw: str | None = None) -> tuple[int, str]:
+    p = run_full(file_path, checker, raw)
     return p.returncode, p.stderr
 
 
@@ -95,13 +107,24 @@ class SkillDescriptionLintTest(unittest.TestCase):
         code, _ = run(str(self.write(skill("x" * 900), where=where)))
         self.assertEqual(code, 0)
 
-    def test_missing_checker_fails_open(self):
-        code, _ = run(str(self.write(skill("x" * 900))), checker=None)
-        self.assertEqual(code, 0)
+    def assert_reported(self, p, detail):
+        self.assertEqual(p.returncode, 0, p.stderr)
+        message = json.loads(p.stdout)["systemMessage"]
+        self.assertIn("skill_description_lint.py failed", message)
+        self.assertIn(detail, message)
+        self.assertIn('"hook": "skill_description_lint.py"', (Path(XDG) / "agent-hooks" / "failures.log").read_text())
 
-    def test_garbage_payload_fails_open(self):
-        code, _ = run("", raw="not json")
-        self.assertEqual(code, 0)
+    def test_missing_checker_is_reported_not_skipped(self):
+        path = self.write(skill("x" * 900))
+        self.assert_reported(run_full(str(path), checker=None), "the description checker")
+
+    def test_garbage_payload_is_reported(self):
+        self.assert_reported(run_full("", raw="not json"), "hook input is not JSON")
+
+    def test_a_crash_in_the_checker_is_reported(self):
+        broken = Path(self.tmp.name) / "broken_checker.py"
+        broken.write_text("raise RuntimeError('checker broke')\n")
+        self.assert_reported(run_full(str(self.write(skill("fine"))), checker=broken), "RuntimeError: checker broke")
 
 
 if __name__ == "__main__":

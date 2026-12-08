@@ -28,9 +28,11 @@ outside it:
                  allowed, read beside this hook and never committed with it.
 
 Exit 2 blocks the call and feeds stderr back to the model.
-Any internal error allows the write and says so, rather than bricking
-every edit in every repo.
+Any internal error (unreadable input, an unreadable sidecar or ancestor folder) refuses the
+write through _fail.block and names the hook, since a guard that cannot check must not let the
+write through.
 """
+import importlib.util
 import json
 import os
 import re
@@ -63,13 +65,28 @@ if len(sys.argv) >= 3 and sys.argv[1] == "--paths-file":
 EDIT_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 
 
+def fail_helper():
+    """The shared failure helper, loaded from this folder; a hook that cannot load it still refuses."""
+    try:
+        spec = importlib.util.spec_from_file_location("_fail", Path(__file__).with_name("_fail.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as exc:
+        print(f"blocked: reject_published_copy_edits.py could not load _fail.py ({type(exc).__name__}), so it "
+              "refuses this call rather than let it through unchecked. Next step: restore _fail.py beside the "
+              "hook, or the user switches the hook off in the harness's hook settings until it is fixed.",
+              file=sys.stderr)
+        sys.exit(2)
+
+
 def station_fragments():
     """Path fragments from the sidecar. Missing file means no station entries,
     which is the correct state on a machine that publishes nothing."""
     try:
         lines = PATHS_FILE.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return []
+    except FileNotFoundError:
+        return []                  # the sidecar is optional; any other failure to read it is an error
     out = []
     for line in lines:
         entry = line.strip()
@@ -82,17 +99,10 @@ def marked_ancestor(posix):
     """The nearest ancestor directory carrying a publisher marker, or None.
     The target itself is not considered: a marker file is not published by the
     tool that writes it."""
-    try:
-        parents = list(Path(posix).parents)
-    except Exception:
-        return None
-    for parent in parents:
+    for parent in Path(posix).parents:
         for marker in MARKERS:
-            try:
-                if (parent / marker).exists():
-                    return parent
-            except OSError:
-                continue
+            if (parent / marker).exists():     # an unreadable ancestor raises: the guard reports it
+                return parent
     return None
 
 
@@ -126,18 +136,14 @@ def target_paths(payload):
 
 
 def main():
-    try:
-        payload = json.load(sys.stdin)
-    except Exception:
-        return 0
+    payload = json.load(sys.stdin)
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
     if payload.get("tool_name") not in EDIT_TOOLS:
         return 0
 
     for raw in target_paths(payload):
-        try:
-            path = os.path.realpath(os.path.expanduser(raw))
-        except Exception:
-            path = raw
+        path = os.path.realpath(os.path.expanduser(raw))
         posix = path.replace(os.sep, "/")
         found = verdict(posix)
         if found is None:
@@ -168,6 +174,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception as exc:  # never brick editing on a bug in this hook
-        sys.stderr.write(f"reject_published_copy_edits: internal error: {exc}\n")
-        sys.exit(0)
+    except Exception as exc:  # an error of its own refuses the edit
+        fail_helper().block("reject_published_copy_edits.py", exc)

@@ -6,11 +6,13 @@ Run: python3 tests/station-hooks/test-warn-cross-repo-git.py
 
 Contract: advisory only, never a permission decision, exit 0 on every path. A git commit or push
 whose target repo differs from the home repo (AGENT_HOME_REPO, else CLAUDE_PROJECT_DIR, else the
-payload cwd) prints one warning naming the target; everything else is silent.
+payload cwd) prints one warning naming the target; everything else is silent. An error of its own
+(garbage input, a missing companion file, git that cannot run) shows a systemMessage that names the hook.
 """
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook as stage_hook  # noqa: E402
 
 TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("warn_cross_repo_git.py"))
+STATE = tempfile.TemporaryDirectory()          # the failure log goes here, never to the real state folder
+ENV = dict(os.environ, XDG_STATE_HOME=STATE.name)
 
 
 def init_repo(path: Path) -> Path:
@@ -32,12 +36,13 @@ def init_repo(path: Path) -> Path:
 class TestWarnCrossRepoGit(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="xrepo-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = init_repo(self.tmp / "home")
         self.other = init_repo(self.tmp / "other")
         (self.home / "sub").mkdir()
 
     def run_hook(self, command, cwd=None, project=None, pin=None, tool="Bash"):
-        env = {k: v for k, v in os.environ.items() if k not in ("AGENT_HOME_REPO", "CLAUDE_PROJECT_DIR")}
+        env = {k: v for k, v in ENV.items() if k not in ("AGENT_HOME_REPO", "CLAUDE_PROJECT_DIR")}
         env["CLAUDE_PROJECT_DIR"] = str(project or self.home)
         if pin:
             env["AGENT_HOME_REPO"] = str(pin)
@@ -109,6 +114,48 @@ class TestWarnCrossRepoGit(unittest.TestCase):
         plain = self.tmp / "plain"
         plain.mkdir()
         self.assertIsNone(self.run_hook(f"git -C {plain} commit -m x"))
+
+    def raw(self, text, target=TARGET, **env):
+        r = subprocess.run([sys.executable, str(target)], input=text, capture_output=True, text=True,
+                           env=dict(ENV, CLAUDE_PROJECT_DIR=str(self.home), **env), timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def assertReported(self, out, detail):
+        """An error shows a systemMessage that names the hook, and exits 0."""
+        message = json.loads(out)["systemMessage"]
+        self.assertIn("warn_cross_repo_git.py failed and did not do its job", message)
+        self.assertIn(detail, message)
+
+    def commit(self, command="git commit -m x"):
+        return json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                           "tool_input": {"command": command}, "cwd": str(self.home)})
+
+    def test_garbage_input_is_reported(self):
+        for raw, detail in (("not json", "JSONDecodeError"), ("", "JSONDecodeError"),
+                            ("[]", "stdin is not a JSON object")):
+            with self.subTest(raw=raw):
+                self.assertReported(self.raw(raw), detail)
+
+    def test_a_missing_companion_module_is_reported(self):
+        alone = self.tmp / "alone"
+        alone.mkdir()
+        shutil.copy(TARGET, alone / TARGET.name)
+        shutil.copy(TARGET.with_name("_fail.py"), alone / "_fail.py")
+        self.assertReported(self.raw(self.commit(), target=alone / TARGET.name), "FileNotFoundError")
+
+    def test_git_that_cannot_run_is_reported(self):
+        empty_path = self.tmp / "nogit"
+        empty_path.mkdir()
+        self.assertReported(self.raw(self.commit(), PATH=str(empty_path)), "FileNotFoundError")
+
+    def test_a_missing_failure_helper_is_still_shown(self):
+        alone = self.tmp / "nohelper"
+        alone.mkdir()
+        shutil.copy(TARGET, alone / TARGET.name)
+        message = json.loads(self.raw("not json", target=alone / TARGET.name))["systemMessage"]
+        self.assertIn("warn_cross_repo_git.py failed", message)
+        self.assertIn("could not load _fail.py", message)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 # The command-line standard
 
 Rules for a command-line program that people and other programs can both rely on.
+The rules every kind of tooling shares (never fail open or silent, refusals with a working remedy, no unbounded loops, one truth, verified against reality) are in `../../../lib/standards/tooling.md`; the sections below are how they apply to a command line, and add what is particular to one.
 Each rule carries a tag for how well it is supported; `sources.md` has the documents and dates.
 
 | Tag | Meaning |

@@ -7,6 +7,7 @@ Run: python3 tests/station-hooks/test-reject-bad-commit-message.py
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook as stage_hook  # noqa: E402
 
 HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("reject_bad_commit_message.py"))
+STATE = tempfile.TemporaryDirectory()          # the failure log goes here, never to the real state folder
+ENV = dict(os.environ, XDG_STATE_HOME=STATE.name)
 spec = importlib.util.spec_from_file_location("reject_bad_commit_message", HOOK)
 hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
@@ -25,9 +28,14 @@ BAD = "agent-conference library mode, guard-rm, sanitize and chair items"
 GOOD = "agent-conference library mode, guard-rm and chair items"
 
 
+def run_raw(raw: str, hook: Path = HOOK, workdir: str = None) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(hook)], input=raw, capture_output=True, text=True, timeout=30,
+                          env=ENV, cwd=workdir)
+
+
 def run(command: str, cwd: str = None) -> subprocess.CompletedProcess:
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd or tempfile.gettempdir()})
-    return subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True, text=True, timeout=30)
+    return run_raw(payload)
 
 
 class MessageOf(unittest.TestCase):
@@ -107,6 +115,61 @@ class Script(unittest.TestCase):
     def test_a_git_commit_still_blocks_as_before(self):
         self.assertEqual(run(f'git commit -m "{BAD}"').returncode, 2)
         self.assertEqual(run(f'git commit -m "{GOOD}"').returncode, 0)
+
+
+class ErrorPaths(unittest.TestCase):
+    """A guard that cannot do its check blocks the call and names itself."""
+
+    COMMIT = json.dumps({"tool_name": "Bash", "tool_input": {"command": f'git commit -m "{GOOD}"'}})
+
+    def assertBlocked(self, r, detail):
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("blocked: reject_bad_commit_message.py could not check this call", r.stderr)
+        self.assertIn(detail, r.stderr)
+
+    def test_garbage_input_blocks(self):
+        self.assertBlocked(run_raw("not json"), "JSONDecodeError")
+
+    def test_a_payload_that_is_not_an_object_blocks(self):
+        self.assertBlocked(run_raw("[]"), "stdin is not a JSON object")
+
+    def test_a_command_that_is_not_text_blocks(self):
+        raw = json.dumps({"tool_name": "Bash", "tool_input": {"command": 5}})
+        self.assertBlocked(run_raw(raw), "tool_input.command is not text")
+
+    def test_a_missing_companion_module_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / HOOK.name
+            shutil.copy(HOOK, alone)
+            shutil.copy(HOOK.with_name("_fail.py"), alone.with_name("_fail.py"))
+            self.assertBlocked(run_raw(self.COMMIT, hook=alone), "FileNotFoundError")
+
+    def test_detectors_that_did_not_load_block(self):
+        with tempfile.TemporaryDirectory() as folder:       # no skills folder beside it: no sanitize engine
+            for name in (HOOK.name, "_fail.py", "reject_identifiers.py"):
+                shutil.copy(HOOK.with_name(name), Path(folder) / name)
+            self.assertBlocked(run_raw(self.COMMIT, hook=Path(folder) / HOOK.name),
+                               "the sanitize detectors did not load")
+
+    def test_an_unreadable_projects_folder_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            projects = Path(folder) / "PROJECTS"
+            projects.mkdir()
+            projects.chmod(0)
+            try:
+                if os.access(projects, os.R_OK):
+                    self.skipTest("this account reads a mode 000 folder")
+                self.assertBlocked(run_raw(self.COMMIT, workdir=folder), "PermissionError")
+            finally:
+                projects.chmod(0o700)
+
+    def test_a_missing_failure_helper_still_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / HOOK.name
+            shutil.copy(HOOK, alone)
+            r = run_raw("not json", hook=alone)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("blocked: reject_bad_commit_message.py could not load _fail.py", r.stderr)
 
 
 if __name__ == "__main__":

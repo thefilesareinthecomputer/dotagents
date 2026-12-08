@@ -8,6 +8,7 @@ Run: python3 tests/station-hooks/test-reject-words.py
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,14 +48,30 @@ class Loading(unittest.TestCase):
     def test_skips_a_category_without_a_word_list(self):
         self.assertEqual([c[0] for c in self.cats], ["filler", "plain"])
 
-    def test_missing_or_garbage_list_loads_nothing(self):
-        self.assertEqual(rw.load_categories(Path(self.tmp.name) / "none.json"), [])
+    def test_a_missing_or_garbage_list_raises(self):
+        with self.assertRaises(FileNotFoundError):
+            rw.load_categories(Path(self.tmp.name) / "none.json")
         self.path.write_text("{{ not json")
-        self.assertEqual(rw.load_categories(self.path), [])
+        with self.assertRaises(ValueError):
+            rw.load_categories(self.path)
 
-    def test_a_list_that_is_not_an_object_loads_nothing(self):
+    def test_a_list_that_is_not_an_object_raises(self):
         self.path.write_text('["frobnicate"]')
-        self.assertEqual(rw.load_categories(self.path), [])
+        with self.assertRaisesRegex(ValueError, "is not a JSON object"):
+            rw.load_categories(self.path)
+        with self.assertRaisesRegex(ValueError, "is not a JSON object"):
+            rw.exempt_tags(self.path)
+
+    def test_a_malformed_exempt_entry_raises_and_an_absent_one_means_no_tags(self):
+        self.path.write_text('{"exempt": ["verbatim"]}')
+        with self.assertRaisesRegex(ValueError, "exempt entry is not an object"):
+            rw.exempt_tags(self.path)
+        self.path.write_text('{"exempt": {"tags": "verbatim"}}')
+        with self.assertRaisesRegex(ValueError, "exempt tags are not a list"):
+            rw.exempt_tags(self.path)
+        self.path.write_text('{"exempt": {}}')
+        self.assertEqual(rw.exempt_tags(self.path), ())
+        self.path.write_text('{}')
         self.assertEqual(rw.exempt_tags(self.path), ())
 
     def test_counts_words_and_phrases_by_category(self):
@@ -97,11 +114,24 @@ class Hook(unittest.TestCase):
     def run_hook(self, tool_input, session="s1", env=None):
         payload = {"session_id": session, "tool_name": "Write", "tool_input": tool_input}
         out = subprocess.run(
-            ["python3", str(HOOK)], input=json.dumps(payload),
+            [sys.executable, str(HOOK)], input=json.dumps(payload),
             capture_output=True, text=True, env=env or self.env, timeout=10,
         )
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout) if out.stdout.strip() else None
+
+    def run_raw(self, raw, env=None, hook=HOOK):
+        return subprocess.run([sys.executable, str(hook)], input=raw, capture_output=True, text=True,
+                              env=env or self.env, timeout=10)
+
+    def assertBlocked(self, out, detail):
+        self.assertEqual((out.returncode, out.stdout), (2, ""), out.stderr)
+        self.assertIn("blocked: reject_words.py could not check this call", out.stderr)
+        self.assertIn(detail, out.stderr)
+
+    def blocked_write(self, tool_input, detail, env=None):
+        raw = json.dumps({"session_id": "s1", "tool_name": "Write", "tool_input": tool_input})
+        self.assertBlocked(self.run_raw(raw, env=env), detail)
 
     def doc(self, name="doc.md"):
         return str(self.root / name)
@@ -174,12 +204,43 @@ class Hook(unittest.TestCase):
         self.assertEqual(rw.frontmatter_tags("---\ntags:\n---\n"), set())
         self.assertEqual(rw.frontmatter_tags("no frontmatter"), set())
 
-    def test_missing_list_and_garbage_payload_fail_open(self):
+    def test_a_missing_list_blocks_a_doc_write_but_not_a_code_write(self):
         env = dict(self.env, REJECT_WORDS_FILE=str(self.root / "missing.json"))
-        self.assertIsNone(self.run_hook({"file_path": self.doc(), "content": "frobnicate"}, env=env))
-        out = subprocess.run(["python3", str(HOOK)], input="not json",
-                             capture_output=True, text=True, env=self.env, timeout=10)
-        self.assertEqual((out.returncode, out.stdout), (0, ""))
+        self.blocked_write({"file_path": self.doc(), "content": "frobnicate"}, "FileNotFoundError", env=env)
+        self.assertIsNone(self.run_hook({"file_path": self.doc("a.py"), "content": "frobnicate"}, env=env))
+
+    def test_an_unreadable_or_garbage_list_blocks(self):
+        for name, content, detail in (("dir", None, "IsADirectoryError"), ("garbage.json", "{{ not json", "JSONDecodeError"),
+                                      ("array.json", '["x"]', "is not a JSON object"),
+                                      ("empty.json", "{}", "holds no category with words")):
+            with self.subTest(name=name):
+                lst = self.root / name
+                lst.mkdir() if content is None else lst.write_text(content)
+                env = dict(self.env, REJECT_WORDS_FILE=str(lst))
+                self.blocked_write({"file_path": self.doc(), "content": "frobnicate"}, detail, env=env)
+
+    def test_garbage_payloads_block(self):
+        self.assertBlocked(self.run_raw("not json"), "JSONDecodeError")
+        self.assertBlocked(self.run_raw(""), "JSONDecodeError")
+        self.assertBlocked(self.run_raw("[]"), "stdin is not a JSON object")
+
+    def test_an_unreadable_target_file_blocks(self):
+        path = self.root / "locked.md"
+        path.write_text("text\n")
+        path.chmod(0)
+        try:
+            if os.access(path, os.R_OK):
+                self.skipTest("this account reads a mode 000 file")
+            self.blocked_write({"file_path": str(path), "content": "frobnicate"}, "PermissionError")
+        finally:
+            path.chmod(0o600)
+
+    def test_a_missing_failure_helper_still_blocks(self):
+        alone = self.root / HOOK.name
+        shutil.copy(HOOK, alone)
+        out = self.run_raw("not json", hook=alone)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("blocked: reject_words.py could not load _fail.py", out.stderr)
 
     def test_state_writes_never_follow_a_symlink(self):
         target = self.root / "target.json"
@@ -188,7 +249,7 @@ class Hook(unittest.TestCase):
         sdir.mkdir(parents=True)
         (sdir / "s1").symlink_to(target)
         ti = {"file_path": self.doc(), "content": "frobnicate"}
-        self.assertIsNone(self.run_hook(ti))
+        self.blocked_write(ti, "NotADirectoryError")      # a planted link where the folder belongs: refused, not followed
         (sdir / "s1").unlink()
         (sdir / "s1").mkdir()
         digest = __import__("hashlib").sha256(f"{self.doc()}\0frobnicate".encode()).hexdigest()
@@ -197,18 +258,24 @@ class Hook(unittest.TestCase):
         self.run_hook(ti)
         self.assertEqual(target.read_text(), '{"keep": true}\n')
 
-    def test_unwritable_state_dir_allows(self):
+    def test_unwritable_state_dir_blocks(self):
         blocker = self.root / "not-a-dir"
         blocker.write_text("")
         env = dict(self.env, XDG_STATE_HOME=str(blocker))
-        self.assertIsNone(self.run_hook({"file_path": self.doc(), "content": "frobnicate"}, env=env))
+        raw = json.dumps({"session_id": "s1", "tool_name": "Write",
+                          "tool_input": {"file_path": self.doc(), "content": "frobnicate"}})
+        out = self.run_raw(raw, env=env)
+        self.assertEqual((out.returncode, out.stdout), (2, ""), out.stderr)
+        self.assertIn("blocked: reject_words.py", out.stderr)    # the failure log cannot be written there either
+        self.assertIn("NotADirectoryError", out.stderr)
 
-    def test_malformed_but_valid_json_fails_open(self):
+    def test_malformed_but_valid_json_blocks(self):
         for payload in ({"tool_input": "x"}, {"tool_input": {"file_path": self.doc(), "edits": ["x"]}},
                         {"session_id": 5, "tool_input": {"file_path": self.doc(), "content": 7}}):
-            out = subprocess.run(["python3", str(HOOK)], input=json.dumps(payload),
-                                 capture_output=True, text=True, env=self.env, timeout=10)
-            self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""), payload)
+            with self.subTest(payload=payload):
+                out = self.run_raw(json.dumps(payload))
+                self.assertEqual((out.returncode, out.stdout), (2, ""), out.stderr)
+                self.assertIn("blocked: reject_words.py could not check this call", out.stderr)
 
     def test_shipped_list_rejects_figurative_load_with_the_question(self):
         env = {k: v for k, v in self.env.items() if k != "REJECT_WORDS_FILE"}

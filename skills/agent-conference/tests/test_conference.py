@@ -847,10 +847,14 @@ class TestStages(Base):
         self.assertEqual(sorted(run["members"]), sorted(shipped))
 
     def test_the_seats_file_sets_the_panel_and_each_seat(self):
-        (self.tmp / "seats.json").write_text(json.dumps({
-            "members": ["alpha", "beta", "cursor", "glm-5-3-flash", "deepseek-v4-1-flash"],
-            "seats": {"alpha": {"harness": "claude", "model": "claude-test-a", "effort": "high", "max_tool_calls": 40},
-                      "beta": {"harness": "codex", "model": "codex-test-b", "effort": "medium"}}}))
+        (self.tmp / "seats.json").write_text(json.dumps({"seats": {
+            "alpha": {"harness": "claude", "model": "claude-test-a", "effort": "high", "max_tool_calls": 40,
+                      "panel": "light"},
+            "beta": {"harness": "codex", "model": "codex-test-b", "effort": "medium", "panel": "light"},
+            "cursor": {"harness": "cursor", "model": "grok-4.7", "panel": "light"},
+            "glm-5-3-flash": {"harness": "ollama", "model": "glm-5.3-flash:cloud", "panel": "light"},
+            "deepseek-v4-1-flash": {"harness": "ollama", "model": "deepseek-v4.1-flash:cloud", "panel": "light"},
+            "spare": {"harness": "claude", "model": "claude-test-spare"}}}))
         run = self.default_run(["alpha", "beta", "cursor", "glm-5-3-flash", "deepseek-v4-1-flash"], self.tmp / "out2")
         self.assertEqual(sorted(run["members"]), ["alpha", "beta", "cursor", "deepseek-v4-1-flash", "glm-5-3-flash"])
         got = {m: (run["members"][m]["model"], run["members"][m]["effort"]) for m in ("alpha", "beta")}
@@ -1512,11 +1516,14 @@ class TestPanelModesAndSizeGate(unittest.TestCase):
     both; --brainstorm is the lightning round; the size gate refuses a bundle before any member is
     called. In-process; no member runs."""
 
-    SEATS = {"members": ["opus", "sol"], "heavy": ["fable", "astra"],
-             "seats": {"opus": {"harness": "claude", "model": "claude-opus-5-5"},
-                       "sol": {"harness": "codex", "model": "gpt-6.2-sol"},
-                       "fable": {"harness": "claude", "model": "claude-fable-5-2"},
-                       "astra": {"harness": "codex", "model": "gpt-6.2-astra"}}}
+    SEATS = {"seats": {"opus": {"harness": "claude", "model": "claude-opus-5-5", "panel": "light"},
+                       "sol": {"harness": "codex", "model": "gpt-6.2-sol", "panel": "light"},
+                       "fable": {"harness": "claude", "model": "claude-fable-5-2", "panel": "heavy"},
+                       "astra": {"harness": "codex", "model": "gpt-6.2-astra", "panel": "heavy"}}}
+
+    def panels(self, **panel):
+        """SEATS with the named seats moved to another panel (None: no panel)."""
+        return {"seats": {n: {**s, "panel": panel.get(n, s["panel"])} for n, s in self.SEATS["seats"].items()}}
 
     def setUp(self):
         from unittest import mock
@@ -1535,6 +1542,21 @@ class TestPanelModesAndSizeGate(unittest.TestCase):
             setattr(a, k, v)
         return cf, cf.seats(a)[0]
 
+    def test_the_example_loads_and_the_listing_groups_by_harness_then_panel(self):
+        import contextlib
+        import io
+        example = json.loads((Path(__file__).resolve().parents[1] / "references" / "seats.example.json").read_text())
+        cf, light = self.members(example)
+        self.assertEqual(light, ["claude-opus-5-5", "gpt-6-2-sol", "grok-4-7", "glm-5-3-flash"])
+        self.assertEqual(cf.heavy_extra(), ["claude-fable-5-2", "mistral-large-4"])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cf.cmd_seats(argparse.Namespace(init=False))
+        rows = [line.split() for line in out.getvalue().splitlines() if line.startswith("  ")]
+        self.assertEqual([(r[0], r[1], r[2]) for r in rows], [
+            ("claude", "light", "claude-opus-5-5"), ("claude", "heavy", "claude-fable-5-2"),
+            ("codex", "light", "gpt-6-2-sol"), ("cursor", "light", "grok-4-7"), ("cursor", "-", "composer-2-5"),
+            ("ollama", "light", "glm-5-3-flash"), ("ollama", "heavy", "mistral-large-4")])
+
     def test_light_is_the_default_heavy_stands_alone_and_all_seats_both(self):
         for panel, want in ((None, ["opus", "sol"]), ("light", ["opus", "sol"]), ("heavy", ["fable", "astra"]),
                             ("all", ["opus", "sol", "fable", "astra"])):
@@ -1542,12 +1564,16 @@ class TestPanelModesAndSizeGate(unittest.TestCase):
                 self.assertEqual(self.members(self.SEATS, panel=panel)[1], want)
 
     def test_panel_refusals_name_the_fix(self):
+        old = {"members": ["opus", "sol"], "heavy": ["fable", "glm-5-3-flash", "nobody"],
+               "seats": {n: {k: v for k, v in s.items() if k != "panel"} for n, s in self.SEATS["seats"].items()}}
         for data, flags, want in (
-                (dict(self.SEATS, heavy=[]), {"panel": "heavy"}, "add a `heavy` list"),
-                (dict(self.SEATS, heavy=[]), {"panel": "all"}, "add a `heavy` list"),
+                (self.panels(fable=None, astra=None), {"panel": "heavy"}, "mark one or more seats heavy"),
+                (self.panels(fable=None, astra=None), {"panel": "all"}, "mark one or more seats heavy"),
                 (self.SEATS, {"panel": "all", "members": "opus,sol"}, "takes no panel flag"),
-                (dict(self.SEATS, heavy=["fable"]), {"panel": "heavy"}, "has 1 seat"),
-                (dict(self.SEATS, heavy=["opus"]), {}, "in both `members` and `heavy`")):
+                (self.panels(astra=None), {"panel": "heavy"}, "has 1 seat"),
+                (self.panels(opus="both"), {}, "`panel` must be light or heavy"),
+                (old, {}, '"glm-5-3-flash": {"harness": "ollama", "model": "glm-5.3-flash:cloud", "panel": "heavy"}'),
+                (old, {}, "leaves them out; add a seat for each by hand: nobody (heavy)")):
             with self.subTest(want=want):
                 # each case loads its own module (the seats file is cached per module), so the
                 # error class is checked by name
@@ -3963,9 +3989,9 @@ class TestLibraryMode(Base):
     def test_two_cursor_seats_may_sit_together(self):
         # each Cursor seat's sandbox reads only its own chats (agent-review's own_chats_only), so the
         # gate asks only for the harness's probe, as for any seat
-        (self.tmp / "seats.json").write_text(json.dumps({"members": ["neon", "carbon"], "seats": {
-            "neon": {"harness": "cursor", "model": "gemini-4-neon-high"},
-            "carbon": {"harness": "cursor", "model": "gemini-4-carbon-high"}}}))
+        (self.tmp / "seats.json").write_text(json.dumps({"seats": {
+            "neon": {"harness": "cursor", "model": "gemini-4-neon-high", "panel": "light"},
+            "carbon": {"harness": "cursor", "model": "gemini-4-carbon-high", "panel": "light"}}}))
         r = self.run_conference(extra=["--members", "neon,carbon", "--library"])
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertNotIn("chat store", r.stderr)
