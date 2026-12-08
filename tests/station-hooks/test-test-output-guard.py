@@ -11,8 +11,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -21,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook as stage_hook  # noqa: E402
 
 TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("test_output_guard.py"))
+STATE = tempfile.TemporaryDirectory()          # the failure log goes here, never to the real state folder
+ENV = dict(os.environ, XDG_STATE_HOME=STATE.name)
 
 spec = importlib.util.spec_from_file_location("test_output_guard", TARGET)
 guard = importlib.util.module_from_spec(spec)
@@ -31,7 +35,7 @@ def run_hook(command: str, tool: str = "Bash") -> subprocess.CompletedProcess:
     payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "session_id": "t",
                "tool_input": {"command": command}}
     return subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload),
-                          capture_output=True, text=True, timeout=10)
+                          capture_output=True, text=True, timeout=10, env=ENV)
 
 
 class TestOutputGuard(unittest.TestCase):
@@ -108,10 +112,54 @@ class TestOutputGuard(unittest.TestCase):
                 r = run_hook(command, tool)
                 self.assertEqual((r.returncode, r.stderr), (0, ""))
 
-    def test_bad_input_never_blocks_the_shell(self):
+
+class ErrorPaths(unittest.TestCase):
+    """A guard that cannot do its check blocks the call and names itself."""
+
+    def assertBlocked(self, r, detail):
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("blocked: test_output_guard.py could not check this call", r.stderr)
+        self.assertIn(detail, r.stderr)
+
+    def test_garbage_input_blocks(self):
         r = subprocess.run([sys.executable, str(TARGET)], input="not json", capture_output=True, text=True,
-                           timeout=10)
-        self.assertEqual(r.returncode, 0)
+                           timeout=10, env=ENV)
+        self.assertBlocked(r, "JSONDecodeError")
+
+    def test_a_payload_that_is_not_an_object_blocks(self):
+        r = subprocess.run([sys.executable, str(TARGET)], input="[]", capture_output=True, text=True,
+                           timeout=10, env=ENV)
+        self.assertBlocked(r, "stdin is not a JSON object")
+
+    def test_a_command_too_long_to_read_is_refused_with_its_reason_not_as_a_failure(self):
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "echo ok\n" * 5000}}
+        with tempfile.TemporaryDirectory() as state:
+            r = subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload), capture_output=True,
+                               text=True, timeout=10, env=dict(ENV, XDG_STATE_HOME=state))
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("command too long to check (over 32000 characters); split it into shorter commands",
+                          r.stderr)
+            self.assertNotIn("could not check this call", r.stderr)
+            self.assertFalse(Path(state, "agent-hooks").exists(), "a limit is not logged as a failure")
+
+    def test_a_missing_companion_module_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / TARGET.name
+            shutil.copy(TARGET, alone)
+            shutil.copy(TARGET.with_name("_fail.py"), alone.with_name("_fail.py"))
+            payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+            r = subprocess.run([sys.executable, str(alone)], input=json.dumps(payload), capture_output=True,
+                               text=True, timeout=10, env=ENV)
+        self.assertBlocked(r, "FileNotFoundError")
+
+    def test_a_missing_failure_helper_still_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / TARGET.name
+            shutil.copy(TARGET, alone)
+            r = subprocess.run([sys.executable, str(alone)], input="not json", capture_output=True, text=True,
+                               timeout=10, env=ENV)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("blocked: test_output_guard.py could not load _fail.py", r.stderr)
 
 
 if __name__ == "__main__":

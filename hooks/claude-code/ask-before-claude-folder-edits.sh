@@ -17,11 +17,13 @@
 # Needs jq (payload parsing) and python3 (path normalization). A missing
 # dependency denies the call instead of allowing it; see _require.sh.
 
-. "$(dirname "$0")/_require.sh" 2>/dev/null || { printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hook preamble missing: _require.sh. This guard cannot evaluate the call, so it refuses."}}\n'; exit 0; }
+HOOK_KIND=guard
+. "$(dirname "$0")/_require.sh" 2>/dev/null || { echo "blocked: ${0##*/} could not check this call (_require.sh is missing), so it refuses it rather than let it through unchecked. Next step: fix the hook, or the user switches it off in the harness's hook settings until it is fixed; never retry the call another way." >&2; exit 2; }
 require_deps jq python3
 
 input=$(cat)
-tool=$(printf '%s' "$input" | jq -r '.tool_name // ""')
+[ -n "$input" ] || hook_fail "the payload is empty"
+tool=$(printf '%s' "$input" | jq -r '.tool_name // ""' 2>/dev/null) || hook_fail "jq could not parse the payload"
 
 # Canonical tool names only: the transcript labels (Update, Create) never
 # reach a hook, which sees tool_name as the tools reference lists it.
@@ -30,10 +32,10 @@ case "$tool" in
   *) exit 0 ;;
 esac
 
-path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""')
+path=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""' 2>/dev/null) || hook_fail "jq could not read the file path"
 [ -z "$path" ] && exit 0
 
-cwd=$(printf '%s' "$input" | jq -r '.cwd // ""')
+cwd=$(printf '%s' "$input" | jq -r '.cwd // ""' 2>/dev/null) || hook_fail "jq could not read the cwd"
 
 # Expand a leading ~ and resolve relative paths against the tool's cwd so the
 # prefix check sees an absolute path.
@@ -42,7 +44,8 @@ case "$path" in
 esac
 case "$path" in
   /*) ;;
-  *) [ -n "$cwd" ] && path="${cwd%/}/${path}" ;;
+  *) [ -n "$cwd" ] || hook_fail "a relative path came without a cwd"
+     path="${cwd%/}/${path}" ;;
 esac
 
 # Collapse . and .. LEXICALLY so a traversal path can't slip past the prefix
@@ -51,8 +54,8 @@ esac
 # DROP protection for files reached through a link inside ~/.claude (e.g.
 # ~/.claude/skills → ~/.agents/skills), whereas we want any ~/.claude/* path
 # guarded. python3 is required above, so the normalized path is always used.
-norm=$(python3 -c 'import os,sys; print(os.path.normpath(sys.argv[1]))' "$path" 2>/dev/null)
-[ -n "$norm" ] && path="$norm"
+norm=$(python3 -c 'import os,sys; print(os.path.normpath(sys.argv[1]))' "$path" 2>/dev/null) && [ -n "$norm" ] || hook_fail "python3 could not normalize the path"
+path="$norm"
 
 target="${HOME}/.claude"
 # A headless group-chat seat marks its process with AGENTS_APP_SEAT (the agents

@@ -11,6 +11,12 @@ automatically valid in Claude Code (Claude Code makes every field optional), so
 the profile is: **write to the standard's rules as if mandatory, add Claude Code
 extensions only as progressive enhancement.**
 
+The rules every kind of tooling shares (never fail open or silent, refusals with a
+working remedy, no unbounded loops, one truth, verified against reality, lay of
+the land first) are in `../../lib/standards/tooling.md`, cited by id (`T3.2`).
+This skill adds what is particular to skills. Hooks have their own standard and
+checker in `hook-design`, command-line programs in `cli-design`.
+
 Verified against official docs 2026-07-01 (code.claude.com/docs/en/skills,
 agentskills.io/specification, platform.claude.com agent-skills best-practices);
 field lists re-checked 2026-11-21.
@@ -136,7 +142,8 @@ argument-driven (`argument-hint`), not model-triggered.
 - Multi-step procedures belong in skills, not CLAUDE.md.
 - Path-scoped guidance: `.claude/rules/*.md` with `paths:` globs.
 - Enforcement belongs in PreToolUse hooks or the permission system, never in
-  prose; hook exit code 2 blocks, exit 1 does NOT (documented footgun).
+  prose; hook exit code 2 blocks, exit 1 does NOT (documented footgun). Building
+  or changing a hook is `hook-design`'s procedure and standard.
 - **Never write a bare hook invocation into a skill.** A hook reads its payload
   from stdin, so `python3 ~/.claude/hooks/x.py` with nothing piped blocks until
   the tool timeout kills it. The agent then reports a script defect that does not
@@ -190,6 +197,8 @@ touches. Pre-existing findings in files an edit does not touch can stay.
 Edits to an existing skill are additive and backwards compatible unless the user specifies otherwise. Every command, flag, output shape, file contract, and eval that worked before the edit still works after it; capability grows through new flags, new subcommands, new optional parameters, or new files - never by repurposing, renaming, or removing a surface something else may already call. Other repos, hooks, and skills invoke these tools by name and shape, so a silent break here surfaces as a mystery failure somewhere else. A breaking change happens only when explicitly requested, and the edit names its breakage where the next reader will see it. The completion gate applies to edits, not just new skills, with the scope its steps give for each kind of change. This clause is not a permission slip for junk drawers: when the honest fix is consolidation or removal and compatibility would mean hoarding dead surfaces or piling additions onto bad architecture, say so and ask - propose the breaking cleanup rather than blindly satisfying the rule.
 
 ## Control flow reads plainly
+
+The shared rule is T3 (bounded behavior) in `../../lib/standards/tooling.md`; this section is how it applies to a skill's steps.
 
 A model follows a skill's steps literally, and a small local model follows them more literally still, so the order of work is stated, never implied:
 
@@ -365,9 +374,8 @@ the user-level `tests.md` rule seeded from `specs/claude-code/rules/tests.md`;
 `references/test-speed.md` has the causes of slow suites found in this repo, how
 to find them and the fix for each. `python3 tests/run_all.py` runs every suite.
 
-Scripts have no silent failure: a path that fails, skips work, matches nothing
-or falls back says so on stderr and exits nonzero, and a refusal names what to
-do instead (`cli-design` section 5). The skill's own text says what the operator
+Scripts have no silent failure and their refusals name a working remedy (T1 and
+T2 in `../../lib/standards/tooling.md`; `cli-design` section 5 for programs with flags). The skill's own text says what the operator
 does on each exit code of every script it tells them to run: which refusals an
 edit fixes and earn one retry, which go to the user, and which mean rerun.
 

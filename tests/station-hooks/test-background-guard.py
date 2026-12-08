@@ -7,13 +7,15 @@ Run: python3 tests/station-hooks/test-background-guard.py   (or via unittest dis
 Contract: a run_in_background command passes only as one procguard call with a timeout of
 1 to 7200 seconds, after optional `cd` steps, not --detached, and not an interpreter reading
 its program from stdin. Any command that detaches work (a lone `&`, nohup, setsid, disown)
-exits 2. Quoted text, `&&`, `2>&1` and here-document bodies never count. Fails open.
+exits 2. Quoted text, `&&`, `2>&1` and here-document bodies never count. An error of the hook's
+own (garbage input, a missing companion file, a command too long to read) exits 2 and names it.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook as stage_hook  # noqa: E402
 
 TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("background_guard.py"))
+STATE = tempfile.TemporaryDirectory()          # the failure log goes here, never to the real state folder
+ENV = dict(os.environ, XDG_STATE_HOME=STATE.name)
 REPO = Path(__file__).resolve().parents[2]
 # The guard accepts procguard by content, so the tests point at the copy beside the hook
 # under test rather than at whatever this machine's station holds.
@@ -37,7 +41,7 @@ def run(command: str, background: bool = False, tool: str = "Bash") -> subproces
         tool_input["run_in_background"] = True
     payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "session_id": "t", "tool_input": tool_input}
     return subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload),
-                          capture_output=True, text=True, timeout=10)
+                          capture_output=True, text=True, timeout=10, env=ENV)
 
 
 class BackgroundCase(unittest.TestCase):
@@ -74,7 +78,6 @@ class BackgroundCase(unittest.TestCase):
         f"cd /tmp;\nsleep 99999\n{PG} --timeout 10 -- true",                         # `;\n` is one token
         f"cd /tmp &&\nsleep 99999\n{PG} --timeout 10 -- true",
         f"cd {TARGET.parent} && python3 procguard.py --timeout 10 -- sleep 1",        # relative path
-        f"{PG} --timeout 10 -- echo " + "x" * 33_000,                                 # too long to check
     ]
 
     def test_allowed(self):
@@ -149,15 +152,74 @@ class EdgeCase(unittest.TestCase):
     def test_other_tools_pass(self):
         self.assertEqual(run("python3 server.py &", tool="Read").returncode, 0)
 
-    def test_bad_input_fails_open(self):
-        p = subprocess.run([sys.executable, str(TARGET)], input="not json", capture_output=True,
-                           text=True, timeout=10)
-        self.assertEqual(p.returncode, 0)
 
     def test_unparseable_commands_fall_back_to_a_plain_scan(self):
         # shlex cannot parse these; a lone `&` still refuses, anything else passes.
         self.assertEqual(run("echo 'unterminated &").returncode, 2)
         self.assertEqual(run("echo $'it\\'s fine' && make").returncode, 0)
+
+
+class ErrorPaths(unittest.TestCase):
+    """A guard that cannot do its check blocks the call and names itself."""
+
+    def assertBlocked(self, p, detail):
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("blocked: background_guard.py could not check this call", p.stderr)
+        self.assertIn(detail, p.stderr)
+
+    def test_garbage_input_blocks(self):
+        p = subprocess.run([sys.executable, str(TARGET)], input="not json", capture_output=True,
+                           text=True, timeout=10, env=ENV)
+        self.assertBlocked(p, "JSONDecodeError")
+
+    def test_a_payload_that_is_not_an_object_blocks(self):
+        p = subprocess.run([sys.executable, str(TARGET)], input="[]", capture_output=True,
+                           text=True, timeout=10, env=ENV)
+        self.assertBlocked(p, "stdin is not a JSON object")
+
+    def test_a_command_too_long_to_read_is_refused_with_its_reason_not_as_a_failure(self):
+        for background in (False, True):
+            with self.subTest(background=background), tempfile.TemporaryDirectory() as state:
+                payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {
+                    "command": f"{PG} --timeout 10 -- echo " + "x" * 33_000, "run_in_background": background}}
+                p = subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload), capture_output=True,
+                                   text=True, timeout=10, env=dict(ENV, XDG_STATE_HOME=state))
+                self.assertEqual(p.returncode, 2)
+                self.assertIn("command too long to check (over 32000 characters); split it into shorter commands",
+                              p.stderr)
+                self.assertNotIn("could not check this call", p.stderr)
+                self.assertFalse(Path(state, "agent-hooks").exists(), "a limit is not logged as a failure")
+
+    def test_a_missing_companion_module_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / TARGET.name
+            shutil.copy(TARGET, alone)
+            shutil.copy(TARGET.with_name("_fail.py"), alone.with_name("_fail.py"))
+            payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+            p = subprocess.run([sys.executable, str(alone)], input=json.dumps(payload),
+                               capture_output=True, text=True, timeout=10, env=ENV)
+        self.assertBlocked(p, "FileNotFoundError")
+
+    def test_a_missing_procguard_beside_the_hook_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            staged = Path(folder)
+            for f in TARGET.parent.glob("*.py"):
+                if f.name != "procguard.py":
+                    shutil.copy(f, staged / f.name)
+            payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                       "tool_input": {"command": f"{PG} --timeout 60 -- make", "run_in_background": True}}
+            p = subprocess.run([sys.executable, str(staged / TARGET.name)], input=json.dumps(payload),
+                               capture_output=True, text=True, timeout=10, env=ENV)
+        self.assertBlocked(p, "FileNotFoundError")
+
+    def test_a_missing_failure_helper_still_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / TARGET.name
+            shutil.copy(TARGET, alone)
+            p = subprocess.run([sys.executable, str(alone)], input="not json", capture_output=True,
+                               text=True, timeout=10, env=ENV)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("blocked: background_guard.py could not load _fail.py", p.stderr)
 
 
 if __name__ == "__main__":

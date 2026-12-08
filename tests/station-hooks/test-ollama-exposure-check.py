@@ -10,7 +10,7 @@ wildcard and the firewall is on. Every failure is reported and tagged exposure,
 hardening or unverified (systemMessage plus additionalContext on SessionStart; plain
 text and exit 1 under --report). A check that cannot read its input says unverified and
 never passes. Process arguments never reach the output. Other events print nothing, and
-garbage input exits 0.
+garbage input, or a crash of the hook itself, is a systemMessage naming the hook.
 """
 
 from __future__ import annotations
@@ -64,8 +64,9 @@ class Case(unittest.TestCase):
 
     def run_hook(self, netstat=CLEAN_NETSTAT, lsof=LSOF_HEADER, ps=CLEAN_PS, firewall=FIREWALL_ON,
                  launchd="", launchd_origins="", ollama_host=None, origins=None, args=(),
-                 stdin=None, python=sys.executable, canned=True):
+                 stdin=None, python=sys.executable, canned=True, target=None):
         env = {k: v for k, v in os.environ.items() if k not in ("OLLAMA_HOST", "OLLAMA_ORIGINS")}
+        env["XDG_STATE_HOME"] = str(Path(self.tmp.name) / "xdg")
         for name, text in (("netstat", netstat), ("lsof", lsof), ("ps", ps), ("firewall", firewall),
                            ("launchd_host", launchd), ("launchd_origins", launchd_origins)):
             self.write(name, text)
@@ -76,7 +77,7 @@ class Case(unittest.TestCase):
         if stdin is None and "--report" not in args:
             stdin = json.dumps({"hook_event_name": "SessionStart", "source": "startup"})
         flags = ["--canned", self.tmp.name] if canned else []
-        return subprocess.run([python, str(TARGET), *args, *flags], input=stdin or "", env=env,
+        return subprocess.run([python, str(target or TARGET), *args, *flags], input=stdin or "", env=env,
                               capture_output=True, text=True, timeout=30)
 
     def findings(self, **kw) -> str:
@@ -189,8 +190,28 @@ class Case(unittest.TestCase):
         bad = HEADER + row("*.11434", "ollama:5010")
         out = self.run_hook(netstat=bad, stdin=json.dumps({"hook_event_name": "UserPromptSubmit"}))
         self.assertEqual((out.returncode, out.stdout), (0, ""))
-        out = self.run_hook(stdin="not json")
-        self.assertEqual((out.returncode, out.stdout), (0, ""))
+
+    def assert_reported(self, out, detail):
+        self.assertEqual(out.returncode, 0, out.stderr)
+        message = json.loads(out.stdout)["systemMessage"]
+        self.assertIn("ollama_exposure_check.py failed", message)
+        self.assertIn(detail, message)
+        self.assertIn('"hook": "ollama_exposure_check.py"',
+                      (Path(self.tmp.name) / "xdg/agent-hooks/failures.log").read_text())
+
+    def test_garbage_input_is_reported_not_swallowed(self):
+        self.assert_reported(self.run_hook(stdin="not json"), "hook input is not JSON")
+
+    def test_a_crash_in_the_check_is_reported_not_listed_as_unverified(self):
+        crashing = Path(self.tmp.name) / "crashing"
+        crashing.mkdir()
+        for sibling in TARGET.parent.glob("*.py"):
+            (crashing / sibling.name).write_bytes(sibling.read_bytes())
+        source = TARGET.read_text().replace('if __name__ == "__main__":',
+                                            'collect = lambda *a, **k: 1 / 0\nif __name__ == "__main__":')
+        (crashing / TARGET.name).write_text(source)
+        self.assert_reported(self.run_hook(python=sys.executable, args=(), canned=False,
+                                           target=crashing / TARGET.name), "ZeroDivisionError")
 
 
 if __name__ == "__main__":

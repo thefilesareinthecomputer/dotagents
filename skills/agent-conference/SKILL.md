@@ -313,13 +313,14 @@ sleeping laptop stalls the vendors' connections.
   missing, use `--no-sanitize` only after the user explicitly approves sending
   the unsanitized files.
 - **Choosing the panel.** One of these per run:
-  - `--light` (the default, so usually omitted): the seats file's `members` list.
-  - `--heavy`: the seats file's `heavy` list.
-  - `--all`: both lists.
-  - `--members a,b,c`: exactly the seats you name, at least two, from either list or
+  - `--light` (the default, so usually omitted): the seats marked `"panel": "light"`.
+  - `--heavy`: the seats marked `"panel": "heavy"`.
+  - `--all`: both panels.
+  - `--members a,b,c`: exactly the seats you name, at least two, from either panel or
     any seat the seats file defines, for example
     `--members claude-opus-5-5,gpt-6-2-sol,glm-5-4`. It replaces the three flags above.
-  `seats` prints both lists with every seat's harness, model and effort, and calls no model.
+  `seats` prints both panels and every seat's harness, panel, model and effort, grouped by
+  harness, and calls no model.
 - `--model member=name` swaps a seated member's model; `--effort level` applies to
   every member and `--effort member=level` to one. An override that names a member
   not on the panel is refused, never ignored. `--stage2-effort level` sets the review round alone, where ranking is a
@@ -327,12 +328,15 @@ sleeping laptop stalls the vendors' connections.
 - **Your seats file** sets your panel: `~/.config/agent-conference/seats.json`
   (`$XDG_CONFIG_HOME` or `$CONFERENCE_SEATS` move it), outside every repo, one per
   user and machine. `seats` prints the panel and its source; `seats --init` starts
-  one from `references/seats.example.json`. It holds named `seats` (each a
-  `harness`, a `model` and an optional `effort`, such as two Claude models or two
-  Codex models side by side) and the `members` a run seats when `--members` is not
-  given: the light panel (`--light`, the default; `--standard` is the same flag). An
-  optional `heavy` list names the bigger seats: `--heavy` seats only those, and `--all`
-  seats both lists; a seat is in one list or the other. `--members` names the whole
+  one from `references/seats.example.json`. It holds named `seats`, each a
+  `harness`, a `model`, an optional `effort` and an optional `panel` (such as two Claude
+  models or two Codex models side by side), kept grouped by harness, then light, heavy and
+  unseated. `"panel": "light"` seats it when `--members` is not given (`--light`, the
+  default; `--standard` is the same flag); `"panel": "heavy"` puts it on the bigger panel,
+  which `--heavy` seats alone and `--all` with the light one; a seat with no panel is
+  defined for `--members` only. A seat sits on one panel at most, by construction. With no
+  light seat the shipped default panel runs. A file in the old shape (`members` and
+  `heavy` lists) is refused with its conversion printed. `--members` names the whole
   panel and takes none of these flags. `--brainstorm` adds the closing idea round
   (below) to any panel. A claude seat may set `fallback` (a model name the CLI answers with when the
   seat's model is unavailable, recorded in `model_effective`); with none, an unavailable

@@ -7,7 +7,8 @@ Run: python3 tests/station-hooks/test-reject-invisibles.py
 Contract: invisible/non-standard characters in NEW content (Write content,
 Edit new_string, MultiEdit edits[].new_string, NotebookEdit new_source) exit 2
 with the codepoints on stderr; old_string is exempt; other tools, clean
-content, and malformed stdin exit 0. Invisibles here are built from chr()
+and clean content exit 0; an error of the hook's own (malformed stdin, a missing
+codepoint table) exits 2 and names the hook. Invisibles here are built from chr()
 codepoints so this file itself stays clean under the very rule it tests.
 """
 
@@ -65,13 +66,25 @@ CASES = [
         {"old_string": "a" + ZWSP + "a", "new_string": "clean"}]}}, 0),
     ("other tool ignored", {"tool_name": "Bash", "tool_input": {"command": "echo a" + ZWSP + "b"}}, 0),
     ("multibyte prose passes", {"tool_name": "Write", "tool_input": {"content": "cafe naive Chinese text passes"}}, 0),
-    ("malformed stdin fails open", "not json", 0),
 ]
 
+# An error of the hook's own blocks the call and names the hook: (name, raw stdin, text expected on stderr).
+ERRORS = [
+    ("malformed stdin blocks", "not json", "JSONDecodeError"),
+    ("empty stdin blocks", "", "JSONDecodeError"),
+    ("a payload that is not an object blocks", "[]", "stdin is not a JSON object"),
+    ("new text that is not a string blocks", json.dumps({"tool_name": "Write", "tool_input": {"content": 5}}),
+     "is not a string"),
+]
+BLOCKED_HEAD = "blocked: reject_invisibles.py could not check this call"
 
-def run(payload) -> tuple[int, str]:
+STATE = tempfile.TemporaryDirectory()          # the failure log goes here, never to the real state folder
+ENV = dict(os.environ, XDG_STATE_HOME=STATE.name)
+
+
+def run(payload, hook=HOOK) -> tuple[int, str]:
     stdin = payload if isinstance(payload, str) else json.dumps(payload)
-    p = subprocess.run([sys.executable, str(HOOK)], input=stdin, capture_output=True, text=True)
+    p = subprocess.run([sys.executable, str(hook)], input=stdin, capture_output=True, text=True, env=ENV)
     return p.returncode, p.stderr
 
 
@@ -85,17 +98,27 @@ def main() -> int:
         if not ok:
             fails += 1
         print(f"{'PASS' if ok else 'FAIL'}  {name}: exit {code} (want {want})")
-    # The table lives in the sanitize skill; when it cannot load, the write proceeds and the
-    # model is told the check did not run.
+    for name, raw, detail in ERRORS:
+        code, err = run(raw)
+        ok = code == 2 and err.startswith(BLOCKED_HEAD) and detail in err
+        fails += 0 if ok else 1
+        print(f"{'PASS' if ok else 'FAIL'}  {name}: exit {code} (want 2)")
+    # The table lives in the sanitize skill; when it cannot load, the write is blocked and the
+    # hook names itself.
+    write = {"tool_name": "Write", "tool_input": {"content": "a" + ZWSP}}
     with tempfile.TemporaryDirectory() as lone:    # a copy with no sanitize skill beside it
         copy = Path(lone) / HOOK.name
         shutil.copy(HOOK, copy)
-        p = subprocess.run([sys.executable, str(copy)], capture_output=True, text=True,
-                           input=json.dumps({"tool_name": "Write", "tool_input": {"content": "a" + ZWSP}}))
-    ok = p.returncode == 0 and "did not load" in p.stdout
+        run_alone = run(write, hook=copy)
+        shutil.copy(HOOK.with_name("_fail.py"), copy.with_name("_fail.py"))
+        code, err = run(write, hook=copy)
+    ok = code == 2 and err.startswith(BLOCKED_HEAD) and "FileNotFoundError" in err
     fails += 0 if ok else 1
-    print(f"{'PASS' if ok else 'FAIL'}  missing table fails open with a note: exit {p.returncode} (want 0)")
-    total = len(CASES) + 1
+    print(f"{'PASS' if ok else 'FAIL'}  missing table blocks and names the hook: exit {code} (want 2)")
+    ok = run_alone[0] == 2 and "blocked: reject_invisibles.py could not load _fail.py" in run_alone[1]
+    fails += 0 if ok else 1
+    print(f"{'PASS' if ok else 'FAIL'}  missing failure helper still blocks: exit {run_alone[0]} (want 2)")
+    total = len(CASES) + len(ERRORS) + 2
     print(f"\n{total - fails}/{total} passed")
     return 1 if fails else 0
 

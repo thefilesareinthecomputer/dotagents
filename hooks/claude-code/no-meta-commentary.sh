@@ -17,23 +17,26 @@
 # (the slop catalog, the hooks that carry the list, test fixtures) and the files
 # written in first person by design (memory, agent mail).
 #
-# Fail-open by construction: missing jq, a missing pattern file, an unwritable
-# state dir or a garbage payload all resolve to a silent allow, never a block.
+# Never blocks, and never fails silently: a path it does not cover exits 0 in silence;
+# a missing jq, a missing or empty pattern file, a payload that does not parse or a
+# flag folder that cannot be written prints a systemMessage and logs the failure
+# (see _require.sh), so a broken hook is told to the user rather than looking healthy.
 # Cheap by construction: one jq pass and one grep over the incoming text only -
 # never the whole file - because this runs on every write in every session.
+#
+# tasks/ is work in progress, so the three patterns marked "# @tasks-ok" in the
+# pattern file (honest status words such as "not yet complete") stay silent for a
+# file under a tasks/ folder and fire everywhere else; every other pattern fires
+# there too.
 
 set -u
+HOOK_KIND=advisory
+. "$(dirname "$0")/_require.sh" 2>/dev/null || { printf '{"systemMessage": "%s failed and did not do its job (_require.sh is missing). Next step: tell the user; the hook needs fixing.", "suppressOutput": true}\n' "${0##*/}"; exit 0; }
+require_deps jq
 
-command -v jq >/dev/null 2>&1 || exit 0
-
-here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || exit 0
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || hook_fail "the hook folder cannot be entered"
 patfile="$here/no-meta-commentary.patterns"
-[ -f "$patfile" ] || exit 0
-
-# Comment and blank lines out; the remainder is one ERE per line, which grep -E
-# treats as alternatives when passed as a single newline-joined operand.
-pats="$(grep -v -e '^#' -e '^[[:space:]]*$' -- "$patfile" 2>/dev/null)" || exit 0
-[ -n "$pats" ] || exit 0
+[ -f "$patfile" ] || hook_fail "the pattern file is missing"
 
 # The payload is read once; jq pulls each field raw. The text goes straight
 # from jq into the matching pipeline below and never into a bash variable: a
@@ -41,9 +44,9 @@ pats="$(grep -v -e '^#' -e '^[[:space:]]*$' -- "$patfile" 2>/dev/null)" || exit 
 # that unescaped a @tsv field that way ran past its 5-second budget on every
 # write above a few tens of kilobytes.
 payload="$(cat)"
-[ -n "$payload" ] || exit 0
-session="$(printf '%s' "$payload" | jq -r '.session_id // ""' 2>/dev/null)" || exit 0
-file="$(printf '%s' "$payload" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""' 2>/dev/null)" || exit 0
+[ -n "$payload" ] || hook_fail "the payload is empty"
+session="$(printf '%s' "$payload" | jq -r '.session_id // ""' 2>/dev/null)" || hook_fail "jq could not parse the payload"
+file="$(printf '%s' "$payload" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""' 2>/dev/null)" || hook_fail "jq could not read the file path"
 
 [ -n "$file" ] || exit 0
 
@@ -55,22 +58,33 @@ case "$file" in
   */projects/*/memory/*|*/inbox/*|*/processed/*) exit 0 ;;
 esac
 
+# One ERE per line, which grep -E treats as alternatives when passed as a single
+# newline-joined operand. A tasks/ file drops the patterns marked "# @tasks-ok".
+case "$file" in
+  */tasks/*) hook_patterns "$patfile" tasks ;;
+  *) hook_patterns "$patfile" ;;
+esac
+pats="$HOOK_PATTERNS"
+
 name="${file##*/}"
 msg=""
 
 # A phrase inside a code span, a fenced block or a quotation is being NAMED, not
 # said - documentation about the rule quotes its own patterns, which is how this
 # hook fires on the file that documents it. Strip those before matching.
-strip() { sed -e '/^[[:space:]]*```/,/^[[:space:]]*```/d' -e 's/`[^`]*`//g' -e 's/"[^"]*"//g' 2>/dev/null; }
+strip() { LC_ALL=C sed -e '/^[[:space:]]*```/,/^[[:space:]]*```/d' -e 's/`[^`]*`//g' -e 's/"[^"]*"//g'; }
 
 # Only the INCOMING text: Write (.content), Edit (.new_string) and MultiEdit
 # (.edits[].new_string), so an edit that REMOVES a flagged phrase stays silent.
-# LC_ALL=C keeps the case-insensitive grep byte-wise; under a UTF-8 locale the
-# same alternation runs an order of magnitude slower.
+# The jq filter is total (tostring, optional iteration), so a payload that parsed
+# above cannot fail it. LC_ALL=C keeps the case-insensitive grep byte-wise; under
+# a UTF-8 locale the same alternation runs an order of magnitude slower. grep exits
+# 1 for no match; any higher status is a pattern it could not run.
 hit="$(printf '%s' "$payload" | jq -r '
-    (.tool_input.content // "") + "\n" + (.tool_input.new_string // "")
-      + "\n" + ([.tool_input.edits[]?.new_string // empty] | join("\n"))' 2>/dev/null \
+    ((.tool_input.content // "") | tostring) + "\n" + ((.tool_input.new_string // "") | tostring)
+      + "\n" + ([.tool_input.edits[]? | (.new_string // empty | tostring)] | join("\n"))' 2>/dev/null \
   | strip | LC_ALL=C grep -o -i -m1 -E "$pats" 2>/dev/null)"
+[ $? -le 1 ] || hook_fail "grep could not run the patterns"
 if [ -n "$hit" ]; then
   msg="\"$hit\" in $name reads as chat rather than content. If it is about the work, addressed to the user, or narrating what just happened, say it in the reply instead - the file gets the instruction, the path, the criterion. Keep it only if it is genuinely part of the document."
 fi
@@ -92,15 +106,15 @@ fi
 # Written only when something fired, so the quiet path touches no disk at all.
 sid="${session//[^A-Za-z0-9._-]/}"
 [ -n "$sid" ] || sid="nosession"
-if [ -n "${XDG_STATE_HOME:-}${HOME:-}" ]; then
-  dir="${XDG_STATE_HOME:-${HOME:-}/.cache}/no-meta-commentary"
-  if [ ! -L "$dir" ] && mkdir -p -m 700 "$dir" 2>/dev/null && [ ! -L "$dir/$sid" ]; then
-    printf '%s\n' "$file" 2>/dev/null > "$dir/$sid" || true
-  fi
+[ -n "${XDG_STATE_HOME:-}${HOME:-}" ] || hook_fail "no state folder, since XDG_STATE_HOME and HOME are both unset"
+dir="${XDG_STATE_HOME:-${HOME:-}/.cache}/no-meta-commentary"
+if [ -L "$dir" ] || ! mkdir -p -m 700 "$dir" 2>/dev/null || [ -L "$dir/$sid" ]; then
+  hook_fail "the flag folder cannot be used"
 fi
+{ printf '%s\n' "$file" > "$dir/$sid"; } 2>/dev/null || hook_fail "the flag file cannot be written"
 
 # Context only, no permissionDecision: an "allow" from an advisory hook would
 # be a permission verdict, and this hook has no standing to give one.
 jq -n --arg msg "$msg" \
-  '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $msg}}'
+  '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $msg}}' || hook_fail "jq could not write the nudge"
 exit 0

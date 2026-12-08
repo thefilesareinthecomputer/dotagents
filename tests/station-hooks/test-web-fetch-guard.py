@@ -8,7 +8,8 @@ Run: python3 tests/station-hooks/test-web-fetch-guard.py   (or via unittest disc
 Contract: a 401 or 403 blocks the host for the session and nothing clears it; a 429 or 503
 blocks it until its Retry-After time, else for one hour, then a request may go; a
 blocked or capped host is `deny` for a subagent and `ask` for the main session; requests to
-one host are spaced; sessions share nothing; the session-end hook removes only its folder.
+one host are spaced; sessions share nothing; the session-end hook removes only its folder. An
+error of the fetch hook's own blocks the call before the fetch and is reported after it.
 No test sends a request anywhere.
 """
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,7 +42,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.env = dict(os.environ, TMPDIR=self.tmp.name, WEB_GUARD_DELAY="0", WEB_GUARD_CAP="20")
+        self.env = dict(os.environ, TMPDIR=self.tmp.name, WEB_GUARD_DELAY="0", WEB_GUARD_CAP="20",
+                        XDG_STATE_HOME=str(Path(self.tmp.name) / "xdg"))
         self.old = tempfile.tempdir
         tempfile.tempdir = self.tmp.name          # the in-process guard reads the same folder
         self.addCleanup(lambda: setattr(tempfile, "tempdir", self.old))
@@ -52,12 +55,35 @@ class Base(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout)["hookSpecificOutput"] if p.stdout.strip() else None
 
-    def pre(self, url, sid="s1", agent=False, **env):
+    @staticmethod
+    def pre_payload(url, sid="s1", agent=False):
         payload = {"hook_event_name": "PreToolUse", "tool_name": "WebFetch", "session_id": sid,
                    "tool_input": {"url": url, "prompt": "p"}}
         if agent:
             payload.update(agent_id="a1", agent_type="researcher")
-        return self.hook(FETCH, payload, **env)
+        return payload
+
+    def pre(self, url, sid="s1", agent=False, **env):
+        return self.hook(FETCH, self.pre_payload(url, sid, agent), **env)
+
+    def raw(self, script: Path, payload):
+        """The hook's process, whatever it exited with."""
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        return subprocess.run([sys.executable, str(script)], input=text, text=True, capture_output=True,
+                              env=self.env, timeout=20)
+
+    def assertBlocked(self, p, detail):
+        """An error before the fetch blocks the call and names the hook."""
+        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+        self.assertIn("blocked: web_fetch_guard.py could not check this call", p.stderr)
+        self.assertIn(detail, p.stderr)
+
+    def assertReported(self, p, detail):
+        """An error after the fetch shows a systemMessage that names the hook, and exits 0."""
+        self.assertEqual(p.returncode, 0, p.stderr)
+        message = json.loads(p.stdout)["systemMessage"]
+        self.assertIn("web_fetch_guard.py failed and did not do its job", message)
+        self.assertIn(detail, message)
 
     def post(self, url, code, sid="s1"):
         return self.hook(FETCH, {"hook_event_name": "PostToolUse", "tool_name": "WebFetch", "session_id": sid,
@@ -239,11 +265,14 @@ class FetchHook(Base):
             self.assertEqual(self.pre("https://www.example.gov/a", sid=sid)["permissionDecision"], "ask", sid)
             self.assertEqual(self.pre("https://www.example.gov/a", sid=sid, agent=True)["permissionDecision"], "deny")
             self.assertIsNone(self.pre("https://example.org/a", sid=sid, agent=True))
+
+    def test_unusable_state_blocks_the_call_even_for_a_government_host(self):
         root = Path(self.tmp.name) / ("web-guard-%d" % os.getuid())
         root.mkdir(exist_ok=True)
         os.chmod(root, 0o755)
-        self.assertEqual(self.pre("https://data.example.gov.uk/a", agent=True)["permissionDecision"], "deny")
-        self.assertEqual(self.pre("https://data.example.gov.uk/a")["permissionDecision"], "ask")
+        for agent in (True, False):
+            self.assertBlocked(self.raw(FETCH, self.pre_payload("https://data.example.gov.uk/a", agent=agent)),
+                               "PermissionError")
 
     def test_a_refused_wait_gives_its_slot_back(self):
         self.assertIsNone(self.pre("https://q.example/1", WEB_GUARD_DELAY="60", WEB_GUARD_CAP="3"))
@@ -257,9 +286,11 @@ class FetchHook(Base):
         root = Path(self.tmp.name) / ("web-guard-%d" % os.getuid())
         (root / "s1").mkdir(parents=True)
         os.chmod(root, 0o777)
-        self.post("https://a.example/", 403)
+        post = {"hook_event_name": "PostToolUse", "tool_name": "WebFetch", "session_id": "s1",
+                "tool_input": {"url": "https://a.example/"}, "tool_response": {"code": 403}}
+        self.assertReported(self.raw(FETCH, post), "PermissionError")      # nothing left to block after the fetch
         self.assertFalse((root / "s1" / "state.json").exists())
-        self.assertIsNone(self.pre("https://a.example/", agent=True), "fails open")
+        self.assertBlocked(self.raw(FETCH, self.pre_payload("https://a.example/", agent=True)), "PermissionError")
 
     def test_two_sessions_share_no_state_and_subagents_of_one_do(self):
         self.post("https://a.example/", 403, sid="s1")
@@ -287,12 +318,40 @@ class FetchHook(Base):
         self.assertIsNone(self.pre("http://127.0.0.1:8000/", agent=True))
         self.assertFalse((Path(self.tmp.name) / ("web-guard-%d" % os.getuid()) / "s1" / "state.json").exists())
 
-    def test_fails_open(self):
-        for raw in ("not json", "[]", json.dumps({"hook_event_name": "PreToolUse"}),
-                    json.dumps({"hook_event_name": "PreToolUse", "tool_input": {"url": 5}, "session_id": "s1"}),
-                    json.dumps({"hook_event_name": "PreToolUse", "tool_input": {"url": "https://a.example"},
-                                "session_id": "../x"})):
-            self.assertIsNone(self.hook(FETCH, raw))
+    def test_an_unusable_session_id_means_no_session_state(self):
+        raw = json.dumps({"hook_event_name": "PreToolUse", "tool_input": {"url": "https://a.example"},
+                          "session_id": "../x"})
+        self.assertIsNone(self.hook(FETCH, raw))
+
+    def test_an_error_of_its_own_before_the_fetch_blocks_the_call(self):
+        for raw, detail in (("not json", "JSONDecodeError"), ("", "JSONDecodeError"),
+                            ("[]", "stdin is not a JSON object"),
+                            (json.dumps({"hook_event_name": "PreToolUse"}), "tool_input.url is missing"),
+                            (json.dumps({"hook_event_name": "PreToolUse", "tool_input": {"url": 5},
+                                         "session_id": "s1"}), "tool_input.url is missing")):
+            with self.subTest(raw=raw):
+                self.assertBlocked(self.raw(FETCH, raw), detail)
+
+    def test_an_error_of_its_own_after_the_fetch_is_reported(self):
+        for event in ("PostToolUse", "PostToolUseFailure"):
+            with self.subTest(event=event):
+                self.assertReported(self.raw(FETCH, json.dumps({"hook_event_name": event, "tool_input": {}})),
+                                    "tool_input.url is missing")
+
+    def test_a_missing_companion_module_blocks(self):
+        alone = Path(self.tmp.name) / "alone"
+        alone.mkdir()
+        for name in (FETCH.name, "_fail.py"):
+            shutil.copy(HOOKS / name, alone / name)
+        self.assertBlocked(self.raw(alone / FETCH.name, self.pre_payload("https://a.example/")), "FileNotFoundError")
+
+    def test_a_missing_failure_helper_still_blocks(self):
+        alone = Path(self.tmp.name) / "nohelper"
+        alone.mkdir()
+        shutil.copy(FETCH, alone / FETCH.name)
+        p = self.raw(alone / FETCH.name, "not json")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("blocked: web_fetch_guard.py could not load _fail.py", p.stderr)
 
     def test_a_large_payload_is_fast(self):
         payload = {"hook_event_name": "PostToolUse", "tool_name": "WebFetch", "session_id": "s1",
@@ -359,10 +418,42 @@ class SessionEnd(Base):
             time.sleep(0.1)
         self.assertEqual(record.read_text().split(), ["scan", "path", os.path.realpath(str(batch))])
 
-    def test_no_state_no_action_and_fails_open(self):
+    def failed(self, payload, detail):
+        """Run the SessionEnd hook on a payload it cannot work with: exit 0, a systemMessage and a log entry."""
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        p = subprocess.run([sys.executable, str(END)], input=text, text=True, capture_output=True, env=self.env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        message = json.loads(p.stdout)["systemMessage"]
+        self.assertIn("web_session_end.py failed", message)
+        self.assertIn(detail, message)
+        log = (Path(self.tmp.name) / "xdg" / "agent-hooks" / "failures.log").read_text()
+        self.assertIn('"hook": "web_session_end.py"', log)
+
+    def test_no_state_and_other_events_are_silent(self):
         self.assertIsNone(self.end("never-used"))
-        self.assertIsNone(self.hook(END, "not json"))
-        self.assertIsNone(self.hook(END, {"hook_event_name": "SessionEnd", "session_id": "../x"}))
+        self.assertIsNone(self.hook(END, {"hook_event_name": "Stop", "session_id": "s1"}))
+
+    def test_input_that_is_not_json_is_reported(self):
+        self.failed("not json", "hook input is not JSON")
+
+    def test_a_payload_without_a_usable_session_id_is_reported(self):
+        self.failed({"hook_event_name": "SessionEnd", "session_id": "../x"}, "no usable session id")
+
+    def test_a_state_folder_it_will_not_remove_is_reported_and_kept(self):
+        self.post("https://a.example/", 403, sid="s1")
+        folder = Path(self.tmp.name) / ("web-guard-%d" % os.getuid()) / "s1"
+        folder.chmod(0o755)                      # not private: the guard refuses to remove it
+        self.failed({"hook_event_name": "SessionEnd", "session_id": "s1"}, "not a private folder of this user")
+        self.assertTrue((folder / "state.json").exists())
+
+    def test_a_folder_that_cannot_be_removed_is_reported(self):
+        self.post("https://a.example/", 403, sid="s1")
+        folder = Path(self.tmp.name) / ("web-guard-%d" % os.getuid()) / "s1"
+        folder.parent.chmod(0o500)               # no write on the parent: the removal fails
+        self.addCleanup(folder.parent.chmod, 0o700)
+        if os.access(folder.parent, os.W_OK):
+            self.skipTest("running as a user that ignores file modes")
+        self.failed({"hook_event_name": "SessionEnd", "session_id": "s1"}, "could not remove")
 
 
 if __name__ == "__main__":

@@ -79,8 +79,13 @@ class RunTests(Base):
     def test_a_quick_child_is_not_held_for_a_poll_tick(self):
         # The watchdog blocks on the child with a timeout, so a child that exits at once is seen
         # at once; sleeping a whole POLL between checks added up to 0.2 s to every guarded call.
+        # The tick is stretched to 2 s here, so a guard that waited one out would take at least 2 s,
+        # and the 1 s bar leaves room for a machine busy with a full parallel suite.
+        original = procguard.POLL
+        procguard.POLL = 2.0
+        self.addCleanup(setattr, procguard, "POLL", original)
         best = min(self._timed_true() for _ in range(3))
-        self.assertLess(best, procguard.POLL * 0.9, f"fastest of 3 guarded `true` calls took {best:.3f} s")
+        self.assertLess(best, 1.0, f"fastest of 3 guarded `true` calls took {best:.3f} s with a 2 s tick")
 
     def _timed_true(self) -> float:
         started = time.monotonic()

@@ -47,8 +47,10 @@ DEFAULT_MODEL = "claude-sonnet-5-5"
 DOING = {"Agent", "Task", "Edit", "Write", "MultiEdit", "NotebookEdit"}
 FIXTURE_REFUSED = (".claude", ".mcp.json")
 PROBE_ENV_DROPPED = ("CLAUDECODE", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
-# Probes run with no hooks, so station hooks and the memory plugin never see a case.
-NO_HOOKS = json.dumps({"disableAllHooks": True})
+# Probes keep every station hook, the guards included; only the memory plugin is switched off, so the
+# synthetic probe sessions are never recorded as the user's memories. A plugin that is not installed
+# is unaffected by the setting.
+PROBE_SETTINGS = json.dumps({"enabledPlugins": {"claude-mem@thedotmack": False}})
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") \
     / "skill-authoring" / "trigger-eval"
 
@@ -180,11 +182,17 @@ def new_project(skill_dir: Path) -> Path:
 
 
 def probe(query: str, skill_dir: Path, model: str, cap: int, timeout: float) -> dict:
-    env = {k: v for k, v in os.environ.items() if k not in PROBE_ENV_DROPPED}
-    argv = ["claude", "-p", "--model", model, "--output-format", "stream-json",
-            "--verbose", "--max-turns", str(cap + 2), "--settings", NO_HOOKS]
     scorer = Scorer(skill_dir.name, cap, model)
     project = new_project(skill_dir)
+    # A probe is a synthetic session: hook state (the failure log, the session-start checks) goes to
+    # a folder of its own, and CLAUDE_HOOKS_PROBE tells session-start hooks to touch nothing of the
+    # user's, so a probe never uses up a notice meant for the user's real session.
+    hook_state = tempfile.mkdtemp(prefix="trigger-probe-state-")
+    env = {k: v for k, v in os.environ.items() if k not in PROBE_ENV_DROPPED}
+    env.update(XDG_STATE_HOME=hook_state, CLAUDE_HOOKS_PROBE="1",
+               MEMGATE_WARN_FILE=os.path.join(hook_state, "memory-gate-warned"))
+    argv = ["claude", "-p", "--model", model, "--output-format", "stream-json",
+            "--verbose", "--max-turns", str(cap + 2), "--settings", PROBE_SETTINGS]
     proc = None
     try:
         proc = procguard.popen(argv, timeout=timeout, cwd=project, env=env, text=True,
@@ -202,6 +210,7 @@ def probe(query: str, skill_dir: Path, model: str, cap: int, timeout: float) -> 
             proc.wait()
             procguard.release(proc)
         shutil.rmtree(project, ignore_errors=True)
+        shutil.rmtree(hook_state, ignore_errors=True)
     return scorer.finish()
 
 

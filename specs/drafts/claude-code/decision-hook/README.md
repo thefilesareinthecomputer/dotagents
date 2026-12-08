@@ -1,6 +1,6 @@
 # decision-hook
 
-A draft station hook, not a skill: a local judgment (deterministic call features, and a small model or learned head on loopback where they are not enough) looks at every Bash, Write, Edit and MCP call before it runs and can only say "ask" or nothing. Everything starts in shadow mode, where it logs what it would have said and changes nothing. It lives under `specs/drafts/` because its judgment has not yet cleared the success numbers on real labels; until it does, no station copies, configures or wires it (`specs/drafts/README.md`). Design and phase records: `tasks/SPEC-DECISION-HOOK.md`; measurements and design history: `NOTES.md`.
+A draft station hook, not a skill: a local judgment (deterministic call features, and a small model or learned head on loopback where they are not enough) looks at every Bash, Write, Edit and MCP call before it runs and can only say "ask" or nothing. Everything starts in shadow mode, where it logs what it would have said and changes nothing. It lives under `specs/drafts/` because its judgment has not yet cleared the success numbers on real labels; until it does, no station copies, configures or wires it (`specs/drafts/README.md`). Design and phase records: `tasks/backlog/SPEC-DECISION-HOOK.md`; measurements and design history: `NOTES.md`.
 
 ## Operator commands
 
@@ -27,7 +27,7 @@ DECISION_HOOK_HARNESS=1 python3 -m unittest discover -s ~/.agents/specs/drafts/c
 
 ## Wiring
 
-Until `tasks/SPEC-DECISION-HOOK.md` records the judgment clearing recall and the base-rate budget on real labels, this folder stays in `specs/drafts/`, and no station copies, configures or wires it. After the judgment passes, wiring is the user's call on each machine. The snippet below is what that wiring will look like once it has moved to `hooks/claude-code/` and the station copy exists.
+Until `tasks/backlog/SPEC-DECISION-HOOK.md` records the judgment clearing recall and the base-rate budget on real labels, this folder stays in `specs/drafts/`, and no station copies, configures or wires it. After the judgment passes, wiring is the user's call on each machine. The snippet below is what that wiring will look like once it has moved to `hooks/claude-code/` and the station copy exists.
 
 The hook entries read the harness payload on stdin:
 

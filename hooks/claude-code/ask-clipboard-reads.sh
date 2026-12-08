@@ -14,16 +14,19 @@
 # Other Apps, set per app, which covers every program a terminal starts.
 # Needs jq; a missing jq denies the call instead of allowing it (see _require.sh).
 
-. "$(dirname "$0")/_require.sh" 2>/dev/null || { printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hook preamble missing: _require.sh. This guard cannot evaluate the call, so it refuses."}}\n'; exit 0; }
+HOOK_KIND=guard
+. "$(dirname "$0")/_require.sh" 2>/dev/null || { echo "blocked: ${0##*/} could not check this call (_require.sh is missing), so it refuses it rather than let it through unchecked. Next step: fix the hook, or the user switches it off in the harness's hook settings until it is fixed; never retry the call another way." >&2; exit 2; }
 require_deps jq
 
 input=$(cat)
-tool=$(printf '%s' "$input" | jq -r '.tool_name // ""' 2>/dev/null)
+[ -n "$input" ] || hook_fail "the payload is empty"
+tool=$(printf '%s' "$input" | jq -r '.tool_name // ""' 2>/dev/null) || hook_fail "jq could not parse the payload"
 [ "$tool" = "Bash" ] || exit 0
 
 # macOS (pbpaste, AppleScript, AppKit), Python and Node libraries, Linux and Windows readers.
 readers='\bpbpaste\b|\bthe clipboard\b|\bclipboard info\b|NSPasteboard|\bpyperclip\b|\bclipboardy\b|\bxclip\b|\bxsel\b|\bwl-paste\b|Get-Clipboard'
-hit=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' | grep -Eio "$readers" | head -n 1)
+cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null) || hook_fail "jq could not read the command"
+hit=$(printf '%s' "$cmd" | grep -Eio "$readers" | head -n 1)
 [ -n "$hit" ] || exit 0
 
 reason="This Bash command reads the clipboard (${hit}), which may hold a password or token you copied. Approve only if you expect the agent to read what you copied; a mention in a commit message, pattern or string literal is fine. If the agent needs something from the clipboard, deny and paste just that text into the chat."

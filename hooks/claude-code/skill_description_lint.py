@@ -15,8 +15,10 @@ Footgun, verified: exit 1 is swallowed silently, so failures use 2.
 Paths with a `tests` or `fixtures` component are skipped, because test fixtures
 carry deliberately invalid skills. The checker is found at
 ~/.claude/skills/skill-authoring/scripts/check_descriptions.py, or at the path in
-SKILL_DESCRIPTION_CHECKER. Stdlib only, no network. Fails OPEN: a missing checker
-or any error in this hook exits 0, so a hook bug never blocks a write.
+SKILL_DESCRIPTION_CHECKER. Stdlib only, no network. A violation blocks (exit 2); a failure of the
+hook itself (a missing checker, input that is not JSON, an unreadable file, a crash) never blocks a
+write: _fail.report shows the user a systemMessage naming the hook, logs it, and exits 0. A path
+that is not a skill, agent or command definition is silent.
 """
 
 import importlib.util
@@ -24,6 +26,11 @@ import json
 import os
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fail  # noqa: E402
+
+HOOK = "skill_description_lint.py"
 
 
 def checker_path() -> Path:
@@ -44,8 +51,8 @@ def load_checker(path: Path):
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
-    except Exception:
-        return 0
+    except ValueError as exc:
+        _fail.report(HOOK, f"hook input is not JSON ({exc})")
 
     fp = (payload.get("tool_input") or {}).get("file_path", "")
     if not fp:
@@ -60,7 +67,8 @@ def main() -> int:
 
     checker = checker_path()
     if not checker.is_file():
-        return 0
+        _fail.report(HOOK, f"the description checker {checker} is missing, so {path} was not checked",
+                     next_step="install skill-authoring's check_descriptions.py there, or set SKILL_DESCRIPTION_CHECKER")
     cd = load_checker(checker)
     desc = cd.parse_description(text)
     found = cd.problems(desc)
@@ -80,5 +88,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception:
-        sys.exit(0)  # fail-open: a hook bug must never block a skill write
+    except Exception as exc:
+        _fail.report(HOOK, exc)  # a hook bug never blocks a skill write, but the user hears of it

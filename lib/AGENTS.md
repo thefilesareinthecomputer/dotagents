@@ -1,7 +1,12 @@
 # lib/
 
-Python modules that more than one skill imports, so the shared code exists once.
-Today that is `kg_core.py`, the core of the code-kg and markdown-kg engines.
+What more than one skill shares, so it exists once: Python modules that skills import, and the standards that several kinds of tooling follow.
+Today that is `kg_core.py`, the core of the code-kg and markdown-kg engines, and `standards/tooling.md`, the rules that skills, command-line programs and hooks share.
+
+- A standard lands in `standards/` only when two or more kinds of tooling follow the same rule. Each kind's own standard (skill-authoring, cli-design, hook-design) keeps only what is particular to it and links here for the rest, citing rules by id (`T3.2`). A rule is stated in one of the two places, never both.
+- Linking a standard does not make a skill `repo-lib`: that marker is for imports only (below).
+
+The rest of this file is about modules.
 
 - A module lands here only when two or more skills need the same code. Code one skill uses stays in that skill's `scripts/`.
 - A skill that imports from here declares it in its SKILL.md frontmatter: `metadata.ships: repo-lib`, and a `compatibility` line naming the module. The marker matches the imports, and an importer never redefines a name the module exports.

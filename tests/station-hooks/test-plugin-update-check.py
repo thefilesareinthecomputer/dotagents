@@ -9,7 +9,7 @@ marketplace's current marketplace.json: a differing declared version is behind; 
 declared version, a commit to the plugin's folder after its install time is behind. Other
 marketplaces are listed as not checked; a network failure is an error entry, never a crash.
 The hook shows an outdated report at most once a day and starts at most one detached refresh
-a day. It never installs anything. Fails open.
+a day. It never installs anything and never blocks; a failure is a systemMessage naming the hook, and a log entry.
 """
 
 from __future__ import annotations
@@ -100,8 +100,15 @@ class Base(unittest.TestCase):
         self.addCleanup(self.gh.close)
         self.addCleanup(self.tmp.cleanup)
 
+    def assert_reported(self, proc, detail):
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        message = json.loads(proc.stdout)["systemMessage"]
+        self.assertIn("plugin_update_check.py failed", message)
+        self.assertIn(detail, message)
+        self.assertIn('"hook": "plugin_update_check.py"', (Path(self.tmp.name) / "xdg/agent-hooks/failures.log").read_text())
+
     def env(self, **extra):
-        env = dict(os.environ, PLUGIN_UPDATE_HOME=str(self.plugins), PLUGIN_UPDATE_STATE=str(self.state),
+        env = dict(os.environ, XDG_STATE_HOME=str(Path(self.tmp.name) / "xdg"), PLUGIN_UPDATE_HOME=str(self.plugins), PLUGIN_UPDATE_STATE=str(self.state),
                    PLUGIN_UPDATE_RAW=self.gh.raw, PLUGIN_UPDATE_API=self.gh.api, PLUGIN_UPDATE_TODAY="2026-11-26")
         env.update(extra)
         return env
@@ -130,7 +137,7 @@ class Refresh(Base):
 
     def test_network_failure_is_an_error_entry(self):
         proc = self.run_script("--refresh", PLUGIN_UPDATE_RAW="http://127.0.0.1:9", PLUGIN_UPDATE_API="http://127.0.0.1:9")
-        self.assertEqual(proc.returncode, 0)
+        self.assert_reported(proc, "4 plugin(s) could not be checked")
         report = self.report()
         self.assertEqual(report["outdated"], [])
         self.assertEqual(len(report["errors"]), 4)
@@ -149,9 +156,17 @@ class Refresh(Base):
         target = Path(self.tmp.name) / "elsewhere"
         target.mkdir()
         self.state.symlink_to(target)
-        proc = self.run_script(payload=START)
-        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        self.assert_reported(self.run_script(payload=START), "not a private directory")
         self.assertEqual(list(target.iterdir()), [])
+
+    def test_a_missing_registry_is_reported_not_read_as_no_plugins(self):
+        (self.plugins / "installed_plugins.json").unlink()
+        self.assert_reported(self.run_script("--refresh"), "does not exist")
+        self.assertFalse((self.state / "report.json").exists())
+
+    def test_a_malformed_registry_is_reported(self):
+        (self.plugins / "known_marketplaces.json").write_text("{not json")
+        self.assert_reported(self.run_script("--refresh"), "JSONDecodeError")
 
     def test_report_mode_prints(self):
         proc = self.run_script("--report")
@@ -187,12 +202,30 @@ class Hook(Base):
             time.sleep(0.05)
         self.assertGreater(self.gh.hits, hits)
 
-    def test_other_events_and_bad_input_are_silent(self):
+    def test_other_events_are_silent(self):
         for payload in (json.dumps({"hook_event_name": "SessionStart", "source": "resume"}),
-                        json.dumps({"hook_event_name": "Stop"}), "not json", ""):
+                        json.dumps({"hook_event_name": "Stop"})):
             proc = self.run_script(payload=payload)
             self.assertEqual((proc.returncode, proc.stdout), (0, ""))
         self.assertFalse((self.state / "started").exists())
+
+    def test_bad_input_is_reported(self):
+        for payload in ("not json", ""):
+            self.assert_reported(self.run_script(payload=payload), "hook input is not JSON")
+        self.assertFalse((self.state / "started").exists())
+
+    def test_a_corrupt_report_is_reported_and_the_refresh_still_starts(self):
+        self.state.mkdir(mode=0o700)
+        (self.state / "report.json").write_text("{not json")
+        self.assert_reported(self.run_script(payload=START), "cannot read")
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            try:
+                self.report()
+                break
+            except ValueError:
+                time.sleep(0.05)
+        self.assertIn("outdated", self.report())
 
 
 if __name__ == "__main__":

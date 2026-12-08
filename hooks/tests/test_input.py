@@ -94,8 +94,9 @@ class Tables(unittest.TestCase):
     def test_unknown_harness_and_bad_payload(self):
         self.assertEqual(hi.detect_harness({}), "unknown")
         self.assertEqual(hi.detect_harness({"CODEX_HOME": "/x"}), "codex")
-        ev = hi.read_event(io.StringIO("not json"), harness="claude-code")
-        self.assertEqual((ev.harness, ev.event, ev.tool_class), ("claude-code", "", ""))
+        for bad in ("not json", "[1, 2]", ""):
+            with self.assertRaises(ValueError):
+                hi.read_event(io.StringIO(bad), harness="claude-code")
 
     def test_codex_tables(self):
         self.assertEqual(hi.SESSION_SOURCES["codex"], ["startup"])

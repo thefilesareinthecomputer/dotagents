@@ -1,6 +1,6 @@
 # decision-hook notes
 
-These notes hold the design history and measurements that stay out of the README. The spec is `tasks/SPEC-DECISION-HOOK.md` while the build is active, then `tasks/completed/`.
+These notes hold the design history and measurements that stay out of the README. The spec is `tasks/backlog/SPEC-DECISION-HOOK.md` while the build is active, then `tasks/completed/`.
 
 ## Why a station hook and not a skill
 

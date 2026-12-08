@@ -40,7 +40,7 @@ Add to it. Changing or removing something callers use is a breaking change, and 
 
 ## 2. Build to the standard
 
-These rules are the ones callers break on most. The full standard, with the source for each rule, is `references/standard.md`.
+These rules are the ones callers break on most. The full standard, with the source for each rule, is `references/standard.md`; the rules every kind of tooling shares, this one included, are in `../../lib/standards/tooling.md`.
 
 - `--help` and `-h` print help with an example to stdout and exit 0, and do nothing else: no file written, no network, no child program. `--version` prints a version.
 - In a sandbox, a refused read, write or connection is one stderr line naming the resource and a documented exit code, never a silent fallback (`references/standard.md` section 16).

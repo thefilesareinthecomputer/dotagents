@@ -1,0 +1,13 @@
+[
+  {"name": "new-guard", "query": "write a PreToolUse hook that stops agents from running rm -rf on the home folder", "should_trigger": true, "why": "building a new hook"},
+  {"name": "guard-blocks-legit-work", "query": "the shell write guard keeps blocking my heredoc python scripts even though they write nothing, fix it", "should_trigger": true, "why": "a guard misfiring on legitimate work"},
+  {"name": "hooks-contradict", "query": "two of our hooks give the agent opposite advice about where to put test output, sort that out", "should_trigger": true, "why": "hooks contradicting each other"},
+  {"name": "stop-hook", "query": "add a Stop hook that checks the last reply before it goes to the user", "should_trigger": true, "why": "a Stop event hook"},
+  {"name": "hook-message", "query": "the refusal message from guard-rm.sh is confusing, rewrite it so the agent knows what to do instead", "should_trigger": true, "why": "a hook's message"},
+  {"name": "audit-hooks", "query": "audit all the hooks in hooks/claude-code for health and tell me which ones are pulling their weight", "should_trigger": true, "why": "auditing hooks"},
+  {"name": "manifest-entry", "query": "bind memory_lint.py to PostToolUse for NotebookEdit too in the hook manifest", "should_trigger": true, "why": "a hook manifest entry"},
+  {"name": "new-skill", "query": "make a skill that summarizes my git log every morning", "should_trigger": false, "why": "a skill, skill-authoring"},
+  {"name": "cli-flags", "query": "add a --json flag to the deck-builder CLI and make its errors clearer", "should_trigger": false, "why": "a command-line program, cli-design"},
+  {"name": "settings-permission", "query": "allow npm test without asking me every time", "should_trigger": false, "why": "a permission rule in settings, update-config"},
+  {"name": "git-hook-question", "query": "what does a git pre-push hook receive on stdin?", "should_trigger": false, "why": "a general git question, no hook work in this repo"}
+]

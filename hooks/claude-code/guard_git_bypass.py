@@ -25,22 +25,49 @@ terminal, where no PreToolUse hook exists; that is the whole escape hatch, and i
 no state file. Not a sandbox: an alias, a variable, `bash -c`, `$(...)` and backticks are
 not seen.
 
-Exit 2 with the reason on stderr to refuse; exit 0 otherwise, including on any error
-of its own.
+Exit 2 with the reason on stderr to refuse; exit 0 otherwise. An error of its own (unreadable input,
+a missing companion file) refuses the call through _fail.block.
 """
 from __future__ import annotations
 
 import fnmatch
 import importlib.util
+import json
 import re
 import shlex
 import sys
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location("_input", Path(__file__).with_name("_input.py"))
-_input = importlib.util.module_from_spec(_spec)
-sys.modules["_input"] = _input
-_spec.loader.exec_module(_input)
+
+def _load(name: str):
+    """A companion module from this file's folder, loaded when needed so a missing one is an error
+    the guard reports, never an import failure that lets the call through."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def fail_helper():
+    """The shared failure helper; a hook that cannot load it still refuses the call."""
+    try:
+        return _load("_fail")
+    except Exception as exc:
+        print(f"blocked: guard_git_bypass.py could not load _fail.py ({type(exc).__name__}), so it refuses "
+              "this call rather than let it through unchecked. Next step: restore _fail.py beside the "
+              "hook, or the user switches the hook off in the harness's hook settings until it is fixed.",
+              file=sys.stderr)
+        sys.exit(2)
+
+
+def read_event():
+    """The event on stdin. A payload that is not a JSON object is an error, not a call to skip."""
+    payload = json.loads(sys.stdin.read())
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
+    return _load("_input").parse_event(payload)
+
 
 # Fallback splitter for a command with unbalanced quotes, which the tokenizer refuses.
 SEPARATORS = re.compile(r"&&|\|\||;|\||\n|(?<![&>])&(?![&>])")  # no \s* around it: that is quadratic on long whitespace
@@ -273,7 +300,7 @@ def bypass(command: str) -> str | None:
 
 
 def main() -> int:
-    ev = _input.read_event()
+    ev = read_event()
     # every refused command names git or the installer, in any case (a case-insensitive file
     # system runs Install-Git-Hooks.sh); a glob such as install-git-hook?.sh still holds "git"
     if ev.tool_class != "shell" or "git" not in ev.command.casefold():
@@ -288,6 +315,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception as exc:                                  # never brick the shell on a bug here
-        print(f"guard_git_bypass error, command allowed: {type(exc).__name__}", file=sys.stderr)
-        sys.exit(0)
+    except Exception as exc:                                  # an error of its own refuses the call
+        fail_helper().block("guard_git_bypass.py", exc)

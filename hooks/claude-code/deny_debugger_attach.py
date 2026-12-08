@@ -16,14 +16,15 @@ the git-bypass guard's tokenizer, which keeps quoted text whole, and here-docume
 are left out. The user runs the same commands from their own terminal, where no PreToolUse
 hook exists; that is the whole escape hatch. A `bash -c` string, a here-document fed to a
 shell, a `<<` inside quotes, backticks, an alias or a variable is not seen: this guards the honest case. A
-command longer than MAX_COMMAND characters is not read at all.
+command longer than MAX_COMMAND characters is not read and is refused with its reason (a limit, not a failure).
 
-Exit 2 with the reason on stderr to refuse; exit 0 otherwise, including on any error of
-its own, a missing sibling module among them.
+Exit 2 with the reason on stderr to refuse; exit 0 otherwise. An error of its own (unreadable
+input, a missing sibling module) refuses the call through _fail.block.
 """
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -36,7 +37,7 @@ TAKES_ARG = {"timeout": 1, "gtimeout": 1}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # The opening of a here-document: `<<WORD`, `<<-WORD`, `<<'WORD'`. Never `<<<`, a here-string.
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
-MAX_COMMAND = 32_000  # an agent's debugger command is short; a longer command passes unread
+MAX_COMMAND = 32_000  # an agent's debugger command is short; a longer one is refused unread, with its reason
 
 REASON = (
     "Blocked: {program} attaches to processes or changes developer-tools access. It can "
@@ -53,6 +54,26 @@ def sibling(name: str):
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def fail_helper():
+    """The shared failure helper; a hook that cannot load it still refuses the call."""
+    try:
+        return sibling("_fail")
+    except Exception as exc:
+        print(f"blocked: deny_debugger_attach.py could not load _fail.py ({type(exc).__name__}), so it refuses "
+              "this call rather than let it through unchecked. Next step: restore _fail.py beside the "
+              "hook, or the user switches the hook off in the harness's hook settings until it is fixed.",
+              file=sys.stderr)
+        sys.exit(2)
+
+
+def read_event():
+    """The event on stdin. A payload that is not a JSON object is an error, not a call to skip."""
+    payload = json.loads(sys.stdin.read())
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
+    return sibling("_input").parse_event(payload)
 
 
 def without_heredocs(command: str) -> str:
@@ -93,8 +114,6 @@ def program_of(words: list[str]) -> str:
 
 
 def offending(command: str, segments) -> str:
-    if len(command) > MAX_COMMAND:
-        return ""
     for words in segments(without_heredocs(command)):
         prog = program_of(words)
         if prog in PROGRAMS:
@@ -103,9 +122,14 @@ def offending(command: str, segments) -> str:
 
 
 def main() -> int:
-    ev = sibling("_input").read_event()
+    ev = read_event()
     if ev.tool_class != "shell" or not ev.command:
         return 0
+    if len(ev.command) > MAX_COMMAND:
+        # Policy, not a failure: too long to read in the hook's budget, so it is refused with its reason.
+        print(f"Blocked: command too long to check (over {MAX_COMMAND} characters); split it into shorter commands.",
+              file=sys.stderr)
+        return 2
     # The git-bypass guard's quote-aware split into simple commands.
     prog = offending(ev.command, sibling("guard_git_bypass").segments)
     if not prog:
@@ -117,6 +141,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception as exc:                                  # never brick the shell on a bug here
-        print(f"deny_debugger_attach error, command allowed: {type(exc).__name__}", file=sys.stderr)
-        sys.exit(0)
+    except Exception as exc:                                  # an error of its own refuses the call
+        fail_helper().block("deny_debugger_attach.py", exc)

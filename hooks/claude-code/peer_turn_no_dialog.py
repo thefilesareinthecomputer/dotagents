@@ -14,12 +14,16 @@ the user is not at the prompt waiting for this turn, so the dialog is denied
 and the model is told to answer in plain text instead. A row with no `origin`
 field (an older harness) is judged by its opening text.
 
-Fail-open by construction: a missing transcript, a malformed line or no row
-with an origin all exit 0 with no output.
+A transcript with no row that names an origin exits 0 with no output. A hook that cannot read its
+input (garbage input, no transcript path, a missing or unreadable transcript, or a transcript
+whose user rows are corrupt and none reads) refuses the dialog through _fail.block, which names
+the hook. An unparseable last line is skipped, since it may be a write in progress; a corrupt row
+elsewhere is skipped too, the turn is judged from the rows that read, and a systemMessage says so.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -50,18 +54,31 @@ def row_text(row: dict) -> str:
     return ""
 
 
-def turn_origin(transcript: Path) -> str:
-    """'human', another origin kind, or '' when the transcript names none."""
+def turn_origin(transcript: Path) -> tuple[str, list[int]]:
+    """('human', another origin kind, or '' when the transcript names none; the line numbers of
+    corrupt user rows). An unparseable last line is a write in progress or a cut-off one and is
+    skipped without a mention. Any other corrupt row is skipped and listed, so the caller says so.
+    When rows are corrupt and none parses at all, the origin cannot be judged and it raises."""
     origin = ""
+    corrupt: list[int] = []
+    parsed = 0
+    pending = 0                              # a corrupt row waits here until a later row shows it was not the last
     with transcript.open(encoding="utf-8", errors="replace") as fh:
-        for line in fh:
+        for number, line in enumerate(fh, 1):
             line = line.strip()
-            if not line or '"user"' not in line:  # only user rows matter; most lines skip the parse
+            if not line:
+                continue
+            if pending:
+                corrupt.append(pending)
+                pending = 0
+            if '"user"' not in line:  # only user rows matter; most lines skip the parse
                 continue
             try:
                 row = json.loads(line)
             except ValueError:
+                pending = number
                 continue
+            parsed += 1
             if not isinstance(row, dict) or row.get("type") != "user" or row.get("isSidechain"):
                 continue
             kind = (row.get("origin") or {}).get("kind") if isinstance(row.get("origin"), dict) else None
@@ -71,7 +88,10 @@ def turn_origin(transcript: Path) -> str:
             text = row_text(row).lstrip()
             if text.startswith(NOT_HUMAN_OPENINGS):
                 origin = "peer"
-    return origin
+    if corrupt and not parsed:
+        raise ValueError(f"the transcript has {len(corrupt)} unreadable user row(s), first at line "
+                         f"{corrupt[0]}, and no row that reads, so the turn's origin cannot be judged")
+    return origin, corrupt
 
 
 def describe(origin: str) -> str:
@@ -82,22 +102,24 @@ def describe(origin: str) -> str:
 
 
 def main() -> int:
-    try:
-        payload = json.load(sys.stdin)
-    except ValueError:
-        return 0
-    if not isinstance(payload, dict) or payload.get("hook_event_name") != "PreToolUse":
+    payload = json.load(sys.stdin)
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
+    if payload.get("hook_event_name") != "PreToolUse":
         return 0
     path = payload.get("transcript_path")
     if not path:
-        return 0
-    try:
-        origin = turn_origin(Path(path))
-    except OSError:
-        return 0
+        raise ValueError("the payload names no transcript_path, so the turn's origin cannot be read")
+    origin, corrupt = turn_origin(Path(path))   # a missing or unreadable transcript raises
+    notice = {"systemMessage": f"peer_turn_no_dialog.py: the transcript has {len(corrupt)} unreadable row(s), "
+                               f"first at line {corrupt[0]}; the turn's origin was judged from the rows that read. "
+                               "Tell the user the transcript looks damaged."} if corrupt else {}
     if origin in ("", "human"):
+        if notice:
+            print(json.dumps(notice))
         return 0
     print(json.dumps({
+        **notice,
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
@@ -107,5 +129,23 @@ def main() -> int:
     return 0
 
 
+def fail_helper():
+    """The shared failure helper, loaded from this folder; a hook that cannot load it still refuses."""
+    try:
+        spec = importlib.util.spec_from_file_location("_fail", Path(__file__).with_name("_fail.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as exc:
+        print(f"blocked: peer_turn_no_dialog.py could not load _fail.py ({type(exc).__name__}), so it "
+              "refuses this call rather than let it through unchecked. Next step: restore _fail.py beside "
+              "the hook, or the user switches the hook off in the harness's hook settings until it is fixed.",
+              file=sys.stderr)
+        sys.exit(2)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:                                  # an error of its own refuses the dialog
+        fail_helper().block("peer_turn_no_dialog.py", exc)

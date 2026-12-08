@@ -28,10 +28,14 @@ cannot arrive in the same write as the word; a tag anywhere else in the file
 does not count.
 
 List location: reject-words.json beside this script, or REJECT_WORDS_FILE.
-Fail-open: a garbage payload, a missing or unparseable list, or an unwritable
-state dir allows the write.
+Fail-closed: a garbage payload, a missing or unparseable list, a list with no
+usable category, or an unwritable state dir refuses the write through
+_fail.block, which names the hook. A file or folder that does not exist where
+absence is normal (no earlier deny marker, no file yet at the target path) is
+not an error.
 """
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -55,16 +59,15 @@ def list_path():
 
 
 def read_list(path):
-    """The list as a dict; {} when missing, unparseable or not an object."""
-    try:
-        data = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    """The list as a dict. A missing, unreadable, unparseable or non-object list raises."""
+    data = json.loads(Path(path).read_text())
+    if not isinstance(data, dict):
+        raise ValueError(f"the word list {path} is not a JSON object")
+    return data
 
 
 def load_categories(path):
-    """Return [(name, compiled pattern, spec dict)]; [] on any problem."""
+    """Return [(name, compiled pattern, spec dict)] for the list's categories that hold words."""
     data = read_list(path)
     cats = []
     for name, spec in data.items():
@@ -83,12 +86,18 @@ def load_categories(path):
 
 
 def exempt_tags(path):
-    """The exempt entry's tags list; () when absent or malformed."""
-    try:
-        tags = (read_list(path).get("exempt") or {}).get("tags")
-        return tuple(t.strip().lower() for t in tags if isinstance(t, str) and t.strip()) if isinstance(tags, list) else ()
-    except AttributeError:
+    """The exempt entry's tags list; () when the entry or its tags are absent. A malformed entry raises."""
+    entry = read_list(path).get("exempt")
+    if entry is None:
         return ()
+    if not isinstance(entry, dict):
+        raise ValueError("the word list's exempt entry is not an object")
+    tags = entry.get("tags")
+    if tags is None:
+        return ()
+    if not isinstance(tags, list):
+        raise ValueError("the word list's exempt tags are not a list")
+    return tuple(t.strip().lower() for t in tags if isinstance(t, str) and t.strip())
 
 
 FRONTMATTER = re.compile("\\A\ufeff?---[ \\t]*\\r?\\n(.*?)\\r?\\n---[ \\t]*(?:\\r?\\n|\\Z)", re.DOTALL)
@@ -127,16 +136,9 @@ def is_exempt(tool_input, new, tags):
     if not tags:
         return False
     p = Path(tool_input.get("file_path") or "")
-    try:
-        exists = p.is_file()
-    except OSError:
-        return False
-    if exists:
-        try:
-            with p.open(encoding="utf-8", errors="replace") as f:
-                text = f.read(8192)
-        except OSError:
-            return False
+    if p.is_file():                  # an unreadable file raises: the guard reports it
+        with p.open(encoding="utf-8", errors="replace") as f:
+            text = f.read(8192)
     else:
         text = new if "content" in tool_input else ""
     return bool(frontmatter_tags(text) & set(tags))
@@ -163,11 +165,8 @@ def incoming_and_replaced(tool_input):
     if "content" in ti:
         old = ""
         path = Path(ti.get("file_path") or "")
-        try:
-            if path.is_file():
-                old = path.read_text(errors="replace")
-        except OSError:
-            pass
+        if path.is_file():           # an unreadable file raises: the guard reports it
+            old = path.read_text(errors="replace")
         return ti.get("content") or "", old
     if "edits" in ti:
         edits = ti.get("edits") or []
@@ -193,28 +192,22 @@ def seen_before(session, digest):
     try:
         os.unlink(state_dir(session) / digest)
         return True
-    except OSError:
-        return False
+    except FileNotFoundError:
+        return False                 # no earlier deny of this write; any other failure raises
 
 
 def remember(session, digest):
     """Record the deny as an empty marker file. Never writes through a symlink.
-    False means the retry escape cannot work, and the caller allows instead."""
+    A state dir that cannot hold the marker raises, since the retry escape could not work."""
     d = state_dir(session)
-    try:
-        d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    except OSError:
-        return False
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
     if d.is_symlink() or not d.is_dir():
-        return False
+        raise OSError(f"the state folder {d} is a link or not a folder")
     try:
         fd = os.open(d / digest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         os.close(fd)
-        return True
     except FileExistsError:
-        return True
-    except OSError:
-        return False
+        pass
 
 
 def reason(added, cats, filename):
@@ -244,18 +237,35 @@ def reason(added, cats, filename):
 def main():
     try:
         return check(json.loads(sys.stdin.read()))
-    except Exception:                                 # never brick editing
-        return 0
+    except Exception as exc:                          # an error of its own refuses the write
+        fail_helper().block("reject_words.py", exc)
+
+
+def fail_helper():
+    """The shared failure helper, loaded from this folder; a hook that cannot load it still refuses."""
+    try:
+        spec = importlib.util.spec_from_file_location("_fail", Path(__file__).with_name("_fail.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as exc:
+        print(f"blocked: reject_words.py could not load _fail.py ({type(exc).__name__}), so it refuses "
+              "this call rather than let it through unchecked. Next step: restore _fail.py beside the "
+              "hook, or the user switches the hook off in the harness's hook settings until it is fixed.",
+              file=sys.stderr)
+        sys.exit(2)
 
 
 def check(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
     tool_input = payload.get("tool_input") or {}
     path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
     if not path.lower().endswith(DOC_SUFFIXES) or any(p in path for p in EXEMPT):
         return 0
     cats = load_categories(list_path())
     if not cats:
-        return 0
+        raise ValueError(f"the word list {list_path()} holds no category with words, so nothing can be checked")
 
     new, old = incoming_and_replaced(tool_input)
     if is_exempt(tool_input, new, exempt_tags(list_path())):
@@ -266,8 +276,9 @@ def check(payload):
 
     session = payload.get("session_id") or ""
     digest = hashlib.sha256(f"{path}\0{new}".encode()).hexdigest()
-    if seen_before(session, digest) or not remember(session, digest):
+    if seen_before(session, digest):
         return 0
+    remember(session, digest)
 
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",

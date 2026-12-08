@@ -20,9 +20,12 @@ Not checked: shell fetches (download_guard.py governs those), MCP tools, other s
 types, and the fetch tool's prompt, which stays with the model.
 
 The gate does not go quiet when broken or slow: when detect.py cannot load, the term list is
-missing, the text is longer than the check allows, the check runs past its own deadline, or
-an input has an unexpected shape or the check raises, the call is refused the same way with
-that reason. A payload that is not JSON passes, since the tool cannot be known.
+missing or empty, the check runs past its own deadline, or an input has an unexpected shape
+or the check raises, the call is `ask` in the main session, where a person can answer, with
+the reason, and is blocked through _fail.block (exit 2, naming the hook) in a subagent. A
+payload that is not JSON cannot say which it is, so it is blocked. Text longer than the check
+allows is refused the same way as a finding (`ask` in the main session, `deny` in a subagent)
+with that reason.
 
 The detectors load from this file's own location and the term list from detect.terms_file();
 no variable the gate reads redirects either. A leading `--terms-file` exists for the tests only.
@@ -117,11 +120,10 @@ def views(text: str, decode: bool) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    try:
-        payload = json.loads(sys.stdin.read() or "{}")
-    except (ValueError, UnicodeDecodeError):
-        return 0
-    if not isinstance(payload, dict) or payload.get("hook_event_name", "PreToolUse") != "PreToolUse":
+    payload = json.loads(sys.stdin.read())      # empty or garbage input raises: the gate reports it
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
+    if payload.get("hook_event_name", "PreToolUse") != "PreToolUse":
         return 0
     global REFUSAL
     REFUSAL = refusal = "deny" if payload.get("agent_id") else "ask"
@@ -131,9 +133,7 @@ def main(argv: list[str]) -> int:
     what, text, classes, decode = call
 
     def overtime(_signum, _frame):
-        decision(refusal, f"sanitize gate: the check on {what} ran past its {DEADLINE}-second deadline. "
-                          "Shorten it and retry.")
-        sys.exit(0)
+        fail(f"the check on {what} ran past its {DEADLINE}-second deadline")
 
     alarm = getattr(signal, "SIGALRM", None)
     if alarm is not None:            # Windows has no SIGALRM; the length ceiling still holds there
@@ -143,26 +143,15 @@ def main(argv: list[str]) -> int:
         decision(refusal, f"sanitize gate: {what} is longer than the check allows "
                           f"({CEILINGS[what]} characters). Shorten it and retry.")
         return 0
-    try:
-        detect = load_detect()
-        detect.take_terms_file(argv[1:])
-        terms = detect.read_term_file(detect.terms_file())
-    except Exception as exc:         # the gate is down: say so rather than wave it through
-        decision(refusal, f"sanitize gate: the detectors or the term list could not load "
-                          f"({type(exc).__name__}), so {what} was not checked. Restore them, then retry.")
-        return 0
+    detect = load_detect()           # the gate is down: raised, and reported as a block
+    detect.take_terms_file(argv[1:])
+    terms = detect.read_term_file(detect.terms_file())
     if not terms:
-        decision(refusal, f"sanitize gate: the station term list is empty, so {what} was not checked. "
-                          "Restore it (sanitize doctor), then retry.")
-        return 0
+        raise ValueError(f"the station term list is empty, so {what} cannot be checked; restore it (sanitize doctor)")
     if not text:
         return 0
-    try:
-        found = sorted({h.cls for view in views(text, decode) for h in detect.find(view, terms)
-                        if h.cls in classes})
-    except Exception as exc:
-        decision(refusal, f"sanitize gate: the check failed ({type(exc).__name__}) on {what}.")
-        return 0
+    found = sorted({h.cls for view in views(text, decode) for h in detect.find(view, terms)
+                    if h.cls in classes})
     if found:
         decision(refusal, f"sanitize gate: {what} holds "
                           f"{', '.join(LABELS.get(c, c) for c in found)}. "
@@ -170,18 +159,43 @@ def main(argv: list[str]) -> int:
     return 0
 
 
-REFUSAL = "ask"   # set from the payload in main; the wrapper below refuses with it
+def fail_helper():
+    """The shared failure helper, loaded from this folder; a hook that cannot load it still refuses."""
+    try:
+        spec = importlib.util.spec_from_file_location("_fail", HERE / "_fail.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as exc:
+        print(f"blocked: sanitize_guard.py could not load _fail.py ({type(exc).__name__}), so it refuses "
+              "this call rather than let it through unchecked. Next step: restore _fail.py beside the "
+              "hook, or the user switches the hook off in the harness's hook settings until it is fixed.",
+              file=sys.stderr)
+        sys.exit(2)
+
+
+REFUSAL = None   # "ask" in the main session, "deny" in a subagent; None until the payload is read
+
+
+def fail(error) -> None:
+    """The gate could not complete its check. In the main session a person is there to answer, so the
+    call is `ask` with the reason; in a subagent, or when the payload could not be read, nobody can
+    answer, so it is blocked through _fail.block. Either way the call is not let through unchecked."""
+    if REFUSAL == "ask":
+        what = f"{type(error).__name__}: {error}"[:200] if isinstance(error, BaseException) else str(error)[:200]
+        decision("ask", f"sanitize gate (sanitize_guard.py) could not check this call ({what}), so it asks "
+                        "rather than let it through unchecked. Restore the detectors and the term list "
+                        "(sanitize doctor), then retry.")
+        sys.exit(0)
+    fail_helper().block("sanitize_guard.py", error)
 
 
 def guarded_main(argv: list[str]) -> int:
-    """main, with any unexpected exception turned into a refusal: an exit 1 would let the
-    call through."""
+    """main, with any exception turned into a refusal: an exit 1 would let the call through."""
     try:
         return main(argv)
     except Exception as exc:
-        decision(REFUSAL, f"sanitize gate: the check failed ({type(exc).__name__}), so the call "
-                          "was not checked. Retry, or run sanitize doctor.")
-        return 0
+        fail(exc)
 
 
 if __name__ == "__main__":  # portable: exempt output is json.dumps, ASCII only

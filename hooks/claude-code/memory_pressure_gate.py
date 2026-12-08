@@ -22,7 +22,13 @@ Critical holds work:
   UserPromptSubmit: exits 2 (blocks the prompt, stderr to the user) unless the
     ack file is fresh, in which case the prompt passes silently
   SessionStart: a warning, never a block
-Any other tool, a normal reading, or a machine without sysctl: silent exit 0.
+Any other tool, a normal reading, or a machine that is not macOS or has no sysctl: silent exit 0;
+an ungated tool is passed before the kernel is read. A sysctl that times out at a prompt shows a
+systemMessage (_fail.report) and never blocks the prompt; at a gated tool call it blocks.
+An error of its own (garbage input, a sysctl that fails or prints what cannot be read, a
+non-numeric override, an unreadable state file) blocks the tool call or prompt through
+_fail.block, and at SessionStart, which cannot block, shows a systemMessage through
+_fail.report. The heaviest-process list is cosmetic: when ps fails the message says so.
 
 The hook takes no containment action and tells the model to leave other processes
 alone. The user-facing text names the heaviest processes; the model-facing text is
@@ -48,8 +54,10 @@ Environment overrides:
                           headless) with a "brain-gate: memory-pressure" reason
                           prefix the spawner attributes, ack or not
 """
+import importlib.util
 import json
 import os
+import platform
 import re
 import shlex
 import subprocess
@@ -132,8 +140,11 @@ SEAT_PREFIX = 'brain-gate: memory-pressure'
 
 def texts(sig, sev, reason, top, seat=None):
     numbers = f'{sig.free_pct}% free, {sig.swap_mb / 1024:.1f} GB swap'
-    procs = ', '.join(f'{sanitize(n)} {mb / 1024:.1f} GB' for n, mb in top[:3])
-    heaviest = f' Heaviest: {procs}.' if procs else ''
+    if top is None:                # ps failed: said, never silently left out
+        heaviest = ' The heaviest processes could not be listed (ps failed).'
+    else:
+        procs = ', '.join(f'{sanitize(n)} {mb / 1024:.1f} GB' for n, mb in top[:3])
+        heaviest = f' Heaviest: {procs}.' if procs else ''
     if sev != 'critical':
         return (f'Memory is tight ({numbers}).{heaviest}',
                 f'Heads-up: memory is tight on this machine ({numbers}). Carry on; hold off on '
@@ -172,25 +183,29 @@ def _sysctl_all(keys):
 
 def read_signals(env, run=_sysctl_all):
     """All four kernel numbers from one sysctl call, with env overrides.
-    None when anything is unreadable, which the caller treats as no gate."""
+    None when the machine has no sysctl, which the caller treats as no gate; a reading that
+    cannot be parsed or a sysctl that fails raises."""
+    if platform.system() != 'Darwin':
+        return None                # the kernel keys are macOS's: elsewhere there is no gate, the documented case
     try:
         lines = run(SYSCTL_KEYS).splitlines()
-        level = _env_int(env, 'MEMGATE_PRESSURE_LEVEL', int(lines[0]))
-        free_pct = _env_int(env, 'MEMGATE_FREE_PCT', int(lines[1]))
-        swap_mb = _env_int(env, 'MEMGATE_SWAP_MB', parse_swap_mb(lines[2]))
-        mem_mb = int(lines[3]) // (1024 * 1024)
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return None
+    except FileNotFoundError:
+        return None                # no sysctl on this machine: the documented "no gate" case
+    level = _env_int(env, 'MEMGATE_PRESSURE_LEVEL', int(lines[0]))   # an unreadable reading raises
+    free_pct = _env_int(env, 'MEMGATE_FREE_PCT', int(lines[1]))
+    swap_mb = _env_int(env, 'MEMGATE_SWAP_MB', parse_swap_mb(lines[2]))
+    mem_mb = int(lines[3]) // (1024 * 1024)
     return Signals(level=level, free_pct=free_pct, swap_mb=swap_mb, mem_mb=mem_mb)
 
 
 def top_processes():
-    """Top three processes by resident memory, largest first."""
+    """Top three processes by resident memory, largest first; None when ps fails, which the
+    message then says. The gate's decision never depends on this list."""
     try:
         out = subprocess.run(['/bin/ps', '-Amco', 'rss=,comm='], capture_output=True,
                              text=True, timeout=PS_TIMEOUT, check=True).stdout
     except (OSError, subprocess.SubprocessError):
-        return []
+        return None
     rows = []
     for line in out.splitlines()[:3]:
         parts = line.strip().split(None, 1)
@@ -202,8 +217,8 @@ def top_processes():
 def acknowledged(ack_file):
     try:
         return time.time() - os.stat(ack_file).st_mtime < ACK_MINUTES * 60
-    except OSError:
-        return False
+    except FileNotFoundError:
+        return False               # no ack file is the normal state; any other failure raises
 
 
 def episode(reason):
@@ -217,16 +232,16 @@ def recently_warned(warn_file, reason):
     never ends the record, so one episode warns once however long it lasts."""
     try:
         return Path(warn_file).read_text(encoding='utf-8').strip() == episode(reason)
-    except (OSError, UnicodeDecodeError):
-        return False
+    except (FileNotFoundError, UnicodeDecodeError):
+        return False               # no record yet, or one that is not text: not this episode
 
 
 def is_warn_record(path):
     """True when the file holds a warn record this hook wrote."""
     try:
         return bool(WARN_RECORD.fullmatch(path.read_text(encoding='utf-8').strip()))
-    except (OSError, UnicodeDecodeError):
-        return False
+    except (FileNotFoundError, UnicodeDecodeError):
+        return False               # absent, or not text: not a record this hook wrote
 
 
 def clear_warned(warn_file, min_age_s):
@@ -239,21 +254,18 @@ def clear_warned(warn_file, min_age_s):
             return
         if is_warn_record(path):
             path.unlink()
-    except OSError:
-        pass
+    except FileNotFoundError:
+        pass                          # no record to end; any other failure raises
 
 
 def note_warned(warn_file, reason):
-    """Record the episode; a failure to write only means the warning repeats. A file
-    that exists and is not a warn record is never overwritten."""
+    """Record the episode; a failure to write raises. A file that exists and is not a warn
+    record is never overwritten."""
     path = Path(warn_file)
-    try:
-        if path.exists() and not is_warn_record(path):
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(episode(reason) + '\n', encoding='utf-8')
-    except OSError:
-        pass
+    if path.exists() and not is_warn_record(path):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(episode(reason) + '\n', encoding='utf-8')
 
 
 def render(d, event):
@@ -278,19 +290,51 @@ def _env_int(env, name, default):
     try:
         return max(0, int(env.get(name, default)))
     except ValueError:
-        return default
+        raise ValueError(f'{name} is not a whole number: {env.get(name)!r}') from None
+
+
+EVENT = ''    # the hook event being handled, set once the payload is read; the failure handler needs it
+
+
+def fail_helper():
+    """The shared failure helper, loaded from this folder; a hook that cannot load it still refuses."""
+    try:
+        spec = importlib.util.spec_from_file_location('_fail', Path(__file__).with_name('_fail.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as exc:
+        print(f'blocked: memory_pressure_gate.py could not load _fail.py ({type(exc).__name__}), so it '
+              'refuses this call rather than let it through unchecked. Next step: restore _fail.py beside '
+              "the hook, or the user switches the hook off in the harness's hook settings until it is fixed.",
+              file=sys.stderr)
+        sys.exit(2)
+
+
+def fail(exc):
+    """A gate that cannot read its inputs. At SessionStart and at a prompt it reports: this is a resource
+    guard, and stopping the user's own prompt over its own failure would lock the session for nothing,
+    since every load-adding tool call it gates is still held. A gated tool call, or a payload whose event
+    cannot be read, is blocked."""
+    helper = fail_helper()
+    reportable = EVENT in ('SessionStart', 'UserPromptSubmit')
+    if reportable:
+        helper.report('memory_pressure_gate.py', exc)
+    helper.block('memory_pressure_gate.py', exc)
 
 
 def main():
-    try:
-        payload = json.load(sys.stdin)
-    except ValueError:
-        payload = {}
+    global EVENT
+    payload = json.load(sys.stdin)
+    if not isinstance(payload, dict):
+        raise ValueError('stdin is not a JSON object')
     env = os.environ
-    event = payload.get('hook_event_name', '') or 'SessionStart'
+    event = EVENT = payload.get('hook_event_name', '') or 'SessionStart'
     tool = str(payload.get('tool_name', '') or '')
     cfg = Config(swap_ask_mb=_env_int(env, 'MEMGATE_SWAP_ASK_MB', 0),
                  warn_free_pct=_env_int(env, 'MEMGATE_WARN_FREE_PCT', 35))
+    if event == 'PreToolUse' and not is_gated(tool, cfg):
+        return 0                   # an ungated tool never depends on the kernel reading
     ack_file = Path(env.get('MEMGATE_ACK_FILE',
                             Path.home() / '.claude' / 'state' / 'memory-gate-ack'))
     warn_file = Path(env.get('MEMGATE_WARN_FILE',
@@ -338,4 +382,7 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:                                  # an error of its own is shown, never silent
+        fail(exc)

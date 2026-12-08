@@ -5,13 +5,17 @@ points the run at a station copy such as ~/.claude/hooks/peer_turn_no_dialog.py.
 Run: python3 tests/station-hooks/test-peer-turn-no-dialog.py   (or via unittest discover)
 
 Contract: a dialog tool is denied when the turn was started by anything but the user (the
-latest main-thread row with an origin is not `human`), and allowed otherwise. Fails open.
+latest main-thread row with an origin is not `human`), and allowed otherwise. An error of the
+hook's own (garbage input, no transcript path, a missing transcript, a transcript where no user
+row reads) exits 2 and names the hook. A truncated last line is skipped; a corrupt row elsewhere
+is named in a systemMessage and the turn is judged from the rows that read.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook as stage_hook  # noqa: E402
 
 TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("peer_turn_no_dialog.py"))
+STATE = tempfile.TemporaryDirectory()          # the failure log goes here, never to the real state folder
+ENV = dict(os.environ, XDG_STATE_HOME=STATE.name)
 
 
 def row(content, origin: dict | None = None, sidechain: bool = False, meta: bool = False) -> str:
@@ -69,7 +75,7 @@ class DialogCase(unittest.TestCase):
         payload = payload or {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
                               "tool_input": {}, "transcript_path": str(self.transcript)}
         p = subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload),
-                           capture_output=True, text=True, timeout=10)
+                           capture_output=True, text=True, timeout=10, env=ENV)
         out = json.loads(p.stdout) if p.stdout.strip() else None
         return p.returncode, out
 
@@ -116,15 +122,86 @@ class DialogCase(unittest.TestCase):
         self.assertIn("another session's message", reason)
         self.assertIn("SendMessage", reason)
 
-    def test_fails_open(self):
-        self.assertEqual(self.run_hook({"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
-                                        "transcript_path": str(self.transcript)}), (0, None))
-        self.assertEqual(self.run_hook({"hook_event_name": "PreToolUse"}), (0, None))
+    def test_lines_that_are_not_user_rows_are_skipped(self):
         self.write("not json", "{", peer())
         self.assertDenied()
-        p = subprocess.run([sys.executable, str(TARGET)], input="garbage",
-                           capture_output=True, text=True, timeout=10)
+
+    def test_another_event_and_a_transcript_with_no_origin_pass(self):
+        self.assertEqual(self.run_hook({"hook_event_name": "PostToolUse"}), (0, None))
+        self.write(assistant("no user row here"))
+        self.assertAllowed()
+
+    def raw(self, text, target=TARGET):
+        return subprocess.run([sys.executable, str(target)], input=text, capture_output=True, text=True,
+                              timeout=10, env=ENV)
+
+    def assertBlocked(self, p, detail):
+        """An error of the hook's own blocks the dialog and names the hook."""
+        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+        self.assertIn("blocked: peer_turn_no_dialog.py could not check this call", p.stderr)
+        self.assertIn(detail, p.stderr)
+
+    def test_garbage_input_blocks(self):
+        self.assertBlocked(self.raw("garbage"), "JSONDecodeError")
+        self.assertBlocked(self.raw(""), "JSONDecodeError")
+        self.assertBlocked(self.raw("[]"), "stdin is not a JSON object")
+
+    def test_a_missing_transcript_blocks(self):
+        gone = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+                "transcript_path": str(Path(self.tmp.name) / "gone.jsonl")}
+        self.assertBlocked(self.raw(json.dumps(gone)), "FileNotFoundError")
+
+    def test_a_payload_with_no_transcript_path_blocks(self):
+        self.assertBlocked(self.raw(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion"})),
+                           "names no transcript_path")
+
+    CUT = '{"type": "user", "message": '
+
+    def run_raw_hook(self):
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+                   "transcript_path": str(self.transcript)}
+        return self.raw(json.dumps(payload))
+
+    def test_a_truncated_last_line_is_skipped_silently(self):
+        self.write(peer(), assistant(), self.CUT)          # a cut-off or in-progress write
+        p = self.run_raw_hook()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertNotIn("systemMessage", p.stdout)
+        self.write(human("go"), assistant(), self.CUT)
+        p = self.run_raw_hook()
         self.assertEqual((p.returncode, p.stdout), (0, ""))
+
+    def test_a_truncated_only_line_allows_with_no_origin(self):
+        self.write(self.CUT)
+        p = self.run_raw_hook()
+        self.assertEqual((p.returncode, p.stdout), (0, ""))
+
+    def test_a_corrupt_row_elsewhere_is_judged_around_and_named(self):
+        self.write(peer(), self.CUT, assistant())
+        p = self.run_raw_hook()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("peer_turn_no_dialog.py: the transcript has 1 unreadable row(s), first at line 2",
+                      out["systemMessage"])
+        self.write(human("go"), self.CUT, assistant())
+        p = self.run_raw_hook()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)
+        self.assertNotIn("hookSpecificOutput", out)
+        self.assertIn("first at line 2", out["systemMessage"])
+
+    def test_a_transcript_where_no_user_row_reads_blocks(self):
+        self.write(self.CUT, assistant(), self.CUT)
+        self.assertBlocked(self.run_raw_hook(), "no row that reads")
+
+    def test_a_missing_failure_helper_still_blocks(self):
+        alone = Path(self.tmp.name) / TARGET.name
+        shutil.copy(TARGET, alone)
+        p = self.raw("garbage", target=alone)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("blocked: peer_turn_no_dialog.py could not load _fail.py", p.stderr)
 
     def test_large_transcript_is_fast(self):
         import time

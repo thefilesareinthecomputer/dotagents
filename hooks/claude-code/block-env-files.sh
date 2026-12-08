@@ -14,27 +14,29 @@
 # match arbitrary shell commands) and the human-readable "ask the user" guidance.
 # Needs jq; a missing jq denies the call instead of allowing it (see _require.sh).
 
-. "$(dirname "$0")/_require.sh" 2>/dev/null || { printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"hook preamble missing: _require.sh. This guard cannot evaluate the call, so it refuses."}}\n'; exit 0; }
+HOOK_KIND=guard
+. "$(dirname "$0")/_require.sh" 2>/dev/null || { echo "blocked: ${0##*/} could not check this call (_require.sh is missing), so it refuses it rather than let it through unchecked. Next step: fix the hook, or the user switches it off in the harness's hook settings until it is fixed; never retry the call another way." >&2; exit 2; }
 require_deps jq
 
 input=$(cat)
-tool=$(printf '%s' "$input" | jq -r '.tool_name // ""')
+[ -n "$input" ] || hook_fail "the payload is empty"
+tool=$(printf '%s' "$input" | jq -r '.tool_name // ""' 2>/dev/null) || hook_fail "jq could not parse the payload"
 
 # Collect candidate path-ish tokens based on which tool fired.
 # Canonical tool names only: the transcript labels (Update, Create) never
 # reach a hook, which sees tool_name as the tools reference lists it.
 case "$tool" in
   Read|Edit|Write|MultiEdit|NotebookEdit)
-    candidates=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""')
+    candidates=$(printf '%s' "$input" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""' 2>/dev/null) || hook_fail "jq could not read the file path"
     ;;
   Glob)
-    candidates=$(printf '%s' "$input" | jq -r '[.tool_input.path // "", .tool_input.pattern // ""] | join(" ")')
+    candidates=$(printf '%s' "$input" | jq -r '[.tool_input.path // "", .tool_input.pattern // ""] | join(" ")' 2>/dev/null) || hook_fail "jq could not read the Glob arguments"
     ;;
   Grep)
-    candidates=$(printf '%s' "$input" | jq -r '[.tool_input.path // "", .tool_input.glob // "", .tool_input.pattern // ""] | join(" ")')
+    candidates=$(printf '%s' "$input" | jq -r '[.tool_input.path // "", .tool_input.glob // "", .tool_input.pattern // ""] | join(" ")' 2>/dev/null) || hook_fail "jq could not read the Grep arguments"
     ;;
   Bash)
-    candidates=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
+    candidates=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null) || hook_fail "jq could not read the command"
     ;;
   *)
     exit 0
@@ -47,7 +49,7 @@ esac
 # keeps ".environment" etc. from matching, since only ".env" and ".env.<suffix>"
 # basenames trip the guard. Globs and $'..' encodings cannot be caught by matching
 # text, so this is a guardrail, not a boundary.
-cleaned=$(printf '%s' "$candidates" | tr -d "\"'\\\\" | tr '[:upper:]' '[:lower:]' | tr '=|;:,()&<>`{}' ' ')
+cleaned=$(printf '%s' "$candidates" | tr -d "\"'\\\\" | tr '[:upper:]' '[:lower:]' | tr '=|;:,()&<>`{}' ' ') || hook_fail "tr failed cleaning the candidates"
 
 is_blocked=0
 hit=""
@@ -55,7 +57,7 @@ hit=""
 # the hook's own working directory; a glob over dotenv files is a hit too.
 set -f
 for word in $cleaned; do
-  b=$(basename "$word" 2>/dev/null) || continue
+  b=$(basename -- "$word" 2>/dev/null) || hook_fail "basename failed on a token"
   case "$b" in
     .env|.env.*|.env[*?[]*)
       case "$b" in

@@ -9,7 +9,8 @@ claude-mem worker to shut down once its queue is idle. Do nothing when another s
 open, when the ending session is the worker's own summarizer, when the session carries on
 (clear, resume), when claude-mem is not installed or its worker is down, or when the event
 is not SessionEnd. The drain stops early when a session starts, gives up at its limit
-while the worker is busy, and never signals a process itself. Fails open.
+while the worker is busy, and never signals a process itself. Never holds a session closing:
+an error of its own is a systemMessage naming the hook plus a hook failure log entry.
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ class FakeWorker:
         self.status_calls = 0
         self.shutdowns = 0
         self.stopped = False
+        self.ignore_shutdown = False
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -96,7 +98,7 @@ class FakeWorker:
                     return
                 if self.path.startswith("/api/admin/shutdown"):
                     outer.shutdowns += 1
-                    outer.stopped = True
+                    outer.stopped = not outer.ignore_shutdown
                     self.reply(200, {"status": "shutting_down"})
                 else:
                     self.reply(404, {})
@@ -123,9 +125,18 @@ class Case(unittest.TestCase):
         self.worker = FakeWorker()
         self.addCleanup(self.worker.close)
         self.addCleanup(self.tmp.cleanup)
+        self.failure_log = self.dir / "xdg" / "agent-hooks" / "failures.log"
+
+    def assert_reported(self, proc, detail: str):
+        """Exit 0 with a systemMessage naming the hook, and the same failure in the hook failure log."""
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        message = json.loads(proc.stdout)["systemMessage"]
+        self.assertIn("claude_mem_last_session.py failed", message)
+        self.assertIn(detail, message)
+        self.assertIn('"hook": "claude_mem_last_session.py"', self.failure_log.read_text())
 
     def env(self, timing: str = "0,0.05,2,2", **extra) -> dict:
-        env = dict(os.environ)
+        env = dict(os.environ, XDG_STATE_HOME=str(self.dir / "xdg"))
         env.update({"CLAUDE_MEM_LAST_HOME": str(self.home), "CLAUDE_MEM_LAST_BASE": self.worker.base,
                     "CLAUDE_MEM_LAST_PS": str(self.ps), "CLAUDE_MEM_LAST_PARENT": str(HOOK_PARENT),
                     "CLAUDE_MEM_LAST_TIMING": timing, "CLAUDE_MEM_LAST_LOG": str(self.log)})
@@ -185,19 +196,52 @@ class HookMode(Case):
             self.assertEqual(self.run_hook(dict(END, reason=reason)).returncode, 0)
         self.assertEqual(self.logged(), "")
 
-    def test_other_events_and_bad_input_are_ignored(self):
-        for payload in ({"hook_event_name": "Stop"}, "not json", "[]", ""):
+    def test_other_events_are_ignored(self):
+        for payload in ({"hook_event_name": "Stop"}, "[]"):
             self.assertEqual(self.run_hook(payload).returncode, 0)
         self.assertEqual(self.logged(), "")
+        self.assertFalse(self.failure_log.exists())
+
+    def test_bad_input_is_reported(self):
+        for payload in ("not json", ""):
+            self.assert_reported(self.run_hook(payload), "hook input is not JSON")
+
+    def test_malformed_or_unreadable_claude_mem_settings_are_reported(self):
+        for body, detail in (("{not json", "cannot read"), ("[1]", "is not a JSON object")):
+            with self.subTest(body=body):
+                (self.home / "settings.json").write_text(body)
+                self.assert_reported(self.run_hook(END), detail)
+                self.assert_reported(self.run_drain(), detail)
+
+    def test_a_port_that_is_not_a_port_is_reported(self):
+        for port in ("soon", "0", "70000"):
+            with self.subTest(port=port):
+                (self.home / "settings.json").write_text(json.dumps({"CLAUDE_MEM_WORKER_PORT": port}))
+                self.assert_reported(self.run_hook(END, CLAUDE_MEM_LAST_BASE=""), "is not a port")
+
+    def test_a_missing_procguard_is_reported_and_no_drain_starts(self):
+        copy = self.dir / "no-guard"
+        copy.mkdir()
+        for sibling in TARGET.parent.glob("*.py"):
+            if sibling.name != "procguard.py":
+                (copy / sibling.name).write_bytes(sibling.read_bytes())
+        proc = subprocess.run([sys.executable, str(copy / TARGET.name)], input=json.dumps(END),
+                              capture_output=True, text=True, timeout=20, env=self.env())
+        self.assert_reported(proc, "procguard.py")
+        self.assertIn("procguard.py missing", self.logged())
+
+    def test_a_crash_is_reported(self):
+        self.assert_reported(self.run_hook(END, CLAUDE_MEM_LAST_PS=str(self.dir / "absent")), "FileNotFoundError")
+        self.assert_reported(self.run_hook(END, CLAUDE_MEM_LAST_TIMING="soon"), "CLAUDE_MEM_LAST_TIMING must be")
 
     def test_not_installed_is_silent(self):
         (self.home / "settings.json").unlink()
         self.assertEqual(self.run_hook(END).returncode, 0)
         self.assertEqual(self.logged(), "")
 
-    def test_unreadable_process_list_keeps_worker(self):
+    def test_unreadable_process_list_keeps_worker_and_is_reported(self):
         self.ps.write_text("")
-        self.assertEqual(self.run_hook(END).returncode, 0)
+        self.assert_reported(self.run_hook(END), "could not read the session list")
         self.assertIn("could not read the session list", self.logged())
         time.sleep(0.5)
         self.assertEqual(self.worker.shutdowns, 0)
@@ -215,6 +259,15 @@ class DrainMode(Case):
         self.assertEqual(self.run_drain().returncode, 0)
         self.assertEqual(self.worker.shutdowns, 1)
         self.assertGreaterEqual(self.worker.status_calls, 5)   # 3 busy, then 2 idle in a row
+
+    def test_an_unreadable_process_list_in_the_drain_is_reported(self):
+        self.ps.write_text("")
+        self.assert_reported(self.run_drain(), "drain could not read the session list")
+        self.assertEqual(self.worker.shutdowns, 0)
+
+    def test_a_worker_that_ignores_the_shutdown_request_is_reported(self):
+        self.worker.ignore_shutdown = True
+        self.assert_reported(self.run_drain("0,0.05,2,2"), "still answers after the shutdown request")
 
     def test_new_session_cancels_drain(self):
         self.ps.write_text(BASE_LISTING + OTHER_SESSION)

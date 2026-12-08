@@ -13,8 +13,10 @@ actually verifiable:
   stdout. Stderr at exit 0 is swallowed by the harness (the same footgun), so
   an advisory printed there reaches nobody.
 
-Stdlib only, no network. Fails OPEN: any error in the lint itself exits 0 so a
-lint bug can never block a real memory write.
+Stdlib only, no network. Fails CLOSED: when the lint itself cannot run (input that is not JSON, an
+unreadable memory folder or file, a crash), _fail.block names the hook and why on stderr, logs it and
+exits 2, so a write the lint could not check is never taken as clean. A path that is not a memory
+file is ignored (exit 0).
 """
 
 from __future__ import annotations
@@ -24,6 +26,13 @@ import os
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fail  # noqa: E402
+
+HOOK = "memory_lint.py"
+RECOVERY = ("tell the user the memory lint is broken; the memory file was written but is unchecked, "
+            "so re-run the lint once the hook is fixed or switched off in the harness's hook settings")
 
 VALID_TYPES = {"user", "feedback", "project", "reference"}
 # Claude Code loads the first 200 lines or 25KB of MEMORY.md. 100 memories x 220
@@ -48,8 +57,8 @@ def clean(s: str) -> str:
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
-    except Exception:
-        return 0
+    except ValueError as exc:
+        _fail.block(HOOK, f"hook input is not JSON ({exc})", recovery=RECOVERY)
 
     fp = (payload.get("tool_input") or {}).get("file_path", "")
     if not fp:
@@ -69,9 +78,12 @@ def main() -> int:
     index = memdir / "MEMORY.md"
     try:
         index_text = index.read_text(encoding="utf-8", errors="replace") if index.exists() else ""
-        mem_files = sorted(f for f in memdir.glob("*.md") if f.name != "MEMORY.md")
-    except OSError:
-        return 0  # can't read the dir → don't block the write
+        # os.listdir, not Path.glob: glob swallows a read error and returns an empty folder.
+        mem_files = sorted(f for f in (memdir / n for n in os.listdir(memdir))
+                           if f.suffix == ".md" and not f.name.startswith(".") and f.name != "MEMORY.md"
+                           and f.is_file())
+    except OSError as exc:
+        _fail.block(HOOK, f"cannot read the memory folder {memdir} ({exc})", recovery=RECOVERY)
 
     errors: list[str] = []   # deterministic → exit 2
     warns: list[str] = []    # advisory
@@ -85,8 +97,8 @@ def main() -> int:
     for f in mem_files:
         try:
             text = f.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
+        except OSError as exc:
+            _fail.block(HOOK, f"cannot read {f} ({exc})", recovery=RECOVERY)
         body_all.append(text)
         stem = f.stem
 
@@ -196,5 +208,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception:
-        sys.exit(0)  # fail-open: a lint bug must never block a memory write
+    except Exception as exc:
+        # The lint could not run, so the write is not known to be clean: block it and say why.
+        _fail.block(HOOK, exc, recovery=RECOVERY)

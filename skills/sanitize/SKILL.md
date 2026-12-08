@@ -235,4 +235,4 @@ word it spells; if `term` counts still look high, check the list before the file
 - The recall-layer masker (a local CPU model over the copy) is a later phase and
   ask-first. PDF text is out of scope until a dependency is approved.
 
-The spec is `tasks/SPEC-SANITIZE.md`, and the tests run with `python3 -m unittest discover -s <skill-dir>/tests -v`.
+The tests run with `python3 -m unittest discover -s <skill-dir>/tests -v`.

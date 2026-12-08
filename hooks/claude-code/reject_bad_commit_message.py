@@ -22,8 +22,9 @@ Say what changed, not why it was sensitive. "Generalize skill examples and paths
 packaging" carries the same meaning to a future reader with none of the signposting; the
 rationale belongs in the private tracker, not in the object that ships with the code.
 
-On any internal error the hook allows the commit and says so, rather than blocking every
-commit on a bug of its own.
+On any internal error (unreadable input, a missing companion file, an unreadable PROJECTS/ folder)
+the hook refuses the commit through _fail.block and names itself, since a guard that cannot check
+must not let the commit through.
 """
 import importlib.util
 import json
@@ -35,10 +36,26 @@ import sys
 
 # One matcher for both gates: the term list, the alias edge and case rules, the
 # synthetic-ID rule and the no-echo report all live in the write-time hook.
-_spec = importlib.util.spec_from_file_location(
-    "reject_identifiers", pathlib.Path(__file__).with_name("reject_identifiers.py"))
-shared = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(shared)
+# The companion reject_identifiers.py is loaded when main needs it, so a missing or broken one is
+# an error the guard reports rather than an import failure that lets the commit through.
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, pathlib.Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def fail_helper():
+    """The shared failure helper; a hook that cannot load it still refuses the call."""
+    try:
+        return _load("_fail")
+    except Exception as exc:
+        print(f"blocked: reject_bad_commit_message.py could not load _fail.py ({type(exc).__name__}), so it "
+              "refuses this call rather than let it through unchecked. Next step: restore _fail.py beside "
+              "the hook, or the user switches the hook off in the harness's hook settings until it is fixed.",
+              file=sys.stderr)
+        sys.exit(2)
 
 # Scope: this hook inspects ONE thing, the message of a `git commit` this command runs.
 # Every other Bash call exits 0 immediately. The tool matcher can only key on tool name,
@@ -105,21 +122,18 @@ IDENTIFIER = (
 def aliases(cwd):
     """Subjects from the repo's own PROJECTS/ folders, so a new project needs no edit."""
     found = set()
-    try:
-        base = pathlib.Path(cwd) / "PROJECTS"
-        if not base.is_dir():
-            return found
-        for child in base.iterdir():
-            if not child.is_dir():
-                continue
-            low = child.name.lower()
-            if not any(s in low for s in ("-okf", "-enrich", "-staging", "-prev")):
-                continue
-            head = re.split(r"[-_]", child.name, maxsplit=1)[0]
-            if len(head) >= 2 and not head.isdigit() and head.lower() not in PLACEHOLDER:
-                found.add(head)
-    except OSError:
-        pass
+    base = pathlib.Path(cwd) / "PROJECTS"
+    if not base.is_dir():                       # a repo with no PROJECTS/ folder has no such subjects
+        return found
+    for child in base.iterdir():                # an unreadable folder raises: the guard reports it
+        if not child.is_dir():
+            continue
+        low = child.name.lower()
+        if not any(s in low for s in ("-okf", "-enrich", "-staging", "-prev")):
+            continue
+        head = re.split(r"[-_]", child.name, maxsplit=1)[0]
+        if len(head) >= 2 and not head.isdigit() and head.lower() not in PLACEHOLDER:
+            found.add(head)
     return found
 
 
@@ -328,50 +342,48 @@ def git_message(command):
 
 
 def main():
-    try:
-        payload = json.load(sys.stdin)
-    except Exception:
+    payload = json.load(sys.stdin)
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
+    if payload.get("tool_name") != "Bash":
         return 0
-    try:
-        if payload.get("tool_name") != "Bash":
-            return 0
-        command = (payload.get("tool_input") or {}).get("command", "")
-        if not isinstance(command, str):
-            return 0
-        cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
-        unverifiable = gh_text(command, cwd)[1]
-        if unverifiable:
-            print("PR text refused: it cannot be checked before it becomes a merge commit's message: "
-                  + "; ".join(unverifiable) + ". Pass the title and body inline, or write the body file "
-                  "in an earlier call and pass its path.", file=sys.stderr)
-            return 2
-        text = message_of(command, cwd)
-        if not text.strip():
-            return 0
-        hits = []
-        why = "describes the sensitivity, not the change"
-        for match in DISCLOSURE.finditer(text):
+    command = (payload.get("tool_input") or {}).get("command", "")
+    if not isinstance(command, str):
+        raise ValueError("tool_input.command is not text")
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    unverifiable = gh_text(command, cwd)[1]
+    if unverifiable:
+        print("PR text refused: it cannot be checked before it becomes a merge commit's message: "
+              + "; ".join(unverifiable) + ". Pass the title and body inline, or write the body file "
+              "in an earlier call and pass its path.", file=sys.stderr)
+        return 2
+    text = message_of(command, cwd)
+    if not text.strip():
+        return 0
+    shared = _load("reject_identifiers")
+    if shared.detect is None:
+        raise RuntimeError("the sanitize detectors did not load, so the term list and work-item rules "
+                           "cannot be applied")
+    hits = []
+    why = "describes the sensitivity, not the change"
+    for match in DISCLOSURE.finditer(text):
+        hits.append((match.group(0), why, match.start()))
+    # A harmless collocation exempts only the verb inside it, so a second
+    # subject elsewhere in the same message still refuses.
+    safe = [m.span() for m in HARMLESS_USE.finditer(text)]
+    for match in DISCLOSURE_VERB.finditer(text):
+        if not any(a <= match.start() < b for a, b in safe):
             hits.append((match.group(0), why, match.start()))
-        # A harmless collocation exempts only the verb inside it, so a second
-        # subject elsewhere in the same message still refuses.
-        safe = [m.span() for m in HARMLESS_USE.finditer(text)]
-        for match in DISCLOSURE_VERB.finditer(text):
-            if not any(a <= match.start() < b for a, b in safe):
-                hits.append((match.group(0), why, match.start()))
-        for regex, why in IDENTIFIER:
-            for match in regex.finditer(text):
-                hits.append((match.group(0), why, match.start()))
-        for match in shared.WORK_ITEM_RE.finditer(text):
-            if not shared.synthetic(match.group(1)):
-                hits.append((match.group(0), shared.WORK_ITEM_WHY, match.start()))
-        # The station term list plus this repo's PROJECTS/ folders, matched exactly
-        # as the write-time hook matches them.
-        hits.extend(shared.alias_hits(text, shared.station_terms() | aliases(os.getcwd())))
-        if not hits:
-            return 0
-    except Exception as exc:
-        print(f"reject_bad_commit_message error, commit allowed: {exc}",
-              file=sys.stderr)
+    for regex, why in IDENTIFIER:
+        for match in regex.finditer(text):
+            hits.append((match.group(0), why, match.start()))
+    for match in shared.WORK_ITEM_RE.finditer(text):
+        if not shared.synthetic(match.group(1)):
+            hits.append((match.group(0), shared.WORK_ITEM_WHY, match.start()))
+    # The station term list plus this repo's PROJECTS/ folders, matched exactly
+    # as the write-time hook matches them.
+    hits.extend(shared.alias_hits(text, shared.station_terms() | aliases(os.getcwd())))
+    if not hits:
         return 0
 
     # Reason, line and length only. A refused message must not be quoted back, or
@@ -392,4 +404,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:                                  # an error of its own refuses the call
+        fail_helper().block("reject_bad_commit_message.py", exc)

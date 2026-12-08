@@ -14,7 +14,8 @@ The home repo is the git top level of the first of:
 The target is worked out from the command text: a leading `cd <dir>`, `git -C <dir>`
 (repeatable, each relative to the last), `--git-dir=` and `--work-tree=`. A path held in
 a variable or reached through `bash -c` is not seen; this is the honest-case warning,
-not a sandbox. Exit 0 on every path, and silent on any internal error.
+not a sandbox. Exit 0 on every path. An internal error (garbage input, a missing companion file,
+git missing or too slow) shows a systemMessage through _fail.report and is logged.
 """
 from __future__ import annotations
 
@@ -33,9 +34,6 @@ def _load(name: str):
     return mod
 
 
-_input = _load("_input")
-_shell_dirs = _load("_shell_dirs")
-
 WATCHED = {"commit", "push"}
 # A lookup gets LOOKUP_TIMEOUT s on a stalled mount; the home lookup plus MAX_LOOKUPS targets stays under the
 # binding's 10 s.
@@ -44,11 +42,10 @@ MAX_LOOKUPS = 3
 
 
 def toplevel(path: str) -> str | None:
-    try:
-        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", path, "rev-parse", "--show-toplevel"],
-                           capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
-    except (OSError, subprocess.SubprocessError):
-        return None
+    # git missing or a lookup that times out raises: the hook reports it. A folder that is not
+    # inside a repository is a normal answer (return code not 0) and gives None.
+    r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", path, "rev-parse", "--show-toplevel"],
+                       capture_output=True, text=True, timeout=LOOKUP_TIMEOUT)
     return os.path.realpath(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
 
 
@@ -59,17 +56,21 @@ def home_dir(cwd: str) -> str:
 def targets(command: str, cwd: str) -> list[tuple[str, str]]:
     """(subcommand, directory) for every watched git call in the command."""
     found = []
-    for words, here in _shell_dirs.walk(command, cwd):
+    shell_dirs = _load("_shell_dirs")
+    for words, here in shell_dirs.walk(command, cwd):
         if Path(words[0]).name != "git":
             continue
-        where, i = _shell_dirs.git_target(words, here)
+        where, i = shell_dirs.git_target(words, here)
         if i < len(words) and words[i] in WATCHED:
             found.append((words[i], os.path.normpath(where)))
     return found
 
 
 def main() -> int:
-    ev = _input.read_event()
+    payload = json.loads(sys.stdin.read())    # empty or garbage input raises: the hook reports it
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
+    ev = _load("_input").parse_event(payload)
     if ev.tool_class != "shell" or "git" not in ev.command:
         return 0
     calls = targets(ev.command, ev.cwd)
@@ -111,5 +112,12 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception:
-        sys.exit(0)
+    except Exception as exc:                                  # an error of its own is shown, never silent
+        try:
+            helper = _load("_fail")
+        except Exception as load_exc:
+            print(json.dumps({"systemMessage": f"warn_cross_repo_git.py failed ({type(exc).__name__}) and could "
+                              f"not load _fail.py ({type(load_exc).__name__}). Next step: restore _fail.py "
+                              "beside the hook; tell the user.", "suppressOutput": True}))
+            sys.exit(0)
+        helper.report("warn_cross_repo_git.py", exc)

@@ -41,9 +41,14 @@
 \bas you can see\b
 # Headings that report on a session instead of naming a subject
 ^#+[[:space:]]+.*(summary of changes|what i did|what i changed|changes made|why this matters)
-# Apologizing for the artifact inside the artifact, or dating it
+# Apologizing for the artifact inside the artifact, or dating it.
+# A "# @tasks-ok" line exempts the one pattern after it for files under a tasks/ folder,
+# which is work in progress where honest status words belong; everywhere else it fires.
+# @tasks-ok
 \bthis is a subset\b
+# @tasks-ok
 \bcoverage is partial\b
+# @tasks-ok
 \bnot yet complete\b
 \bthis replaces the earlier\b
 ^supersedes:

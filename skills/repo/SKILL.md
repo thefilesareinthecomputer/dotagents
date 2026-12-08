@@ -23,7 +23,16 @@ There are two kinds of repo:
 python3 scripts/repo.py audit [PATH] [--kind publish-copy] [--setup-only] [--offline] [--json]
 python3 scripts/repo.py baseline [PATH] [--rule RULE] [--public] [--dry-run] [--yes]
 python3 scripts/repo.py rules
+python3 scripts/tasks_lint.py [PATH] [--days N] [--parked-days N]
 ```
+
+- **`tasks_lint.py`** holds `tasks/` to the layout's rules: `plan.md` at most 200 lines,
+  `todo.md` at most 60, and every `tasks/SPEC-*.md` with a dated `Status:` line and touched
+  within N days (default 7), since a spec there claims it is being built this week. Parking
+  is not an exit: every `tasks/backlog/SPEC-*.md` needs a dated `Status:` line, a Status date
+  within `--parked-days` (default 30, after which it goes to the user for a ruling) and a
+  line in `backlog.md`. Each finding names its next step. Exit 0 clean, 1 findings, 2 usage or git error. `notes` and
+  `wrap-up` run it at session end.
 
 - **`audit`** is read-only. It checks the setup rules, then the contents: open Dependabot
   alerts (GitHub reads the lockfiles, so transitive dependencies count), local-security's

@@ -222,13 +222,14 @@ def make_handler(cfg: Config):
             pass
 
         def refuse(self, code: int, reason: str) -> None:
+            # Recorded before the reply goes out, so anyone who has the refusal can already read its record.
+            cfg.write({"ts": time.time(), "endpoint": self.path, "refused": reason, "status": code})
             body = json.dumps({"error": f"harness-bench proxy: {reason}"}).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-            cfg.write({"ts": time.time(), "endpoint": self.path, "refused": reason, "status": code})
 
         def do_GET(self):
             path = self.path.split("?", 1)[0]

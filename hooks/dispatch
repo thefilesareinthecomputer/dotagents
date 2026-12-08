@@ -18,6 +18,12 @@
 # after the repo's hook, so the gate scans what is actually committed. A missing python3 or
 # gate prints one line and lets the operation through, matching the gate's own failure mode.
 #
+# pre-push then runs `claims.py pushed` (skills/wrap-up/scripts/): in a repo that keeps a claims
+# report (tasks/reviews/claims-latest.md, written by wrap-up's claims audit), a push is refused
+# while status claims committed since that report have no verdict. This check never lets a push
+# through on its own failure: where the report exists and python3 or claims.py does not, the push
+# is refused with the recovery named. A repo with no report is not checked.
+#
 # pre-commit then runs markdown-kg's `links --forbidden` on the repo's docs/ graph, when
 # docs/.kg/ exists: a committed docs note that links to, or names in a code span, a file
 # that is not committed blocks the commit (exit 3). The check may refresh docs/.kg/, which
@@ -27,6 +33,7 @@ name=$(basename "$0")
 here=$(cd "$(dirname "$0")" && pwd -P)
 gate="$here/../skills/sanitize/scripts/sanitize.py"
 mdkg="$here/../skills/markdown-kg/scripts/markdown_kg.py"
+claims="$here/../skills/wrap-up/scripts/claims.py"
 
 # Run only from the station folder. A link to this file from anywhere else (a repo's
 # .git/hooks, a husky folder) would resolve the gate path inside that repo's own files.
@@ -52,6 +59,22 @@ run_gate() {
     return 0
   fi
   python3 "$gate" gate "$@"
+}
+
+run_claims() {
+  if command -v python3 >/dev/null 2>&1 && [ -f "$claims" ]; then
+    python3 "$claims" pushed
+    return $?
+  fi
+  # The check cannot run. Refuse only when a ref being pushed keeps a claims report.
+  while read -r _ sha _; do
+    case "$sha" in ''|*[!0-9a-f]*) continue ;; esac
+    if git cat-file -e "$sha:tasks/reviews/claims-latest.md" 2>/dev/null; then
+      echo "station git hook: push refused - this repo keeps a claims report and the claims check could not run (python3 or skills/wrap-up/scripts/claims.py is missing). Next step: restore it, then push again" >&2
+      return 1
+    fi
+  done
+  return 0
 }
 
 run_links_check() {
@@ -99,7 +122,8 @@ case "$name" in
     trap 'rm -f "$buf"' EXIT INT TERM HUP
     cat > "$buf"
     if [ -n "$repo_hook" ]; then "$repo_hook" "$@" < "$buf" || exit $?; fi
-    run_gate --refs --remote "$1" < "$buf"
+    run_gate --refs --remote "$1" < "$buf" || exit $?
+    run_claims < "$buf"
     exit $?
     ;;
   dispatch)

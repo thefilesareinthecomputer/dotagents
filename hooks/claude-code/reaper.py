@@ -38,8 +38,9 @@ that runs for days still hears about a process that started spinning after it be
 reports only processes no earlier check reported. The check time and the processes last seen
 are kept in a small file in the user's temp folder. Run as `python3 reaper.py --report`, which wrap-up's resource step does, it prints the
 same findings as plain text, or `reaper: clean`, and exits 0 either way. Long tokens in
-command lines are masked, and the home path is shown as ~. Fails open: any error of its own
-exits 0 with no output.
+command lines are masked, and the home path is shown as ~. Never blocks: an error of its own (an
+unreadable listing or state file, a failed `ps`, bad input) goes through _fail.report, which shows the
+user a systemMessage naming the hook, logs it and exits 0. A machine with nothing to report stays silent.
 
 Environment overrides (tests): REAPER_PS_FILE (a captured `ps` listing), REAPER_STATE_DIR,
 REAPER_SEEN_FILE.
@@ -55,6 +56,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fail  # noqa: E402
 
 MIN_AGE = 600
 LONG_AGE = 3600
@@ -105,8 +109,11 @@ def listing() -> str:
     path = os.environ.get("REAPER_PS_FILE")
     if path:
         return Path(path).read_text()
-    # Under the 10-second hook timeout, so a hung ps ends here and the hook fails open itself.
-    return subprocess.run(["/bin/ps", "-A", "-o", PS_FIELDS], capture_output=True, text=True, timeout=5).stdout
+    # Under the 10-second hook timeout, so a hung ps ends here and the hook reports it.
+    done = subprocess.run(["/bin/ps", "-A", "-o", PS_FIELDS], capture_output=True, text=True, timeout=5)
+    if done.returncode != 0:
+        raise RuntimeError(f"ps exited {done.returncode}: {done.stderr.strip()[:150]}")
+    return done.stdout
 
 
 def processes(text: str) -> dict[int, dict]:
@@ -145,8 +152,8 @@ def under_session(p: dict, procs: dict[int, dict]) -> bool:
 def ignored_substrings(state: Path) -> list[str]:
     try:
         lines = (state / "reaper-ignore").read_text().splitlines()
-    except OSError:
-        return []
+    except FileNotFoundError:
+        return []                       # no ignore list: the documented default
     return [ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
 
 
@@ -266,11 +273,9 @@ def remember(found: list[dict], now: float) -> None:
     path = seen_path()
     # mkstemp: a unique name created exclusively at mode 0600, so two sessions never share
     # a temp file and a planted symlink is never written through.
-    # Any failure here only skips the record; the report still goes out.
-    try:
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
-    except OSError:
-        return
+    # A failure here is raised (and reported by main), since a record that cannot be kept would
+    # raise the same process again at every check.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as fh:
             json.dump({"checked": now, "seen": sorted(key(f) for f in found)}, fh)
@@ -278,6 +283,7 @@ def remember(found: list[dict], now: float) -> None:
     except OSError:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
+        raise
 
 
 def on_prompt(now: float) -> list[dict]:
@@ -285,8 +291,8 @@ def on_prompt(now: float) -> list[dict]:
     what no earlier check reported, so the same process is never raised twice."""
     try:
         state = json.loads(seen_path().read_text())
-    except (OSError, ValueError):
-        state = {}
+    except (FileNotFoundError, ValueError):
+        state = {}                      # no record yet, or a corrupt one the next check rewrites
     if not isinstance(state, dict):
         state = {}
     try:
@@ -304,6 +310,8 @@ def on_prompt(now: float) -> list[dict]:
 
 
 def main() -> int:
+    if os.environ.get("CLAUDE_HOOKS_PROBE") == "1" and sys.argv[1:] != ["--report"]:
+        return 0    # a test probe session: no person reads this notice, and it keeps no state of the user's
     if sys.argv[1:] == ["--report"]:
         return report()
     payload = json.load(sys.stdin)
@@ -344,5 +352,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception:                                         # a report hook never blocks a session
-        sys.exit(0)
+    except Exception as exc:                                  # a report hook never blocks, and never hides
+        _fail.report("reaper.py", exc)

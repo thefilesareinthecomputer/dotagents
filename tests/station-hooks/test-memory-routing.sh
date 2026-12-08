@@ -13,6 +13,8 @@ REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
 HOOK="${HOOK_UNDER_TEST:-$(python3 "$REPO/tests/hook_stage.py" --into "$stage" memory-routing.sh)}"
 [ -f "$HOOK" ] || { echo "FATAL: hook not found at $HOOK"; exit 2; }
+mkdir -p "$stage/home"; export HOME="$stage/home" XDG_STATE_HOME="$stage/state"   # a hook failure log never reaches the real one
+. "$(dirname "${BASH_SOURCE[0]}")/hook-fail-lib.sh"
 command -v jq >/dev/null 2>&1 || { echo "FATAL: jq required"; exit 2; }
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp" "$stage"' EXIT
@@ -21,7 +23,7 @@ existing="$memdir/existing.md"; echo x > "$existing"
 
 pass=0; fail=0
 # The hook only fires under the harness config dir, so point it at the temp tree.
-run() { printf '{"tool_input":{"file_path":"%s"}}' "$1" | CLAUDE_CONFIG_DIR="${ROOT:-$tmp}" bash "$HOOK" 2>/dev/null; }
+run() { printf '{"tool_input":{"file_path":"%s"}}' "$1" | CLAUDE_CONFIG_DIR="${ROOT:-$tmp}" hook_stdout; }
 # outcome: "nudge" (additionalContext, no decision), "silent" (no output),
 # "BLOCK(<decision>)" for any decision: "allow" would skip the permission prompt.
 outcome() {
@@ -78,9 +80,34 @@ fill 100; check "BLOCK(deny)" "$memdir/new.md" "101 after -> denied"
           has "approval before deleting" "$memdir/new.md" "deny reason gates deletion on approval"
           check silent "$existing" "at the cap, editing an existing memory stays allowed"
 
-# fail-open on garbage
-out="$(printf 'not json' | bash "$HOOK" 2>/dev/null; echo "rc=$?")"
-case "$out" in *rc=0*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL [garbage-fail-open] $out" ;; esac
+# ---- error paths: the guard blocks (exit 2 plus the stderr line) and logs ---------
+fail_init
+guard_error_paths "$(printf '{"tool_input":{"file_path":"%s"}}' "$memdir/new.md")"
+# a non-memory path is not applicable: silent exit 0
+out="$(printf '{"tool_input":{"file_path":"/tmp/notes.md"}}' | bash "$HOOK" 2>&1; echo "rc=$?")"
+if [ "$out" = "rc=0" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [non-memory-silent] $out"; fi
+# a memory-shaped path whose slug folder or config projects folder cannot be entered
+cfg_case() {  # label, config dir, memory path, the stated cause
+  printf '%s' '{"tool_input":{"file_path":"'"$3"'"}}' > "$FAILD/pay.json"
+  CLAUDE_CONFIG_DIR="$2" HOME="$FAILD/home" XDG_STATE_HOME="$FAILD/state" bash "$HOOK" < "$FAILD/pay.json" >/dev/null 2>"$FAILD/err"
+  local rc=$?
+  if [ "$rc" -eq 2 ] && grep -qF "blocked: memory-routing.sh could not check this call ($4), so it refuses it" "$FAILD/err"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [$1] rc=$rc $(cat "$FAILD/err")"; fi
+}
+mkdir -p "$FAILD/cfg-empty" "$FAILD/cfg/projects" "$FAILD/cfg-locked/projects" "$FAILD/repo/projects/x/memory"
+# a missing config projects folder: no path can be a memory path, so a repo's own
+# projects/x/memory/notes.md is not applicable (silent exit 0)
+printf '%s' '{"tool_input":{"file_path":"'"$FAILD"'/repo/projects/x/memory/notes.md"}}' > "$FAILD/pay.json"
+out="$(CLAUDE_CONFIG_DIR="$FAILD/cfg-empty" bash "$HOOK" < "$FAILD/pay.json" 2>&1; echo "rc=$?")"
+if [ "$out" = "rc=0" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [config-projects-missing-silent] $out"; fi
+# an existing but unenterable projects folder is an error
+chmod 000 "$FAILD/cfg-locked/projects"
+cfg_case err-config-projects-unenterable "$FAILD/cfg-locked" "$memdir/new.md" "the config projects folder cannot be entered"
+chmod 700 "$FAILD/cfg-locked/projects"
+# a project folder that does not exist is not applicable: silent exit 0
+printf '%s' '{"tool_input":{"file_path":"/nonexistent/projects/slug/memory/new.md"}}' > "$FAILD/pay.json"
+out="$(CLAUDE_CONFIG_DIR="$FAILD/cfg" bash "$HOOK" < "$FAILD/pay.json" 2>&1; echo "rc=$?")"
+if [ "$out" = "rc=0" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [slug-folder-missing-silent] $out"; fi
+fail_done
 
 echo
 echo "memory-routing: $pass passed, $fail failed"

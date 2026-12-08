@@ -112,7 +112,47 @@ MEMBER_MODELS = {"cursor": "grok-4.7-fast"}
 SHIPPED_MEMBERS = ["claude", "codex", "cursor", "antigravity", "glm-5-3-flash"]
 SEAT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _SEATS_CACHE: tuple | None = None
-_HEAVY: list[str] = []   # the seats file's `heavy` list, filled by load_seats
+_HEAVY: list[str] = []   # the seats marked `"panel": "heavy"`, filled by load_seats
+PANELS = (None, "light", "heavy")
+
+
+def seat_order(item: tuple[str, dict]) -> tuple:
+    """How a seats file and the `seats` listing are ordered: by harness, then light, heavy, unseated."""
+    name, s = item
+    return (s.get("harness", ""), {"light": 0, "heavy": 1}.get(s.get("panel"), 2), name)
+
+
+def convert_seats(data: dict) -> str:
+    """An old seats file (`members` and `heavy` lists beside `seats`) as the new one: each seat carries
+    its panel, grouped by harness. A list entry that names no seat becomes one: an Ollama preset on its
+    tag, a bare harness on that harness's default model; anything else is named, never dropped."""
+    raw = data.get("seats") if isinstance(data.get("seats"), dict) else {}
+    seats = {n: dict(s) for n, s in raw.items() if isinstance(s, dict)}
+    unplaced = [f"{n} (not an object)" for n, s in raw.items() if not isinstance(s, dict)]
+    for panel, key in (("light", "members"), ("heavy", "heavy")):
+        names = data.get(key) or []
+        if not isinstance(names, list):
+            unplaced.append(f"`{key}` (not a list)")
+            continue
+        for name in names:
+            if not isinstance(name, str):
+                unplaced.append(f"{name!r} in `{key}` (not a name)")
+                continue
+            if name not in seats and name in MEMBER_PRESETS:
+                seats[name] = {"harness": "ollama", "model": MEMBER_PRESETS[name]}
+            elif name not in seats and (ar.HARNESSES.get(name) or {}).get("model"):
+                seats[name] = {"harness": name, "model": ar.HARNESSES[name]["model"]}
+            if name in seats:
+                seats[name]["panel"] = panel
+            else:
+                unplaced.append(f"{name} ({panel})")
+    ordered = dict(sorted(seats.items(), key=seat_order))
+    rows = ",\n".join(f"    {json.dumps(n)}: {json.dumps(s)}" for n, s in ordered.items())
+    text = "{\n  \"seats\": {\n" + rows + "\n  }\n}\n"
+    if unplaced:
+        text += ("These panel entries name no seat and no harness with a default model, so the conversion leaves "
+                 "them out; add a seat for each by hand: " + ", ".join(unplaced) + "\n")
+    return text
 
 
 def seats_path() -> Path:
@@ -172,10 +212,14 @@ def load_seats() -> tuple[dict, list[str], str]:
     except (OSError, ValueError) as exc:
         raise ConferenceError(f"seats file {path}: {exc}")
     if not isinstance(data, dict):
-        raise ConferenceError(f"seats file {path}: expected an object with `seats` and `members`")
+        raise ConferenceError(f"seats file {path}: expected an object with `seats`")
     seats = data.get("seats") or {}
     if not isinstance(seats, dict):
         raise ConferenceError(f"seats file {path}: `seats` must be an object of name -> seat")
+    if "members" in data or "heavy" in data:
+        raise ConferenceError(f"seats file {path} uses the old `members` and `heavy` lists; each seat now names its "
+                              "own panel. Next step: replace the file with this conversion, which keeps every "
+                              "seat and its panel:\n" + convert_seats(data))
     for name, s in seats.items():
         if not SEAT_NAME_RE.match(str(name)) or name in (USER_MEMBER, "session", "chair"):
             raise ConferenceError(f"seats file {path}: seat name {name!r} must be lowercase letters, digits and"
@@ -195,17 +239,11 @@ def load_seats() -> tuple[dict, list[str], str]:
         if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0):
             raise ConferenceError(f"seats file {path}: seat {name!r} `max_tool_calls` must be a positive whole number "
                                   "(the seat's library tool budget per call)")
-    members = data.get("members") or list(SHIPPED_MEMBERS)
-    if not isinstance(members, list) or not all(isinstance(m, str) and m for m in members):
-        raise ConferenceError(f"seats file {path}: `members` must be a list of seat or harness names")
-    heavy = data.get("heavy") or []
-    if not isinstance(heavy, list) or not all(isinstance(m, str) and m for m in heavy):
-        raise ConferenceError(f"seats file {path}: `heavy` must be a list of seat or harness names")
-    clash = sorted(set(heavy) & set(members))
-    if clash:
-        raise ConferenceError(f"seats file {path}: {', '.join(clash)} is in both `members` and `heavy`; "
-                              "a seat belongs to the light panel (`members`) or the heavy one (`heavy`), and "
-                              "--all seats both")
+        if s.get("panel") not in PANELS:
+            raise ConferenceError(f"seats file {path}: seat {name!r} `panel` must be light or heavy, or left out "
+                                  "for a seat that is defined but sits on neither panel")
+    members = [n for n, s in seats.items() if s.get("panel") == "light"] or list(SHIPPED_MEMBERS)
+    heavy = [n for n, s in seats.items() if s.get("panel") == "heavy"]
     _HEAVY.clear()
     _HEAVY.extend(heavy)
     _SEATS_CACHE = (seats, members, str(path))
@@ -213,7 +251,7 @@ def load_seats() -> tuple[dict, list[str], str]:
 
 
 def heavy_extra() -> list[str]:
-    """The heavy panel: the seats file's `heavy` list (`--heavy` alone, or with the light panel under `--all`)."""
+    """The heavy panel: the seats marked heavy (`--heavy` alone, or with the light panel under `--all`)."""
     load_seats()
     return list(_HEAVY)
 # The user may sit on the panel as the member `user`: the run pauses at each stage for
@@ -1566,11 +1604,11 @@ def seats(a: argparse.Namespace) -> tuple[list[str], dict, dict, str, dict | Non
         if panel in ("heavy", "all"):
             heavy = heavy_extra()
             if not heavy:
-                raise ConferenceError(f"--{panel} seats the seats file's `heavy` list, and {load_seats()[2]} has none; "
-                                      "add a `heavy` list of seat names, or name the panel with --members")
+                raise ConferenceError(f"--{panel} seats the seats marked `\"panel\": \"heavy\"`, and {load_seats()[2]} "
+                                      "has none; mark one or more seats heavy, or name the panel with --members")
             if panel == "heavy" and len(heavy) < 2:
-                raise ConferenceError(f"--heavy seats only the seats file's `heavy` list, which has {len(heavy)} seat "
-                                      f"in {load_seats()[2]}; add a seat to it, or use --all")
+                raise ConferenceError(f"--heavy seats only the heavy panel, which has {len(heavy)} seat in "
+                                      f"{load_seats()[2]}; mark another seat `\"panel\": \"heavy\"`, or use --all")
             members = heavy if panel == "heavy" else light + heavy
         else:
             members = light
@@ -1689,15 +1727,15 @@ def cmd_seats(a: argparse.Namespace) -> int:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write((REFS / "seats.example.json").read_text(encoding="utf-8"))
-        print(f"wrote {path}; edit its seats and members, then run `models` to check each pin")
+        print(f"wrote {path}; edit its seats and each one's panel, then run `models` to check each pin")
         return EXIT_OK
     seats, members, source = load_seats()
     print(f"seats from: {source}")
-    print("light (--light, the default; `members`): " + ", ".join(members))
-    print("heavy (--heavy; `heavy`): " + (", ".join(heavy_extra()) or "none"))
+    print("light (--light, the default): " + ", ".join(members))
+    print("heavy (--heavy): " + (", ".join(heavy_extra()) or "none"))
     print("--all seats both")
-    for name, s in seats.items():
-        print(f"  {name:<14} {s['harness']:<12} {s['model']:<28} {s.get('effort') or '-'}")
+    for name, s in sorted(seats.items(), key=seat_order):
+        print(f"  {s['harness']:<12} {s.get('panel') or '-':<6} {name:<22} {s['model']:<28} {s.get('effort') or '-'}")
     return EXIT_OK
 
 
@@ -4508,13 +4546,13 @@ def cmd_clean(a: argparse.Namespace) -> int:
 
 
 def add_panel_flags(p: argparse.ArgumentParser) -> None:
-    """--light (the default) seats the seats file's `members`, --heavy its `heavy` list, --all both.
+    """--light (the default) seats the seats marked light, --heavy those marked heavy, --all both.
     `panel` stays None unless one is named, so --members can refuse a conflicting one."""
     g = p.add_mutually_exclusive_group()
     g.add_argument("--light", "--standard", dest="panel", action="store_const", const="light",
-                   help="seat the light panel: the seats file's `members` (the default)")
+                   help="seat the light panel: the seats marked \"panel\": \"light\" (the default)")
     g.add_argument("--heavy", dest="panel", action="store_const", const="heavy",
-                   help="seat only the heavy panel: the seats file's `heavy` list")
+                   help="seat only the heavy panel: the seats marked \"panel\": \"heavy\"")
     g.add_argument("--all", dest="panel", action="store_const", const="all",
                    help="seat the light and heavy panels together")
     p.set_defaults(panel=None)
@@ -4540,7 +4578,7 @@ def main(argv: list[str] | None = None) -> int:
                                       "root are used as built, in place of --file, --intent, --root and --out")
     r.add_argument("--root", help="directory the files are relative to (default: their common parent)")
     r.add_argument("--members", default=None,
-                   help="default: the seats file's members, else " + ",".join(SHIPPED_MEMBERS) + ". Names: seats"
+                   help="default: the seats file's light panel, else " + ",".join(SHIPPED_MEMBERS) + ". Names: seats"
                         " from the seats file, " + ", ".join(h for h in ar.HARNESSES if h != "ollama") + ", "
                         + ", ".join(f"{m} (ollama on {t})" for m, t in MEMBER_PRESETS.items()) + ", ollama (needs --model ollama=<tag>:cloud)")
     r.add_argument("--model", action="append", help="override a member's model: member=name; repeatable; an ollama member takes a :cloud tag only")

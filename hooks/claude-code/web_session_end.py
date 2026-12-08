@@ -12,7 +12,10 @@ Then it removes `<system temp>/web-guard-<uid>/<session id>/`, the folder `_web_
 keeps, and nothing else. A session that ends without this event leaves that folder for the
 operating system to clear.
 
-Fails open: any error of its own exits 0 with no output.
+Never holds a closing session: exit 0 on every path. SessionEnd output reaches no one, so an error of
+its own (input that is not JSON, no usable session id, a state folder it refuses or cannot remove, a
+crash) goes through _fail.report, whose log entry is what counts: the next session start shows it.
+Silent by design: an event that is not SessionEnd, a session with no web state, no scanner installed.
 """
 from __future__ import annotations
 
@@ -24,6 +27,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fail  # noqa: E402
+
+HOOK = "web_session_end.py"
 SCANNER = "local-security"
 SCAN_TIMEOUT = 1800
 
@@ -55,14 +62,14 @@ def start_scan(folders: list[str]) -> bool:
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
-    except ValueError:
-        return 0
+    except ValueError as exc:
+        _fail.report(HOOK, f"hook input is not JSON ({exc})")
     if not isinstance(payload, dict) or payload.get("hook_event_name") != "SessionEnd":
         return 0
     guard = sibling("_web_guard")
     sid = guard.session_id(payload)
     if not sid:
-        return 0
+        _fail.report(HOOK, "the SessionEnd payload carries no usable session id, so its web state cannot be found")
     folder = guard.state_dir(sid)
     if not os.path.isdir(folder):
         return 0
@@ -78,10 +85,14 @@ def main() -> int:
     try:
         guard._own(guard.state_root())
         guard._own(folder)
-    except OSError:
-        return 0
-    if os.path.dirname(os.path.realpath(folder)) == os.path.realpath(guard.state_root()):
-        shutil.rmtree(folder, ignore_errors=True)
+    except OSError as exc:
+        _fail.report(HOOK, f"refused to remove {folder}: {exc}")
+    if os.path.dirname(os.path.realpath(folder)) != os.path.realpath(guard.state_root()):
+        _fail.report(HOOK, f"refused to remove {folder}: it resolves outside the web-guard state root")
+    try:
+        shutil.rmtree(folder)
+    except OSError as exc:
+        _fail.report(HOOK, f"could not remove {folder}: {exc}")
     return 0
 
 
@@ -89,5 +100,4 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as exc:                                  # never hold a closing session on a bug here
-        print(f"web_session_end error: {type(exc).__name__}", file=sys.stderr)
-        sys.exit(0)
+        _fail.report(HOOK, exc)

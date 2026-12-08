@@ -6,13 +6,16 @@ Run: python3 tests/station-hooks/test-memory-lint.py   (or via unittest discover
 
 Contract: deterministic violations exit 2 (return to agent); judgment checks are
 advisory (exit 0, delivered as PostToolUse additionalContext on stdout); a
-non-memory path is ignored (exit 0); the lint fails OPEN.
+non-memory path is ignored (exit 0); when the lint itself cannot run (input that is not
+JSON, an unreadable memory folder or file, a crash) it blocks (exit 2) through _fail.block.
 """
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,6 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook as stage_hook  # noqa: E402
 
 HOOK = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("memory_lint.py"))
+XDG = tempfile.mkdtemp(prefix="memlint-xdg-")     # the hook failure log lands here, never in the real state folder
+atexit.register(shutil.rmtree, XDG, True)
 
 GOOD_MEM = """---
 name: sample-fact
@@ -41,7 +46,7 @@ def env_for(file_path: str, root: str | None = None) -> dict:
     """The hook only lints under the config dir, so point CLAUDE_CONFIG_DIR at the
     temp tree: <root>/projects/<slug>/memory/<name>.md, root = the 4th parent."""
     parents = Path(file_path).parents
-    return {**os.environ, "CLAUDE_CONFIG_DIR": root or str(parents[3] if len(parents) > 3 else parents[-1])}
+    return {**os.environ, "XDG_STATE_HOME": XDG, "CLAUDE_CONFIG_DIR": root or str(parents[3] if len(parents) > 3 else parents[-1])}
 
 
 def run(file_path: str, root: str | None = None) -> tuple[int, str]:
@@ -286,13 +291,49 @@ class TestScopeAndSafety(unittest.TestCase):
             for root in (t + "/", str(link)):
                 self.assertEqual(run(str(f), root=root)[0], 2, root)
 
-    def test_garbage_payload_fails_open(self):
-        p = subprocess.run([sys.executable, str(HOOK)], input="not json", capture_output=True, text=True)
-        self.assertEqual(p.returncode, 0)
+    def blocked(self, stdin: str):
+        p = subprocess.run([sys.executable, str(HOOK)], input=stdin, capture_output=True, text=True,
+                           env={**os.environ, "XDG_STATE_HOME": XDG})
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("blocked: memory_lint.py could not check this call", p.stderr)
+        return p.stderr
 
-    def test_empty_payload_fails_open(self):
+    def test_garbage_payload_blocks_because_the_lint_could_not_run(self):
+        self.assertIn("hook input is not JSON", self.blocked("not json"))
+
+    def test_a_crash_in_the_lint_blocks(self):
+        self.assertIn("AttributeError", self.blocked("null"))
+        self.assertIn('"hook": "memory_lint.py"', (Path(XDG) / "agent-hooks" / "failures.log").read_text())
+
+    def test_an_unreadable_memory_file_blocks(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = make_dir(Path(t))
+            f.chmod(0)
+            try:
+                if os.access(f, os.R_OK):
+                    self.skipTest("running as a user that ignores file modes")
+                code, err = run(str(f))
+            finally:
+                f.chmod(0o600)
+            self.assertEqual(code, 2, err)
+            self.assertIn("blocked: memory_lint.py could not check this call (cannot read", err)
+
+    def test_an_unreadable_memory_folder_blocks(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = make_dir(Path(t))
+            f.parent.chmod(0o300)       # no read: the glob fails
+            try:
+                if os.access(f.parent, os.R_OK):
+                    self.skipTest("running as a user that ignores file modes")
+                code, err = run(str(f))
+            finally:
+                f.parent.chmod(0o700)
+            self.assertEqual(code, 2, err)
+            self.assertIn("blocked: memory_lint.py could not check this call", err)
+
+    def test_an_input_without_a_path_is_ignored(self):
         p = subprocess.run([sys.executable, str(HOOK)], input="{}", capture_output=True, text=True)
-        self.assertEqual(p.returncode, 0)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
 
 
 if __name__ == "__main__":

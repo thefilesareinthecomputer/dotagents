@@ -152,7 +152,7 @@ def check_one_home(repo: Path) -> None:
         for f in seed_files(folder):
             if f.name in seen:
                 raise SeedError(f"{f.name} is in both {seen[f.name].parent} and {f.parent}; a hook "
-                                "lives in exactly one folder of hooks/ (hooks/AGENTS.md)")
+                                "lives in exactly one folder of hooks/ (skills/hook-design/references/standard.md H1)")
             seen[f.name] = f
 
 
@@ -163,7 +163,7 @@ def load_seeds(repo: Path, harness: str) -> tuple[list[dict], list[Path]]:
         raise SeedError(f"{own_dir} is a link; a harness's hooks live in a real folder of hooks/")
     if seed_files(own_dir) and not (own_dir / "manifest.json").is_file():
         raise SeedError(f"{own_dir} holds hook files but no manifest.json; add the manifest "
-                        "(hooks/AGENTS.md) so its files are checked and wired")
+                        "(skills/hook-design/references/standard.md H1) so its files are checked and wired")
     check_one_home(repo)
     central = read_manifest(repo / "hooks" / "manifest.json", None)
     own = read_manifest(repo / "hooks" / harness / "manifest.json", harness)
@@ -432,6 +432,32 @@ def wiring_diff(before: dict, after: dict, label: str) -> str:
 
 # --- commands ----------------------------------------------------------------
 
+def standard_gate(repo: Path, harness: str) -> None:
+    """`apply` refuses to seed a hook that fails the hook standard (skills/hook-design). `plan`
+    writes nothing, and the drift check (`plan --check`) runs inside a session-start hook's time
+    budget, so neither runs it."""
+    if (repo, harness) in _GATE_PASSED:      # the answer depends on the repo alone; check once per process
+        return
+    checker = repo / "skills" / "hook-design" / "scripts" / "check_hooks.py"
+    if not checker.is_file():
+        raise SeedError(f"{checker} is missing, so the hooks cannot be checked against the hook standard and "
+                        "nothing is seeded. Next step: restore the hook-design skill in this repo, then apply again.")
+    try:
+        p = subprocess.run([sys.executable, str(checker), "check", "--harness", harness, "--repo", str(repo)],
+                           capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        raise SeedError("the hook standard check did not finish in 300 s, so nothing is seeded. Next step: run "
+                        f"`python3 {checker} check` to see which hook's fixtures hang.") from None
+    if p.returncode != 0:
+        failed = [line for line in p.stdout.splitlines() if line.startswith("FAIL")]
+        raise SeedError("the hook standard check failed, so nothing is seeded:\n" + "\n".join(failed or [p.stderr.strip()])
+                        + "\nNext step: fix each line (skills/hook-design/references/standard.md), then plan again.")
+    _GATE_PASSED.add((repo, harness))
+
+
+_GATE_PASSED: set = set()
+
+
 def cmd_plan(args, write: bool) -> int:
     repo = Path(args.repo).resolve()
     home = Path(args.home).expanduser().resolve()
@@ -493,6 +519,7 @@ def cmd_plan(args, write: bool) -> int:
         return 3
     if not changed:
         return 0
+    standard_gate(repo, harness)          # the last check before anything on the station is written
     hook_dir.mkdir(parents=True, exist_ok=True)
     for f in fplan["copy"] + fplan["update"]:
         copy_file(f, hook_dir / f.name)

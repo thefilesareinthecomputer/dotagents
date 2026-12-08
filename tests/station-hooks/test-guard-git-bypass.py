@@ -10,8 +10,10 @@ hooks; exit 0 for everything else, including commands that only mention the same
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -19,12 +21,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook as stage_hook  # noqa: E402
 
 TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("guard_git_bypass.py"))
+STATE = tempfile.TemporaryDirectory()          # the failure log goes here, never to the real state folder
+ENV = dict(os.environ, XDG_STATE_HOME=STATE.name)
 
 
 def run(command, tool="Bash"):
     payload = {"hook_event_name": "PreToolUse", "prompt_id": "p", "tool_name": tool,
                "tool_input": {"command": command}, "cwd": "/tmp"}
-    env = dict(os.environ, CLAUDE_PROJECT_DIR="/tmp")
+    env = dict(ENV, CLAUDE_PROJECT_DIR="/tmp")
     r = subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload), env=env,
                        capture_output=True, text=True, timeout=30)
     return r.returncode, r.stderr
@@ -151,10 +155,46 @@ class TestAllowed(unittest.TestCase):
     def test_config_env_on_other_commands(self):
         self.assertAllowed("GIT_CONFIG_GLOBAL=/dev/null git status")
 
-    def test_other_tools_and_garbage(self):
+    def test_other_tools_are_not_checked(self):
         self.assertAllowed("git commit --no-verify", tool="Read")
-        r = subprocess.run([sys.executable, str(TARGET)], input="not json", capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0)
+
+
+class TestErrorPaths(unittest.TestCase):
+    """A guard that cannot do its check blocks the call and names itself."""
+
+    def assertBlocked(self, r, detail):
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("blocked: guard_git_bypass.py could not check this call", r.stderr)
+        self.assertIn(detail, r.stderr)
+
+    def test_garbage_input_blocks(self):
+        r = subprocess.run([sys.executable, str(TARGET)], input="not json", capture_output=True, text=True,
+                           timeout=30, env=ENV)
+        self.assertBlocked(r, "JSONDecodeError")
+
+    def test_a_payload_that_is_not_an_object_blocks(self):
+        r = subprocess.run([sys.executable, str(TARGET)], input="[]", capture_output=True, text=True,
+                           timeout=30, env=ENV)
+        self.assertBlocked(r, "stdin is not a JSON object")
+
+    def test_a_missing_companion_module_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / TARGET.name
+            shutil.copy(TARGET, alone)
+            shutil.copy(TARGET.with_name("_fail.py"), alone.with_name("_fail.py"))
+            payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git status"}}
+            r = subprocess.run([sys.executable, str(alone)], input=json.dumps(payload), capture_output=True,
+                               text=True, timeout=30, env=ENV)
+        self.assertBlocked(r, "FileNotFoundError")
+
+    def test_a_missing_failure_helper_still_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / TARGET.name
+            shutil.copy(TARGET, alone)
+            r = subprocess.run([sys.executable, str(alone)], input="not json", capture_output=True, text=True,
+                               timeout=30, env=ENV)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("blocked: guard_git_bypass.py could not load _fail.py", r.stderr)
 
 
 if __name__ == "__main__":

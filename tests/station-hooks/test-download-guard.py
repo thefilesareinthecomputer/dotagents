@@ -9,13 +9,15 @@ refusal hands it the downloader line for the main session; the main session gets
 a disguised fetch, a government or military host and a host that refused earlier; a
 main-session download to a file from a host that is not loopback is denied and sent to
 web_download.py, with a more specific reason for a repository or the user's own folders.
-A command that only mentions the fetch words passes. No test sends a request anywhere.
+A command that only mentions the fetch words passes. An error of the hook's own (garbage input, a
+missing companion file, a command too long to read) exits 2 and names the hook. No test sends a request anywhere.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,7 +37,8 @@ class DownloadGuard(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.env = dict(os.environ, TMPDIR=self.tmp.name)
+        # The failure log goes into the temp folder, never to the real state folder.
+        self.env = dict(os.environ, TMPDIR=self.tmp.name, XDG_STATE_HOME=os.path.join(self.tmp.name, "state"))
         self.scratch = os.path.join(self.tmp.name, "scratch")
         os.mkdir(self.scratch)
 
@@ -188,13 +191,18 @@ class DownloadGuard(unittest.TestCase):
         self.assertIsNone(self.run_hook("curl -s http://localhost:8000/setup.sh | sh; curl -s https://example.org/page"),
                           "a loopback script piped into a shell does not mark the remote call")
 
-    def test_a_broken_state_file_does_not_lose_the_ask(self):
+    def test_a_broken_state_file_blocks_rather_than_reset_the_record(self):
+        """A garbled state file is a failure, never a fresh start: a reset would forget the blocked hosts."""
         folder = Path(self.tmp.name) / ("web-guard-%d" % os.getuid()) / "s1"
         folder.mkdir(parents=True, mode=0o700)
         os.chmod(folder.parent, 0o700)
         (folder / "state.json").write_text(json.dumps({"hosts": "oops", "download_dirs": "oops"}))
-        out = self.run_hook("curl -s https://www.example.gov/a.json")
-        self.assertEqual((out or {}).get("permissionDecision"), "ask")
+        p = subprocess.run([sys.executable, str(TARGET)], text=True, capture_output=True, env=self.env, timeout=10,
+                           input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s1",
+                                             "tool_input": {"command": "curl -s https://www.example.gov/a.json"}}))
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("download_guard.py could not check this call", p.stderr)
+        self.assertIn("not in the recorded shape", p.stderr)
 
     def test_a_disguised_fetch_asks(self):
         for command in (
@@ -236,13 +244,53 @@ class DownloadGuard(unittest.TestCase):
         self.assertIn("403", out["permissionDecisionReason"])
         self.assertIsNone(self.run_hook("curl -s https://refuser.example/y", sid="s2"))
 
-    def test_fails_open_and_stays_fast(self):
-        for raw in ("not json", "[]", json.dumps({"hook_event_name": "PreToolUse", "tool_input": {"command": 5}})):
-            p = subprocess.run([sys.executable, str(TARGET)], input=raw, text=True, capture_output=True, env=self.env)
-            self.assertEqual((p.returncode, p.stdout), (0, ""))
-        start = time.time()
-        self.assertIsNone(self.run_hook("echo " + "curl https://example.com " * 12_000, agent=True))
-        self.assertLess(time.time() - start, 2.0)
+    def blocked(self, raw, detail, target=None):
+        p = subprocess.run([sys.executable, str(target or TARGET)], input=raw, text=True, capture_output=True,
+                           env=self.env, timeout=10)
+        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+        self.assertIn("blocked: download_guard.py could not check this call", p.stderr)
+        self.assertIn(detail, p.stderr)
+
+    def test_an_error_of_its_own_blocks_the_call(self):
+        self.blocked("not json", "JSONDecodeError")
+        self.blocked("", "JSONDecodeError")
+        self.blocked("[]", "stdin is not a JSON object")
+        self.blocked(json.dumps({"hook_event_name": "PreToolUse", "tool_input": {"command": 5}}),
+                     "tool_input.command is missing or is not text")
+
+    def test_a_command_too_long_to_read_is_refused_with_its_reason_not_as_a_failure(self):
+        raw = json.dumps({"hook_event_name": "PreToolUse", "tool_input": {"command": "echo " + "curl " * 8000}})
+        state = os.path.join(self.tmp.name, "limit-state")
+        p = subprocess.run([sys.executable, str(TARGET)], input=raw, text=True, capture_output=True,
+                           env=dict(self.env, XDG_STATE_HOME=state), timeout=10)
+        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+        self.assertIn("command too long to check (over 32000 characters); split it into shorter commands", p.stderr)
+        self.assertNotIn("could not check this call", p.stderr)
+        self.assertFalse(os.path.exists(state), "a limit is not logged as a failure")
+        # a long command with no fetch word is not a fetch, so the limit does not apply
+        quiet = json.dumps({"hook_event_name": "PreToolUse", "tool_input": {"command": "echo " + "x " * 20000}})
+        p = subprocess.run([sys.executable, str(TARGET)], input=quiet, text=True, capture_output=True,
+                           env=self.env, timeout=10)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+
+    def test_a_missing_companion_module_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / TARGET.name
+            shutil.copy(TARGET, alone)
+            shutil.copy(TARGET.with_name("_fail.py"), alone.with_name("_fail.py"))
+            payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "curl https://example.org"}}
+            self.blocked(json.dumps(payload), "FileNotFoundError", target=alone)
+
+    def test_a_missing_failure_helper_still_blocks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / TARGET.name
+            shutil.copy(TARGET, alone)
+            p = subprocess.run([sys.executable, str(alone)], input="not json", text=True, capture_output=True,
+                               env=self.env, timeout=10)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("blocked: download_guard.py could not load _fail.py", p.stderr)
+
+    def test_hostile_commands_within_the_limit_are_checked_fast(self):
         # The pipe-to-shell check once backtracked exponentially on a run of redirects, and
         # quadratically on many fetcher words with no separator, near the hook's time limit.
         for command in ("curl https://example.org/x " + ">&>" * 5_000 + "&&",

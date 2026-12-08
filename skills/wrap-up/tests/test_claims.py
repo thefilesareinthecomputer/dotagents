@@ -1,0 +1,336 @@
+"""claims.py tests: extraction rules, base resolution and the check gate, on temporary git repos."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SKILL = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SKILL / "scripts"))
+import claims as cl  # noqa: E402
+
+TODO = "# TODO\n\n## Next\n\n- write the store\n"
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True,
+                          timeout=30).stdout
+
+
+class Claims(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.base_dir = tempfile.TemporaryDirectory()
+        cls.template = Path(cls.base_dir.name) / "template"
+        (cls.template / "tasks").mkdir(parents=True)
+        git(cls.template, "init", "-q", "-b", "develop")
+        git(cls.template, "config", "user.email", "t@example.org")
+        git(cls.template, "config", "user.name", "t")
+        (cls.template / "tasks" / "todo.md").write_text(TODO)
+        (cls.template / "tasks" / "plan.md").write_text("# Plan\n\n- The scanner moved to its own repo.\n")
+        (cls.template / "README.md").write_text("# Example\n")
+        git(cls.template, "add", "-A")
+        git(cls.template, "commit", "-q", "-m", "base")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.base_dir.cleanup()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "repo"
+        shutil.copytree(self.template, self.root)
+        self.base = git(self.root, "rev-parse", "HEAD").strip()
+        self.tmp = Path(tmp.name)
+
+    def write(self, rel: str, text: str) -> None:
+        p = self.root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def texts(self) -> list[str]:
+        return [c["text"] for c in cl.extract(self.root, self.base)]
+
+    def verdicts(self, *items: dict) -> Path:
+        """The auditor's file; any item's resolution goes to the session's own file, self.res."""
+        f = self.tmp / "verdicts.json"
+        f.write_text(json.dumps([{k: v for k, v in i.items() if k != "resolution"} for i in items]))
+        res = [{"id": i["id"], "resolution": i["resolution"]} for i in items if "resolution" in i]
+        self.res = self.tmp / "resolutions.json" if res else None
+        if res:
+            self.res.write_text(json.dumps(res))
+        return f
+
+    def test_the_auditors_file_and_the_resolutions_stay_apart(self):
+        self.write("tasks/todo.md", TODO + "- Store built.\n")
+        given = cl.extract(self.root, self.base)
+        cid = given[0]["id"]
+        audit, res, claims = self.tmp / "audit.json", self.tmp / "res.json", self.tmp / "claims.json"
+        audit.write_text(json.dumps([{"id": cid, "verdict": "partial", "evidence": "x", "resolution": "fixed: y"}]))
+        self.assertIn("the auditor's file carries a resolution", cl.check(self.root, self.base, audit)[0][0])
+        audit.write_text(json.dumps([{"id": cid, "verdict": "partial", "evidence": "x"}]))
+        res.write_text(json.dumps([{"id": cid, "resolution": "fixed: y", "verdict": "confirmed"},
+                                   {"id": "nope", "resolution": "downgraded"}]))
+        problems = cl.check(self.root, self.base, audit, res)[0]
+        self.assertTrue(any("a resolution entry holds verdict" in p for p in problems), problems)
+        self.assertTrue(any("resolution(s) for nope" in p for p in problems), problems)
+        # the auditor's file need not echo file and line: the extract output it was given supplies them
+        claims.write_text(json.dumps(given))
+        res.write_text(json.dumps([{"id": cid, "resolution": "downgraded"}]))
+        self.write("tasks/todo.md", TODO + "- Store not built yet.\n")
+        self.assertEqual(cl.check(self.root, self.base, audit, res, claims)[0], [])
+        self.assertIn("has no verdict", cl.check(self.root, self.base, audit, res)[0][0])
+
+    # B-1: the durability-fix pattern, an invented line of the same shape
+    def test_built_claim_is_listed_and_a_partial_verdict_holds_the_close(self):
+        self.write("tasks/todo.md", TODO + "- Durability fix built: chunks stored and folder watermarks set.\n")
+        claims = cl.extract(self.root, self.base)
+        self.assertEqual([c["text"] for c in claims],
+                         ["- Durability fix built: chunks stored and folder watermarks set."])
+        self.assertEqual((claims[0]["file"], claims[0]["line"]), ("tasks/todo.md", 6))
+        v = self.verdicts({"id": claims[0]["id"], "verdict": "partial", "evidence": "grep found no watermark write"})
+        problems, _ = cl.check(self.root, self.base, v, self.res)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("is partial and unresolved", problems[0])
+
+    # B-2
+    def test_resolved_claims_pass_and_write_the_report(self):
+        self.write("tasks/todo.md", TODO + "- Durability fix built.\n")
+        cid = cl.extract(self.root, self.base)[0]["id"]
+        v = self.verdicts({"id": cid, "verdict": "partial", "evidence": "x", "resolution": "fixed: abc123 adds the watermark"})
+        self.assertEqual(cl.check(self.root, self.base, v, self.res)[0], [])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cl.main(["check", str(v), "--resolutions", str(self.res), "--repo", str(self.root),
+                                      "--base", self.base]), 0)
+        self.assertIn("tasks/reviews/claims-", out.getvalue())
+        report = (self.root / cl.REPORT).read_text()
+        self.assertIn(cid, report)
+
+    def test_downgrade_must_change_the_line(self):
+        self.write("tasks/todo.md", TODO + "- Durability fix built.\n")
+        c = cl.extract(self.root, self.base)[0]
+        v = self.verdicts({"id": c["id"], "file": c["file"], "line": c["line"], "verdict": "false",
+                           "evidence": "x", "resolution": "downgraded"})
+        self.assertIn("still reads the same", cl.check(self.root, self.base, v, self.res)[0][0])
+        # The honest rewrite still says "built", so it is a new claim; the resolved verdict covers its line.
+        self.write("tasks/todo.md", TODO + "- Durability fix: chunk storage built; watermarks not yet written.\n")
+        self.assertEqual(cl.check(self.root, self.base, v, self.res)[0], [])
+
+    def test_rewrite_on_another_line_still_needs_a_verdict(self):
+        self.write("tasks/todo.md", TODO + "- Durability fix built.\n")
+        c = cl.extract(self.root, self.base)[0]
+        v = self.verdicts({"id": c["id"], "file": c["file"], "line": c["line"], "verdict": "partial",
+                           "evidence": "x", "resolution": "fixed: abc"})
+        self.write("tasks/todo.md", TODO + "- Durability fix built.\n- Watermarks done too.\n")
+        problems = cl.check(self.root, self.base, v, self.res)[0]
+        self.assertEqual(len(problems), 1)
+        self.assertIn("- Watermarks done too.", problems[0])
+
+    def test_gitignored_tasks_is_said_and_exits_3(self):
+        git(self.root, "rm", "-r", "-q", "--cached", "tasks")        # a public repo never tracks tasks/
+        self.write(".gitignore", "tasks/\n")
+        git(self.root, "add", ".gitignore")
+        git(self.root, "commit", "-q", "-m", "ignore tasks")
+        self.base = git(self.root, "rev-parse", "HEAD").strip()
+        self.write("README.md", "# Example\n\n- Setup is done in one step.\n")
+        self.write("tasks/todo.md", TODO + "- A done.\n")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = cl.main(["extract", "--repo", str(self.root), "--base", self.base])
+        self.assertEqual(code, 3)
+        self.assertIn("tasks/ is gitignored in this repo", err.getvalue())
+        self.assertEqual(self.texts(), ["- Setup is done in one step."])
+
+    def test_odd_paths_and_plus_lines_are_read(self):
+        self.write("tasks/my plan.md", "# P\n")
+        self.write("tasks/café.md", "# C\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "odd names")
+        self.base = git(self.root, "rev-parse", "HEAD").strip()
+        self.write("tasks/my plan.md", "# P\n\n++ not a header\n- Gate shipped.\n")
+        self.write("tasks/café.md", "# C\n\n- Lint passes.\n")
+        self.write("tasks/néw.md", "- New thing done.\n")
+        self.assertEqual(sorted(self.texts()), ["- Gate shipped.", "- Lint passes.", "- New thing done."])
+
+    def test_a_line_moved_under_done_is_a_claim(self):
+        self.write("tasks/todo.md", TODO + "\n## Done\n")
+        git(self.root, "commit", "-q", "-am", "done heading")
+        self.base = git(self.root, "rev-parse", "HEAD").strip()
+        self.write("tasks/todo.md", "# TODO\n\n## Next\n\n## Done\n\n- write the store\n")
+        self.assertEqual(self.texts(), ["- write the store"])
+
+    def test_accepted_ruling_resolves(self):
+        self.write("tasks/todo.md", TODO + "- Durability fix built.\n")
+        cid = cl.extract(self.root, self.base)[0]["id"]
+        v = self.verdicts({"id": cid, "verdict": "partial", "evidence": "x", "resolution": "accepted: user keeps it"})
+        self.assertEqual(cl.check(self.root, self.base, v, self.res)[0], [])
+
+    def test_untracked_symlink_is_skipped(self):
+        outside = self.tmp / "outside.md"
+        outside.write_text("- secret done\n")
+        (self.root / "tasks" / "SPEC-LINK.md").symlink_to(outside)
+        self.assertEqual(self.texts(), [])
+
+    def test_a_claim_added_after_the_audit_has_no_verdict(self):
+        self.write("tasks/todo.md", TODO + "- A shipped.\n")
+        cid = cl.extract(self.root, self.base)[0]["id"]
+        v = self.verdicts({"id": cid, "verdict": "confirmed", "evidence": "ran it"})
+        self.write("tasks/todo.md", TODO + "- A shipped.\n- B merged.\n")
+        problems = cl.check(self.root, self.base, v, self.res)[0]
+        self.assertEqual(len(problems), 1)
+        self.assertIn("has no verdict: - B merged.", problems[0])
+
+    def test_bad_verdicts_are_named(self):
+        self.write("tasks/todo.md", TODO + "- A done.\n")
+        cid = cl.extract(self.root, self.base)[0]["id"]
+        problems = cl.check(self.root, self.base, self.verdicts({"id": cid, "verdict": "looks fine"}))[0]
+        self.assertIn("is not confirmed, partial, false or not-a-claim", problems[0])
+        problems = cl.check(self.root, self.base, self.verdicts({"id": cid, "verdict": "confirmed"}))[0]
+        self.assertIn("has no evidence", problems[0])
+        (self.tmp / "bad.json").write_text("{")
+        with self.assertRaises(cl.Usage):
+            cl.check(self.root, self.base, self.tmp / "bad.json")
+
+    # B-3
+    def test_moved_lines_fenced_code_headings_and_records_are_not_claims(self):
+        self.write("tasks/plan.md", "# Plan\n")
+        self.write("tasks/completed/plan-completed.md", "- The scanner moved to its own repo.\n")
+        self.write("tasks/todo.md", TODO + "## Shipped\n\n```\nstatus: done\n```\n")
+        self.write("tasks/reviews/r.md", "- everything verified\n")
+        self.write("README.md", "# Example\n\n- Install is done with one command.\n")
+        self.assertEqual(self.texts(), ["- Install is done with one command."])
+
+    def test_checked_boxes_and_status_sections_count(self):
+        self.write("tasks/todo.md", TODO + "- [x] wire the gate\n\n## Status\n\n- slice two of three\n")
+        self.assertEqual(self.texts(), ["- [x] wire the gate", "- slice two of three"])
+
+    def test_untracked_files_and_committed_changes_both_count(self):
+        self.write("tasks/SPEC-NEW.md", "# New\n\n- Phase 1 landed.\n")
+        self.write("tasks/todo.md", TODO + "- Gate verified live.\n")
+        git(self.root, "add", "tasks/todo.md")
+        git(self.root, "commit", "-q", "-m", "x")
+        self.assertEqual(self.texts(), ["- Phase 1 landed.", "- Gate verified live."])
+
+    def test_base_defaults_to_the_last_report_then_needs_an_upstream(self):
+        with self.assertRaises(cl.Usage):
+            cl.resolve_base(self.root, None)
+        self.write(cl.REPORT, "# report\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "report")
+        self.assertEqual(cl.resolve_base(self.root, None), git(self.root, "rev-parse", "HEAD").strip())
+
+    def test_a_status_line_is_a_claim(self):
+        self.write("tasks/backlog/SPEC-X.md", "# SPEC\n\nStation: all\n\nStatus: slice 2 is left (2026-12-07).\n")
+        self.assertEqual(self.texts(), ["Status: slice 2 is left (2026-12-07)."])
+
+    def commit(self, rel: str, text: str) -> str:
+        self.write(rel, text)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", rel)
+        return git(self.root, "rev-parse", "HEAD").strip()
+
+    def test_a_push_is_refused_until_the_audit_is_committed(self):
+        def lines(sha: str) -> list[str]:
+            return [f"refs/heads/develop {sha} refs/heads/develop {'0' * 40}"]
+
+        # no committed report: this repo has not taken up the audit, so nothing is checked
+        head = self.commit("tasks/todo.md", TODO + "- Store built.\n")
+        self.assertEqual(cl.pushed(self.root, lines(head)), ([], ""))
+        # a committed report covers what came before it; a claim committed after it has no verdict
+        report = self.commit(cl.REPORT, "# Claims audit\n")
+        self.assertEqual(cl.pushed(self.root, lines(report)), ([], report))
+        head = self.commit("tasks/todo.md", TODO + "- Store built.\n- Index verified.\n")
+        self.write("tasks/plan.md", "# Plan\n\n- Uncommitted: the loader is done.\n")      # not in the push
+        found, since = cl.pushed(self.root, lines(head) + lines(head))
+        self.assertEqual(([c["text"] for c in found], since), (["- Index verified."], report))
+        with mock.patch("sys.stdin", io.StringIO("\n".join(lines(head)))), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cl.main(["pushed", "--repo", str(self.root)]), 1)
+        self.assertIn("push refused. 1 status claim(s)", err.getvalue())
+        self.assertIn("tasks/todo.md:7  - Index verified.", err.getvalue())
+        # a deleted ref publishes nothing; a malformed line refuses the push with exit 2
+        self.assertEqual(cl.pushed(self.root, [f"(delete) {'0' * 40} refs/heads/x {head}"]), ([], ""))
+        with mock.patch("sys.stdin", io.StringIO("one two")), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cl.main(["pushed", "--repo", str(self.root)]), 2)
+        self.assertIn("the push check could not run, so the push is refused", err.getvalue())
+        # the next committed report clears it
+        git(self.root, "checkout", "-q", "--", "tasks/plan.md")
+        head = self.commit(cl.REPORT, "# Claims audit 2\n")
+        self.assertEqual(cl.pushed(self.root, lines(head)), ([], head))
+
+    def test_a_claim_written_after_check_is_not_covered_by_the_report(self):
+        def lines(sha: str) -> list[str]:
+            return [f"refs/heads/develop {sha} refs/heads/develop {'0' * 40}"]
+
+        self.write("tasks/todo.md", TODO + "- Store built.\n")
+        cid = cl.extract(self.root, self.base)[0]["id"]
+        v = self.verdicts({"id": cid, "verdict": "confirmed", "evidence": "ran it"})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cl.main(["check", str(v), "--repo", str(self.root), "--base", self.base]), 0)
+        # the report and a claim written after check ran go into one commit: the claim has no verdict
+        head = self.commit("tasks/todo.md", TODO + "- Store built.\n- Index verified.\n")
+        found, since = cl.pushed(self.root, lines(head))
+        self.assertEqual(([c["text"] for c in found], since), (["- Index verified."], self.base))
+        # a hand edit of the report does not clear it either
+        report = (self.root / cl.REPORT).read_text()
+        head = self.commit(cl.REPORT, report + "\nedited by hand, no audit ran\n")
+        self.assertEqual([c["text"] for c in cl.pushed(self.root, lines(head))[0]], ["- Index verified."])
+        # and the next audit lists exactly what the push refuses, so the refusal always has a remedy
+        base, covered = cl.resolve_start(self.root, None)
+        self.assertEqual([c["text"] for c in cl.extract(self.root, base) if c["id"] not in covered],
+                         ["- Index verified."])
+
+    def test_one_follow_up_pass_then_the_user(self):
+        self.write("tasks/todo.md", TODO + "- Store built.\n- Index verified.\n")
+        a, b = cl.extract(self.root, self.base)
+        first, second, res = self.tmp / "a1.json", self.tmp / "a2.json", self.tmp / "r.json"
+        first.write_text(json.dumps([{"id": a["id"], "verdict": "confirmed", "evidence": "x"}]))
+        self.assertIn("one follow-up auditor pass", cl.check(self.root, self.base, first)[0][0])
+        second.write_text(json.dumps([{"id": b["id"], "verdict": "not-a-claim", "evidence": "an instruction"}]))
+        self.assertEqual(cl.check(self.root, self.base, [first, second])[0], [])
+        with self.assertRaises(cl.Usage) as ctx:
+            cl.check(self.root, self.base, [first, second, second])
+        self.assertIn("a third auditor pass is not run", str(ctx.exception))
+        # with no verdict at all, only the user's ruling settles the claim
+        res.write_text(json.dumps([{"id": b["id"], "resolution": "accepted: the user keeps the line"}]))
+        problems, verdicts = cl.check(self.root, self.base, first, res)
+        self.assertEqual((problems, verdicts[-1]["verdict"]), ([], "unaudited"))
+
+    def test_push_lines_claims_files_and_odd_paths_are_read_strictly(self):
+        with self.assertRaises(cl.Usage):
+            cl.pushed(self.root, ["refs/heads/x --output=/tmp/x refs/heads/x " + "0" * 40])
+        self.commit('tasks/a"b.md', "- [x] shipped\n")
+        given = cl.extract(self.root, self.base)
+        self.assertEqual([c["file"] for c in given], ['tasks/a"b.md'])
+        claims = self.tmp / "claims.json"
+        claims.write_text(json.dumps([{**given[0], "line": 99, "file": "tasks/other.md"}]))
+        with self.assertRaises(cl.Usage) as ctx:
+            cl.check(self.root, self.base, self.verdicts(), None, claims)
+        self.assertIn("is not an unedited `extract` output", str(ctx.exception))
+
+    def test_cli_extract_and_usage_errors(self):
+        script = str(SKILL / "scripts" / "claims.py")
+        run = lambda *a: subprocess.run([sys.executable, script, *a], capture_output=True, text=True, timeout=30)
+        self.write("tasks/todo.md", TODO + "- A done.\n")
+        p = run("extract", "--repo", str(self.root), "--base", self.base)
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(json.loads(p.stdout)[0]["text"], "- A done.")
+        self.assertIn("1 claim(s)", p.stderr)
+        p = run("extract", "--repo", str(self.root))
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("pass --base", p.stderr)
+        p = run("check", str(self.verdicts()), "--repo", str(self.root), "--base", self.base)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("has no verdict", p.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

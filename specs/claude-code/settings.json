@@ -271,11 +271,6 @@
             "type": "command",
             "command": "python3 ~/.claude/hooks/ollama_exposure_check.py",
             "timeout": 15
-          },
-          {
-            "type": "command",
-            "command": "python3 ~/.claude/hooks/cmon_nudge.py",
-            "timeout": 5
           }
         ]
       },
@@ -295,6 +290,11 @@
           {
             "type": "command",
             "command": "python3 ~/.claude/hooks/seed_drift_check.py",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/daily_scan_check.py",
             "timeout": 10
           }
         ]
@@ -317,11 +317,6 @@
             "type": "command",
             "command": "python3 ~/.claude/hooks/reaper.py",
             "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "python3 ~/.claude/hooks/cmon_nudge.py",
-            "timeout": 5
           }
         ]
       }
@@ -366,6 +361,28 @@
             "type": "command",
             "command": "python3 ~/.claude/hooks/web_fetch_guard.py",
             "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/done_claim_gate.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/done_claim_gate.py",
+            "timeout": 10
           }
         ]
       }

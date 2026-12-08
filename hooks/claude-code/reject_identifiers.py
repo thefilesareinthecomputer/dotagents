@@ -51,9 +51,11 @@ Only NEW content is checked (Write content, Edit/MultiEdit new_string, NotebookE
 new_source). old_string is exempt: matching bytes already on disk requires reproducing
 them, and this hook must never make an existing identifier unremovable.
 
-Always exits 0. A finding is printed as a PreToolUse `additionalContext` payload,
-which the model sees while the write proceeds. On any internal error the hook stays
-silent apart from a stderr note, so it can never brick editing.
+Advisory by design (manifest `"advisory": true`): it never exits 2 and never returns a permission
+decision, so its own failures are shown with _fail.report, not blocked. Always exits 0. A finding is printed as a PreToolUse `additionalContext` payload,
+which the model sees while the write proceeds. On any internal error (garbage input,
+detectors that did not load, an unreadable term list) the hook shows a systemMessage
+through _fail.report and logs it, and the write still proceeds.
 """
 import importlib.util
 import json
@@ -78,8 +80,10 @@ def _load_detect():
 
 try:
     detect = _load_detect()
-except Exception:                                  # reported by main(); the hook stays silent
+    DETECT_ERROR = None
+except Exception as exc:                           # reported by main(); the module still imports for its users
     detect = None
+    DETECT_ERROR = exc
 
 GUARDED = (
     ("/.claude/skills/",), ("/.agents/skills/",), ("/.claude/hooks/",),
@@ -192,41 +196,37 @@ def describe(hits, scanned):
 
 
 def main():
-    try:
-        payload = json.load(sys.stdin)
-    except Exception:
+    payload = json.load(sys.stdin)
+    if not isinstance(payload, dict):
+        raise ValueError("stdin is not a JSON object")
+    ti = payload.get("tool_input", {}) or {}
+    tool = payload.get("tool_name", "")
+    if tool == "Write":
+        text = ti.get("content", "")
+    elif tool == "Edit":
+        text = ti.get("new_string", "")
+    elif tool == "NotebookEdit":
+        text = ti.get("new_source", "")
+    elif tool == "MultiEdit":
+        edits = ti.get("edits", [])
+        text = "\n".join(e.get("new_string", "") for e in edits
+                         if isinstance(e, dict)) if isinstance(edits, list) else ""
+    else:
         return 0
-    try:
-        ti = payload.get("tool_input", {}) or {}
-        tool = payload.get("tool_name", "")
-        if tool == "Write":
-            text = ti.get("content", "")
-        elif tool == "Edit":
-            text = ti.get("new_string", "")
-        elif tool == "NotebookEdit":
-            text = ti.get("new_source", "")
-        elif tool == "MultiEdit":
-            edits = ti.get("edits", [])
-            text = "\n".join(e.get("new_string", "") for e in edits
-                             if isinstance(e, dict)) if isinstance(edits, list) else ""
-        else:
-            return 0
-        target = ti.get("file_path") or ti.get("notebook_path") or ""
-        if not isinstance(text, str) or not text or not target:
-            return 0
-        if not guarded(str(target)):
-            return 0
-        if detect is None:
-            print("reject_identifiers: the sanitize detectors did not load; write allowed unchecked",
-                  file=sys.stderr)
-            return 0
-        path = pathlib.Path(target).expanduser()
-        scanned = self_text(target, text)
-        hits = findings(scanned, aliases_for(path))
-        if not hits:
-            return 0
-    except Exception as exc:                                  # never brick editing
-        print(f"reject_identifiers hook error, write allowed: {exc}", file=sys.stderr)
+    target = ti.get("file_path") or ti.get("notebook_path") or ""
+    if not isinstance(text, str):
+        raise ValueError(f"the new text of a {tool} call is not a string")
+    if not text or not target:
+        return 0
+    if not guarded(str(target)):
+        return 0
+    if detect is None:
+        raise RuntimeError(f"the sanitize detectors did not load ({type(DETECT_ERROR).__name__}), so this "
+                           "write was not checked for identifiers")
+    path = pathlib.Path(target).expanduser()
+    scanned = self_text(target, text)
+    hits = findings(scanned, aliases_for(path))
+    if not hits:
         return 0
 
     # Report where and why, never what.
@@ -245,7 +245,24 @@ def main():
     return 0
 
 
+def fail_helper():
+    """The shared failure helper, loaded from this folder; without it the failure is still shown."""
+    try:
+        spec = importlib.util.spec_from_file_location("_fail", pathlib.Path(__file__).with_name("_fail.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as exc:
+        print(json.dumps({"systemMessage": f"reject_identifiers.py failed and could not load _fail.py "
+                          f"({type(exc).__name__}), so this write was not checked. Next step: restore "
+                          "_fail.py beside the hook; tell the user.", "suppressOutput": True}))
+        sys.exit(0)
+
+
 if __name__ == "__main__":
-    if detect:
-        detect.take_terms_file(sys.argv[1:])
-    sys.exit(main())
+    try:
+        if detect:
+            detect.take_terms_file(sys.argv[1:])
+        sys.exit(main())
+    except Exception as exc:                                  # an error of its own is shown, never silent
+        fail_helper().report("reject_identifiers.py", exc)

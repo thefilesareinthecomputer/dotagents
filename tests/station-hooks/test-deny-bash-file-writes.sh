@@ -10,6 +10,10 @@ REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
 HOOK="${HOOK_UNDER_TEST:-$(python3 "$REPO/tests/hook_stage.py" --into "$stage" deny-bash-file-writes.sh)}"
 [ -f "$HOOK" ] || { echo "FATAL: hook not found at $HOOK"; exit 2; }
+# A hook failure log never reaches the real one. HOME stays real: the copy-out cases name ~ as the
+# protected side, and under a temp HOME ~ would itself be a temp path.
+export XDG_STATE_HOME="$stage/state"
+. "$(dirname "${BASH_SOURCE[0]}")/hook-fail-lib.sh"
 
 pass=0; fail=0
 
@@ -21,9 +25,10 @@ SID="11111111-2222-3333-4444-555555555555"
 check() {
   local expected="$1" label="$2" cmd="$3"
   local payload decision
-  payload=$(jq -cn --arg c "$cmd" --arg s "$SID" '{tool_name:"Bash",session_id:$s,tool_input:{command:$c}}')
-  decision=$(printf '%s' "$payload" | bash "$HOOK" | jq -r '.hookSpecificOutput.permissionDecision // "pass"' 2>/dev/null)
-  [ -z "$decision" ] && decision="pass"
+  # cwd is pinned to the repo: the copy check resolves relative paths against it, so without one the
+  # verdicts would follow whatever folder the suite was started from.
+  payload=$(jq -cn --arg c "$cmd" --arg s "$SID" --arg d "$REPO" '{tool_name:"Bash",session_id:$s,cwd:$d,tool_input:{command:$c}}')
+  decision=$(printf '%s' "$payload" | hook_decision)
   if [ "$decision" = "$expected" ]; then
     pass=$((pass+1))
   else
@@ -205,7 +210,26 @@ check deny "tmp-symlink-target"    "echo x > $TD/link.md"
 check deny "tmp-symlink-parent"    "echo x > $TD/repo-link/f.md"
 check deny "tmp-missing-parent"    "echo x > $TD/nope/f.md"
 check deny "tmp-traversal"         "echo x > /tmp/../$HOME/f.md"
-check deny "tmp-claude-tree"       "echo x > /tmp/claude-$(id -u)/f.md"
+# /tmp/claude-<uid>/ itself is an existing directory under /tmp: a file directly in it passes;
+# a folder under it (another session's scratchpad, the tasks/ symlink farm) does not.
+check pass "tmp-claude-uid-dir"    "cmd > /tmp/claude-$(id -u)/x.log 2>&1"
+check deny "tmp-claude-tree"       "echo x > /tmp/claude-$(id -u)/-proj-slug/other-session/f.md"
+check deny "tmp-claude-tasks"      "echo x > /tmp/claude-$(id -u)/-proj-slug/tasks/f.md"
+check deny "tmp-claude-var"        'cmd > /tmp/claude-$UID/x.log'
+# another user's /tmp/claude-<name>/ (an existing folder, so only the uid check can refuse it)
+OD=$(mktemp -d /tmp/claude-otheruser.XXXXXX)
+check deny "tmp-claude-other-user" "cmd > $OD/x.log"
+check deny "tmp-claude-other-user-literal" 'cmd > /tmp/claude-otheruser/x.log'
+rmdir "$OD"
+check deny "tmp-claude-dotdot"     "cmd > /tmp/claude-$(id -u)/../x.log"
+check pass "tmp-subdir-existing"   "cmd > $TD/sub/x.log 2>&1"
+check deny "tmp-subdir-var"        "cmd > $TD/sub/\$NAME.log"
+check deny "tmp-subdir-dotdot"     "cmd > $TD/sub/../../x.log"
+mkdir "$VD/sub"
+case "$VD" in /var/folders/*|/private/var/folders/*)
+  check pass "tmp-var-folders-subdir" "cmd > $VD/sub/x.log 2>&1"
+  check deny "tmp-var-folders-dotdot" "cmd > $VD/sub/../../x.log" ;;
+esac
 check deny "tmp-var-target"        'echo x > $TMPDIR/f.md'
 check deny "tmp-then-repo"         'echo x > /tmp/a.txt && echo y > b.md'
 check deny "tmp-tee"               'echo x | tee /tmp/a.txt'
@@ -240,6 +264,14 @@ check pass "subst-read-only"       'echo "$(git rev-parse HEAD)"'
 check pass "subst-unquoted"        'ls $(pwd) | head'
 check pass "commit-heredoc-gt"     "$(printf 'git commit -m "$(cat <<%sEOF%s\nfix: a > b\nEOF\n)"' "'" "'")"
 check pass "devnull-in-subst"      'x=$(command -v jq 2>/dev/null)'
+# Quoting starts afresh inside a substitution, and single-quoted or escaped backticks are text
+# (shapes from real refused commands).
+check pass "subst-awk-quoted-gt"   'end=$(awk -v s=3 '"'"'NR>s && /^x/{print NR; exit}'"'"' notes.md); echo "$end"'
+check pass "squoted-backticks-gt"  'grep -n '"'"'^```yaml'"'"' notes.md | awk -F: '"'"'$1>600 && $1<1500'"'"'; grep -c '"'"'^```'"'"' notes.md'
+check pass "escaped-backtick-gt"   'grep -n "join\` adds" protocol.md | awk -F: '"'"'$1>600'"'"''
+check deny "subst-nested-dquotes"  'echo "$(echo "$(echo x > /Users/me/f)")"'
+check deny "subst-quoted-then-write" 'x=$(awk '"'"'$1>3'"'"' f.txt > out.md)'
+check deny "backtick-quoted-then-write" 'x=`awk '"'"'$1>3'"'"' f.txt > out.md`'
 
 # ---- copies out of the temp folder are refused (hooks/_copy_out.py) ----------
 touch "$TD/ok.txt"
@@ -280,6 +312,9 @@ check deny "copy-out-timeout"      'timeout 5 cp /tmp/ok.txt ~/f'
 check deny "copy-out-command-p"    'command -p cp /tmp/ok.txt ~/f'
 check deny "copy-out-env-i"        'env -i cp /tmp/ok.txt ~/f'
 check deny "copy-out-find-exec"    'find /tmp/ok.txt -exec cp {} ~/f +'
+# The same find copy from inside a temp folder: the "+" that ends -exec is not the destination.
+out=$(jq -cn --arg c 'find /tmp/ok.txt -exec cp {} ~/f +' --arg s "$SID" --arg d "$TD" '{tool_name:"Bash",session_id:$s,cwd:$d,tool_input:{command:$c}}' | hook_decision)
+if [ "$out" = deny ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [copy-out-find-exec-temp-cwd] expected=deny got=$out"; fi
 check deny "copy-out-xargs"        'echo /tmp/ok.txt | xargs -I@ cp @ ~/f'
 check deny "copy-out-pushd"        'pushd /tmp && cp ok.txt ~/f'
 check deny "copy-out-git-apply"    'git apply /tmp/x.patch'
@@ -322,11 +357,61 @@ check deny "dot-coproc-fd"         'coproc echo "echo x > ~/f"; . /dev/fd/${COPR
 check deny "dot-alias"             'alias s=.; echo "echo x > ~/f" | s'
 check deny "source-quoted"         "\"source\" $P"
 check deny "eval-escaped"          '\eval "echo x > ~/f"'
-# Known cost: a bare "." argument beside a quoted ">" is re-scanned and
-# denied, so kg's documented forms omit the path (`kg.py read '<id>'`).
+# A lone "." or the word "source" is an argument unless it reads inline code (stdin, a file
+# descriptor, a process substitution): these shapes from real refused commands must pass.
 check pass "kg-read-no-dot"        "python3 kg.py read 'docs:SPEC#Goal > Scope'"
 check pass "kg-read-abs-path"      "python3 kg.py read ~/repo 'docs:SPEC#Goal > Scope'"
+check pass "kg-read-dot-path"      "python3 kg.py read . 'docs:SPEC#Goal > Scope' | head -4"
+check pass "find-dot-awk-gt"       "find . -name '*.py' | xargs wc -l | awk '\$1>=300'"
+check pass "ingest-dot-sql-gt"     "python3 code_kg.py ingest . 2>&1 | tail -2; sqlite3 .kg/code-kg.db \"select count(*) from files where size>0;\""
+check pass "grep-dot-angle-pattern" "grep -rl -F 'x' . 2>/dev/null | head -3; grep -o '<summary>[^<]*</summary>' notes.md | head -2"
+check pass "grep-source-word-awk"  "awk 'NR>=446' notes.md | grep -n -i \"pause.source\\|source connector\" | head -20"
+check pass "source-file-awk-gt"    "source .venv/bin/activate && python3 -m pytest -q 2>&1 | awk '\$1>3'"
+check deny "source-quoted-stdin"   ". \"/dev/stdin\" <<< \"echo x > ~/f\""
 check deny "nested-c-heredoc"      "$(printf 'bash -c "$(cat <<%sEOF%s\necho x > ~/f\nEOF\n)"' "'" "'")"
+# ---- a heredoc body is data unless a shell reads it (shapes from real refused commands) ----
+# A python body holding ">" beside a word a nested-shell trigger matches ("source", "eval", "alias", a lone ".").
+check pass "py-heredoc-gt-source-word" "$(printf 'python3 - <<%sEOF%s\n# the source of the count\nn = 3\nprint("more" if n > 2 else "fewer")\nEOF' "'" "'")"
+check pass "py-heredoc-gt-eval-word"   "$(printf 'python3 - <<%sEOF%s\nimport re\n# eval is not used here\nprint(re.search(r"[0-9]+ > [0-9]+", "3 > 2"))\nEOF' "'" "'")"
+check pass "py-heredoc-gt-lone-dot"    "$(printf 'python3 - <<%sEOF%s\nimport os\nfor name in os.listdir( . if False else "."):\n    print(len(name) > 3)\nEOF' "'" "'")"
+# A commit message on stdin: its lines are prose, not commands (a copier word, "$", an apostrophe).
+check pass "commit-F-heredoc-prose"    "$(printf 'git commit -q -F - <<%sEOF%s\nhooks: the patch step reads $HOME\n\nit doesn%st mv files any more\nEOF' "'" "'" "'")"
+check pass "commit-F-heredoc-copier"   "$(printf 'git commit -q -F - <<%sEOF%s\ntests: cp /tmp/sample.txt ~/notes is refused\nEOF' "'" "'")"
+# The body is still shell text when a shell reads it, and a python body that writes still denies.
+check deny "eval-heredoc-body"         "$(printf 'eval "$(cat <<%sEOF%s\necho x > ~/f\nEOF\n)"' "'" "'")"
+check deny "source-heredoc-body"       "$(printf 'source /dev/stdin <<%sEOF%s\necho x > ~/f\nEOF' "'" "'")"
+check deny "copy-out-heredoc-bash"     "$(printf 'bash <<%sEOF%s\ncp /tmp/ok.txt ~/f\nEOF' "'" "'")"
+check deny "copy-out-heredoc-pipe-sh"  "$(printf 'cat <<%sEOF%s | sh\ncp /tmp/ok.txt ~/f\nEOF' "'" "'")"
+check deny "py-heredoc-source-word-write" "$(printf 'python3 - <<%sEOF%s\n# the source of the count\nopen("f","w").write("x")\nEOF' "'" "'")"
+# Every spelling of "a shell reads this heredoc" keeps the body as shell text (security review rows).
+HB=$'\ncp /tmp/ok.txt ~/f\nEOF'
+check deny "hd-bash-bundled-flags"     "bash -euo pipefail <<'EOF'$HB"
+check deny "hd-bash-flag-with-value"   "bash -e -o pipefail <<'EOF'$HB"
+check deny "hd-bash-s-args"            "bash -s -- arg <<'EOF'$HB"
+check deny "hd-bash-dev-stdin"         "bash /dev/stdin <<'EOF'$HB"
+check deny "hd-pipe-sudo-bash"         "cat <<'EOF' | sudo bash$HB"
+check deny "hd-pipe-env-bash"          "cat <<'EOF' | env bash$HB"
+check deny "hd-pipe-xargs-bash"        "cat <<'EOF' | xargs -0 bash -s$HB"
+check deny "hd-pipe-after-terminator"  "(cat <<'EOF'$HB"$'\n) | sudo bash'
+check deny "hd-trailing-pipe"          "cat <<'EOF' |$HB"$'\nbash'
+check deny "hd-pipe-sudo-bash-eval"    $'cat <<\'EOF\' | sudo bash\neval "echo x > ~/f"\nEOF'
+check deny "hd-bash-flags-redirect"    $'bash -euo pipefail <<\'EOF\'\necho x > ~/f\nEOF'
+check deny "herestring-fake-marker"    $'true <<<"X"\ncp /tmp/ok.txt ~/f\nX'
+# An apostrophe in a comment, or an escaped quote in an ANSI-C string, is not a quote opener.
+check deny "comment-apostrophe-redirect" $'# don\'t\necho x > ~/f'
+check deny "comment-apostrophe-subst"  $'# don\'t\nx="$(date > ~/f)"'
+check deny "comment-in-subst"          $'x="$(# it\'s\ndate > ~/f)"'
+check deny "ansi-c-quote-subst"        $'echo $\'\\\'\' "$(echo x > ~/f)" $\'\\\'\''
+check deny "ansi-c-quote-redirect"     $'echo $\'it\\\'s\' > ~/f'
+check pass "hash-inside-word"          $'echo a#b \'c > d\''
+check pass "comment-with-gt"           $'ls -la # a count > 3 isn\'t needed'
+check pass "ansi-c-quoted-gt"          $'echo $\'it\\\'s\' \'a > b\''
+# Respelled stdin paths for "." and "source" still count as inline code.
+check deny "dot-ansi-c-stdin"          $'. $\'/dev/stdin\' <<< \'echo x > ~/f\''
+check deny "source-split-quote-stdin"  $'source /dev/std"in" <<< \'echo x > ~/f\''
+check deny "dot-double-slash-stdin"    $'. //dev/stdin <<< \'echo x > ~/f\''
+check deny "dot-dot-slash-stdin"       $'. /dev/./stdin <<< \'echo x > ~/f\''
+check deny "source-proc-fd"            $'source /proc/$$/fd/0 <<< \'echo x > ~/f\''
 LT=$(mktemp -d /tmp/deny-bash-link.XXXXXX)
 ln -s "$REPO/README.md" "$LT/z"
 check deny "copy-onto-temp-link"   "cp /tmp/ok.txt $LT/z"
@@ -353,6 +438,13 @@ if printf '%s' "$out" | jq -e '.hookSpecificOutput.permissionDecision == "deny" 
 else
   fail=$((fail+1)); echo "FAIL [deny-json-shape] $out"
 fi
+
+# ---- error paths: the guard blocks (exit 2 plus the stderr line) and logs ---------
+fail_init
+GOOD='{"tool_name":"Bash","session_id":"s","tool_input":{"command":"echo hi"}}'
+guard_error_paths "$GOOD"
+expect_block "err-no-copy-check"   '{"tool_name":"Bash","session_id":"s","tool_input":{"command":"cp a b"}}' "$(fail_stage_without _copy_out.py)"
+fail_done
 
 echo "----"
 echo "passed=$pass failed=$fail"

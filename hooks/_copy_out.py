@@ -10,7 +10,9 @@ temp path that is a link, because the write goes through to the link's target.
 The command is tokenized once with shell quoting, so a quoted ";" or "cp" stays data. A copier is
 found anywhere in a segment, not only as its first word, so prefixes, `find -exec`, `xargs`,
 `if ...; then` and subshells are covered; when the command starts nested code (`bash -c`, `eval`,
-`$(...)`, backticks, `source`), the same check runs over its text with the quotes removed.
+`$(...)`, backticks, `source`), the same check runs over its text with the quotes removed. The guard
+hands this check the command with its data heredoc bodies already removed (a body fed to a program
+that is not a shell), so every line it sees here is a command line or a body a shell reads.
 
 A source counts as temp when it resolves into a temp root or cannot be resolved: a variable, a
 glob, stdin (`-`, /dev/stdin, /dev/fd/N, `<(...)`, a pipe), an operand fed by `find` or `xargs`, or
@@ -46,11 +48,13 @@ UNRESOLVED = re.compile(r"[$`*?\[{]")
 STDIN = re.compile(r"^(-|/dev/stdin|/dev/fd/\d+|<\(.*)$")
 REDIRECT = re.compile(r"^\d*(>>?|<<?<?|<>|>&|&>>?)")
 SHELLS = r"(?:bash|sh|zsh|dash|ksh|fish)"
+# `source` and `.` run inline code only when they read a /dev or /proc path (stdin, a file
+# descriptor) or a process substitution; a lone "." is usually an argument (the guard's INLINE rule).
 NESTED = re.compile(
     r"(^|[^A-Za-z0-9_.-])(\S*/)?" + SHELLS + r"(\s+--?[A-Za-z-]+)*\s+-[A-Za-z]*c(\s|$)"
-    r"|(^|[;&|(`\s])(eval|source|\.)(\s|$)|\$\(|`|\$\{?SHELL\b")
-HEREDOC = re.compile(r"(<<-?[ \t]*([\"']?)([A-Za-z_]\w*)\2[^\n]*\n)(.*?)(\n[ \t]*\3\b[^\n]*)", re.S)
-READS_STDIN = re.compile(r"\|\s*(\S*/)?" + SHELLS + r"(\s|$)|(^|[;&|(`\s])(\S*/)?" + SHELLS + r"(\s+--?[A-Za-z-]+)*\s*<")
+    r"|(^|[;&|(`\s])eval(\s|$)"
+    r"|(^|[;&|(`\s])(source|\.)\s+[\"'$]*(/+(\./+)*(dev|proc)/|<\(|=\()"
+    r"|\$\(|`|\$\{?SHELL\b")
 
 
 def resolve(path: str, here: str | None) -> str | None:
@@ -185,6 +189,8 @@ def check_segment(words: list[str], here: str | None) -> str:
         if name not in ALL or (name == "apply" and (i == 0 or os.path.basename(words[i - 1]) != "git")):
             continue
         args = [a.rstrip(")") for a in words[i + 1:]]
+        if fed and args and args[-1] == "+":     # `find -exec cp {} dest +`: the "+" ends -exec, it is no operand
+            args = args[:-1]
         if name in COPIERS:
             sources, dest = operands(name, args)
             if dest is None:
@@ -228,8 +234,7 @@ def refusal(command: str, cwd: str) -> str:
         return ""
     texts = [command]
     if NESTED.search(command):
-        body = command if READS_STDIN.search(command) else HEREDOC.sub(r"\1", command)
-        texts.append(re.sub(r"\\(.)", r"\1", body).replace('"', " ").replace("'", " ")
+        texts.append(re.sub(r"\\(.)", r"\1", command).replace('"', " ").replace("'", " ")
                      .replace("$(", " ; ").replace("`", " ; ").replace(")", " ; "))
     for text in texts:
         try:

@@ -230,6 +230,40 @@ class TestPush(DispatchCase):
         r = self.st.git("push", "--no-verify", "origin", "main", check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_unaudited_claims_stop_the_push_until_a_report_is_committed(self):
+        report = "tasks/reviews/claims-latest.md"
+        # no claims report in the repo: claims are not checked
+        self.st.write("tasks/todo.md", "- The store is built.\n")
+        self.assertEqual(self.st.commit("notes").returncode, 0)
+        r = self.st.git("push", "origin", "main", check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # with a report committed, a claim committed after it refuses the push and is named
+        self.st.write(report, "# Claims audit\n")
+        self.assertEqual(self.st.commit("audit").returncode, 0)
+        self.st.write("tasks/todo.md", "- The store is built.\n- The index is verified.\n")
+        self.assertEqual(self.st.commit("more").returncode, 0)
+        r = self.st.git("push", "origin", "main", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("claims: push refused. 1 status claim(s)", r.stderr)
+        self.assertIn("tasks/todo.md:2  - The index is verified.", r.stderr)
+        # the next committed report clears it
+        self.st.write(report, "# Claims audit 2\n")
+        self.assertEqual(self.st.commit("audit 2").returncode, 0)
+        r = self.st.git("push", "origin", "main", check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_repo_with_a_report_and_no_claims_check_is_refused(self):
+        moved = self.st.base / "hooks-copy"
+        moved.mkdir()
+        shutil.copy2(HOOKS / "dispatch", moved / "dispatch")
+        (moved / "pre-push").symlink_to("dispatch")
+        self.st.write("tasks/reviews/claims-latest.md", "# Claims audit\n")
+        self.assertEqual(self.st.commit("audit").returncode, 0)
+        self.st.git("config", "core.hooksPath", str(moved))
+        r = self.st.git("push", "origin", "main", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("push refused - this repo keeps a claims report and the claims check could not run", r.stderr)
+
     def test_update_instead_still_updates_the_work_tree(self):
         # push-to-checkout is deliberately unlinked: its mere presence would hand the
         # work-tree update to a hook that does nothing
