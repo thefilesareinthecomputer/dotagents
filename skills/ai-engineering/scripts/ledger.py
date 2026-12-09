@@ -694,9 +694,12 @@ def cmd_advisories(args):
         for url, reasons, _ in cands:
             print(f"    {url}  {'; '.join(reasons)}")
         return
+    if args.url:
+        rows = [r for r in rows if canon(args.url) == r['url']]
+        if not rows:
+            print(f"advisories: no row matches the URL {args.url}; run `advisories` without a URL to list the recorded rows", file=sys.stderr)
+            sys.exit(2)
     for r in rows:
-        if args.url and canon(args.url) != r['url']:
-            continue
         print(f"{r['date']}  {r['severity']:8} {r['kind']:17} {r['id']:22} {r['url']}")
 
 

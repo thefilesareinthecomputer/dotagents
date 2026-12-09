@@ -4,6 +4,9 @@
     python3 review_gate.py check                  # exit 0 PASS, exit 1 REVIEW plus what changed
     python3 review_gate.py close findings.json    # exit 1 while any finding is open
 
+Exit 2 is a usage error, an unreadable findings file, or a git command that failed: nothing
+is recorded and nothing passes.
+
 `close` runs once, after every finding of the one review is fixed or dismissed. It
 records the staged set and the working tree (tracked and untracked files, ignored
 ones excepted) in the repo's git directory. `check` compares both with that record:
@@ -45,10 +48,27 @@ def tree_now() -> str:
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Path(tmp) / "index"
         if index.exists():
-            # copy2 keeps the index's mtime, which git's racy-entry check depends on.
             shutil.copy2(index, scratch)
         env = {**os.environ, "GIT_INDEX_FILE": str(scratch)}
-        git("add", "-A", env=env)
+        # `git add` skips a tracked file marked assume-unchanged or skip-worktree, so an edit to
+        # one would not change the hash. Both marks are cleared, in the throwaway index only.
+        # `ls-files -v` tags an assume-unchanged entry in lower case and a skip-worktree one `S`.
+        # Both commands work on the folder they run in, so they run at the top of the tree.
+        top = git("rev-parse", "--show-toplevel")
+        marked = [entry[2:] for entry in git("-C", top, "ls-files", "-v", "-z", env=env).split("\0")
+                  if entry[:1].islower() or entry[:1] == "S"]
+        # one call per mark: given both options at once, update-index applies only the first
+        for unmark in ("--no-assume-unchanged", "--no-skip-worktree") if marked else ():
+            subprocess.run(["git", "-C", top, "update-index", unmark, "-z", "--stdin"], input="\0".join(marked) + "\0",
+                           capture_output=True, text=True, timeout=120, check=True, env=env)
+        # The hash must come from each file's content, not from its size and times, which an edit
+        # can leave as they were. git compares content for any entry not older than its index
+        # file, so the throwaway index is dated to the start of the clock and every entry is.
+        # A repo with no index yet has no entries to compare, and the add hashes every file.
+        if scratch.exists():
+            os.utime(scratch, (1, 1))
+        # No file-watcher's word for what changed, and paths outside a sparse checkout included.
+        git("-C", top, "-c", "core.fsmonitor=false", "add", "-A", "--sparse", env=env)
         return git("write-tree", env=env)
 
 
@@ -110,11 +130,18 @@ def close(path: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if argv[:1] == ["check"] and len(argv) == 1:
-        return check()
-    if argv[:1] == ["close"] and len(argv) == 2:
-        return close(argv[1])
-    print(__doc__.strip().splitlines()[2], file=sys.stderr)
+    try:
+        if argv[:1] == ["check"] and len(argv) == 1:
+            return check()
+        if argv[:1] == ["close"] and len(argv) == 2:
+            return close(argv[1])
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        # Never a PASS: the tree could not be hashed, so the review stands as not settled.
+        said = " ".join(str(getattr(e, "stderr", "") or "").split())[:300]
+        print(f"review_gate: `{' '.join(map(str, e.cmd))[:200]}` failed ({said or type(e).__name__}); nothing was "
+              "recorded and no review was passed. Fix what git reports, then run the command again", file=sys.stderr)
+        return 2
+    print(next(line for line in __doc__.splitlines() if "review_gate.py check" in line), file=sys.stderr)
     return 2
 
 

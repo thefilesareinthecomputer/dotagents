@@ -13,7 +13,7 @@ import io
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -809,6 +809,16 @@ class SecurityRecordTests(LedgerCase):
         self.assertEqual(len(ledger.load_advisories()), 1)
         with self.assertRaises(SystemExit):
             self.adv("https://github.com/not/catalogued", "CVE-2")
+
+    def test_advisories_url_with_no_matching_row_exits_nonzero_on_stderr(self):
+        self.adv("https://github.com/acme/gateway", "CVE-1")
+        self.assertIn("CVE-1", self.run_cli("advisories", "https://github.com/acme/gateway"))
+        err = io.StringIO()
+        with self.assertRaises(SystemExit) as cm, redirect_stderr(err):
+            self.run_cli("advisories", "https://github.com/acme/other")
+        self.assertEqual(cm.exception.code, 2)
+        self.assertEqual(err.getvalue(), "advisories: no row matches the URL https://github.com/acme/other; "
+                         "run `advisories` without a URL to list the recorded rows\n")
 
     def test_one_supply_chain_incident_qualifies_but_a_count_of_medium_vulns_does_not(self):
         self.adv("https://github.com/acme/gateway", "PYPI-1", kind="supply-chain", severity="critical")

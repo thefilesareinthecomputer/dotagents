@@ -633,12 +633,13 @@ the orphan report (`reaper.py`, SessionStart), the Ollama exposure check
 (`ollama_exposure_check.py`, SessionStart), the dialog guard
 (`peer_turn_no_dialog.py`, refusing a question or plan dialog on a turn the user did not start),
 the done-claim gate (`done_claim_gate.py`, Stop and SubagentStop, refusing a "done" over a failed or running job),
+the auditor record (`auditor_verdict_record.py`, SubagentStop, recording the sha256 of a claims auditor's verdict file),
 the outbound sanitize gate (`sanitize_guard.py`),
 and the three web hooks (`web_fetch_guard.py`, remembering a host's refusal and spacing page fetches;
 `download_guard.py`, governing shell fetches and where a download lands; `web_session_end.py`, scanning
 the session's downloads and removing its web state), the claude-mem worker stop (`claude_mem_last_session.py`,
 stopping the worker once the last session closes), the plugin update notice (`plugin_update_check.py`),
-the seed drift notice (`seed_drift_check.py`), and the daily scan offer (`daily_scan_check.py`).
+the seed drift notice (`seed_drift_check.py`), and the daily scan starter (`daily_scan_check.py`).
 The manifests mark these advisory, and they never block (`read-size-advisory`,
 `harness_version_check`, `plugin_update_check`, `seed_drift_check`, `daily_scan_check`, `claude_mem_health`,
 `ollama_exposure_check`, `reaper`, `warn_cross_repo_git`, both `no-meta-commentary` sides
@@ -711,15 +712,23 @@ PreToolUse guard (matcher `Bash`, wired in §7): **denies** any Bash command
 that authors file content via the shell - output redirects (`>`/`>>`/`&>`,
 after boundary-safe scrubbing of `/dev/null` sinks and fd duplications),
 `<>` read-write opens, `tee`, `sed`/`gsed`/`perl` in-place edits (bundled flags like `-pi`
-included), python `open()` write/append/exclusive-create modes, pathlib
+included), python `open()` with a whole quoted write, append, exclusive-create or `+`
+mode after a comma or `mode=` (so `open("analysis.json")` is a read, and
+`open(os.path.join(d, name), "w")` is a write), pathlib
 `write_text`/`write_bytes`, node `writeFile`/`appendFile(Sync)`, heredoc-fed
 `git apply`/`patch`, `dd of=`, and `truncate`. Deny, not ask: the agent does
-not get a dialog to approve its own bypass. The deny reason steers the agent
-to the right path (Write/Edit tools; read program output from stdout; or
-hand a genuine output-to-disk need to the user) and states why: shell writes
-bypass diff review, the `~/.claude` folder guard, file-state tracking, and
-`/rewind` checkpointing. Model-independent by construction - a weaker model
-on this station hits the same wall with the same steering.
+not get a dialog to approve its own bypass. Each refusal has its own reason id
+and message (`Blocked (deny-bash-file-writes.sh: <id>): ...`): it leads with the
+cause and the offending target, then names the route that works (the Write or
+Edit tool; a literal path directly in `/tmp` or, printed with its real path
+when the session has one, the session's scratch folder; or handing a genuine
+output-to-disk need to the user). The ids, their remedies and the fixtures
+that prove each remedy passes this hook and its neighbors are the hook's
+contract in `hooks/claude-code/manifest.json`. Each refusal appends its reason
+id, and no command text, to `agent-hooks/deny-bash-file-writes.log` under the
+state folder; the log keeps its newest 2000 lines once it passes 1 MiB.
+Model-independent by construction - a weaker model on this station hits the
+same wall with the same steering.
 
 Scope line, held deliberately: programs that write files at RUNTIME
 (engines, installers, sqlite, builds) pass - the guard catches inline
@@ -740,8 +749,10 @@ while a redirect on the heredoc command line (`cat > f <<EOF`) still denies.
 Accepted adversarial-tier gaps (documented, not patterned): a write nested
 entirely inside quotes (`bash -c 'echo x > f'`), `/dev/stdin` copies,
 absolute-path `sed`, `ed`/`ex` and encode-decode chains - the guard targets
-habit, not containment. Carrying scratchpad or temp content to a tracked path
-with `cp`, `ln` or the like is refused by the copy-out check below.
+habit, not containment. Carrying content from the temp roots to a tracked path
+with `cp`, `ln` or the like is refused by the copy-out check below; a copy out
+of the `/tmp/claude-*` tree, the session's scratch folder included, is not (the
+check does not count that tree as temp).
 Harness-planted symlinks are a different matter and are
 excluded structurally, not accepted; see the lane below. If
 jq or perl is absent the hook denies every call it covers (`_require.sh`; both
@@ -790,17 +801,26 @@ become the first character after a deletion. Bulk edits over many files were
 deliberately NOT unlocked: bulk is the worst case for unreviewed writes, not a
 mitigating one, and the measured rate of genuine mass-edit attempts was two in
 sixteen days. A redirect into the scratchpad followed by a `cp` of the result
-to a tracked path is refused by the copy-out check below.
+to a tracked path passes the copy-out check below, which reads the
+`/tmp/claude-*` tree as not temp; that route is open.
 
 **Temp-root lane.** A second relaxation, scrubbed after the scratchpad lane:
 `>`/`>>` to a literal path under `/tmp`, `/private/tmp` or macOS's per-user
-`/var/folders/<a>/<b>/T`, outside the `/tmp/claude-*` tree. Most denied shell
+`/var/folders/<a>/<b>/T`, outside the `/tmp/claude-*` folders (a plain file
+directly in `/tmp` whose name starts with `claude-` is in no such folder and
+is judged like any other). Most denied shell
 writes in transcripts were scratch output bound for these paths, and each
 denial cost a turn and a retry. The lane checks the filesystem as well as the
-text: the target must not be a symlink or a hard link, its parent must exist,
-and the parent's real path must stay inside the same temp root, so a link
-planted before the call cannot redirect the write. A command that runs `ln`
-gets no lane, because a link it makes does not exist yet when the hook checks.
+text: the target must not be a symlink or a hard link, and the real path of
+its folder must stay inside the same temp root, so a link planted before the
+call cannot redirect the write. A folder that does not exist yet (`mkdir -p
+/tmp/x && cmd > /tmp/x/out`) is judged by its nearest existing ancestor; that
+case gets no lane when the same command copies, moves, extracts, or runs any
+git subcommand other than the few that only read (`show`, `log`, `diff`,
+`status` and the like), since those can put a link where the folder will be.
+A command that runs `ln`
+gets no lane at all, because a link it makes does not exist yet when the hook
+checks.
 A quoted section or escaped character in the command leaves a placeholder in
 the scanned view, so a partly quoted target never reads as a lane path. The
 other operator families stay denied here too.
@@ -811,24 +831,59 @@ but code to a shell it starts. When the command has `bash`/`sh`/`zsh -c`,
 inside double quotes), that code is scanned again with its quotes removed,
 through the same scrub and checks: the whole command for a nested shell, only
 the substitution bodies for `$(...)`, so a quoted `>` elsewhere stays data.
+A substitution inside double quotes has its own quoting: a quote in its body
+does not end the string around it, so a redirect after that string is still
+read. That holds for a body whose end the text settles; one with a bare
+parenthesis, a bracket, a backtick, a comment, a heredoc, `case` or a
+`${...}` holding a quote or parenthesis is read character by character, the
+earlier reading, because shells count parentheses differently there (zsh and
+dash do not count the `(` in `${x%(}`). A plain arithmetic expansion
+(`$((n>12?n-12:1))`) holds no redirect, since `>` compares there. Plain is
+names, digits, blanks, operators, parentheses, `$name` and `${name}`;
+anything else is read as shell text, and so is the `((...))` command, which
+dash runs as a subshell.
+The code string of a program that is not a shell (`python3 -c '...'`,
+`node -e`, `perl -e`, `ruby -e`) is that program's code: a `bash -c` or `eval`
+in it starts no nested scan. A shell such code starts itself is out of reach.
 A copy that carries temp content to a real path is the same write by another
 route. `_copy_out.py` (needs `python3`) tokenizes the command once with shell quoting, finds
 `cp`, `mv`, `install`, `rsync`, `ditto`, `ln`, an extracting `tar`, `unzip`,
 `cpio`, `pax`, `patch` and `git apply` anywhere in a segment (after prefixes,
 `find -exec`, `xargs`, `if`, subshells, and inside nested code), and refuses
-when a source is temp or unknown (a variable, a glob, stdin, an operand fed by
-`find` or `xargs`, a folder reached through such a `cd` or `pushd`) and the
-destination is not a temp path that is free of links. It also refuses an `ln`
-that plants a link in temp pointing outside it. A command that does not
-tokenize is refused when it names one of these tools.
+when a source is temp or unknown (stdin, an operand fed by `find` or `xargs`,
+a glob in a folder name, a folder reached through an unresolved `cd` or
+`pushd`, or a variable it cannot read) and the destination is not a temp path
+that is free of links. It reads a variable only in the few forms where the
+command's own text leaves no doubt what it holds, and treats every other form
+as unknown: a variable with exactly one assignment (`NAME=value` or `export
+NAME=value` in a segment of its own, outside any loop, the value one literal
+path) that starts the command, follows `;` or a newline, or follows `&&` and
+is used later in that same `&&` chain; the variable of `for NAME in words`
+inside that loop's body; and `TMPDIR` and `HOME` from the environment when the
+command never sets them. Nothing resolves in a command with `if`, `while`,
+`case`, a subshell, a function, a heredoc, `eval`, `source`, an `IFS`
+assignment, a quote that touches a reference (`"$S"X`), or in nested code. A
+glob in the last part of a path is expanded and its folder checked. The
+subcommand word of a git call in command position is git's own (`git mv` stays
+inside its repository) and is skipped while the rest of the segment is still
+read; `git apply` is checked in the folder `-C` names. `install` after a
+package manager's name that leads its segment (`uv tool install`, `pip
+install`) is that program's subcommand. The check also refuses an `ln` that
+plants a link in temp pointing outside it. A command that names one of these
+tools and does not tokenize is read once more without its substitution bodies
+(quotes inside `$(...)` are what the tokenizer misreads; the bodies are still
+read with their quotes off) and is refused when that fails too, or when the
+text does not settle where a body ends. The helper imports `_shell_dirs.py`
+for git's subcommand; without either file the guard refuses the call.
 
 **Limits.** This is a text check, so two classes stay out of its reach: a
 program that writes files itself (a script run by an interpreter), and text
 decoded at run time (`$(printf '\x3e')`). The OS-level boundary for both is
 Claude Code's Bash sandbox (`sandbox.enabled`), which confines child processes.
 Table-driven tests live in the skills repo at
-`tests/station-hooks/test-deny-bash-file-writes.sh` (191 cases); run after any
-edit to this script.
+`tests/station-hooks/test-deny-bash-file-writes.sh`; run them after any edit
+to this script, then `skills/hook-design/scripts/check_hooks.py check`, which
+runs the contract's fixtures through this hook and its neighbors.
 
 Script: [`hooks/claude-code/deny-bash-file-writes.sh`](../../hooks/claude-code/deny-bash-file-writes.sh).
 
@@ -1550,14 +1605,32 @@ Script: [`../../hooks/claude-code/download_guard.py`](../../hooks/claude-code/do
 ### `done_claim_gate.py`
 
 Stop and SubagentStop hook - blocks once per stop.
-A reply that says done, complete, finished, clean, passed, verified, fixed or ready (outside code) is blocked with exit 2 while a session job failed or is still running and the reply does not say so: a failed job's exit (`exit 4`, `exit code 4`) stated in this or any later reply clears it, and a running job is cleared by "running", "in progress", "in the background", "started", "launched" or "waiting" in this reply or any reply after its launch.
+A reply that claims completion (outside code) is blocked with exit 2 while a session job failed or is still running and the reply does not say so.
+The claim words are done, complete, completed, finished, clean, passed, passes, verified, fixed, ready, built, shipped, merged, implemented, seeded, works, working, live and succeeded.
+A failed job's exit (`exit 4`, `exit code 4`) stated in this or any later reply clears it.
+A running job is cleared only by "running", "in progress", "in the background", "started", "launched" or "waiting" in the reply being sent; an earlier reply does not clear it.
 Finished jobs come from the transcript's `<task-notification>` rows, as a `user` row when delivered idle and an `attachment` row (`queued_command`) when delivered mid-turn; running jobs come from the Stop payload's `background_tasks`, watchers skipped.
+A running job whose id appears nowhere in the session's own transcript was launched by a subagent: it is logged and does not hold the main reply.
 On SubagentStop only the subagent's own transcript is read, since `background_tasks` there lists the whole session, the subagent included; a subagent with no transcript on disk is logged and passes.
 With `stop_hook_active` it never blocks and shows the user a systemMessage naming the jobs instead. An error of its own blocks once, then reports.
-Every decision that involves an open job goes to `agent-hooks/done-claim-gate.log` under the state folder, without the reply text.
+Every decision that involves an open job goes to `agent-hooks/done-claim-gate.log` under the state folder, without the reply text; past 1 MiB the log is cut to its last 2000 lines.
 Tests: `tests/station-hooks/test-done-claim-gate.py`.
 
 Script: [`../../hooks/claude-code/done_claim_gate.py`](../../hooks/claude-code/done_claim_gate.py).
+
+### `auditor_verdict_record.py`
+
+SubagentStop hook - never blocks.
+When a `claims-auditor` subagent stops, it reads the auditor's report and appends the sha256, size and path of each file the report names that the auditor itself wrote to `agent-hooks/claims-auditor.log` under the state folder.
+A file counts as the auditor's when one of its own shell commands, in its transcript, redirects into it; a file it only read, such as the claims list it was given, gets no record. With no transcript the report must name exactly one file.
+The report is the closing reply in the payload, or, when the auditor ended on a hand-back tool call and the payload carries no reply, the last assistant row of the subagent's own transcript.
+Only a regular file directly in the temp folder, named `*.json` and no larger than 2 MiB, is recorded, up to five files; the report itself is never logged.
+`claims.py check` refuses a verdict file whose sha256 has no record there, so a file edited after the auditor stopped does not pass.
+Any other subagent ends in silence. A report that names no file the hook can record writes no record and shows the user a systemMessage.
+Past 256 KiB the log is cut to its last 500 lines.
+Tests: `tests/station-hooks/test-auditor-verdict-record.py`.
+
+Script: [`../../hooks/claude-code/auditor_verdict_record.py`](../../hooks/claude-code/auditor_verdict_record.py).
 
 ### `web_session_end.py`
 
@@ -1611,10 +1684,17 @@ Script: [`../../hooks/claude-code/seed_drift_check.py`](../../hooks/claude-code/
 
 ### `daily_scan_check.py`
 
-SessionStart (matcher `startup`) - advisory, never runs the scan.
+SessionStart (matcher `startup`) - advisory, starts the day's scan when it has not run.
 Each session start asks `local-security signatures scan --check` with a 5 second deadline.
-When today's scan has finished (clean or with findings) it prints nothing; when it has not, it tells the user and asks the agent to offer the scan once, at a pause, and to take "later" or "no thanks" for the rest of that session.
-The next session asks again until the scan has run.
+When today's scan has finished or is running it prints nothing.
+When it has not run, the hook starts `local-security signatures scan --update` and prints nothing: the scan runs under `procguard.py --detached`, in its own process group, and is stopped with everything it started after 6600 seconds. It fetches the day's signatures and advisory databases, then reads and reports.
+Two sessions starting together are safe, since the job takes local-security's lock and the second ends having done nothing.
+The start is held while the memory gate (`memory_pressure_gate.py`) reads warn or critical, and the next session start tries again.
+The user is told, once a day each and always with a pointer to `local-security status`, when: today's scan ran but did not finish whole (the tool's own line); a scan the hook started ended without a result (it is then started again, at most twice a day, and the user is told when the second also fails and no more are started); the newest fetch of the signatures or advisory databases failed (the tool's own second line, starting "signatures update: failed"); the start was held for memory.
+What was started and said today is in `agent-hooks/daily-scan.json` under the state folder, and what the scan and its watchdog printed in `agent-hooks/daily-scan.log`, cut to its last 500 lines past 256 KiB.
+A `local-security` that PATH resolves to a relative path is not run, and that is said.
+A notice appears at a session start, so a scan that fails mid-session is reported at the next one; any session that fires SessionStart decides the day's scan, a headless run included.
+Nothing reaches the agent's context.
 A check that cannot run (a crash, the deadline, an exit 1 without the tool's own "not yet today" line) says so; it never reads as a scan.
 With no `local-security` on PATH it prints nothing.
 Its test inputs are flags the binding never passes (`--bin`, `--deadline`).

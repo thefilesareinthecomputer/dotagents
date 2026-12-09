@@ -38,7 +38,7 @@ python3 scripts/tasks_lint.py [PATH] [--days N] [--parked-days N]
   alerts (GitHub reads the lockfiles, so transitive dependencies count), local-security's
   offline OSV check when its dependency lane covers the repo, and the sanitize gate over the
   tracked files. Each rule reports `pass`, `drift`, `warn`, `unchecked` or `n/a`. Exit 0 all
-  pass, 1 drift, 4 something unchecked, 2 usage error. `--setup-only` skips the contents.
+  pass or the only non-pass results are warnings, 1 drift, 4 something unchecked, 2 usage error. `--setup-only` skips the contents.
 - **`baseline`** on a folder that is not a git repo yet copies `template/` into it (never
   overwriting) and prints the next steps. On a repo, it walks each drift and asks before each
   fix; without a terminal it fixes one `--rule` and needs `--yes`, which an agent passes only
@@ -51,7 +51,7 @@ python3 scripts/tasks_lint.py [PATH] [--days N] [--parked-days N]
 Report each `drift` and `warn` with its rule id, its detail and the `baseline --rule` that
 fixes it. An `unchecked` rule is reported as not checked, never as passing. A drift that
 `baseline` cannot fix (a CodeQL merge gate, the OSV lane being off) is set by hand;
-`references/standard.md` says how. A `content.sanitize` warning needs judgment: test
+`references/standard.md` says how. The warnings `layout.readme_cli_section` and `layout.retired_names` are also ones `baseline` cannot fix: the README section is written by hand, and `references/standard.md` says what goes in it. A `content.sanitize` warning needs judgment: test
 fixtures hold secret shapes on purpose, so read the findings before calling one a leak.
 
 ## Changing the standard

@@ -109,7 +109,7 @@ case "$cmd" in
       (my $bare = $_) =~ s/$HD/$1/g;
       my $piped = $bare =~ /\|(?:[^|;&\n]*?[\s\/])?(?:bash|sh|zsh|dash|ksh|fish)(?:\s|$)/m ? 1 : 0;
       s{$HD}{
-        my ($head, $rest, $whole) = ($1, $4, $&);
+        my ($head, $rest, $whole) = ($1, $4, substr($_, $-[0], $+[0] - $-[0]));
         my ($pre) = substr($_, 0, $-[0]) =~ /([^\n]*)\z/;
         ($piped || ($pre . $head) =~ $SHW || $rest =~ /\|\s*\z/) ? $whole : $head
       }ge;
@@ -130,6 +130,104 @@ UNQUOTED='
     my ($s, $i) = @_;
     return substr($s, $i, 1) eq "#" && ($i == 0 || substr($s, $i - 1, 1) =~ /[\s;&|(]/);
   }
+  # arith_end(S, I): I is the first character after the "((" of a "$((". Returns the index of the
+  # last ")" of the "))" that closes a plain arithmetic expansion, or -1. In an arithmetic
+  # expansion ">" compares and ">>" shifts, so nothing in it is a redirect. Plain means the text up
+  # to that "))" holds only names, digits, blanks, arithmetic operators, parentheses, and $name or
+  # ${name}. Anything else (a quote, a backslash, a backtick, "#", a newline, "$(", a bracket, any
+  # other ${...}) gets -1 and is read as shell text, because shells disagree there on where the
+  # expansion ends or whether it is one at all: zsh runs $((cmd > f; echo ")")) as a command,
+  # bash 3.2 does the same with a "#" comment before the "))", and zsh does not count the "(" in
+  # ${x%(}. The shell reads "$((" as arithmetic only when the ")" that closes the inner "(" is
+  # directly followed by ")"; "$((cmd) )" is a subshell in a substitution, and gets -1 too.
+  sub arith_end {
+    my ($s, $i) = @_;
+    my $n = length($s); my $d = 0;
+    for (; $i < $n; $i++) {
+      my $c = substr($s, $i, 1);
+      if ($c eq "\$") {
+        return -1 unless substr($s, $i + 1, 80) =~ /^([A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})/;
+        $i += length($1); next;
+      }
+      return -1 unless $c =~ m{[A-Za-z0-9_ \t+\-*/%<>=!&|^~?:,.()]};
+      if ($c eq "(") { $d++; }
+      elsif ($c eq ")") {
+        return (substr($s, $i + 1, 1) eq ")" ? $i + 1 : -1) if $d == 0;
+        $d--;
+      }
+    }
+    return -1;
+  }
+  # brace_end(S, I, INDQ): I is the first character after "${". Returns the index of the "}" that
+  # closes a parameter expansion whose text cannot change how the shell pairs quotes or
+  # parentheses, or -1: no "$", brace, backtick, backslash or double quote in it, and outside
+  # double quotes no single quote or parenthesis either.
+  sub brace_end {
+    my ($s, $i, $indq) = @_;
+    my $n = length($s);
+    for (; $i < $n; $i++) {
+      my $c = substr($s, $i, 1);
+      return $i if $c eq "}";
+      return -1 if $c eq "\$" || $c eq "{" || $c eq $BT || $c eq $BS || $c eq $DQ;
+      return -1 if !$indq && ($c eq $SQ || $c eq "(" || $c eq ")");
+    }
+    return -1;
+  }
+  # subst_end(S, I, DEPTH): I is the first character of a $(...) body. Returns the index of the
+  # ")" that closes it when the text alone settles where that is, or -1. It is -1 when the body
+  # holds, outside its own quotes, a parenthesis that opens no "$(" (a subshell, a glob such as
+  # [(], an escaped one), a bracket, a backtick, a comment, a heredoc, the word case or esac, or a
+  # ${...} that brace_end does not accept: shells count parentheses differently in those (zsh and
+  # dash do not count the "(" in ${x%(}; bash 3.2 does), and a case pattern ends in a ")" that
+  # closes nothing. The caller then reads the body the way it did before this function existed.
+  sub subst_end {
+    my ($s, $i, $depth) = @_;
+    my $n = length($s); my $start = $i;
+    return -1 if $depth > 40;
+    while ($i < $n) {
+      my $c = substr($s, $i, 1);
+      if ($c eq ")") { return substr($s, $start, $i - $start) =~ /\b(?:case|esac)\b/ ? -1 : $i; }
+      return -1 if $c eq "(" || $c eq "[" || $c eq $BT || comment_at($s, $i) || substr($s, $i, 2) eq "<<";
+      if ($c eq $BS) { return -1 if substr($s, $i + 1, 1) =~ /[()]/; $i += 2; next; }
+      if ($c eq $SQ) { my $e = index($s, $SQ, $i + 1); return -1 if $e < 0; $i = $e + 1; next; }
+      if ($c eq "\$" || $c eq $DQ) {
+        my $indq = $c eq $DQ ? 1 : 0;
+        $i++ if $indq;
+        # One pass serves both: a "$" outside quotes, and the inside of a double-quoted string up
+        # to its closing quote, where a "$(" or "${" still opens and a backslash still escapes.
+        while ($i < $n) {
+          my $q = substr($s, $i, 1);
+          last if $indq && $q eq $DQ;
+          if ($indq && $q eq $BS) { $i += 2; next; }
+          return -1 if $indq && $q eq $BT;
+          if ($q eq "\$") {
+            my $d = substr($s, $i + 1, 1);
+            if (!$indq && $d eq $SQ) {                     # ANSI-C quotes: \ escapes a quote
+              my $j = $i + 2;
+              while ($j < $n && substr($s, $j, 1) ne $SQ) { $j += substr($s, $j, 1) eq $BS ? 2 : 1; }
+              return -1 if $j >= $n;
+              $i = $j;
+            } elsif ($d eq "(") {
+              my $e = substr($s, $i + 2, 1) eq "(" ? arith_end($s, $i + 3) : subst_end($s, $i + 2, $depth + 1);
+              return -1 if $e < 0;
+              $i = $e;
+            } elsif ($d eq "{") {
+              my $e = brace_end($s, $i + 2, $indq);
+              return -1 if $e < 0;
+              $i = $e;
+            }
+          }
+          $i++;
+          last if !$indq;
+        }
+        return -1 if $indq && $i >= $n;
+        $i++ if $indq;
+        next;
+      }
+      $i++;
+    }
+    return -1;
+  }
   sub unquoted {
     my ($s) = @_;
     my @o; my $n = length($s); my $i = 0; my $st = 0;  # st: 0 normal, 1 single, 2 double, 3 ANSI-C
@@ -137,6 +235,11 @@ UNQUOTED='
       my $c = substr($s, $i, 1);
       if ($st == 0) {
         if (comment_at($s, $i)) { my $e = index($s, "\n", $i); $i = $e < 0 ? $n : $e; next; }
+        # A plain arithmetic expansion leaves one placeholder, as a quoted section does.
+        if ($c eq "\$" && substr($s, $i + 1, 2) eq "((") {
+          my $e = arith_end($s, $i + 3);
+          if ($e >= 0) { push @o, $DQ; $i = $e + 1; next; }
+        }
         if    ($c eq $BS) { push @o, $DQ; $i += 2; next; }   # escape: next char is literal
         elsif ($c eq "\$" && substr($s, $i + 1, 1) eq $SQ) { push @o, $DQ; $st = 3; $i += 2; next; }
         elsif ($c eq $SQ) { push @o, $DQ; $st = 1; $i++; next; }
@@ -149,6 +252,21 @@ UNQUOTED='
         $st = 0 if $c eq $SQ; $i++; next;
       } else {                                         # double quotes: \ escapes next
         if ($c eq $BS) { $i += 2; next; }
+        # A substitution inside double quotes has its own quoting: a quote in its body does not
+        # end the string around it. A body whose end the text settles (subst_end) is skipped
+        # whole here, and the substitution view reads it, so the text after the string is read as
+        # the shell reads it. Any other body is read character by character, as it always was. A
+        # command gets 16 failed tries, so deep nesting cannot make this scan quadratic.
+        if ($c eq "\$" && substr($s, $i + 1, 1) eq "(" && $main::subst_misses < 16) {
+          my $e = subst_end($s, $i + 2, 0);
+          if ($e >= 0) { $i = $e + 1; next; }
+          $main::subst_misses++;
+        }
+        if ($c eq $BT) {
+          my $j = $i + 1;
+          while ($j < $n && substr($s, $j, 1) ne $BT) { $j += substr($s, $j, 1) eq $BS ? 2 : 1; }
+          if ($j < $n) { $i = $j + 1; next; }
+        }
         $st = 0 if $c eq $DQ; $i++; next;
       }
     }
@@ -182,17 +300,39 @@ scrub() {
       # gets none either.
       use Cwd qw(realpath); use File::Basename qw(dirname);
       $main::makes_link = /(?:^|[\s;&|(])(?:ln|link)\s/ ? 1 : 0;
+      # A command that copies, moves, extracts or clones can plant a folder that holds links. A git
+      # call counts unless its subcommand is one of the few that only read; a subcommand this does
+      # not find (an option that takes a separate value) counts too.
+      $main::makes_tree = /(?:^|[\s;&|(])(?:cp|gcp|mv|gmv|rsync|ditto|install|tar|gtar|bsdtar|unzip|cpio|pax|7z|7za|unar|jar)\s/ ? 1 : 0;
+      while (/(?:^|[\s;&|(])git((?:\s+(?:-[Cc]\s+\S+|-\S+))*)\s+(\S+)/g) {
+        $main::makes_tree = 1 unless $2 =~ /^(?:show|log|diff|status|rev-parse|rev-list|ls-files|ls-tree|cat-file|blame|grep|describe|shortlog|merge-base|name-rev|for-each-ref)\z/;
+      }
       sub temp_ok {
         my ($p) = @_;
         return 0 if $main::makes_link || index($p, "..") >= 0 || -l $p;
         return 0 if -e $p && (stat($p))[3] > 1;
         # /tmp/claude-<uid>/ holds other sessions scratchpads and a tasks/ folder of
-        # symlinks, so only a file directly in it (not in a folder under it) passes.
+        # symlinks, so only a file directly in it (not in a folder under it) passes. Every other
+        # FOLDER named /tmp/claude-* is refused as a possible tree of another user. A plain file
+        # directly in /tmp whose name starts with claude- is in no such folder and is judged like
+        # any other file in /tmp.
         my $uid = quotemeta($ENV{SCRATCH_UID});   # this user only, never a folder of another user
         my $direct = $p =~ m{^(?:/private)?/tmp/claude-$uid/[A-Za-z0-9._-]+\z};
-        return 0 if $p =~ m{^(?:/private)?/tmp/claude-} && !$direct;
-        return 0 unless -d dirname($p);
-        my $d = realpath(dirname($p));
+        return 0 if $p =~ m{^(?:/private)?/tmp/claude-[^/]*/} && !$direct;
+        # The folder may not exist yet (mkdir -p /tmp/x && cmd > /tmp/x/out): the target is then
+        # judged by its nearest existing ancestor. A missing part can become a link only through
+        # something this same command does, so that case gets no lane when the command links
+        # (above) or copies, moves, extracts or clones. A dangling link stops the walk and fails.
+        my $anc = dirname($p);
+        my $missing = 0;
+        while (!-e $anc && !-l $anc) {
+          my $up = dirname($anc);
+          last if $up eq $anc;
+          $anc = $up; $missing = 1;
+        }
+        return 0 if $missing && $main::makes_tree;
+        return 0 unless -d $anc;
+        my $d = realpath($anc);
         return 0 unless defined $d;
         return 0 if $d =~ m{^(?:/private)?/tmp/claude-} && !($direct && $d =~ m{^(?:/private)?/tmp/claude-$uid\z});
         return 1 if $p =~ m{^(?:/private)?/tmp/} && $d =~ m{^(?:/private)?/tmp(?:/|\z)};
@@ -205,30 +345,50 @@ scrub() {
     '
 }
 
-# Shell-level writers in a scanned view; prints the first hit.
+# Shell-level writers in a scanned view; prints the reason id of the first hit (the ids are the
+# contract's, hooks/claude-code/manifest.json). A redirect is told apart by where it points.
 shell_checks() {
   local v="$1"
   # 1. Remaining > or >> redirect (writes/truncates a file)
   if has "$v" '(^|[^<>])>{1,2}([^>]|$)'; then
-    echo "output redirection (> / >>)"
+    redirect_kind "$v" || return 1
   # 1b. <> read-write open (the > is preceded by <, so check 1's boundary misses it)
   elif has "$v" '<>'; then
-    echo "read-write redirect (<>)"
+    echo "redirect-read-write"
   # 2. tee (writes its stdin to files)
   elif has "$v" '(^|[|&;[:space:]])tee([[:space:]]|$)'; then
     echo "tee"
   # 3. in-place editors (bundled flags like -pi count; gsed = GNU sed)
   elif has "$v" '(^|[|&;[:space:]])(sed|gsed|perl)[^|;&]*[[:space:]](-[a-zA-Z]*i[^|;&[:space:]]*|--in-place(=[^|;&[:space:]]*)?)([[:space:]]|$)'; then
-    echo "in-place edit (sed/gsed/perl -i)"
+    echo "in-place-edit"
   # 4. inline patch application (heredoc-authored diffs bypass Edit review)
   elif has "$v" '(^|[|&;[:space:]])(git[[:space:]]+apply|patch)([[:space:]]|$)' && has "$raw" '<<'; then
-    echo "inline patch (git apply/patch fed by heredoc)"
+    echo "inline-patch"
   # 5. raw writers
-  elif has "$v" '(^|[|&;[:space:]])dd[[:space:]][^|;&]*of='; then
-    echo "dd of="
-  elif has "$v" '(^|[|&;[:space:]])truncate([[:space:]]|$)'; then
-    echo "truncate"
+  elif has "$v" '(^|[|&;[:space:]])dd[[:space:]][^|;&]*of=|(^|[|&;[:space:]])truncate([[:space:]]|$)'; then
+    echo "raw-writer"
   fi
+}
+
+# first_target VIEW: the target of the first redirect left in a scanned view, as the view holds it (a
+# quoted or escaped part is the placeholder "), cut to 120 printable characters for the message.
+first_target() {
+  set -o pipefail   # only ever called inside $( ), as shell_view above
+  printf '%s' "$1" | perl -0777 -ne 'print $1 if /(?:^|[^<>])>{1,2}(?!>)[ \t]*([^\s&|;()<>]*)/' \
+    | LC_ALL=C tr -cd '[:print:]' | cut -c1-120
+}
+
+# redirect_kind VIEW: which of the four redirect reasons the first remaining redirect is. It runs
+# inside $( ), so a failure is its return status and the caller ends the hook.
+redirect_kind() {
+  local t
+  t=$(first_target "$1") || return 1
+  case "$t" in
+    ''|*'"'*|*'$'*|*'`'*) echo "redirect-unresolved" ;;
+    /tmp/claude-*/*|/private/tmp/claude-*/*) echo "redirect-claude-tmp" ;;
+    /tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) echo "redirect-temp-refused" ;;
+    *) echo "redirect-file" ;;
+  esac
 }
 
 # NESTED view. Quoted text is data to the outer shell but code to a shell it
@@ -249,18 +409,39 @@ shell_checks() {
 # lone "." is far more often an argument (find . -name, grep -r x .), which
 # must not flip a command to the quotes-off view, where every quoted ">" would
 # read as a redirect. A source path held in a variable is out of reach.
+#
+# The whole-command triggers read TRIG: NOHD without the code string of a
+# program that is not a shell (python3 -c '...', node -e, perl -e, ruby -e).
+# That string is the program's code, as a heredoc body fed to it is: "bash -c"
+# or "eval" in it starts no shell, and with the quotes off its "->" read as a
+# redirect to the next word. Only a whole '...' or "..." string right after the
+# code flag is left out; with any other spelling (an unclosed quote, $'...', a
+# flag that takes a value before it) the string stays and is read as before.
+# The scan goes left to right and takes every quoted string, escaped character
+# and comment as one unit first, so the program's name inside one of those
+# (echo " python -c "; bash -c "...") is never where a code string starts:
+# what follows it there is shell text the outer shell runs.
+# A shell that such code starts itself is out of reach, like a script file.
+# The interpreter checks (6 to 8) read the code in RAW, and $(...) inside a
+# double-quoted string is still found by the substitution trigger on NOHD.
+case "$nohd" in
+  *python*|*node*|*perl*|*ruby*) trig=$(printf '%s' "$nohd" | perl -0777 -pe '
+      s{(\$\x27(?:[^\x27\\]|\\.)*\x27|\x27[^\x27]*\x27|"(?:[^"\\]|\\.)*"|\\.|(?:^|(?<=[\s;&|(]))\#[^\n]*)|((?:^|(?<=[\s;&|(\x60]))(?:[^\s/;&|(\x60]*/)*+(?:python[0-9.]*|node|perl|ruby)(?:\s+-[A-Za-z0-9-]+)*?\s+-[A-Za-z0-9]*[ce]\s+)(?:\x27[^\x27]*\x27|"(?:[^"\\]|\\.)*")}{defined $1 ? $1 : $2}gse;
+    ') || hook_fail "the inline code strip (perl) failed" ;;
+  *) trig="$nohd" ;;
+esac
 SH='([^[:space:]]*/)?(bash|sh|zsh|dash|ksh|fish)'
 INLINE='(/+(\./+)*(dev|proc)/|<\(|=\()'
 nested_whole=""; nested_subst=""
-if has "$nohd" "(^|[^A-Za-z0-9_.-])${SH}([[:space:]]+--?[A-Za-z-]+)*[[:space:]]+-[A-Za-z]*c([[:space:]]|\$)|(^|[;&|(\`[:space:]])eval([[:space:]]|\$)|(^|[;&|(\`[:space:]])(source|\\.)[[:space:]]+[\"'\$]*${INLINE}|\\\$\\{?SHELL"; then
+if has "$trig" "(^|[^A-Za-z0-9_.-])${SH}([[:space:]]+--?[A-Za-z-]+)*[[:space:]]+-[A-Za-z]*c([[:space:]]|\$)|(^|[;&|(\`[:space:]])eval([[:space:]]|\$)|(^|[;&|(\`[:space:]])(source|\\.)[[:space:]]+[\"'\$]*${INLINE}|\\\$\\{?SHELL"; then
   nested_whole=1
 fi
-if has "$nohd" "\|[[:space:]]*${SH}([[:space:]]|\$)|(^|[;&|(\`[:space:]])${SH}([[:space:]]+--?[A-Za-z-]+)*[[:space:]]*<"; then
+if has "$trig" "\|[[:space:]]*${SH}([[:space:]]|\$)|(^|[;&|(\`[:space:]])${SH}([[:space:]]+--?[A-Za-z-]+)*[[:space:]]*<"; then
   nested_whole=1
 fi
 # The same builtins spelled so the trigger above misses them: quoted or
 # escaped ('.', \., "source"), joined to ${IFS}, or renamed by an alias.
-if has "$nohd" "(^|[;&|(\`[:space:]])(\\\\eval|'eval'|\"eval\")([[:space:]]|\$)|(^|[;&|(\`[:space:]])(\\\\(\\.|source)|'(\\.|source)'|\"(\\.|source)\")[[:space:]]+[\"'\$]*${INLINE}|(^|[;&|(\`[:space:]])(\\.|eval|source)\\\$\\{?IFS|(^|[;&|(\`[:space:]])alias[[:space:]]"; then
+if has "$trig" "(^|[;&|(\`[:space:]])(\\\\eval|'eval'|\"eval\")([[:space:]]|\$)|(^|[;&|(\`[:space:]])(\\\\(\\.|source)|'(\\.|source)'|\"(\\.|source)\")[[:space:]]+[\"'\$]*${INLINE}|(^|[;&|(\`[:space:]])(\\.|eval|source)\\\$\\{?IFS|(^|[;&|(\`[:space:]])alias[[:space:]]"; then
   nested_whole=1
 fi
 if has "$nohd" '\$\(|`'; then
@@ -287,6 +468,10 @@ inner_view() {
         }
         if (!$dq && $c eq $SQ) { my $e = index($s, $SQ, $i + 1); $i = $e < 0 ? $n : $e + 1; next; }
         if ($c eq $DQ) { $dq = !$dq; $i++; next; }
+        if (substr($s, $i, 3) eq "\$((") {                             # plain arithmetic is no body
+          my $e = arith_end($s, $i + 3);
+          if ($e >= 0) { $i = $e + 1; next; }
+        }
         if (substr($s, $i, 2) eq "\$(") {
           my $e = level($s, $i + 2, 1, $out);
           push @$out, substr($s, $i + 2, $e - $i - 2);
@@ -321,17 +506,20 @@ inner_view() {
   ' | scrub
 }
 
+# hit is the reason id; view is the scanned text the hit was found in; inner is the writer found
+# inside nested code; detail is what the copy check or an interpreter check saw.
 shellview=$(shell_view) || hook_fail "the shell view (perl or sed) failed"
 hit=$(shell_checks "$shellview") || hook_fail "a shell check on the shell view failed"
+view="$shellview"; inner=""; detail=""
 if [ -z "$hit" ] && [ -n "$nested_whole" ]; then
   iv=$(inner_view whole) || hook_fail "the nested view (perl or sed) failed"
   h=$(shell_checks "$iv") || hook_fail "a shell check on the nested view failed"
-  [ -n "$h" ] && hit="$h inside a nested shell or eval"
+  [ -n "$h" ] && { hit="nested-shell-write"; inner="$h"; view="$iv"; }
 fi
 if [ -z "$hit" ] && [ -n "$nested_subst" ]; then
   iv=$(inner_view subst) || hook_fail "the substitution view (perl or sed) failed"
   h=$(shell_checks "$iv") || hook_fail "a shell check on the substitution view failed"
-  [ -n "$h" ] && hit="$h inside a command substitution"
+  [ -n "$h" ] && { hit="substitution-write"; inner="$h"; view="$iv"; }
 fi
 # COPY-OUT: a copy, link, extract or patch that carries temp content to a real
 # path launders a temp write into it (_copy_out.py has the full rule). It is
@@ -343,25 +531,122 @@ if [ -z "$hit" ] && has "$nohd" '(^|[^A-Za-z0-9_-])(cp|gcp|mv|gmv|install|rsync|
     copy_in=$(printf '%s' "$input" | jq -c --arg c "$nohd" '.tool_input.command = $c' 2>/dev/null) || hook_fail "jq could not build the copy check input"
   fi
   h=$(printf '%s' "$copy_in" | python3 "$(dirname "$0")/_copy_out.py" 2>/dev/null) || hook_fail "the copy check _copy_out.py failed to run"
-  [ -n "$h" ] && hit="copy out of the temp folder: $h"
+  if [ -n "$h" ]; then
+    # One line, `<reason id><TAB><detail>`; the detail quotes the command, so it is cut to printable text.
+    hit=$(printf '%s' "$h" | cut -f1) || hook_fail "reading the copy check's answer failed"
+    detail=$(printf '%s' "$h" | cut -f2- | LC_ALL=C tr -cd '[:print:]' | cut -c1-300) || hook_fail "reading the copy check's answer failed"
+    case "$hit" in
+      copy-from-temp|copy-unknown-source|link-out-of-temp|copy-unreadable) ;;
+      *) hook_fail "the copy check gave a reason this guard does not know" ;;
+    esac
+  fi
 fi
 
+# --- RAW view: interpreter one-liners and heredoc bodies ---
+# 6. python file-write: open() with a whole quoted mode that writes (w, a, x or +), after a comma
+# or mode=, or as the one argument of a method (.open("w")). A file name that merely starts with
+# one of those letters, as in open("analysis.json"), is a read. The quotes may be escaped (inside a
+# double-quoted -c string), and the arguments before the mode may hold one level of call, as in
+# open(os.path.join(d, name), "w").
+MODE="[rbt]*[wax+][rwaxbt+]*"
+Q="\\\\?['\"]"
 if [ -n "$hit" ]; then
   :
-# --- RAW view: interpreter one-liners and heredoc bodies ---
-# 6. python file-write: open() with write/append/exclusive-create mode
-elif has "$raw" "open\([^)]*['\"](w|a|x|r\+|w\+|a\+|x\+|wb|ab|xb)"; then
-  hit="python open() in write mode"
+elif has "$raw" "open\(([^()]|\([^()]*\))*(,|mode[[:space:]]*=)[[:space:]]*${Q}${MODE}${Q}|\.open\([[:space:]]*${Q}${MODE}${Q}"; then
+  hit="interpreter-write"; detail="open() in a write mode"
 # 7. pathlib writes
 elif has "$raw" '\.write_text\(|\.write_bytes\('; then
-  hit="pathlib write_text/write_bytes"
+  hit="interpreter-write"; detail="write_text() or write_bytes()"
 # 8. node fs writes
 elif has "$raw" '(writeFile|appendFile)(Sync)?[[:space:]]*\('; then
-  hit="node fs write (writeFile/appendFile)"
+  hit="interpreter-write"; detail="writeFile() or appendFile()"
 fi
 
 [ -z "$hit" ] && exit 0
 
-reason="Blocked: this Bash command writes file content via the shell (${hit}). File content changes go through the Write/Edit tools ONLY - they carry diff review, the ~/.claude folder guard, file-state tracking, and /rewind checkpointing; shell writes bypass all of them. Do NOT rephrase the command to evade this. Reformulate: author the content with Write/Edit, or read program output from stdout instead of a file. Program output and intermediates may be redirected with > or >> to a literal path under /tmp or the macOS temp folder (/var/folders/.../T) - unquoted, absolute, no variables, no '..', parent directory already existing; copying that output into a tracked path afterwards is the same violation as writing there directly. If a program's own output genuinely must land on a tracked path, tell the user what and why, and let them run it."
-jq -n --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+# --- The refusal: one message per reason id (the contract's reasons), then the decision log ---
+# The session's scratch folder is printed with its real path when the harness made exactly one.
+scratch=""
+case "$scratch_sid" in
+  *[!A-Za-z0-9-]*) ;;
+  *) set -- /tmp/claude-"$scratch_uid"/*/"$scratch_sid"/scratchpad
+     [ "$#" -eq 1 ] && [ -d "$1" ] && [ ! -L "$1" ] && scratch="$1" ;;
+esac
+if [ -n "$scratch" ]; then
+  lane="a file in this session's scratch folder ($scratch/) or directly in /tmp (such as /tmp/<name>.txt)"
+else
+  lane="a file directly in /tmp (such as /tmp/<name>.txt)"
+fi
+LIT="written as a literal, unquoted, absolute path with no variable and no '..'"
+WRITE="Write file content with the Write or Edit tool, which keep the diff review, file-state tracking and /rewind"
+ASKUSER="If a program's own output has to land on a tracked path, tell the user what and why, and they decide how to run it"
+
+# what_of ID TARGET: the words for a shell writer found inside nested code.
+what_of() {
+  case "$1" in
+    redirect-*) echo "a redirect writes to '${2:-a file}'" ;;
+    tee) echo "tee writes a file" ;;
+    in-place-edit) echo "sed -i or perl -i rewrites a file" ;;
+    inline-patch) echo "git apply or patch reads a patch written inline" ;;
+    raw-writer) echo "dd of= or truncate writes a file" ;;
+    *) echo "a shell write" ;;
+  esac
+}
+
+target=""
+case "$hit$inner" in
+  *redirect-*) target=$(first_target "$view") || hook_fail "reading the redirect target (perl) failed" ;;
+esac
+
+case "$hit" in
+  redirect-file)
+    msg="the shell redirect to '$target' writes a file outside the temp folders. $WRITE. A program's output can go to $lane, $LIT. $ASKUSER." ;;
+  redirect-unresolved)
+    shown="'$target'"
+    case "$target" in ''|'"') shown="as a whole" ;; esac
+    msg="the redirect target $shown is quoted, escaped, or holds a variable or substitution (a quoted part shows as \"), so the guard cannot tell where it writes. Send a program's output to $lane, $LIT. $WRITE." ;;
+  redirect-claude-tmp)
+    msg="'$target' is inside a /tmp/claude-* folder. Those names belong to the harness's per-user trees, which hold other sessions' scratch folders and links into ~/.claude, so the only folder there that takes a redirect is this session's own scratch folder. Send the output to $lane, $LIT; a folder of your own under /tmp needs a name that does not start with claude-." ;;
+  redirect-temp-refused)
+    why="it is a hard link, or its folder is a link or resolves outside the temp folder"
+    case "$target" in *..*) why="it has '..' in it" ;; esac
+    if has "$view" '(^|[[:space:];&|(])(ln|link)[[:space:]]'; then
+      why="the same command runs ln, and a link the command makes itself cannot be checked before it runs"
+    elif [ -L "$target" ]; then
+      why="it is a symbolic link"
+    elif [ ! -e "$(dirname "$target")" ]; then
+      why="its folder does not exist yet and the same command copies, moves, extracts or clones, which can put a link there"
+    fi
+    msg="the temp path '$target' cannot take a redirect: $why. Send the output to a new file directly in /tmp (such as /tmp/<name>.txt), $LIT, in a command of its own." ;;
+  redirect-read-write)
+    msg="a <> redirect opens its file for writing as well as reading. Read a file with < or cat. $WRITE." ;;
+  tee)
+    msg="tee writes its input to a file. Let the output print, or send it with > to $lane, $LIT. $WRITE." ;;
+  in-place-edit)
+    msg="sed -i or perl -i rewrites a file in place. Change a file with the Edit tool. To transform text for reading, drop the -i and let the result print, or send it with > to $lane." ;;
+  inline-patch)
+    msg="git apply or patch is fed a patch written inside this command, which edits files with no review. Make the change with the Edit tool. A patch file that already exists outside the temp folders is applied by its path." ;;
+  raw-writer)
+    msg="dd of= or truncate writes a file directly. Create or change the file with the Write or Edit tool; to measure output, pipe it instead (dd ... | wc -c)." ;;
+  nested-shell-write)
+    msg="this command runs a nested shell (bash -c, eval, or a script piped or fed to a shell), and inside it $(what_of "$inner" "$target"). Quoted text is code to that shell, so every > in it counts, a quoted pattern or arrow included. Run the inner command directly with no nested shell, or let it redirect only to $lane, $LIT." ;;
+  substitution-write)
+    msg="inside a \$(...) or backtick substitution, $(what_of "$inner" "$target"). Take the write out of the substitution so it only prints, or let it redirect only to $lane, $LIT." ;;
+  copy-from-temp)
+    msg="$detail. Moving temp content to a real path is the same as writing that path from the shell. Read the temp file and write the destination with the Write or Edit tool. $ASKUSER." ;;
+  copy-unknown-source)
+    msg="$detail (a variable this command does not set on its own, a substitution, a glob in a folder name, stdin, or find or xargs output). Name each source as a literal path, or give the variable a literal path in the same command, on its own: S=path; cp \"\$S\" dest." ;;
+  link-out-of-temp)
+    msg="$detail, so a later write into the temp folder would land on the real path. Copy what the temp folder needs in place of the link (cp -R source /tmp/...)." ;;
+  copy-unreadable)
+    msg="$detail. Close every quote in the command; a copy the guard can read is judged on its paths." ;;
+  interpreter-write)
+    msg="the inline code calls $detail, which writes a file. $WRITE. A script that has to produce files is saved with the Write tool and run by its path (python3 /tmp/<name>.py); inline code can print instead." ;;
+  *) hook_fail "a refusal with no message for its reason id" ;;
+esac
+
+hook_decision "$hit"
+reason="Blocked (${0##*/}: $hit): $msg"
+jq -n --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}' \
+  || hook_fail "jq could not write the refusal"
 exit 0

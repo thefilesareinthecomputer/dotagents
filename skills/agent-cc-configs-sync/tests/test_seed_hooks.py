@@ -3,14 +3,23 @@
 entries surviving, retirement, first-run adoption, the Codex refusal and the
 duplicate-basename check. Stdlib unittest, temp home and temp repo copies.
 Run: python3 -m unittest discover -s skills/agent-cc-configs-sync/tests -v
+
+The CLI runs in this process (`run`). `apply`'s hook-standard gate checks every hook in the repo
+and takes about 13 s, and its answer depends on the repo alone, so these cases do not pay for it
+each: setUpModule marks the live repo as checked, the gate's own behavior is tested against a
+stand-in checker in a repo copy, and the real checker still runs end to end in test_seed.py's
+full apply. One case here runs the script as a command.
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 import unittest
 from pathlib import Path
 
@@ -27,8 +36,36 @@ hi = sh.load_input_module(REPO)
 
 
 def run(*args, repo=REPO):
+    """The script's main() in this process, with what a caller of the command would see: the exit
+    code, stdout and stderr. An exception main() lets through is a traceback and exit 1 there."""
+    argv = [*args, "--repo", str(repo)]
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = sh.main(argv)
+        except SystemExit as exc:           # argparse on a usage error
+            code = exc.code if isinstance(exc.code, int) else 1
+        except Exception:                   # shown as the command would show it
+            traceback.print_exc()
+            code = 1
+    return subprocess.CompletedProcess([str(SCRIPT), *argv], code or 0, out.getvalue(), err.getvalue())
+
+
+LIVE_GATE = (REPO.resolve(), "claude-code")
+
+
+def setUpModule():
+    sh._GATE_PASSED.add(LIVE_GATE)
+
+
+def tearDownModule():
+    sh._GATE_PASSED.discard(LIVE_GATE)
+
+
+def run_command(*args, repo=REPO):
+    """The script as a command, for the one case that checks the entry point itself."""
     return subprocess.run([sys.executable, str(SCRIPT), *args, "--repo", str(repo)],
-                          text=True, capture_output=True)
+                          text=True, capture_output=True, timeout=120)
 
 
 def copy_repo(dst: Path) -> Path:
@@ -44,7 +81,7 @@ class Render(unittest.TestCase):
         rendered, skips, managed = sh.render(entries, "claude-code", hi)
         self.assertEqual(sh.tuples(rendered, hi), sh.tuples(ORACLE, hi))
         self.assertEqual(skips, [])
-        self.assertEqual(len(managed), 39)
+        self.assertEqual(len(managed), 40)
 
     def test_codex_wires_nothing_until_a_hook_is_generalized(self):
         # every hook is bound to Claude Code (hooks/claude-code/); the root holds none yet
@@ -112,7 +149,7 @@ class Station(unittest.TestCase):
         self.assertTrue((self.hooks / "daily_scan_check.py").is_file())
         self.assertFalse((self.hooks / "manifest.json").exists())
         ledger = json.loads((self.hooks / sh.LEDGER_NAME).read_text())
-        self.assertEqual(len(ledger["entries"]), 46)
+        self.assertEqual(len(ledger["entries"]), 47)
         self.assertEqual(sh.ledger_tuples(ledger, hi), sh.tuples(ORACLE, hi))
         r = self.cc("plan")
         self.assertIn("clean: nothing to apply", r.stdout)
@@ -209,6 +246,66 @@ class Station(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("symlink", r.stderr)
         self.assertFalse(self.settings.exists())
+
+    def test_the_script_runs_as_a_command(self):
+        r = run_command("plan", "--harness", "claude-code", "--home", str(self.home))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("seed-hooks claude-code:", r.stdout)
+        self.assertFalse(self.hooks.exists())          # plan writes nothing
+        r = run_command("apply", "--harness", "no-such-harness", "--home", str(self.home))
+        self.assertNotEqual(r.returncode, 0)
+
+    def gated_repo(self, checker: str = None) -> Path:
+        """A copy of the repo's hooks with a stand-in for the hook checker: `checker` is its
+        source, and with none the checker is missing. Each run of it adds a line to the file
+        `check_hooks.py.ran` beside it."""
+        repo = copy_repo(self.tmp / "repo")
+        if checker is not None:
+            path = repo / "skills" / "hook-design" / "scripts" / "check_hooks.py"
+            path.parent.mkdir(parents=True)
+            path.write_text("import sys\nopen(sys.argv[0] + '.ran', 'a').write(' '.join(sys.argv[1:]) + '\\n')\n" + checker)
+        return repo
+
+    def test_apply_seeds_nothing_when_the_hook_check_fails_or_is_missing_and_checks_once_per_process(self):
+        # the checker is missing: nothing is copied or wired, and the message names the file
+        repo = self.gated_repo()
+        r = run("apply", "--harness", "claude-code", "--home", str(self.home), repo=repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"{repo.resolve() / 'skills/hook-design/scripts/check_hooks.py'} is missing, so the hooks cannot be "
+                      "checked against the hook standard and nothing is seeded.", r.stderr)
+        self.assertFalse(self.hooks.exists() or self.settings.exists())
+        shutil.rmtree(repo)
+        # the checker fails: its FAIL lines are the refusal, and nothing is seeded
+        repo = self.gated_repo("print('PASS    a.sh')\nprint('FAIL    b.sh: no failure ending')\nsys.exit(1)\n")
+        r = run("apply", "--harness", "claude-code", "--home", str(self.home), repo=repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("the hook standard check failed, so nothing is seeded:\nFAIL    b.sh: no failure ending\nNext step:", r.stderr)
+        self.assertFalse(self.hooks.exists() or self.settings.exists())
+        # plan never runs it, and a failed check is not remembered as a pass
+        ran = repo / "skills" / "hook-design" / "scripts" / "check_hooks.py.ran"
+        self.assertEqual(run("plan", "--harness", "claude-code", "--home", str(self.home), repo=repo).returncode, 0)
+        self.assertEqual(run("apply", "--harness", "claude-code", "--home", str(self.home), repo=repo).returncode, 1)
+        self.assertEqual(len(ran.read_text().splitlines()), 2)
+        shutil.rmtree(repo)
+        # a checker that fails without a FAIL line: what it said on stderr is the refusal
+        repo = self.gated_repo("print('the manifest does not load', file=sys.stderr)\nsys.exit(2)\n")
+        r = run("apply", "--harness", "claude-code", "--home", str(self.home), repo=repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("the hook standard check failed, so nothing is seeded:\nthe manifest does not load\nNext step:", r.stderr)
+        self.assertFalse(self.hooks.exists() or self.settings.exists())
+        shutil.rmtree(repo)
+        # the checker passes: the hooks are seeded, it was asked about this harness and repo, and a
+        # second apply in the same process does not run it again
+        repo = self.gated_repo("sys.exit(0)\n")
+        self.addCleanup(sh._GATE_PASSED.discard, (repo.resolve(), "claude-code"))    # the pass this case leaves behind
+        ran = repo / "skills" / "hook-design" / "scripts" / "check_hooks.py.ran"
+        r = run("apply", "--harness", "claude-code", "--home", str(self.home), repo=repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.hooks / "guard-rm.sh").is_file())
+        self.assertEqual(ran.read_text().splitlines(), [f"check --harness claude-code --repo {repo.resolve()}"])
+        (self.hooks / "guard-rm.sh").unlink()           # something to write again
+        self.assertEqual(run("apply", "--harness", "claude-code", "--home", str(self.home), repo=repo).returncode, 0)
+        self.assertEqual(len(ran.read_text().splitlines()), 1)
 
     def test_codex_with_nothing_tested_wires_nothing(self):
         r = run("plan", "--harness", "codex", "--home", str(self.home))

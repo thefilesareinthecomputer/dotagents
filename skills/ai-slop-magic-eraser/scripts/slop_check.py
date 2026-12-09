@@ -555,6 +555,9 @@ def main() -> int:
             return 2
 
     files = [p for p in args.paths if p.is_file()]
+    missing = [p for p in args.paths if not p.is_file()]
+    for p in missing:
+        print(f"not a readable file: {p}; check the path and rerun", file=sys.stderr)
     if not files:
         print("no readable files given", file=sys.stderr)
         return 2
@@ -569,11 +572,11 @@ def main() -> int:
 
     if args.json:
         print(json.dumps([asdict(f) for f in findings], indent=2))
-        return 1 if findings else 0
+        return 2 if missing else (1 if findings else 0)
 
     if not findings:
         print(f"clean: {len(files)} file(s), no countable tells")
-        return 0
+        return 2 if missing else 0
 
     by_cat: dict[str, int] = {}
     for f in findings:
@@ -590,7 +593,7 @@ def main() -> int:
     print("Counts matter more than instances for 'cadence': a handful is style,")
     print("a couple of dozen is the machine signal. Judgment calls are in")
     print("references/tells.md; this script only sees what is countable.")
-    return 1
+    return 2 if missing else 1
 
 
 if __name__ == "__main__":

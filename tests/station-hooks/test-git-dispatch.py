@@ -320,6 +320,7 @@ class TestInstaller(unittest.TestCase):
         subprocess.run(["git", "config", "--global", "core.hooksPath", "/somewhere/else"], env=self.env, check=True)
         r = self.install()
         self.assertEqual(r.returncode, 1)
+        self.assertIn("ask the user to rerun it with --force from their own terminal", r.stderr)
         self.assertEqual(self.value(), "/somewhere/else")
         self.assertEqual(self.install("--uninstall").returncode, 0)
         self.assertEqual(self.value(), "/somewhere/else")       # not ours, left alone

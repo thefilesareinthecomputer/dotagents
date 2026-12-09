@@ -13,7 +13,7 @@ the probe in the `agent-cc-configs-sync` skill.
 |---|---|---|
 | [`claude-code/`](claude-code/SPEC-CLAUDE-CODE.md) | Claude Code | `sync-skills.sh` |
 | [`antigravity/`](antigravity/SPEC-ANTIGRAVITY.md) | Antigravity CLI (`agy`) | `~/.gemini/config/skills.json`, written by `seed.py` |
-| [`codex/`](codex/SPEC-CODEX.md) | OpenAI Codex CLI | none for skills, reads `~/.agents/skills`; a five-key `config.toml` privacy fragment |
+| [`codex/`](codex/SPEC-CODEX.md) | OpenAI Codex CLI | none for skills, reads `~/.agents/skills`; a six-key `config.toml` privacy fragment |
 | [`copilot/`](copilot/SPEC-COPILOT.md) | GitHub Copilot (VS Code + CLI) | none for skills, reads `~/.agents/skills`; a four-key `settings.json` fragment |
 | [`cursor/`](cursor/SPEC-CURSOR.md) | Cursor (IDE + CLI) | none, reads `~/.agents/skills` |
 | [`goose/`](goose/SPEC-GOOSE.md) | goose | none, reads `~/.agents/skills` |

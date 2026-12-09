@@ -164,7 +164,8 @@ class TestCLIContract(unittest.TestCase):
             for flags in ((), ("--json",), ("--warn-only",), ("--json", "--warn-only")):
                 with self.subTest(flags=flags):
                     proc = run(*flags, tmp)
-                    self.assertEqual(proc.returncode, 0)
+                    # nothing matched is a usage error (2), except under --warn-only, which never exits nonzero
+                    self.assertEqual(proc.returncode, 0 if "--warn-only" in flags else 2)
                     self.assertEqual(proc.stdout, "")
                     self.assertEqual(
                         proc.stderr,
@@ -256,7 +257,7 @@ class TestTraversalContract(unittest.TestCase):
             self.assertEqual(json.loads(run("--json", ignored, clean).stdout),
                              {"findings": [], "files": 1})
             proc = run("--json", ignored)
-            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(proc.returncode, 2)
             self.assertEqual(proc.stdout, "")
             self.assertTrue(proc.stderr.startswith("no UI files found (looked for: "))
 

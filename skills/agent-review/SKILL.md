@@ -56,7 +56,7 @@ the Mac awake (`caffeinate -i`) for a long one.
 - `--library` gives the model a library instead of inlined files (see "Library
   mode" below): use it when the files are more than the model should hold at once,
   or when it should search and read for itself. It needs a passing `probe` for the
-  harness, and is refused for Antigravity.
+  harness.
 - `--max-tool-calls N` (with `--library`) is the model's tool budget. Every tool turn re-sends the
   whole conversation, so a long library session can spend millions of input tokens. Past 80% of
   the budget each result says how many calls are left; once it is spent, every tool but `write`
@@ -297,7 +297,9 @@ files. It works in a folder of its own, through `scripts/library.py` and nothing
   on that harness, for 30 days:
   - for Codex, Cursor and Copilot (bounded by Seatbelt), across patch releases of
     the CLI;
-  - for Claude and the Ollama tool loop, for that exact version only.
+  - for Claude, Antigravity and the Ollama tool loop, for that exact version only.
+    After agy updates itself the gate refuses, naming the installed version and
+    the one the probe passed on, until that version is probed (one model call).
   `run --library` and agent-conference's library seats need a pass. Records are
   kept under the state folder in `library-probes/`. Records that agent-conference
   wrote under its own state folder before the probe moved here still count.
@@ -346,21 +348,50 @@ files. It works in a folder of its own, through `scripts/library.py` and nothing
     call, once `reply.md` ends with the `INPUT-END` line, at 75 turns or at the
     deadline. Thinking is not carried forward. Past 70% of the tag's window, or
     after 80% of the turns, the model is told once to write its reply now.
-  - `antigravity`: no MCP server, since agy loads extra tools only from saved
-    config. The six tools run as one command, `library.py call --root <folder>
-    --result-tokens <n> -- <tool> '<json>'`, with the same folder checks and call
-    log. `call` refuses a repeated or abbreviated option. The library is
-    its `--add-dir`. It keeps its own file tools, so the Seatbelt profile above
-    bounds it too. `--settings` sets Default mode, where a command without an
-    allow rule is refused (headless Auto mode would run it). The library call is
-    the one allowed command, with one rule per tool name after its `--`.
-    `read_file` and `write_file` may try any path except agy's state folder, the
-    call log and (for reads) `~/Library/Keychains`; Seatbelt refuses the rest. A headless
-    agy run ends at the first refused action, which fails the call and names it.
-    The profile also denies writes to agy's `config/`, `sandbox/`, built-in
-    skills and plugin marketplace cache. agy has no setting that removes its
-    scheduling, subagent and web-search tools; a scheduled task ends with the run. Its notes and reply go through its own
-    `write_file`, since a long text does not fit in a shell argument.
+  - `antigravity`: one session over `agy acp` (the Agent Client Protocol on
+    stdio), since agy's print mode loads extra tools only from saved config. The
+    library server is passed in `session/new` under a name of the call's own
+    (`library-<8 hex>`), so nothing is added to agy's saved servers. The session
+    runs in Default mode, where agy asks this client before a tool call. A tool of
+    that server is allowed once; every other request (agy's own file, shell and
+    web tools, any other server) is refused once.
+    - agy documents no request format and has changed it inside a patch release,
+      so a request is placed by the call's own server name and the library's tool
+      names: in the tool's name, or as the whole argument list of a dispatch tool
+      (a server, a tool, its arguments), whatever that tool is called and however
+      its keys are cased. The first dispatch tool allowed is the only one for the
+      session.
+    - A request that names the server and a library tool in a form the client
+      cannot place is never allowed. Before any library call has gone through it
+      stops the call at once: the error names the installed agy, the version its
+      probe passed on and the request's shape, which `usage.unplaced_requests`
+      keeps. Read the exchange (`agy-<seat>-stdout.txt`), then add it as a fixture
+      with `tests/agy_fixture.py` and teach `AgyLibraryTurn._place` the form.
+    - The library server logs each call it receives. A call agy reports as
+      completed that is not in that log fails the seat, and its reply is not used.
+    - agy ends a turn at a refused call. The session stays open, so the seat is
+      told that the call was refused and to carry on with the library tools.
+      Past 5 refusals, or 75 tool requests, the turn is cancelled and the call
+      fails with the reason.
+    - agy writes the server's tool descriptions in a folder named for the server
+      (1.5.26: `antigravity-cli/mcp/<server>/` under its state folder), and the
+      model reads them with agy's own read tool without asking. The call removes
+      the folder when it ends. A folder found anywhere else is reported on stderr
+      as moved and listed in `usage.tool_descriptions_moved`.
+    - Any other tool of agy's own that completes without this client's yes (never
+      asked about, or refused and run all the same) is counted in
+      `usage.own_tool_items`, with the file it touched, which fails a probe. The Seatbelt profile above
+      bounds what such a tool can reach; it leaves agy's own state folder
+      readable. agy has no setting that removes its scheduling, subagent and
+      web-search tools. Two things have not been checked: whether each of those
+      asks first, and whether an allow rule saved in agy's own settings skips the
+      ask.
+    - `usage` holds `prompts` (the brief plus each follow-up), `turns` (tool
+      requests), `refused_requests`, and the token counts summed over the
+      session. The exchange is kept beside the run as `agy-<seat>-stdout.txt`.
+    - The profile also denies writes to agy's `config/`, `sandbox/`, built-in
+      skills and plugin marketplace cache. agy keeps the session in its saved
+      conversations, as it does for an inline call.
 - **The reply.** The answer is `_conference/work/reply.md`, ended by the
   `INPUT-END` line. Without it, the final message is used, and
   `library.reply_source` says which one. A call that fails (turn cap, CLI

@@ -43,6 +43,30 @@ hook_fail() {
   exit 0
 }
 
+# hook_decision REASON_ID: a guard's decision log (the hook standard, H5.4). Appends one JSON line
+# {"ts","hook","reason"} per refusal to agent-hooks/<hook name without its extension>.log under the
+# state folder, and never any payload text, so block rates and false blocks can be counted. The log
+# shrinks here: the write that takes it past 1 MiB cuts it to its newest 2000 lines. A log that
+# cannot be written is said on stderr and the refusal still stands.
+hook_decision() {
+  local id hook log ts size
+  id=$(printf '%s' "$1" | LC_ALL=C tr -cd 'a-z0-9-')
+  hook=$(printf '%s' "${0##*/}" | LC_ALL=C tr -cd 'A-Za-z0-9._-')
+  log="${XDG_STATE_HOME:-${HOME:-/nonexistent}/.local/state}/agent-hooks/${hook%.*}.log"
+  ts=$(date +%Y-%m-%dT%H:%M:%S 2>/dev/null)
+  if mkdir -p "${log%/*}" 2>/dev/null \
+    && printf '{"ts":"%s","hook":"%s","reason":"%s"}\n' "$ts" "$hook" "$id" >> "$log" 2>/dev/null; then
+    size=$(wc -c < "$log" 2>/dev/null | tr -d ' ')
+    case "$size" in ''|*[!0-9]*) size=0 ;; esac
+    if [ "$size" -gt 1048576 ]; then
+      tail -n 2000 "$log" > "$log.trim" 2>/dev/null && mv -f "$log.trim" "$log" 2>/dev/null \
+        || echo "$hook: could not trim its decision log $log" >&2
+    fi
+  else
+    echo "$hook: could not write its decision log $log" >&2
+  fi
+}
+
 # hook_patterns FILE [tasks]: sets HOOK_PATTERNS to the patterns of a pattern file (one ERE per line; blank
 # lines and # comment lines dropped). With "tasks", the pattern line right after a
 # "# @tasks-ok" marker line is dropped too: those patterns stay silent for files under a

@@ -366,6 +366,14 @@ class TestUsage(unittest.TestCase):
         code, _, _ = run(str(FIXTURES / "does-not-exist.md"))
         self.assertEqual(code, 2)
 
+    def test_every_missing_path_is_named_on_stderr(self) -> None:
+        gone = FIXTURES / "does-not-exist.md"
+        code, _, err = run(str(CLEAN), str(gone), str(FIXTURES / "also-gone.md"))
+        self.assertEqual(code, 2)
+        self.assertIn(f"not a readable file: {gone}", err)
+        self.assertIn("also-gone.md", err)
+        self.assertNotIn(f"not a readable file: {CLEAN}", err)
+
     def test_unknown_category_is_usage_error(self) -> None:
         code, _, err = run("--only", "nonsense", str(SLOPPY))
         self.assertEqual(code, 2)

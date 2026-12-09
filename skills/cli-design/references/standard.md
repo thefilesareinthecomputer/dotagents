@@ -180,6 +180,7 @@ An agent learns a program from three places: its help, the documents that wrap i
 
 - Every name the program prints is accepted back verbatim wherever that kind of name is input: an item in a list, a row in a plan, a key in a report, a choice named in an error. A display label that differs from the accepted name is a defect; print the name, and put any label beside it. `[house]`
 - Every command line in the documents shipped with the program (its README, the skill or man page that wraps it) uses only subcommands and flags its help lists, with the meaning the help gives them. `[house]`
+- A repo that ships the program tells a person how to run it by hand, beside the agent that usually runs it: its `README.md` has a section titled "How to drive this repo's CLI", directly after the intro, install and quick start, with each command a person would run, what it does, and how to read its output and exit codes. A command that install or setup needs also appears in those earlier sections. `[house]`
 - Help, documents and messages use one name for each thing, and a rename changes all three in the same commit. `[house]`
 - Each example in the help runs as written. `[house]`
 - `cli_probe.py --doc` checks the long flags in a document's command lines against the help. Names, values and examples are checked by running them.

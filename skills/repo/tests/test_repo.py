@@ -87,6 +87,58 @@ class TestLocalRules(TempRepo):
         self.assertEqual(got["gitignore.baseline"].status, rp.DRIFT)
         self.assertEqual(got["dependabot.config"].status, rp.DRIFT)
 
+    def readme_rule(self, readme: str = None, **files: str):
+        for rel, text in files.items():
+            self.write(rel.replace("__", "/"), text)
+        if readme is not None:
+            self.write("README.md", readme)
+        self.track()
+        return self.results()["layout.readme_cli_section"]
+
+    def test_a_repo_with_no_command_line_needs_no_cli_section(self):
+        rp.scaffold(self.root, public=False, dry=False)
+        # a parser inside a test fixture is not this repo's command line
+        got = self.readme_rule(**{"tests__fixtures__tool__scripts__run.py": "import argparse\nargparse.ArgumentParser()\n"})
+        self.assertEqual((got.status, got.detail), (rp.PASS, "no command-line surface found"))
+
+    def test_a_tracked_symlink_to_a_parser_is_not_a_command_line(self):
+        rp.scaffold(self.root, public=False, dry=False)
+        self.write("notes/parser.txt", "import argparse\nargparse.ArgumentParser()\n")
+        (self.root / "scripts").mkdir(exist_ok=True)
+        (self.root / "scripts" / "x.py").symlink_to("../notes/parser.txt")
+        got = self.readme_rule()
+        self.assertEqual((got.status, got.detail), (rp.PASS, "no command-line surface found"))
+
+    def test_a_repo_with_a_command_line_and_no_cli_section_is_warned_with_the_evidence(self):
+        rp.scaffold(self.root, public=False, dry=False)
+        surfaces = {"pyproject.toml": ('[project]\nname = "x"\n\n[project.scripts]\nx = "x.cli:main"\n',
+                                       "pyproject.toml declares console scripts"),
+                    "package.json": ('{\n  "name": "x",\n  "bin": {"x": "cli.js"}\n}\n', "package.json declares a bin entry"),
+                    "bin__x": ("#!/bin/sh\n", "bin/x is a program under bin/"),
+                    "tools__scripts__x.py": ("import argparse\nap = argparse.ArgumentParser()\n",
+                                             "tools/scripts/x.py parses command-line arguments")}
+        for rel, (text, evidence) in surfaces.items():
+            with self.subTest(surface=rel):
+                got = self.readme_rule("# X\n\nWhat it is.\n\n## Quick start\n\n## Architecture\n", **{rel: text})
+                self.assertEqual(got.status, rp.WARN)
+                self.assertEqual(got.detail, f"README.md has no \"How to drive this repo's CLI\" section, and {evidence}")
+                (self.root / rel.replace("__", "/")).unlink()
+
+    def test_the_cli_section_belongs_directly_after_the_intro_install_and_quick_start(self):
+        rp.scaffold(self.root, public=False, dry=False)
+        script = {"scripts__x.py": "import argparse\nargparse.ArgumentParser()\n"}
+        good = ("# X\n\nWhat it is.\n\n## Install\n\n## Quick start\n\n```\n## Architecture (inside a code block)\n```\n\n"
+                "## How to drive this repo’s CLI\n\n### Commands\n\n## Architecture\n")
+        got = self.readme_rule(good, **script)
+        self.assertEqual(got.status, rp.PASS, got.detail)
+        self.assertIn("scripts/x.py parses command-line arguments", got.detail)
+        late = "# X\n\n## Quick start\n\n## Architecture\n\n## How to drive this repo's CLI\n"
+        got = self.readme_rule(late)
+        self.assertEqual(got.status, rp.WARN)
+        self.assertIn('comes after "Architecture"', got.detail)
+        got = self.readme_rule("# X\n\n```\n## How to drive this repo's CLI\n```\n")      # a heading in a code block is not one
+        self.assertIn("has no", got.detail)
+
     def test_a_public_repo_must_ignore_tasks_too(self):
         rp.scaffold(self.root, public=False, dry=False)
         self.assertEqual(self.results(public=False)["gitignore.baseline"].status, rp.PASS)
@@ -224,6 +276,36 @@ class TestScaffoldAndApply(TempRepo):
         self.assertEqual(got["content.dependabot_open"].status, rp.UNCHECKED)
         self.assertEqual(got["content.sanitize"].status, rp.WARN)
         self.assertIn("secret", got["content.sanitize"].detail)
+
+    def test_only_exit_1_of_the_offline_dependency_check_is_a_finding(self):
+        rp.scaffold(self.root, public=False, dry=False)
+        self.track()
+        repo = rp.open_repo(self.root, "working", offline=True)
+        real_run, real_which = rp.run, rp.shutil.which
+
+        def osv(code: int, err: str = "", text: str = ""):
+            def run(argv, *a, **k):
+                return (code, text, err) if argv[:3] == ["local-security", "scan", "deps"] else real_run(argv, *a, **k)
+            which = lambda name, *a, **k: "/usr/bin/true" if name == "local-security" else real_which(name, *a, **k)
+            with mock.patch.object(rp, "run", run), mock.patch.object(rp.shutil, "which", which):
+                return {x.rule: x for x in rp.check_content(repo, STD)}["content.osv_offline"]
+
+        summary = "scan deps: no known vulnerability in 5 packages across 1 file; databases fetched 0 hours ago"
+        clean, found = osv(0, text=summary + "\n"), osv(1)
+        self.assertEqual((clean.status, clean.detail), (rp.PASS, summary))    # what was judged, in its own words
+        self.assertIn("gave no summary of what it judged", osv(0).detail)
+        self.assertNotIn(found.status, (rp.PASS, rp.UNCHECKED))
+        self.assertIn("findings", found.detail)
+        for code, err, want in ((2, "deps: no lockfile with a package was found\n", "exit 2): deps: no lockfile"),
+                                (4, "deps: the OSV databases are stale\n", "exit 4): deps: the OSV databases are stale"),
+                                (5, "deps: osv-scanner timed out\n", "exit 5): deps: osv-scanner timed out"),
+                                (6, "", "exit 6): no reason given")):
+            with self.subTest(code=code):
+                got = osv(code, err)
+                self.assertEqual(got.status, rp.UNCHECKED)       # not judged is never reported as a finding
+                self.assertIn(want, got.detail)
+        self.assertIn("[deps] roots", osv(2, "deps: outside the roots\n").detail)
+        self.assertNotIn("[deps] roots", osv(4, "stale\n").detail)
 
 
 class TestGitHubRules(TempRepo):

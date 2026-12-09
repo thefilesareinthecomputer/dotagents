@@ -144,7 +144,7 @@ non-ASCII characters when there is none.
 python3 scripts/slop_check.py <path> [more paths...]
 ```
 
-Exit 0 clean, exit 1 findings. `--json` for machine output. `--only` filters which
+Exit 0 clean, exit 1 findings. Exit 2 is a usage error or a path that is not a file, and it takes precedence over findings. `--json` for machine output. `--only` filters which
 categories are reported.
 
 ### The `symbol` category: characters a standard typer cannot produce

@@ -88,6 +88,13 @@ A suite that already calls `subprocess.run([*RUN, ...])` in many places can keep
 
 Keep the process-lifecycle cases (signals, Ctrl-C, process groups) on the real entry point.
 
+### A costly check the product keeps for the life of a process
+
+A command that runs an expensive check before it acts, and remembers the answer per process, pays for the check in every case that starts it as a subprocess: here a seeder ran a 13 s checker before each `apply`, eight cases, about 100 s.
+Run the command in-process, so its own cache holds across cases.
+Test the check itself against a stand-in in a temp copy (it refuses when the check fails, when the checker is missing, and it does not keep a failure as a pass), keep one end-to-end case that runs the real check, and say at the top of the test file that the other cases do not.
+This is the one cache the in-process helper above leaves alone on purpose; a case that needs the check to run again clears it for itself.
+
 ### A suite that reaches a real local service
 
 A client that asks a local daemon for something (a model's window, a status) does it in every case, and the answer depends on whether the machine runs that daemon.

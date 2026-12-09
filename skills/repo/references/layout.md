@@ -21,6 +21,7 @@ The checks behind it are the `layout.*` and `gitignore.baseline` rules of `../sc
 | `kb/` | The project's knowledge vault: the user's run sheet, `notes-*` logs, `user-stories*` notes, learnings, questions | the user, and agents through the vault skills or when the user asks | not by default; yes in a private team repo |
 
 - `README.md`, `AGENTS.md`, `CLAUDE.md` (one line, `@AGENTS.md`) and `CHANGELOG.md` stay at the repo root, where tools and hosts look for them.
+- A repo with a command-line surface carries a README section titled "How to drive this repo's CLI", directly after the intro, install and quick start: the commands a person runs by hand, beside the agent that usually runs them. `audit` reports its absence or a late position as `layout.readme_cli_section`.
 - `tasks/` is gitignored when the repo itself is public. Whether `kb/` is tracked is the repo's `.gitignore`'s call.
 - `kb/` is a flat vault seeded by `project-knowledge-vault`. Its own `AGENTS.md` is the vault contract: every note role, its format and its writer.
 - A publish copy of a private repo (a public mirror) holds none of `tasks/`, `kb/` or private research.

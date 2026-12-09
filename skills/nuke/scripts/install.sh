@@ -65,12 +65,16 @@ for f in $FILES; do [ -f "$SRC/$f" ] || die "missing $SRC/$f; run this from the 
 
 # the shell stop's name list must match the catalog; check it before writing, when a Python is
 # at hand (a stale list never blocks --check or --uninstall)
-[ "$mode" = install ] || [ "$mode" = dry-run ] && for py in /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3 "$(command -v python3 2>/dev/null)"; do
-    [ -n "$py" ] && [ -x "$py" ] || continue
-    if "$py" -I "$SRC/make_fallback.py" --check >/dev/null 2>&1; then break; fi
-    "$py" -I -c 'import sys' >/dev/null 2>&1 || continue
-    die "fallback.tsv is out of date with catalog.json; run: python3 $SRC/make_fallback.py"
-done
+if [ "$mode" = install ] || [ "$mode" = dry-run ]; then
+    checked=
+    for py in /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3 "$(command -v python3 2>/dev/null)"; do
+        [ -n "$py" ] && [ -x "$py" ] || continue
+        if "$py" -I "$SRC/make_fallback.py" --check >/dev/null 2>&1; then checked=1; break; fi
+        "$py" -I -c 'import sys' >/dev/null 2>&1 || continue
+        die "fallback.tsv is out of date with catalog.json; run: python3 $SRC/make_fallback.py"
+    done
+    [ -n "$checked" ] || echo "install.sh: could not check fallback.tsv against catalog.json because no Python ran; installing anyway" >&2
+fi
 
 case $mode in
 check)

@@ -116,7 +116,11 @@ resolved to an absolute path, so the commands run from any working directory.
    - doc mode: every code, config or script file the doc names by path, command,
      flag or function, resolved to a path. For a README, add the entry point of
      each command it documents, such as the CLI script and its argument parser,
-     and `<skills>/notes/references/doc-roles.md`, the house README standard;
+     and also the repo's command-line entry points when it documents no command,
+     found the way the `repo` skill's `layout.readme_cli_section` rule finds them
+     (console scripts in `pyproject.toml`, a `bin` entry in `package.json`, a root
+     `bin/`, argument-parsing scripts under `scripts/`), so the reader can tell
+     that commands exist, and `<skills>/notes/references/doc-roles.md`, the house README standard;
    - skill mode: `skill-checks.txt`, the `SKILL.md`, every `references/` file it
      names, and the entry point of each script it tells the operator to run
      (for a large script, tell the reader which functions to search for rather

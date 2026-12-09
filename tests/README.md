@@ -19,14 +19,14 @@ python3 tests/run_all.py --only kg          # suites whose name contains "kg"
 python3 tests/run_all.py --only tests       # exactly the suite named "tests"
 python3 tests/run_all.py --list             # each suite and its command
 python3 tests/run_all.py --failures-only    # only what failed, every failing case named; full log on disk
-python3 tests/run_all.py --skip-missing     # report app/tests as SKIP when app/.venv is absent
+python3 tests/run_all.py --skip-missing     # report a suite as SKIP when the environment it needs is absent
 ```
 
 It exits 0 when no suite failed and 1 when any did.
 A folder that finds no tests fails, because an empty suite proves nothing.
 To make a slow suite fast, follow `skills/skill-authoring/references/test-speed.md`.
 Read a run through its own summary: the `test_output_guard.py` hook refuses a test run piped into `tail`, `grep` and other filters that can drop the failures.
-`app/tests` runs with `app/.venv`; run `uv sync` in `app/` to create it.
+No suite here needs an environment of its own: every suite runs on the standard library, and `PYTEST_SUITES` in `run_all.py`, the table of suites that run under a project's own `.venv`, is empty.
 
 Current contents:
 - `station-hooks/` - tests for the PreToolUse/SessionStart hooks seeded onto

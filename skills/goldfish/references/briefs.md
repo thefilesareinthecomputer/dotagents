@@ -50,7 +50,11 @@ fails everything after it.
 >    a quick start or quick reference comes before the depth; whether anything
 >    you need first (a prerequisite, a setting) sits later than the step that
 >    needs it; and whether it reads naturally top to bottom, with internals or
->    history in the way. Skip this item for other documents.
+>    history in the way. When the code exposes commands a person can run, also
+>    whether a section titled "How to drive this repo's CLI" sits directly
+>    after the intro, install and quick start, covers each command a person
+>    would run by hand, and whether a command that install or setup needs is
+>    also shown in those earlier sections. Skip this item for other documents.
 > Rank by how badly each would mislead a user. Say plainly when a category
 > is empty. Do not suggest features or restyle prose.
 

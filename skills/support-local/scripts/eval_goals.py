@@ -75,6 +75,7 @@ def load_goals(paths: list[Path], only: set[str] | None) -> list[dict]:
     """Goals from one or more JSONL files. The published goals.jsonl holds goals over this repo; goals over the user's
     own repos live in the gitignored goals.local.jsonl beside it and are read when present."""
     goals = []
+    seen = set()
     for path in paths:
         if not path.exists():
             continue
@@ -83,9 +84,14 @@ def load_goals(paths: list[Path], only: set[str] | None) -> list[dict]:
                 continue
             g = json.loads(line)
             g["corpus"] = str(Path(g["corpus"]).expanduser())
+            seen.add(g.get("id"))
             if only and g.get("id") not in only:
                 continue
             goals.append(g)
+    if only and only - seen:
+        print(f"unknown goal id(s) in --only: {', '.join(sorted(only - seen))}; valid ids: "
+              f"{', '.join(sorted(str(i) for i in seen))}", file=sys.stderr)
+        sys.exit(2)
     if not goals:
         sys.exit(f"no goals selected from {', '.join(str(p) for p in paths)}")
     return goals

@@ -3,7 +3,7 @@
 binary. No model, no network.
 Run: python3 -m unittest discover -s skills/agent-conference/tests -v
 
-Why this suite runs over a minute (about 75 s serial): each library-mode case builds real kg
+Why this suite runs over a minute (about 100 s serial): each library-mode case builds real kg
 graphs (code-kg and markdown-kg) for every seat's library, the stage and its index, about 2-3 s
 a case, and the process-lifecycle cases start real processes. The next step is running the
 independent classes in parallel; the graphs stay real, since they are what a seat reads.
@@ -3715,12 +3715,18 @@ class TestLibraryMode(Base):
         self.assertEqual(r.returncode, 2)
         self.assertIn("not allowed with argument", r.stderr)
 
+    # Every shipped runner has a library route; these cases take antigravity's away to keep the
+    # no-route paths proven for a runner that lacks one.
+    NO_AGY_ROUTE = ("claude", "codex", "cursor", "ollama", "copilot")
+
     def test_a_seat_with_no_route_reads_the_inline_set_beside_library_seats(self):
+        from unittest import mock
         self.assertEqual(self.probe(members=["claude"]).returncode, 0)
         args = [*RUN, "run", "--question", str(self.question), "--out", str(self.out), "--members", "claude,antigravity",
                 "--intent", str(self.intent), "--file", str(self.src / "pkg" / "a.py"), "--chair", "session"]
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({m: {"stage2": "AB"} for m in ("claude", "antigravity")}))
-        r = run_cli(args, env=env, as_typed=True)   # antigravity needs no probe: it has no library route
+        with mock.patch.object(conference_module().ar, "LIBRARY_RUNNERS", self.NO_AGY_ROUTE):
+            r = run_cli(args, env=env, as_typed=True)   # a seat with no library route needs no probe
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("inline seats: antigravity (antigravity) read the inline set in their prompt", r.stderr)
         lib = json.loads((self.out / "run.json").read_text())["library"]
@@ -3742,7 +3748,9 @@ class TestLibraryMode(Base):
         self.assertEqual(chair.count("Written from the inline set (1 of 1 files) in its prompt, with no library."), 1)
 
     def test_a_run_is_refused_without_a_route_or_a_probe_and_nothing_is_staged(self):
-        r = self.run_conference(extra=["--members", "claude,codex,antigravity", "--library"])
+        from unittest import mock
+        with mock.patch.object(conference_module().ar, "LIBRARY_RUNNERS", self.NO_AGY_ROUTE):
+            r = self.run_conference(extra=["--members", "claude,codex,antigravity", "--library"])
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("--library seats every member on the library route, and antigravity (antigravity) has none",
                       r.stderr)
@@ -3877,8 +3885,39 @@ class TestLibraryMode(Base):
         retries = [c for c in self.calls() if Path(c["brief"]).name == "claude-fallback-brief.md"]
         self.assertEqual({Path(c["stage"]).name for c in retries}, {"inline"})
         self.assertEqual(len(retries), 2)
+        # the chair is told why, and the run's last words on stderr name the seat, the stage and the cause
+        why = "the model used all 75 turns without a turn that ends the task"
         self.assertEqual((self.out / "chair-brief.md").read_text().count(
-            "Written inline from the inline set (2 of 2 files) after this seat's library call failed"), 1)
+            f"> Written inline from the inline set (2 of 2 files) after this seat's library call failed ({why}); it "
+            "saw fewer files than a library seat."), 1)
+        self.assertEqual(r.stderr.splitlines()[-2:], [
+            f"conference: claude did not run from its library in stage {n} (the library call failed: {why}) and "
+            f"answered inline from 2 of 2 staged files; its record is stage{n}/claude.json in the run folder"
+            for n in (1, 2)])
+
+    def test_each_seat_that_fell_back_or_gave_nothing_gets_one_line_naming_its_stage_cause_and_record(self):
+        # in-process: the case above shows these lines reaching stderr at the end of a real run
+        cf = load_module()
+        ok = {"text": "an answer"}
+        answers = {"neon": dict(ok, fallback={"why": "cut short", "error": "agy 9.9.9 sent a tool request", "inline_files": 3}),
+                   "codex": {"text": None, "error": "quota exceeded for this account"}, "claude": ok}
+        reviews = {"neon": ok, "claude": {"text": None, "error": None}}      # codex gave no answer, so it has no review
+        self.assertEqual(cf.seat_notices(["neon", "codex", "claude"], answers, reviews, 5), [
+            "conference: neon did not run from its library in stage 1 (the library call failed: agy 9.9.9 sent a tool "
+            "request) and answered inline from 3 of 5 staged files; its record is stage1/neon.json in the run folder",
+            "conference: codex gave no answer in stage 1 (quota exceeded for this account); its record is "
+            "stage1/codex.json in the run folder",
+            "conference: claude gave no review in stage 2 (no reason recorded); its record is stage2/claude.json in "
+            "the run folder"])
+        self.assertEqual(cf.seat_notices(["claude"], {"claude": ok}, {"claude": ok}, 5), [])
+        # the chair reads the cause with the seat, its model, its harness and its CLI masked
+        cfgs = {"neon": {"model": "gemini-4-neon", "harness": "antigravity", "runner": "antigravity"}}
+        scrub = cf.scrubber(cfgs, {})
+        banner = cf.route_banner({"fallback": {"inline_files": 3, "error": "agy 9.9.9 on gemini-4-neon, the antigravity "
+                                                                           "CLI, refused neon's agent call"}}, None, 5, scrub)
+        self.assertEqual(banner, "\n\n> Written inline from the inline set (3 of 5 files) after this seat's library call "
+                                 "failed ([a seat] 9.9.9 on [a seat], the [a seat] CLI, refused [a seat]'s agent call); it "
+                                 "saw fewer files than a library seat.")
 
     def test_a_library_run_keeps_each_seat_to_its_own_folder(self):
         self.records({m: 0 for m in self.LIB})   # the probe itself has its own cases

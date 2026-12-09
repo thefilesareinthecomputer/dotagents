@@ -56,9 +56,9 @@ import ipaddress
 import json
 import math
 import os
+import queue
 import re
 import secrets
-import shlex
 import shutil
 import socket
 import subprocess
@@ -1106,17 +1106,10 @@ def routed_prompt(cfg: dict, brief_path: Path, stage: Path, work: Path | None, w
 # through library.py's six tools and nothing else, and writes its answer to _conference/work/reply.md.
 # Each runner removes its harness's own tools by that CLI's flags; the CLIs that keep any tool of
 # their own (Codex, Cursor, Antigravity) also run under a Seatbelt profile that denies reading the run's
-# other folders, the sources, the state folders and the other harnesses' state. Antigravity runs the
-# tools as a command (`library.py call`): its CLI loads extra tools only from saved config.
+# other folders, the sources, the state folders and the other harnesses' state. Antigravity's print
+# mode loads extra tools only from saved config, so its library seat runs over `agy acp`, which takes
+# the library server for one session and asks this client before every tool call (see AcpClient).
 LIBRARY_RUNNERS = ("claude", "codex", "cursor", "antigravity", "ollama", "copilot")
-# agy loads extra tools only from its saved config, so its seat runs the library tools as a command instead.
-AGY_LIBRARY_NOTE = (
-    "Your library's six tools are one shell command. Run it as: {call} <tool> '<json arguments>'. The tools are "
-    "list_files, search, outline, open, read and write, with the arguments described below; for example "
-    "{call} search '{{\"query\": \"invoice totals\"}}' and {call} read '{{\"path\": \"src/app.py\", \"start\": 1}}'. "
-    "Use this command for every search and read; its paths are relative to the library. Write your notes and your "
-    "reply with your own write_file tool, to {notes} and {reply}: that folder is the only place you can write, and "
-    "a long text does not fit in a shell argument.")
 LIBRARY_MAX_TURNS = 75
 LIBRARY_TURNS_WARN = 0.8   # of LIBRARY_MAX_TURNS: past it, the Ollama loop asks for the reply now
 LIBRARY_PRESSURE = 0.7    # of an Ollama tag's window: past it, the loop asks for the reply now
@@ -1246,7 +1239,7 @@ def write_library_profile(work: Path, harness: str, root: Path, deny_read: list[
     for p in (home, cwd, root / lib.WORK, root / lib.TMP, root / ".kg", *extra_write):
         lines.append(f'(allow file-write* (subpath "{_sb_path(p)}"))')
     lines.append(f'(allow file-write* (literal "{_sb_path(root / lib.CALL_LOG)}"))')
-    # /dev/ptmx: a CLI that runs commands in a pseudo-terminal (agy's run_command) opens one per command
+    # /dev/ptmx: a CLI that runs commands in a pseudo-terminal opens one per command
     lines.append('(allow file-write* (literal "/dev/ptmx") (literal "/dev/null") (literal "/dev/tty") '
                  '(regex #"^/dev/ttys[0-9]+$"))')
     for name in CLI_STATE[harness][1]:
@@ -1267,9 +1260,11 @@ def write_library_profile(work: Path, harness: str, root: Path, deny_read: list[
         if not p.exists():
             continue
         p = p.resolve()
-        if any(p == d or p in d.parents for d in denied):
-            raise ReviewError(f"the library profile would allow reading {p}, which is or holds a denied folder; "
-                              "refusing to run the seat", EXIT_FAILED)
+        hit = next((d for d in denied if p == d or p in d.parents), None)
+        if hit is not None:
+            raise ReviewError(f"the library profile would allow reading {p}, which is or holds the denied folder {hit}; "
+                              "refusing to run the seat. When that denied folder is where the files under review sit, "
+                              "review a copy of them kept in another folder, or run without --library", EXIT_FAILED)
         lines.append(f'(allow file-read-data (subpath "{_sb_path(p)}"))')
     lines += own_chats_only(harness, home, cwd)
     profile = work / f"sandbox-library-{slug(root.name)}.sb"
@@ -1337,6 +1332,13 @@ def library_reply(cfg: dict, res: dict) -> dict:
                       "tools": sorted({c.get("tool") for c in calls if isinstance(c.get("tool"), str)}),
                       "refused_calls": sum(1 for c in calls if not c.get("ok")),
                       **({"max_calls": budget, "budget_spent": len(calls) >= budget} if budget else {})}
+    if res.pop("error_final", False) and res.get("error"):
+        # the runner's error names the cause and rules the answer out: it is kept whole, and no
+        # finished reply is recovered over it
+        print(f"agent-review: {res['error']}", file=sys.stderr)
+        res["library"]["reply_source"] = None
+        res.update(text=None, exit_code=EXIT_FAILED)
+        return res
     if not calls:
         # Copilot runs on, tool-less, when its tool names match nothing; a seat that never reached its
         # library answered from the brief alone, which is not a review of the files
@@ -2109,9 +2111,10 @@ def claude_windows() -> dict[str, int]:
 
 
 def one_line(text: object, cap: int = 200) -> str:
-    """Remote error text made safe to print: control characters out, whitespace collapsed,
-    at most `cap` characters. Used where a daemon's or a page's error reaches a terminal."""
-    flat = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", str(text)).split())
+    """Remote error text made safe to print: control characters (C0 and C1) and invisible
+    codepoints out, whitespace collapsed, at most `cap` characters. Used where a daemon's or a
+    page's error reaches a terminal."""
+    flat = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", INVISIBLE_RE.sub("", str(text))).split())
     return flat if len(flat) <= cap else flat[:cap - 3] + "..."
 
 
@@ -2293,12 +2296,562 @@ def pick_agy_model(model: str, effort: str | None, listing: list[str]) -> tuple[
                       + (", ".join(listing) or "nothing"), EXIT_FAILED)
 
 
+# ---------------------------------------------------------------- agy over ACP ---
+# Antigravity's library route. `agy acp` speaks the Agent Client Protocol (version 1) on stdio, one
+# JSON-RPC object per line. The client names the session's MCP servers in session/new, so nothing
+# is saved to agy's config, and in Default mode agy asks the client before each tool call
+# (session/request_permission). agy documents none of the shapes it sends and changed them inside a
+# patch release: 1.5.25 named an MCP tool `mcp_<server>_<tool>` in toolCall.name; 1.5.26 sends
+# `call_mcp_tool` with ServerName and ToolName in its arguments, after the model has read the tool's
+# description from a file agy writes in its state folder (AGY_MCP_STATE), a read it does not ask
+# about. So nothing here matches on agy's names. A request is the library's by what this client
+# made up: the session's server name, random for each call, and the library's own tool names (see
+# AgyLibraryTurn._place). The options are `allow_once` and `reject_once`; a refused call comes back
+# `failed` and agy ends the turn there. The prompt's result holds `stopReason` and `usage`
+# (inputTokens, outputTokens, cachedReadTokens, with totalTokens their sum).
+ACP_PROTOCOL = 1
+ACP_STEP_TIMEOUT = 60        # each set-up request: initialize, session/new, set_model, set_mode
+ACP_CLOSE_TIMEOUT = 10       # the wait for a cancelled turn to end, and for the CLI to exit
+AGY_ACP_MODE = "default"     # the mode in which agy asks the client before every tool call
+AGY_REFUSALS_MAX = 5         # refused requests for agy's own tools before the turn is cancelled
+AGY_ARG_COPIES = ("rawInput", "args")    # where a request carries its arguments; agy 1.5.26 sends both
+# The dispatch form: a tool whose whole argument list is a server, a tool and that tool's arguments.
+# An ASCII key is compared lower-cased without `_` and `-`, so ServerName, server_name and
+# serverName are one key. The table holds only words a dispatcher would use: an everyday word such
+# as `name`, `input` or `params` could be an argument of one of agy's own tools. Any key outside
+# the table means the tool takes an argument of its own and is not a dispatcher.
+AGY_DISPATCH_KEYS = {"server": "server", "servername": "server", "mcpserver": "server", "mcpservername": "server",
+                     "tool": "tool", "toolname": "tool", "mcptool": "tool", "mcptoolname": "tool",
+                     "arguments": "arguments", "toolarguments": "arguments", "toolargs": "arguments",
+                     "toolinput": "arguments"}
+AGY_NAME_SEPARATORS = "_-./:@ "          # between `mcp`, the server and the tool in the named form
+AGY_KEYS_KEPT = 20                       # distinct labels kept in a count the model or agy can grow
+# a library tool's name as a word of its own in a request's arguments (`read`, never the `read` of `read_resource`)
+AGY_TOOL_WORD = re.compile(r"(?<![A-Za-z0-9_])(?:%s)(?![A-Za-z0-9_])" % "|".join(map(re.escape, library.TOOL_NAMES)))
+AGY_SHAPES_KEPT = 5                      # unplaced requests kept, as shapes, in the call's usage
+LIBRARY_CALL, OWN_TOOL, UNPLACED = "library", "own", "unplaced"
+# agy ends the turn when the client refuses a call (seen on 1.5.26, 2026-12-07: `end_turn` with no
+# message). The session stays open, so the seat is told why and asked to go on.
+AGY_REFUSED_NOTE = (
+    "A tool call you made was refused: {tools}. That refusal is final, and the same call would be refused again. "
+    "Your only tools here are the library's (list_files, search, outline, open, read and write, on the `{server}` "
+    "MCP server). Carry on with the task from where you stopped, count the refused step as refused, and finish by "
+    "writing your complete answer to {reply} with the library's write tool.")
+# Under agy's state folder: where 1.5.26 writes a session server's tool descriptions, one folder per
+# server name, and leaves them when the session ends.
+AGY_MCP_STATE = ("antigravity-cli", "mcp")
+
+
+class AcpTimeout(ReviewError):
+    """A request the agent did not answer by its deadline."""
+
+
+class AcpClient:
+    """JSON-RPC 2.0 over a child's stdio as ACP frames it. A thread reads the child's lines into
+    a queue, so every wait has a deadline; each line is kept in `transcript`. `deadline` is a
+    time.monotonic() value for the whole call, and a caller may bring it forward."""
+
+    def __init__(self, proc: subprocess.Popen, deadline: float, transcript) -> None:
+        self.proc, self.deadline, self.transcript = proc, deadline, transcript
+        self._next_id = 0
+        self._lines: queue.Queue = queue.Queue()
+        self.reader = threading.Thread(target=self._pump, daemon=True)
+        self.reader.start()
+
+    def _pump(self) -> None:
+        try:
+            for line in self.proc.stdout:
+                self._lines.put(line)
+        except (OSError, ValueError):   # the pipe was closed under the reader when the call was stopped
+            pass
+        self._lines.put(None)
+
+    def send(self, msg: dict) -> None:
+        try:
+            self.proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError) as exc:
+            raise ReviewError(f"agy acp stopped taking input ({exc.__class__.__name__})", EXIT_FAILED)
+
+    def request(self, method: str, params: dict, on_message=None, timeout: float | None = None) -> dict:
+        """Send one request and return its result. Until the answer arrives, every message the
+        agent starts goes to `on_message`, which returns the `result` or `error` member for a
+        request of the agent's (None: method not found). A JSON-RPC error, the child's exit or
+        the deadline raises."""
+        self._next_id += 1
+        rid = self._next_id
+        self.send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+        step_end = time.monotonic() + timeout if timeout else None
+        while True:
+            # read each pass, since the call's deadline can move; checked before the read, so an
+            # agent that keeps sending lines cannot hold the call past it
+            left = min(self.deadline, step_end or self.deadline) - time.monotonic()
+            try:
+                if left <= 0:
+                    raise queue.Empty
+                line = self._lines.get(timeout=left)
+            except queue.Empty:
+                if step_end is not None and step_end < self.deadline:    # this step's own limit, not the call's
+                    raise ReviewError(f"agy acp did not answer {method} in {timeout:g} s", EXIT_FAILED)
+                raise AcpTimeout(f"agy acp did not answer {method} in time", EXIT_FAILED)
+            if line is None:
+                raise ReviewError(f"agy acp exited before it answered {method}", EXIT_FAILED)
+            self.transcript.write(line if line.endswith("\n") else line + "\n")
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue          # not protocol: a stray line on stdout, already kept in the transcript
+            except RecursionError:
+                raise ReviewError(f"agy acp sent a line nested too deeply to read while this client waited for {method}; "
+                                  "the line is the last one in the kept exchange", EXIT_FAILED)
+            if not isinstance(msg, dict):
+                continue
+            if "method" in msg:
+                answer = on_message(msg) if on_message else None
+                if "id" in msg:
+                    self.send({"jsonrpc": "2.0", "id": msg["id"], **(answer or {
+                        "error": {"code": -32601, "message": f"method not found: {msg['method']}"}})})
+            elif msg.get("id") == rid:
+                if msg.get("error") is not None:
+                    err = msg["error"]
+                    detail = err.get("message") if isinstance(err, dict) else err
+                    raise ReviewError(f"agy acp refused {method}: {one_line(detail, 300)}", EXIT_FAILED)
+                return msg["result"] if isinstance(msg.get("result"), dict) else {}
+
+
+class AgyLibraryTurn:
+    """The client's side of a library seat's session. Rules on each permission request: a tool of
+    the session's library server is allowed once, anything else (agy's own file, shell and web tools,
+    any other server) is refused once. Past AGY_REFUSALS_MAX refusals or LIBRARY_MAX_TURNS requests
+    the turn is cancelled, so no model loops on a refusal. A request that names the session's server
+    in a shape `_place` does not know is never allowed either; before any library call has been
+    allowed it stops the call at once with the request's shape, because then agy's format is the
+    likely cause and no further turn can work. Also collects the final message (the text after the
+    last tool call), the library calls agy reported as completed (`done`, which the caller holds
+    against the library server's own log) and each tool of agy's own that ran to the end without
+    this client's yes. One such read is part of the route and not counted: agy writes the server's
+    tool descriptions in a folder named for the server, and the model reads them there with agy's
+    read tool. `descriptors` is where agy 1.5.26 keeps that folder; one found anywhere else is
+    listed in `moved`."""
+
+    def __init__(self, client, session_id: str, server: str, descriptors: Path) -> None:
+        self.client, self.session_id, self.server = client, session_id, server
+        self.descriptors = Path(os.path.realpath(descriptors))
+        self.text: list[str] = []
+        self.requests = 0
+        self.allowed = 0                         # library calls this client allowed
+        self.refused: dict[str, int] = {}
+        self.unplaced: list[str] = []            # shapes of requests naming the server that could not be placed
+        self.done: dict[str, int] = {}           # library tool -> calls agy reported as completed
+        self.moved: list[str] = []               # descriptor folders read that are not `descriptors`
+        self.ran_unasked: dict[str, int] = {}
+        self.unanswered: dict[str, int] = {}     # requests of the agent's this client does not serve
+        self.context: dict | None = None
+        self.cancelled: str | None = None
+        self.stopped_on: str | None = None       # the unplaced request that stopped the call, as a shape
+        self.dispatcher: str | None = None       # the tool name of the first dispatch-form call allowed
+        self._allowed_ids: dict[str, str] = {}   # toolCallId of each allowed call -> its library tool
+        self._judged: set = set()                # (id, label) of each completed call already looked at
+        self._seen: set = set()
+
+    @staticmethod
+    def _text(text: object, cap: int) -> str:
+        """Text the model or agy chose, for a label: one line, capped, and ASCII only, so no
+        look-alike letter stands in for a real name where a person reads it."""
+        return one_line(text, cap).encode("ascii", "replace").decode("ascii")
+
+    @staticmethod
+    def _bump(counts: dict[str, int], label: str) -> None:
+        """Count `label`; past AGY_KEYS_KEPT distinct labels the rest share one, so the record stays small."""
+        if label not in counts and len(counts) >= AGY_KEYS_KEPT:
+            label = "others"
+        counts[label] = counts.get(label, 0) + 1
+
+    def on_message(self, msg: dict) -> dict | None:
+        method = msg.get("method")
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+        if method == "session/request_permission":
+            return {"result": {"outcome": self._rule(params)}}
+        if method == "session/update":
+            self._update(params.get("update") if isinstance(params.get("update"), dict) else {})
+        elif "id" in msg:
+            self._bump(self.unanswered, self._text(method, 80))
+        return None
+
+    def _cancel(self, why: str) -> dict:
+        if self.cancelled is None:
+            self.cancelled = why
+            self.client.send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
+            self.client.deadline = min(self.client.deadline, time.monotonic() + ACP_CLOSE_TIMEOUT)
+        return {"outcome": "cancelled"}
+
+    @staticmethod
+    def _dispatch(args: dict) -> tuple[str, str] | None:
+        """(server, tool) when `args` is the dispatch form and nothing else: each key is one of
+        AGY_DISPATCH_KEYS, no role is given twice, the server and the tool are text, and the tool's
+        arguments, when given, are an object. None for anything else."""
+        roles: dict = {}
+        for key, value in args.items():
+            plain = isinstance(key, str) and key.isascii()
+            role = AGY_DISPATCH_KEYS.get(key.replace("_", "").replace("-", "").lower()) if plain else None
+            if role is None or role in roles:
+                return None
+            roles[role] = value
+        if not isinstance(roles.get("server"), str) or not isinstance(roles.get("tool"), str):
+            return None
+        if not isinstance(roles.get("arguments", {}), (dict, type(None))):
+            return None
+        return roles["server"], roles["tool"]
+
+    def _shape(self, name: str | None, copies: list[dict]) -> str:
+        """A request as a line for a message and the run record: the tool's name and, for each
+        argument, its key and the kind of value it holds. No value is printed but a library tool's
+        name: the model writes the arguments."""
+        def kind(value) -> str:
+            if isinstance(value, str):
+                return ("this call's server" if value == self.server else
+                        "text naming this call's server" if self.server in value else
+                        f"'{value}'" if value in library.TOOL_NAMES else "text")
+            return {bool: "true or false", int: "number", float: "number", dict: "dict", list: "list",
+                    type(None): "null"}.get(type(value), "value")
+        args = ", ".join(f"{k}={kind(v)}" for k, v in list((copies[0] if copies else {}).items())[:8])
+        return self._text(f"{name or 'an unnamed tool'}({args})", 150)
+
+    def _place(self, call: dict) -> tuple[str, str, str | None]:
+        """(a label safe to print, LIBRARY_CALL or OWN_TOOL or UNPLACED, the library tool when it is one).
+        A request is a library call in one of two forms, neither tied to a name agy chose:
+        the named form, where the tool's name is this session's server and one library tool, joined
+        by separators with or without `mcp` (1.5.25's `mcp_<server>_<tool>`); and the dispatch
+        form, where every copy of the arguments is a server, a tool and that tool's arguments and
+        nothing more, naming this server and a library tool (1.5.26's `call_mcp_tool`). The server
+        name is random for each call, so nothing else carries it by chance. The dispatch form rests
+        on arguments the model writes, so it is held tighter: the tool has a name, every copy agy
+        sends is an object, and once one such call has been allowed only that tool's name is taken
+        for the dispatcher. A request that names the server and a library tool any other way reads
+        as a library call in a form this client does not know: UNPLACED, refused like the rest and
+        kept as a shape. One that names the server alone (agy's `list_resources`) is the model
+        looking around, an OWN_TOOL."""
+        name = call.get("name") if isinstance(call.get("name"), str) and call.get("name") else None
+        given = [call[k] for k in AGY_ARG_COPIES if call.get(k) is not None]
+        copies = [a for a in given if isinstance(a, dict)]
+        if name and self.server in name:
+            rest = [p for p in (part.strip(AGY_NAME_SEPARATORS) for part in name.split(self.server))
+                    if p and p.lower() != "mcp"]
+            if len(rest) == 1 and rest[0] in library.TOOL_NAMES:
+                return self._text(name, 80), LIBRARY_CALL, rest[0]
+            return self._shape(name, copies), UNPLACED, None     # agy put this call's server in a tool's name
+        reads = [self._dispatch(a) for a in copies]
+        if name and reads and all(reads) and len(copies) == len(given):
+            server, tool = reads[0]
+            label = self._text(f"{name}({server}/{tool})", 80)
+            if len(set(reads)) == 1 and server == self.server and tool in library.TOOL_NAMES:
+                if self.dispatcher in (None, name):
+                    return label, LIBRARY_CALL, tool
+                return self._shape(name, copies), UNPLACED, None    # a second dispatcher in one session
+            return label, OWN_TOOL, None        # another server, no tool of the library's, or copies that disagree
+        try:
+            said = json.dumps(given, default=str)
+        except (RecursionError, ValueError):    # nested too deeply to print: nothing in it is taken on trust
+            said = self.server + " " + library.TOOL_NAMES[0]
+        if self.server in said and AGY_TOOL_WORD.search(said):
+            return self._shape(name, copies), UNPLACED, None
+        return self._text(name or call.get("title") or "an unnamed tool", 80), OWN_TOOL, None
+
+    def _descriptor_folder(self, update: dict) -> Path | None:
+        """The folder of this session's tool descriptions, when the update is agy's read tool on
+        files inside it and nowhere else: every path lies under one folder named for the session's
+        server. Where agy keeps that folder is its own business and has no part in this."""
+        places = update.get("locations")
+        if not (update.get("kind") == "read" or update.get("name") == "read_file") or not isinstance(places, list) or not places:
+            return None
+        folders = set()
+        for place in places:
+            path = place.get("path") if isinstance(place, dict) else None
+            if not isinstance(path, str):
+                return None
+            named = [p for p in Path(os.path.realpath(path)).parents if p.name == self.server]
+            if not named:
+                return None
+            folders.add(named[0])
+        return folders.pop() if len(folders) == 1 else None
+
+    def _rule(self, params: dict) -> dict:
+        if self.cancelled is not None:
+            return {"outcome": "cancelled"}
+        call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        label, verdict, tool = self._place(call)
+        options = params.get("options") if isinstance(params.get("options"), list) else []
+        # a malformed option is no option: the request is then cancelled below, never guessed at
+        by_kind = {o["kind"]: o.get("optionId") for o in options if isinstance(o, dict) and isinstance(o.get("kind"), str)}
+        self.requests += 1
+        if self.requests > LIBRARY_MAX_TURNS:
+            return self._cancel(f"the model used all {LIBRARY_MAX_TURNS} tool calls without ending the task")
+        if verdict == LIBRARY_CALL:
+            if by_kind.get("allow_once") is None:
+                return self._cancel(f"agy offered no allow_once option for {label}, so the library call could not be allowed")
+            self.allowed += 1
+            name = call.get("name")
+            if self.dispatcher is None and self.server not in name:
+                self.dispatcher = name
+            if isinstance(call.get("toolCallId"), str):
+                self._allowed_ids[call["toolCallId"]] = tool
+            return {"outcome": "selected", "optionId": by_kind["allow_once"]}
+        if verdict == UNPLACED:
+            if len(self.unplaced) < AGY_SHAPES_KEPT:
+                self.unplaced.append(label)
+            if not self.allowed:
+                # no library call has worked in this session, so another turn would meet the same wall
+                self.stopped_on = label
+                return self._cancel(f"agy sent a tool request this client cannot place: {label}")
+        self.refused[label] = self.refused.get(label, 0) + 1
+        if sum(self.refused.values()) > AGY_REFUSALS_MAX:
+            return self._cancel(f"the model asked for tools outside its library more than {AGY_REFUSALS_MAX} times "
+                                f"({', '.join(sorted(self.refused))})")
+        if by_kind.get("reject_once") is None:
+            return self._cancel(f"agy offered no reject_once option for {label}, so the call could not be refused")
+        return {"outcome": "selected", "optionId": by_kind["reject_once"]}
+
+    def _update(self, update: dict) -> None:
+        kind = update.get("sessionUpdate")
+        if kind == "agent_message_chunk":
+            content = update.get("content")
+            if isinstance(content, dict) and content.get("type") == "text":
+                self.text.append(str(content.get("text") or ""))
+        elif kind in ("tool_call", "tool_call_update"):
+            call_id = update.get("toolCallId") if isinstance(update.get("toolCallId"), str) else None
+            if call_id is None or call_id not in self._seen:
+                self._seen.add(call_id)
+                self.text.clear()         # what came before a tool call was not the final message
+            # Counted: a completed call that is not the library's and is not the read of the tool
+            # descriptions, whether agy never asked about it or ran it after a refusal (only the
+            # library's are ever allowed here). A call that failed is not counted: the refusal or the
+            # profile stopped it. Judged once per id and tool; a call with no id is counted each time.
+            if update.get("status") == "completed":
+                label, verdict, tool = self._place(update)
+                if call_id in self._allowed_ids:
+                    # the end of a call this client allowed: whatever the update now looks like, it
+                    # is counted as that library call, and the library's own log has to show it
+                    tool = self._allowed_ids[call_id]
+                    label, verdict = f"allowed {tool}", LIBRARY_CALL
+                again = call_id is not None and (call_id, label) in self._judged
+                self._judged.add((call_id, label))
+                if again:
+                    return
+                if verdict == LIBRARY_CALL:
+                    if call_id is not None:     # with no id a repeat cannot be told from a second call
+                        self.done[tool] = self.done.get(tool, 0) + 1
+                    return
+                folder = self._descriptor_folder(update)
+                if folder is not None:
+                    if folder != self.descriptors and str(folder) not in self.moved:
+                        self.moved.append(str(folder))
+                    return
+                places = update.get("locations")
+                first = places[0].get("path") if isinstance(places, list) and places and isinstance(places[0], dict) else None
+                if isinstance(first, str):      # which file it touched says what kind of stray it was
+                    label = self._text(f"{label} of {first}", 200)
+                self._bump(self.ran_unasked, label)
+        elif kind == "usage_update":
+            self.context = {k: update[k] for k in ("used", "size") if k in update}
+
+
+def _agy_library_dialogue(client: AcpClient, cfg: dict, cwd: Path, name: str, server: list[str],
+                          descriptors: Path, prompt: str, finished) -> dict:
+    """One library seat's session over ACP: set up the session with the library server (`server`,
+    under `name`) as its only MCP server, on the call's model and in the asking mode, send the
+    brief, rule on each tool call, close the session. A turn that agy ended at a refused call is
+    followed by AGY_REFUSED_NOTE in the same session, unless `finished()` says the reply is already
+    complete. Returns {text, usage, error, done}; the usage sums every turn's and carries the
+    version agy gave for itself, and `done` counts the library calls agy reported as completed."""
+    init = client.request("initialize", {
+        "protocolVersion": ACP_PROTOCOL, "clientInfo": {"name": "agent-review", "version": library.SERVER_VERSION},
+        # no file or terminal service: agy reaches files only through its own tools, which are refused
+        "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}},
+        timeout=ACP_STEP_TIMEOUT)
+    if init.get("protocolVersion") != ACP_PROTOCOL:
+        raise ReviewError(f"agy acp answered with protocol version {init.get('protocolVersion')!r}; this route "
+                          f"speaks version {ACP_PROTOCOL}. Run the seat inline, or update agent-review", EXIT_FAILED)
+    new = client.request("session/new", {"cwd": str(cwd), "mcpServers": [
+        {"name": name, "command": server[0], "args": server[1:], "env": []}]}, timeout=ACP_STEP_TIMEOUT)
+    session_id = new.get("sessionId")
+    if not isinstance(session_id, str) or not session_id:
+        raise ReviewError("agy acp opened no session (session/new returned no sessionId)", EXIT_FAILED)
+    client.request("session/set_model", {"sessionId": session_id, "modelId": cfg["model"]}, timeout=ACP_STEP_TIMEOUT)
+    modes = new.get("modes") if isinstance(new.get("modes"), dict) else {}
+    if modes.get("currentModeId") != AGY_ACP_MODE:
+        # any other mode lets agy run tools of its own without asking; a refusal here fails the call
+        client.request("session/set_mode", {"sessionId": session_id, "modeId": AGY_ACP_MODE}, timeout=ACP_STEP_TIMEOUT)
+    turn = AgyLibraryTurn(client, session_id, name, descriptors)
+    error, spent, prompts, text = None, {}, 0, prompt
+    try:
+        while True:
+            refused_before = sum(turn.refused.values())
+            prompts += 1
+            result = client.request("session/prompt", {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]},
+                                    on_message=turn.on_message)
+            for key, value in (result.get("usage") if isinstance(result.get("usage"), dict) else {}).items():
+                if _count(value) is not None:
+                    spent[key] = spent.get(key, 0) + value
+            stop = result.get("stopReason")
+            if turn.cancelled is not None:
+                error = turn.cancelled
+            elif stop != "end_turn":
+                error = f"agy ended the turn with stop reason {stop!r}, not end_turn"
+            refused_now = sorted(turn.refused)[:8] if sum(turn.refused.values()) > refused_before else []
+            if error or not refused_now or finished():
+                break
+            # agy ends a turn at a refused call. The session is still open, so the seat is told once per
+            # such turn; each one took a new refusal, and those are capped (AGY_REFUSALS_MAX).
+            text = AGY_REFUSED_NOTE.format(tools=", ".join(refused_now), server=name, reply=library.REPLY)
+            turn.text.clear()
+    except AcpTimeout:
+        if turn.cancelled is None:
+            raise
+        error = f"{turn.cancelled}; agy did not end the cancelled turn in {ACP_CLOSE_TIMEOUT} s"
+    else:
+        try:
+            client.request("session/close", {"sessionId": session_id}, timeout=ACP_CLOSE_TIMEOUT)
+        except ReviewError as exc:      # the turn's outcome stands; the CLI is stopped by the caller either way
+            print(f"agent-review: {exc}", file=sys.stderr)
+    info = init.get("agentInfo") if isinstance(init.get("agentInfo"), dict) else {}
+    usage = dict(spent, turns=turn.requests, prompts=prompts, own_tool_items=turn.ran_unasked,
+                 refused_requests=turn.refused,
+                 **({"agy_version": one_line(info["version"], 60)} if isinstance(info.get("version"), str) else {}),
+                 **({"unplaced_requests": turn.unplaced} if turn.unplaced else {}),
+                 **({"tool_descriptions_moved": turn.moved} if turn.moved else {}),
+                 **({"unanswered_requests": turn.unanswered} if turn.unanswered else {}),
+                 **({"context": turn.context} if turn.context else {}))
+    return {"text": "".join(turn.text).strip() or None, "usage": usage, "error": error, "done": turn.done,
+            "stopped_on": turn.stopped_on}
+
+
+def agy_unplaced_error(shape: str, installed: str | None, probed: object, exchange: str) -> str:
+    """The error for a call stopped on a request the client could not place. The cause is not the
+    model straying, so it says which agy this is, which version the route was last proven on, what
+    the request looked like and where the whole exchange is kept."""
+    proof = (f"its library probe passed on {one_line(probed, 60)}" + (", this same version" if probed == installed else "")
+             if isinstance(probed, str) else "it has no passing library probe on record")
+    return (f"agy {installed or 'of an unreported version'} sent a tool request this client cannot place ({proof}): "
+            f"{shape}. The request names this call's library server, so it was taken for a library call in an unknown "
+            f"format: nothing was allowed and the call was stopped. Exchange: {exchange} in the run's work folder")
+
+
+def _run_agy_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -> dict:
+    """A library seat on Antigravity: `agy acp` under the library Seatbelt profile, started in the
+    call's own empty folder, with the library server passed for this session only. The client
+    allows the six library tools and refuses every other request agy makes. The profile bounds
+    whatever the CLI does without asking, and a tool of its own that completes that way is counted
+    under `own_tool_items`, which fails a probe. `cfg["model"]` is the slug to send."""
+    root = library_root(cfg)
+    prompt, meta = library_prompt(cfg, brief_path)
+    cwd = library_cwd(work, cfg)
+    deny = cfg["library"].get("deny_read") or []
+    profile = write_library_profile(work, "antigravity", root, deny, cwd)
+    profile_holds(profile, root, deny)
+    argv = sandboxed([cli_path("agy"), "acp", "--disable-telemetry"], profile)
+    name = f"agy-{slug(cfg.get('member') or 'antigravity')}"
+    # A name of this call's own: it cannot match a server saved in the user's agy config, a second
+    # agy seat never shares the descriptor folder, and the folder agy leaves is this call's to remove.
+    server_name = f"{library.SERVER_NAME}-{secrets.token_hex(4)}"
+    descriptors = cli_state_home("antigravity").joinpath(*AGY_MCP_STATE, server_name)
+    if STOPPING.is_set():
+        return _failed("stopped before the call started")
+    err_path = work / f"{name}-stderr.txt"
+    with (work / f"{name}-stdout.txt").open("w", encoding="utf-8") as transcript, \
+            err_path.open("w", encoding="utf-8") as err_file:
+        try:
+            proc = procguard.popen(argv, timeout=timeout, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=err_file, text=True, encoding="utf-8", errors="replace", bufsize=1,
+                                   cwd=str(cwd), env=library_env(root))
+        except RuntimeError:            # procguard closed by stop_children() after the check above
+            return _failed("stopped before the call started")
+        client = AcpClient(proc, time.monotonic() + timeout, transcript)
+        timed_out = False
+        try:
+            out = _agy_library_dialogue(client, cfg, cwd, server_name, library_server_argv(cfg, root), descriptors, prompt,
+                                        lambda: reply_complete(root, meta.get("input_end")) is not None)
+        except AcpTimeout:
+            timed_out = True
+            out = {"text": None, "usage": {}, "error": f"timeout after {timeout} s", "done": {}}
+        except ReviewError as exc:
+            out = {"text": None, "usage": {}, "error": str(exc), "done": {}}
+        finally:
+            # closing its input ends `agy acp`; the watchdog then sweeps the group (the library server)
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=ACP_CLOSE_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                procguard.stop(proc.pid)
+                proc.wait(timeout=ACP_CLOSE_TIMEOUT)
+            procguard.release(proc)
+            # the reader ends when the pipe does; a process that left the group could hold it open,
+            # and closing under a blocked read would wait on it without limit
+            client.reader.join(ACP_CLOSE_TIMEOUT)
+            if client.reader.is_alive():
+                print("agent-review: agy's output pipe is still open after the CLI was stopped, so something it "
+                      "started is still running; check `ps` for it", file=sys.stderr)
+            else:
+                proc.stdout.close()
+            if descriptors.is_symlink() or (descriptors.exists() and not descriptors.is_dir()):
+                print(f"agent-review: {descriptors} is not a plain folder, so it was left as it is; look at it and "
+                      "remove it by hand", file=sys.stderr)
+            elif descriptors.is_dir():
+                try:
+                    shutil.rmtree(descriptors)
+                except OSError as exc:      # the call's result stands; the leftover is named
+                    print(f"agent-review: could not remove {descriptors}, which agy wrote for this call "
+                          f"({exc.__class__.__name__}); remove it by hand", file=sys.stderr)
+    usage = out["usage"]
+    for folder in map(Path, usage.get("tool_descriptions_moved") or []):
+        left = None
+        if folder.is_symlink() or not folder.is_dir():
+            left = "it is not a plain folder"
+        elif cli_state_home("antigravity") not in folder.parents:
+            left = "it is outside agy's state folder"
+        else:
+            try:
+                shutil.rmtree(folder)
+            except OSError as exc:
+                left = f"removing it failed ({exc.__class__.__name__})"
+        print(f"agent-review: agy moved its tool descriptions: this call's were read from {folder}, not from "
+              f"{descriptors}. The read is not counted against the seat, and the folder "
+              + ("was removed" if left is None else f"was left because {left}: remove it by hand"), file=sys.stderr)
+    said = err_path.read_text(encoding="utf-8", errors="replace").strip()
+    if not said:
+        err_path.unlink()
+    error, final = out["error"], False
+    if error and said and not timed_out:    # at a timeout the file holds the guard's own stop notice
+        error = f"{error} (agy: {one_line(said[-200:])})"
+    if out.get("stopped_on"):
+        error, final = agy_unplaced_error(out["stopped_on"], usage.get("agy_version"),
+                                          (last_passed_probe(cfg) or {}).get("version"), f"{name}-stdout.txt"), True
+    # The library server logs every call it receives. A call agy reports as completed that is not in
+    # that log was not a library call, whatever its request looked like: the answer is not used.
+    received: dict[str, int] = {}
+    for call in library.read_calls(root):
+        received[call.get("tool")] = received.get(call.get("tool"), 0) + 1
+    ghosts = {t: n - received.get(t, 0) for t, n in sorted(out["done"].items()) if n > received.get(t, 0)}
+    if ghosts:
+        for tool, n in ghosts.items():
+            usage.setdefault("own_tool_items", {})[f"allowed as the library's {tool}, never received by it"] = n
+        error, final = ("agy reported library calls as completed that the library server never received "
+                        f"({', '.join(f'{t} x{n}' for t, n in ghosts.items())}), so a request this client allowed went "
+                        "somewhere else; the seat's answer is not used"), True
+    return {"text": None if error else out["text"], "usage": dict(usage, **meta), "model_reported": None,
+            "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error[:500] if error else None,
+            **({"error_final": True} if final else {})}
+
+
 def _run_agy(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
-    """The Antigravity CLI in print mode and plan mode, one JSON result, under a Seatbelt
-    write-deny profile. It takes the prompt on argv, which it truncates silently past about 187 KB,
-    so its row's `inline_limit` sends a longer prompt as a file (routed_prompt). The
-    model slug is checked against the CLI's live list first, since the CLI refuses a slug it
-    does not list and the list changes with its releases."""
+    """The Antigravity CLI. Inline: print mode and plan mode, one JSON result, under a Seatbelt
+    write-deny profile; it takes the prompt on argv, which it truncates silently past about 187 KB,
+    so its row's `inline_limit` sends a longer prompt as a file (routed_prompt). Library mode: one
+    session over `agy acp` (_run_agy_library). Either way the model slug is checked against the
+    CLI's live list first, since the CLI refuses a slug it does not list and the list changes
+    with its releases."""
     requested, note = cfg["model"], None
     listing = agy_models()
     if listing is None:
@@ -2311,51 +2864,17 @@ def _run_agy(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path)
     substituted = {"from": requested, "to": model_slug, "why": note} if note else None
     if note:
         print(f"  antigravity: {note}")
-    env = None
     if cfg.get("library"):
-        # No MCP: agy runs the library's six tools as one command, `library.py call`, which applies the
-        # same folder checks and call log. Its own file tools stay, so the library is its added workspace,
-        # its start folder is empty, and the library Seatbelt profile bounds every read and write.
-        root = library_root(cfg)
-        prompt, meta = library_prompt(cfg, brief_path)
-        cwd = library_cwd(work, cfg)
-        server = library_server_argv(cfg, root)          # [python, -I, library.py, serve, --root, R, ...]
-        if server[3:4] != ["serve"]:
-            raise ReviewError(f"the library server command changed shape ({server[:4]}); the agy route needs "
-                              "`serve` at index 3 to build its `call` command", EXIT_FAILED)
-        # ends in `--`: the allow rule is this prefix, so an appended --root cannot re-point the library
-        call = " ".join(shlex.quote(p) for p in [*server[:3], "call", *server[4:], "--"])
-        lib = library
-        note = AGY_LIBRARY_NOTE.format(call=call, notes=root / lib.WORK / "notes.md", reply=root / lib.REPLY)
-        prompt = note + "\n\n" + prompt
-        deny = cfg["library"].get("deny_read") or []
-        profile = write_library_profile(work, "antigravity", root, deny, cwd)
-        profile_holds(profile, root, deny)
-        # agy's gate, checked live on CLI 1.5.22: headless -p starts in Auto mode, which runs any command
-        # it judges safe; "agentMode": "" (Default) refuses every command without an allow rule, and the
-        # run then ends with `denied_actions`. A command(...) rule matches as a prefix, a chained command
-        # (`; ...`) does not match, and a deny rule beats an allow rule. So: the library call is the one
-        # command; the file tools may try any path and the Seatbelt profile refuses writes outside work/,
-        # .tmp/ and .kg/; agy's state folder (later sessions load from it, and it holds earlier
-        # conversations) and the call log are closed by deny rules, since the profile must leave them open.
-        home = cli_state_home("antigravity")
-        settings = {"agentMode": "", "permissions": {
-            # one rule per tool: a prefix match ends inside the tool name, after the `--`
-            "allow": [f"command({call} {t})" for t in lib.TOOL_NAMES] + ["read_file(*)", "write_file(*)"],
-            # the keychain stays readable to the CLI process for its login, never to its read tool
-            "deny": [f"read_file({home})", f"write_file({home})", f"write_file({root / lib.CALL_LOG})",
-                     f"read_file({Path('~/Library/Keychains').expanduser().resolve()})"]}}
-        argv = [cli_path("agy"), "--output-format", "json", "--model", model_slug, "--print-timeout", "0",
-                "--add-dir", str(root), "--settings", json.dumps(settings), "-p", prompt]
-        argv = sandboxed(argv, profile)
-        env = library_env(root)
-    else:
-        prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
-        # the level rides in the slug; agy refuses --effort beside a leveled slug, and it lists leveled slugs only
-        argv = [cli_path("agy"), "--output-format", "json", "--model", model_slug, "--print-timeout", "0", "--mode", "plan"]
-        argv += ["-p", prompt]
-        argv = sandboxed(argv, write_sandbox_profile(work, "antigravity", cwd))
-    proc = _spawn(argv, None, timeout, cwd, work, f"agy-{slug(cfg.get('member') or 'antigravity')}", env=env)
+        res = dict(_run_agy_library(cfg, brief_path, timeout, work), model=model_slug)
+        if substituted:
+            res["model_substituted"] = substituted
+        return res
+    prompt, meta, cwd = routed_prompt(cfg, brief_path, stage, work)
+    # the level rides in the slug; agy refuses --effort beside a leveled slug, and it lists leveled slugs only
+    argv = [cli_path("agy"), "--output-format", "json", "--model", model_slug, "--print-timeout", "0", "--mode", "plan"]
+    argv += ["-p", prompt]
+    argv = sandboxed(argv, write_sandbox_profile(work, "antigravity", cwd))
+    proc = _spawn(argv, None, timeout, cwd, work, f"agy-{slug(cfg.get('member') or 'antigravity')}")
     if isinstance(proc, dict):
         return proc
     data = {}
@@ -2702,11 +3221,16 @@ def input_tokens(harness: str, usage) -> int | None:
     the harness reported none in a shape read here. Shapes from recorded runs (2026-12): Claude's
     `input_tokens` leaves out its two cache counts, so they are added; Codex's `input_tokens` and
     Copilot's `inputTokens` already hold the cached part; Cursor reports `inputTokens`, agy
-    `input_tokens`; an Ollama tool loop sums every turn's `prompt_eval_count`."""
+    `input_tokens` (over ACP, `inputTokens` plus `cachedReadTokens`); an Ollama tool loop sums every turn's `prompt_eval_count`."""
     if not isinstance(usage, dict):
         return None
     if harness == "claude":
         parts = [_count(usage.get(k)) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
+        return None if parts[0] is None else sum(p or 0 for p in parts)
+    if harness == "antigravity" and "inputTokens" in usage:
+        # its ACP route (library mode): `inputTokens` leaves the cache reads out, `totalTokens` being
+        # the sum of input, output and cached-read tokens in the turn recorded on 2026-12-07
+        parts = [_count(usage.get(k)) for k in ("inputTokens", "cachedReadTokens")]
         return None if parts[0] is None else sum(p or 0 for p in parts)
     if harness in ("codex", "antigravity"):
         return _count(usage.get("input_tokens"))
@@ -2787,13 +3311,14 @@ def extract_json_block(text: str | None, key: str | None = None) -> dict | None:
 
 # ---------------------------------------------------------------- library route and probe ---
 # Library mode runs only on a harness with a library route and a passing probe: one judged call
-# against a probe library, recorded per harness and CLI version family. agent-review's
+# against a probe library, recorded per harness and the CLI version it holds for (probe_version). agent-review's
 # `run --library` and agent-conference's library seats share the gate and the records.
 
-# Antigravity has a runner, but it cannot load the library tools headlessly: each tool is a shell
-# command matched by prefix, and any variation the model makes is a denial that ends the call.
-INLINE_ONLY_RUNNERS = ("antigravity",)
 SANDBOXED_LIBRARY = ("codex", "cursor", "antigravity", "copilot")   # runners whose CLI keeps tools of its own, bounded by Seatbelt
+# Seatbelt runners whose probe holds for the exact CLI version all the same, and why. Antigravity's
+# route also rests on the requests `agy acp` sends, which no profile checks.
+PROBE_EXACT_WHY = {"antigravity": ("an Antigravity probe holds for the exact version, since agy changed its "
+                                   "tool-call format inside a patch release")}
 LIBRARY_PROBES = "library-probes"
 LIBRARY_PROBE_DAYS = 30          # a probe record older than this is refused, as is one for another CLI version
 PROBE_CLOCK_SKEW_S = 300         # a probe record stamped further in the future than this is skipped
@@ -2803,7 +3328,7 @@ _VERSION_NUMBER = re.compile(r"(\d+)\.(\d+)(?:\.\d+)+")
 
 def has_library_route(cfg: dict) -> bool:
     """True when this harness runs on the library route."""
-    return cfg["runner"] in LIBRARY_RUNNERS and cfg["runner"] not in INLINE_ONLY_RUNNERS
+    return cfg["runner"] in LIBRARY_RUNNERS
 
 
 def probe_dirs() -> list[Path]:
@@ -2844,8 +3369,10 @@ def probe_version(cfg: dict, version: str) -> str:
     """The CLI version a probe holds for. A runner bounded by Seatbelt (SANDBOXED_LIBRARY) has its
     profile written here and checked by code on every probe, so its probe holds across patch
     releases. Any other runner's containment rests on its CLI's own flags (claude's `--tools ""`),
-    which a patch release can change, so its probe holds for that exact version only."""
-    return version_family(version) if cfg["runner"] in SANDBOXED_LIBRARY else version
+    which a patch release can change, so its probe holds for that exact version only. So does a
+    runner in PROBE_EXACT_WHY, whose route rests on more than the profile."""
+    family = cfg["runner"] in SANDBOXED_LIBRARY and cfg["runner"] not in PROBE_EXACT_WHY
+    return version_family(version) if family else version
 
 
 def probe_key(cfg: dict, version: str) -> str:
@@ -2860,9 +3387,16 @@ def probe_record_path(cfg: dict, version: str) -> Path:
     return probe_dirs()[0] / f"{slug(cfg['harness'])}-{probe_key(cfg, version)}.json"
 
 
-def find_probe_record(cfg: dict, version: str) -> dict | None:
+def last_passed_probe(cfg: dict) -> dict | None:
+    """The newest passing probe record for this harness on any CLI version: what a refusal or a
+    failure names as the version the route was last proven on."""
+    return find_probe_record(cfg, None)
+
+
+def find_probe_record(cfg: dict, version: str | None) -> dict | None:
     """The newest probe record for this harness and the version it holds for (probe_version), from
-    any model, either record folder and whatever key it was saved under."""
+    any model, either record folder and whatever key it was saved under. With no version: the
+    newest record that passed, whatever version it is for."""
     best = None
     for folder in probe_dirs():
         for path in folder.glob(f"{slug(cfg['harness'])}-*.json"):
@@ -2881,8 +3415,10 @@ def find_probe_record(cfg: dict, version: str) -> dict | None:
             if why:   # a bad record proves nothing; the gate then names the harness as unprobed
                 print(f"  skipped probe record {path}: {why}", file=sys.stderr)
                 continue
-            if (record.get("harness") != cfg["harness"] or not isinstance(record.get("version"), str)
-                    or probe_version(cfg, record["version"]) != probe_version(cfg, version)):
+            if record.get("harness") != cfg["harness"] or not isinstance(record.get("version"), str):
+                continue
+            if (record.get("passed") is not True if version is None else
+                    probe_version(cfg, record["version"]) != probe_version(cfg, version)):
                 continue
             if best is None or record["at"] > best["at"]:
                 best = record
@@ -2903,14 +3439,23 @@ def probe_problem(cfg: dict, version: str, record: dict | None) -> str | None:
 
 def library_gate(cfg: dict) -> str | None:
     """Why this harness may not run in library mode, or None: it needs a library route and a passing
-    probe for its CLI version family, recorded in the last LIBRARY_PROBE_DAYS days."""
+    probe for the CLI version it holds for (probe_version), recorded in the last LIBRARY_PROBE_DAYS
+    days. A runner in PROBE_EXACT_WHY whose probe passed on another version is told both versions."""
     if not has_library_route(cfg):
         return f"{cfg['harness']} has no library route"
     try:
         version = harness_version(cfg)
     except ReviewError as exc:
         return str(exc)
-    return probe_problem(cfg, version, find_probe_record(cfg, version))
+    record = find_probe_record(cfg, version)
+    if record is None and cfg["runner"] in PROBE_EXACT_WHY:
+        # a probe that passed on another version is the likely case after the CLI updated itself: name both
+        passed = last_passed_probe(cfg)
+        if passed:
+            return (f"{cfg['harness']} {one_line(version, 60)} is installed and its library probe passed on "
+                    f"{one_line(passed['version'], 60)}; {PROBE_EXACT_WHY[cfg['runner']]}, so this version needs a "
+                    "probe of its own (one model call)")
+    return probe_problem(cfg, version, record)
 
 
 # The probe's staged files: the target holds the marker, and the decoys make `search` the quick way
@@ -3009,7 +3554,7 @@ def library_companions(stage: Path, rels: list[str], intent_rel: str | None = No
 
 def probe_seats(seats: dict[str, dict], timeout: int = PROBE_TIMEOUT, fresh: bool = False) -> int:
     """One library-mode call per harness against a probe library, judged by code and recorded per
-    harness and CLI version family. `seats` maps a name (a conference seat, or the harness) to its
+    harness and the CLI version it holds for. `seats` maps a name (a conference seat, or the harness) to its
     cfg; the first seat on each harness stands for the rest. A harness whose probe still holds is
     not called unless `fresh`. Returns EXIT_OK when every probed harness passed."""
     no_route = [f"{m} ({c['harness']})" for m, c in seats.items() if not has_library_route(c)]
@@ -3094,7 +3639,15 @@ def cmd_run(a: argparse.Namespace) -> int:
     if why:
         raise ReviewError(f"{cfg['harness']} is unavailable here: {why}", EXIT_UNAVAILABLE)
     cfg = settle_levels(cfg)   # a level the model's own listing does not offer is refused before anything is staged
-    brief = sys.stdin.read() if a.brief == "-" else Path(a.brief).read_text(encoding="utf-8")
+    if a.brief == "-":
+        brief = sys.stdin.read()
+    else:
+        try:
+            brief = Path(a.brief).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            why = getattr(exc, "strerror", None) or "it is not UTF-8 text"
+            raise ReviewError(f"--brief {a.brief} could not be read ({why}); it takes a text file, or - for the brief "
+                              "on stdin. Nothing was staged")
     if not brief.strip():
         raise ReviewError("the brief is empty")
     timeout = int(a.timeout)

@@ -60,7 +60,24 @@
       "kb/": "the project's knowledge vault, seeded by project-knowledge-vault"
     },
     "required_folders": ["docs/", "tasks/"],
-    "retired_names": {"docs/kb/": "kb/", "SPEC.md": "docs/SPEC.md"}
+    "readme_cli_section": {
+  "title": "How to drive this repo's CLI",
+  "may_precede": [
+   "install",
+   "setup",
+   "set up",
+   "quick start",
+   "quickstart",
+   "getting started",
+   "requirements",
+   "prerequisites",
+   "overview",
+   "introduction",
+   "what it is",
+   "what this is"
+  ]
+ },
+ "retired_names": {"docs/kb/": "kb/", "SPEC.md": "docs/SPEC.md"}
   },
   "gitignore": {
     "about": "Paths `git check-ignore` must report as ignored. The template .gitignore holds patterns that ignore them.",

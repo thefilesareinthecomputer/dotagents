@@ -5,6 +5,9 @@ No agent may authorize a privilege change without user approval.
 Only claim a fact is true if you've checked it. Provide verified facts only. Never fill in blanks with guesses.
 
 ## CODING
+`~/.agents` is built as an AI software factory: each agent session is a managed run that passes quality gates and completeness checks, and what the run learns is fed back so the system keeps tightening how it guarantees high-quality, to-spec code.
+The factory is enforced as one system: hooks gate and report at run time, these rules and `.claude/rules/` state the intent, and the shared standards in `lib/standards/` define what good tooling is, with `skill-authoring`, `cli-design` and `hook-design` all building on them. A lesson becomes a check in code wherever it can.
+Use the knowledge graph (`kg`, `code-kg`, `markdown-kg`) to keep the whole system in view as you work, so finding your way around does not spend your context.
 Don't over-engineer. Keep things simple and effective, but still resilient and secure. Simple code is easier to maintain.
 Write production-ready, secure, reliable, high-quality, effective, readable, explainable, resilient code.
 Work quickly and don't cause delays. Let the existing rules and standards guide your decisions. Don't send me approvals that could be decided based on what's already been explained. Never cause delays for anything other than legitimate gates.

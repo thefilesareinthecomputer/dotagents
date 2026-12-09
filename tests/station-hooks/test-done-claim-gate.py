@@ -57,6 +57,16 @@ def human(text: str) -> str:
     return json.dumps({"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": text}})
 
 
+def launch(ident: str) -> str:
+    """The tool result that names a background job's id: what marks a job as launched in this transcript."""
+    return json.dumps({"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "content": f"Command running in background with ID: {ident}."}]}})
+
+
+def running(ident: str, desc: str) -> list:
+    return [{"id": ident, "type": "local_bash", "status": "running", "description": desc}]
+
+
 class Gate(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -108,7 +118,8 @@ class Gate(unittest.TestCase):
 
     # A-3
     def test_in_flight_job_blocks_a_done_claim_until_named(self) -> None:
-        tasks = [{"id": "b9", "type": "local_bash", "status": "running", "description": "Full test suite"}]
+        tasks = running("b9", "Full test suite")
+        self.write(launch("b9"))
         self.blocked(self.run_hook("All done.", tasks=tasks), "Full test suite", "still running")
         self.passed(self.run_hook("Step one is done; the full suite is still running.", tasks=tasks))
 
@@ -166,32 +177,59 @@ class Gate(unittest.TestCase):
 
     def test_subagent_with_no_transcript_on_disk_passes_and_is_logged(self) -> None:
         # Seen live: agent_transcript_path named a file that did not exist.
-        p = self.run_hook("Done.", event="SubagentStop", agent_transcript_path=str(self.transcript) + ".gone")
+        p = self.run_hook("Done.", event="SubagentStop", agent_transcript_path=str(self.transcript) + ".gone",
+                          agent_type="reader")
         self.passed(p)
         last = json.loads(DECISIONS.read_text(encoding="utf-8").splitlines()[-1])
-        self.assertEqual((last["event"], last["decision"]), ("SubagentStop", "no-agent-transcript"))
+        self.assertEqual((last["event"], last["decision"], last["agent_type"]),
+                         ("SubagentStop", "no-agent-transcript", "reader"))
 
     def test_exit_code_in_the_description_is_not_the_result(self) -> None:
         self.write(notice("Check usage error gives exit code 2", "completed", 0))
         self.passed(self.run_hook("Done, all checks passed."))
 
-    def test_running_job_stated_once_stays_stated(self) -> None:
-        tasks = [{"id": "srv1", "type": "local_bash", "status": "running", "description": "Dev server"}]
-        launch = json.dumps({"type": "user", "message": {"role": "user", "content": [
-            {"type": "tool_result", "content": "Command running in background with ID: srv1."}]}})
-        self.write(launch, said("The dev server is running on its default port."), human("is the config ok?"))
-        self.passed(self.run_hook("Yes, the config is ready.", tasks=tasks))
-
-    def test_a_running_statement_before_the_launch_does_not_count(self) -> None:
-        tasks = [{"id": "srv1", "type": "local_bash", "status": "running", "description": "Dev server"}]
-        launch = json.dumps({"type": "user", "message": {"role": "user", "content": "started srv1"}})
-        self.write(said("The old build is running."), launch)
-        self.blocked(self.run_hook("Ready.", tasks=tasks), "Dev server")
+    def test_an_earlier_running_statement_does_not_clear_a_later_claim(self) -> None:
+        # The gap this closes: "started the suite" in one reply, then "all passed" while it still runs.
+        tasks = running("srv1", "Full suite")
+        self.write(launch("srv1"), said("The full suite is running in the background."), human("and the config?"))
+        self.blocked(self.run_hook("Yes, the config is ready.", tasks=tasks), "Full suite", "still running")
+        self.passed(self.run_hook("The config is ready; the full suite is still running.", tasks=tasks))
 
     def test_background_wording_names_an_in_flight_job(self) -> None:
-        tasks = [{"id": "b9", "type": "local_bash", "status": "running", "description": "Suite"}]
+        tasks = running("b9", "Suite")
+        self.write(launch("b9"))
         self.passed(self.run_hook("Started the suite in the background; I'll report when it is done.", tasks=tasks))
         self.blocked(self.run_hook("All done.", tasks=tasks), "Suite")
+
+    def test_job_launched_by_a_subagent_does_not_block_the_main_reply(self) -> None:
+        # Seen live: the main session's list holds a job a subagent launched; its id is in no main row.
+        self.write(human("review it"), said("Reviewer spawned."))
+        tasks = running("sub7", "Subagent's test run")
+        p = self.run_hook("The review is done.", tasks=tasks)
+        self.passed(p)
+        last = json.loads(DECISIONS.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((last["decision"], last["jobs"][0]["id"]), ("skip-launched-elsewhere", "sub7"))
+        # No other check reads that job, so the user is told the claim went out over it.
+        message = json.loads(p.stdout)["systemMessage"]
+        self.assertIn('"Subagent\'s test run" is still running', message)
+        self.assertIn("was not held for it", message)
+        for quiet in ("The review is done; the subagent's test run is still running.", "Reading the report next."):
+            with self.subTest(reply=quiet):
+                p = self.run_hook(quiet, tasks=tasks)
+                self.passed(p)
+                self.assertEqual(p.stdout, "")
+
+    def test_running_job_with_no_id_counts_as_this_sessions(self) -> None:
+        tasks = [{"type": "local_bash", "status": "running", "description": "Unnamed job"}]
+        self.blocked(self.run_hook("Done.", tasks=tasks), "Unnamed job")
+
+    def test_every_claim_word_blocks_over_a_failed_job(self) -> None:
+        self.write(notice("Seed the hooks", "failed", 1))
+        for reply in ("The hooks are seeded.", "It works now.", "The fix is live.", "Implemented as specified.",
+                      "Built and shipped.", "Merged.", "The suite passes.", "The run succeeded."):
+            with self.subTest(reply=reply):
+                self.blocked(self.run_hook(reply), "Seed the hooks", "exit code 1")
+        self.passed(self.run_hook("Still looking at why the seed step stopped."))
 
     def test_main_session_ignores_sidechain_rows(self) -> None:
         self.write(notice("Subagent build", "failed", 3, sidechain=True))
@@ -224,6 +262,15 @@ class Gate(unittest.TestCase):
         rows = [json.loads(line) for line in DECISIONS.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(rows[-1]["decision"], "block")
         self.assertNotIn("private thing", DECISIONS.read_text(encoding="utf-8"))
+
+    def test_decision_log_is_cut_when_it_grows_past_its_limit(self) -> None:
+        DECISIONS.write_text(("x" * 199 + "\n") * 6000, encoding="utf-8")       # 1.2 MB, over the 1 MiB limit
+        self.addCleanup(DECISIONS.write_text, "", encoding="utf-8")
+        self.write(notice("Any job", "failed", 7))
+        self.run_hook("Completed.")
+        lines = DECISIONS.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 2001)
+        self.assertEqual(json.loads(lines[-1])["decision"], "block")
 
     # A-8
     def test_large_transcript_is_fast(self) -> None:

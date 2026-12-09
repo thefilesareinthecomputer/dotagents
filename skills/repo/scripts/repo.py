@@ -212,6 +212,78 @@ def check_dependabot(repo: Repo, std: dict) -> Result:
     return res(rule, not problems, "; ".join(problems) or f"covers {', '.join(sorted(ecos)) or 'nothing to update'}")
 
 
+def cli_surface(root: Path, std: dict) -> str | None:
+    """Where this repo exposes a command line a person can run: the first tracked file that shows
+    one, with what it shows. Empty when none is found, None when git cannot list the files. Test
+    fixtures and examples are left out, as they are for dependency manifests."""
+    names = set(std["dependabot"]["skip_path_segments"])
+    prefixes = tuple(std["dependabot"]["skip_segment_prefixes"])
+    code, out, _ = run(["git", "-C", str(root), "ls-files", "-z"])
+    if code != 0:
+        return None
+    for f in sorted(x for x in out.split("\0") if x):
+        parts = Path(f).parts
+        if any(seg in names or seg.startswith(prefixes) for seg in parts[:-1]):
+            continue
+        name = parts[-1]
+        if len(parts) == 2 and parts[0] == "bin":
+            return f"{f} is a program under bin/"
+        script = name.endswith(".py") and ("scripts" in parts[:-1] or name in ("cli.py", "__main__.py"))
+        if name not in ("pyproject.toml", "package.json") and not script:
+            continue
+        if (root / f).is_symlink():
+            continue        # a link can point outside the repo; only the tracked file itself counts
+        try:
+            with open(root / f, "rb") as fh:
+                text = fh.read(262144).decode("utf-8", errors="replace")
+        except OSError:
+            continue        # tracked but gone from the working tree: it cannot show a command line
+        if name == "pyproject.toml" and re.search(r"^\[(project\.scripts|tool\.poetry\.scripts)\]", text, re.M):
+            return f"{f} declares console scripts"
+        if name == "package.json" and re.search(r'^\s*"bin"\s*:', text, re.M):
+            return f"{f} declares a bin entry"
+        if script and re.search(r"\bargparse\.ArgumentParser\(|\bclick\.(command|group)\b|\btyper\.Typer\(", text):
+            return f"{f} parses command-line arguments"
+    return ""
+
+
+def check_readme_cli(repo: Repo, std: dict) -> Result:
+    """A repo with a command-line surface tells a person how to drive it by hand, in a README section
+    with a fixed title, directly after the intro, install and quick start. A warning: finding the
+    surface is a heuristic."""
+    rule, want = "layout.readme_cli_section", std["layout"]["readme_cli_section"]
+    title = want["title"]
+    surface = cli_surface(repo.path, std)
+    if surface is None:
+        return Result(rule, UNCHECKED, "git could not list the tracked files")
+    if not surface:
+        return res(rule, True, "no command-line surface found")
+    readme = repo.path / "README.md"
+    if not readme.is_file():
+        return res(rule, False, f"README.md is missing, and {surface}", soft=True)
+
+    def norm(text: str) -> str:
+        return re.sub(r"\s+", " ", text.replace("’", "'")).strip().lower()
+
+    heads, fenced = [], False
+    for line in readme.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        m = None if fenced else re.match(r"(#{1,6})\s+(.*?)\s*#*\s*$", line)
+        if m:
+            heads.append((len(m.group(1)), m.group(2)))
+    at = next((i for i, (_, h) in enumerate(heads) if norm(h) == norm(title)), None)
+    if at is None:
+        return res(rule, False, f'README.md has no "{title}" section, and {surface}', soft=True)
+    early = [norm(w) for w in want["may_precede"]]
+    late = [h for level, h in heads[:at] if level == heads[at][0] and not any(w in norm(h) for w in early)]
+    if late:
+        return res(rule, False, f'"{title}" comes after "{late[0][:80]}"; it belongs directly after the intro, '
+                                "install and quick start", soft=True)
+    return res(rule, True, f"present, directly after the intro and quick start ({surface})")
+
+
 def check_local(repo: Repo, std: dict) -> list[Result]:
     root, lay, out = repo.path, std["layout"], []
     missing = [f for f in lay["root_files"] if not (root / f).is_file()]
@@ -230,6 +302,7 @@ def check_local(repo: Repo, std: dict) -> list[Result]:
                        "a publish copy holds no tasks/" if (root / "tasks").exists() else "no working notes"))
     old = [f"{a} (now {b})" for a, b in lay["retired_names"].items() if (root / a.rstrip("/")).exists()]
     out.append(res("layout.retired_names", not old, "move " + ", ".join(old) if old else "none", soft=True))
+    out.append(check_readme_cli(repo, std))
     probes = list(std["gitignore"]["always"])
     if repo.public or repo.public is None and repo.kind == "publish-copy":
         probes += std["gitignore"]["when_public"]
@@ -367,16 +440,27 @@ def check_content(repo: Repo, std: dict) -> list[Result]:
         out.append(Result("content.osv_offline", UNCHECKED, "local-security is not installed"))
     else:
         code, text, err = run(["local-security", "scan", "deps", str(repo.path)])
-        blob = (text + err).lower()
-        if code == 127:                                              # did not start, or timed out
+        # Its exit codes: 0 judged and clean, 1 judged with findings. Every other code means the repo
+        # was not judged (2 not covered or nothing to read, 4 stale or failed databases, 5 timed out,
+        # 6 interrupted), with the reason on stderr; none of those is a finding.
+        if code == 0:
+            # The scanner's own summary says how many packages and files it judged; a manifest with no
+            # lockfile is not among them, so the count is shown instead of a bare "clean".
+            said = next((ln.strip() for ln in reversed(text.splitlines()) if ln.strip()), "")
+            said = "".join(ch if ch.isprintable() else " " for ch in said)[:200]
+            out.append(res("content.osv_offline", True,
+                           said or "no known vulnerable dependency (local-security gave no summary of what it judged)"))
+        elif code == 1:
+            out.append(res("content.osv_offline", False,
+                           f"findings: run `local-security scan deps {repo.path}` to read them"))
+        elif code == 127:                                            # did not start, or timed out here
             out.append(Result("content.osv_offline", UNCHECKED, "local-security did not run or timed out"))
-        elif code == 2 or "lane is off" in blob or "not under" in blob:   # exit 2: roots unset or not covering
-            out.append(Result("content.osv_offline", UNCHECKED,
-                              "local-security's dependency lane does not cover this repo: add it to [deps] roots"))
         else:
-            out.append(res("content.osv_offline", code == 0,
-                           "no known vulnerable dependency" if code == 0 else "findings: run `local-security scan deps "
-                                                                               f"{repo.path}` to read them"))
+            why = next((ln.strip() for ln in err.splitlines() if ln.strip()), "no reason given")
+            why = "".join(ch if ch.isprintable() else " " for ch in why)[:200]
+            hint = "; if the repo is outside the dependency lane, add its folder to [deps] roots" if code == 2 else ""
+            out.append(Result("content.osv_offline", UNCHECKED,
+                              f"local-security did not judge this repo (exit {code}): {why}{hint}"))
     # identifiers and secrets in the tracked files, by the station's own detector (review tier)
     if not SANITIZE.is_file():
         out.append(Result("content.sanitize", UNCHECKED, "the sanitize skill is not beside this one"))
@@ -638,6 +722,8 @@ RULES = {
     "layout.claude_md_pointer": "CLAUDE.md only points at AGENTS.md",
     "layout.folders": "docs/ and tasks/ in a working repo; no tasks/ in a publish copy",
     "layout.retired_names": "no docs/kb/ or root SPEC.md (warning)",
+    "layout.readme_cli_section": "a repo with a command line has \"How to drive this repo's CLI\" in its README, "
+                                 "after the quick start (warning)",
     "gitignore.baseline": "secrets, inboxes, graphs and caches ignored; tasks/ too when public",
     "dependabot.config": "weekly updates with a 7-day cooldown for every ecosystem (working repos)",
     "github.default_branch": "develop for a working repo, main for a publish copy",

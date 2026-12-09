@@ -2,6 +2,7 @@
 """Tests for eval_goals.py: grading against keys, and the matrix runner against the fake claude."""
 
 import importlib.util
+import io
 import json
 import os
 import stat
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -86,6 +88,26 @@ class TestGrade(unittest.TestCase):
         self.assertEqual(g["refs_covered"], 0)
         g = eg.grade(answer("x", refs=["/abs/corpus/scripts/a.py:33"]), {"must": [], "refs": ["scripts/a.py:33"]})
         self.assertEqual(g["refs_covered"], 1)
+
+
+class TestLoadGoals(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "goals.jsonl"
+        self.path.write_text("\n".join(json.dumps({"id": i, "corpus": "~/x"}) for i in ("a", "b")) + "\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_known_only_ids_select(self):
+        self.assertEqual([g["id"] for g in eg.load_goals([self.path], {"b"})], ["b"])
+
+    def test_an_unmatched_only_id_is_an_error_naming_it_and_the_valid_ids(self):
+        err = io.StringIO()
+        with self.assertRaises(SystemExit) as cm, redirect_stderr(err):
+            eg.load_goals([self.path], {"a", "zzz"})
+        self.assertEqual(cm.exception.code, 2)
+        self.assertEqual(err.getvalue(), "unknown goal id(s) in --only: zzz; valid ids: a, b\n")
 
 
 class TestPublishedKeys(unittest.TestCase):

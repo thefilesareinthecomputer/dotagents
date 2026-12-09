@@ -526,8 +526,14 @@ class TestHarnessRoute(unittest.TestCase):
     def test_an_allowed_folder_that_holds_a_denied_one_is_refused(self):
         cwd = ar.library_cwd(self.work, self.cfg("codex"))
         with mock.patch.dict(ar.LIBRARY_READ_EXTRA, {"codex": (str(Path.home()),)}):
-            with self.assertRaisesRegex(ar.ReviewError, "is or holds a denied folder"):
+            with self.assertRaises(ar.ReviewError) as refused:
                 ar.write_library_profile(self.work, "codex", self.root, [str(self.tmp)], cwd)
+        # the refusal names both folders and what to do when the reviewed files are the cause
+        home = Path.home().resolve()
+        self.assertEqual(str(refused.exception),
+                         f"the library profile would allow reading {home}, which is or holds the denied folder {home}; "
+                         "refusing to run the seat. When that denied folder is where the files under review sit, "
+                         "review a copy of them kept in another folder, or run without --library")
 
     def test_a_quote_in_a_path_is_refused_not_escaped(self):
         cwd = ar.library_cwd(self.work, self.cfg("codex"))
@@ -647,39 +653,35 @@ class TestHarnessRoute(unittest.TestCase):
         self.assertEqual((res["exit_code"], res["text"], res["library"]["reply_source"]), (ar.EXIT_FAILED, None, None))
         self.assertIn("made no library calls", res["error"])
 
-    def test_antigravity_runs_the_tools_as_a_command_under_the_profile(self):
+    def test_antigravity_starts_agy_acp_under_the_profile_with_no_standing_grant(self):
+        # the session itself (the server it is given, each ruling, the follow-up) is covered against a
+        # scripted agent and the fake `agy acp` in test_agent_review.py; this is what the CLI is started with
         self.env.stop()
         env = mock.patch.dict(os.environ, {"AGENT_REVIEW_TEST": "1", "AGENT_REVIEW_STATE": str(self.tmp / "state"),
                                            "AGENT_REVIEW_ANTIGRAVITY_HOME": str(self.tmp / "gemini-home")})
         env.start()
         self.addCleanup(env.stop)
         (self.tmp / "gemini-home").mkdir()
-        with mock.patch.object(ar, "agy_models", lambda: ["gemini-4-neon-high"]):
-            seen = self.spawned(ar._run_agy, dict(self.cfg("antigravity"), model="gemini-4-neon", effort="high"))
+        seen, real_popen = {}, ar.procguard.popen
+
+        def no_start(argv, **kw):
+            if "acp" not in argv:               # the profile's own checks run for real
+                return real_popen(argv, **kw)
+            seen.update(argv=argv, **kw)
+            raise RuntimeError("the test starts no CLI")
+
+        with mock.patch.object(ar, "agy_models", lambda: ["gemini-4-neon-high"]), \
+                mock.patch.object(ar, "cli_path", lambda n: f"/bin/{n}"), mock.patch.object(ar.procguard, "popen", no_start):
+            res = ar._run_agy(dict(self.cfg("antigravity"), model="gemini-4-neon", effort="high"), self.brief, self.tmp,
+                              60, self.work)
+        self.assertEqual((res["error"], res["model"]), ("stopped before the call started", "gemini-4-neon-high"))
         argv = seen["argv"]
         self.assertEqual(argv[:2], [ar.SANDBOX_EXEC, "-f"])
-        self.assertEqual(argv[argv.index("--add-dir") + 1], str(self.root))
-        self.assertNotIn("--mode", argv)                      # plan mode would refuse the command
-        # Default mode: headless Auto runs any command it judges safe, Default refuses every command with no
-        # allow rule. The one allowed command is the library call (agy matches it as a prefix). File tools may
-        # try any path and Seatbelt bounds them, except agy's state folder (later sessions load from it and
-        # it holds earlier conversations) and the call log, which agy's own deny rules close.
-        settings = json.loads(argv[argv.index("--settings") + 1])
-        prompt = argv[argv.index("-p") + 1]
-        call = prompt.split("Run it as: ", 1)[1].split(" <tool>", 1)[0]
-        self.assertRegex(call, r"library\.py call --root " + re.escape(str(self.root)) + r" --result-tokens \d+ --\Z")
-        home = (self.tmp / "gemini-home").resolve()
-        self.assertEqual(settings, {"agentMode": "", "permissions": {
-            # one rule per tool: a match must reach the tool name after `--`, so no option can be glued in
-            "allow": [f"command({call} {t})" for t in L.TOOL_NAMES] + ["read_file(*)", "write_file(*)"],
-            "deny": [f"read_file({home})", f"write_file({home})", f"write_file({self.root / L.CALL_LOG})",
-                     f"read_file({Path('~/Library/Keychains').expanduser().resolve()})"]}})
-        self.assertNotIn("--dangerously-skip-permissions", argv)
-        # a long reply in a quoted shell argument breaks on its first apostrophe: agy writes with its own tool
-        self.assertIn(f"Write your notes and your reply with your own write_file tool, to "
-                      f"{self.root / '_conference' / 'work' / 'notes.md'} and {self.root / L.REPLY}", prompt)
-        self.assertIn(f"The last line of {L.REPLY} must be exactly INPUT-END-", prompt)
-        self.assertNotEqual(seen["cwd"], self.root)
+        # no prompt, no model and no grant on argv: they go over the session, and every tool call is ruled on
+        self.assertEqual(argv[3:], ["/bin/agy", "acp", "--disable-telemetry"])
+        self.assertEqual((seen["timeout"], seen["stdin"], seen["stdout"]), (60, subprocess.PIPE, subprocess.PIPE))
+        cwd = Path(seen["cwd"])
+        self.assertEqual((cwd.parent, list(cwd.iterdir())), (self.work.resolve(), []))   # empty, and outside the library
         self.assertEqual(seen["env"]["TMPDIR"], str(self.root / ".tmp") + "/")
         profile = Path(argv[2]).read_text()
         # what later agy sessions load (customizations, plugins, built-in skills, marketplace cache) is unwritable

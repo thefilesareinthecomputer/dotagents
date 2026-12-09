@@ -843,7 +843,7 @@ def main() -> int:
         targets = iter_targets(args.paths)
         if not targets:
             print("no UI files found (looked for: " + " ".join(sorted(UI_SUFFIXES)) + ")", file=sys.stderr)
-            return 0
+            return 0 if args.warn_only else 2       # usage error: nothing matched; --warn-only never exits nonzero
 
         findings = [f for t in targets for f in check_file(t)]
     fails = [f for f in findings if f.severity == FAIL]
