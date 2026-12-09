@@ -99,6 +99,18 @@ class Plan(unittest.TestCase):
         self.assertEqual(lint, ["hooks/reaper.py", "skills/alpha/scripts/procguard.py",
                                 "skills/alpha/scripts/tool.py", "skills/alpha/tests/test_tool.py"])
 
+    def test_a_failure_names_its_failing_cases(self):
+        unittest_out = ("..F.E\nFAIL: test_b (t.T.test_b)\nAssertionError: 1 != 2\n"
+                        "ERROR: test_c (t.T.test_c)\nRan 5 tests in 0.1s\nFAILED (failures=1, errors=1)\n")
+        self.assertEqual(at.describe(unittest_out, False),
+                         "FAILED (failures=1, errors=1)\n    FAIL: test_b (t.T.test_b)\n    ERROR: test_c (t.T.test_c)")
+        shell_out = "".join(f"FAIL [case-{i}] expected=deny got=pass\n" for i in range(25)) + "passed=496 failed=25\n"
+        lines = at.describe(shell_out, False).splitlines()
+        self.assertEqual((lines[0], lines[1], lines[-1], len(lines)),
+                         ("passed=496 failed=25", "    FAIL [case-0] expected=deny got=pass",
+                          "... and 5 more failing line(s)", 1 + at.MAX_FAIL_LINES + 1))
+        self.assertEqual(at.describe("Ran 3 tests in 0.1s\nOK\n", True), "OK")
+
     def test_deleted_files_are_skipped(self):
         self.assertEqual(self.paths(["skills/alpha/scripts/gone.py"]), ([], []))
 

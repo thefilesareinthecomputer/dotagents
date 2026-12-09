@@ -158,7 +158,7 @@ def save_passed(passed: dict) -> None:
     try:
         STATE.parent.mkdir(parents=True, exist_ok=True)
         tmp = STATE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(passed, indent=0, sort_keys=True))
+        tmp.write_bytes(json.dumps(passed, indent=0, sort_keys=True).encode("utf-8"))
         os.replace(tmp, STATE)
     except OSError:
         pass
@@ -182,13 +182,30 @@ def run_check(root: Path, kind: str, path: str, py: str) -> tuple[bool, str]:
                           stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return False, f"ran past {SUITE_TIMEOUT} s"
-    tail = [ln for ln in (p.stderr + p.stdout).splitlines() if ln.strip()]
+    return p.returncode == 0, describe(p.stderr + p.stdout, p.returncode == 0)
+
+
+MAX_FAIL_LINES = 20
+
+
+def describe(output: str, ok: bool) -> str:
+    """The suite's summary line and, when it failed, the lines that name what failed (up to
+    MAX_FAIL_LINES, then a count of the rest), so a failure is fixed from this report without a rerun."""
+    tail = [ln for ln in output.splitlines() if ln.strip()]
     summary = next((ln for ln in reversed(tail) if ln.startswith(("Ran ", "OK", "FAILED")) or " passed" in ln),
                    tail[-1] if tail else "")
-    return p.returncode == 0, summary
+    if ok:
+        return summary
+    named = list(dict.fromkeys(ln.strip() for ln in tail if ln.lstrip().startswith(("FAIL", "ERROR"))
+                               and ln.strip() != summary.strip()))
+    more = [f"... and {len(named) - MAX_FAIL_LINES} more failing line(s)"] if len(named) > MAX_FAIL_LINES else []
+    return "\n".join([summary] + [f"    {ln}" for ln in named[:MAX_FAIL_LINES]] + more)
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):       # a failing case's name may hold any character
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description="Run only the tests that cover the changed files.")
     ap.add_argument("--files", nargs="+", help="these files instead of everything changed against HEAD")
     ap.add_argument("--list", action="store_true", help="print the plan and run nothing")
