@@ -50,7 +50,7 @@ These rules are the ones callers break on most. The full standard, with the sour
 - A refusal says why and what to do instead: the allowed command, the opt-in flag, or who approves. A value outside a fixed set is refused with the valid values listed.
 - A selector that matches nothing is a usage error, never an exit 0 with nothing done.
 - Every name the program prints is accepted back verbatim as input, and the documents that wrap it use only the flags its help lists (section 15, consistency).
-- A repo with a command-line surface has a README section titled "How to drive this repo's CLI", directly after the intro, install and quick start (`references/standard.md` section 15). The `repo` skill's `audit` reports a missing or late section as `layout.readme_cli_section`; `cli_probe.py --doc` checks only the flags in the section's command lines.
+- A repo with a command-line surface has the README section in `../../lib/standards/readme-rules.md` (R3). `cli_probe.py --doc README.md` checks the flags in every command line of the README, that section's included; whether the section covers each command is left to a reader.
 - Color and progress appear only on a terminal, and never when `NO_COLOR` is set to a non-empty value.
 - With stdin closed or piped, the program returns. Every prompt has a flag, and `--no-input` turns prompts off.
 - Anything that writes offers `--dry-run`. Anything that destroys asks first, and needs `--force` without a terminal.

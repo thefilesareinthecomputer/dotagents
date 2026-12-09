@@ -43,6 +43,10 @@ def load_standard() -> dict:
 
 
 def run(argv: list[str], cwd: Path | None = None, inp: str | None = None) -> tuple[int, str, str]:
+    if argv[:1] == ["git"]:
+        # A repo's own config can name a command git runs on `ls-files` (core.fsmonitor), so
+        # auditing someone else's checkout would run it. Turn it off for every call.
+        argv = ["git", "-c", "core.fsmonitor=false"] + argv[1:]
     try:
         p = subprocess.run(argv, cwd=cwd, input=inp, capture_output=True, text=True, timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -120,6 +124,12 @@ class Result:
     rule: str
     status: str
     detail: str
+
+    def __post_init__(self):
+        # A detail can quote the audited repo's own text (a README heading, a file name), which
+        # its author chose: replace control characters so it cannot reach the terminal or split
+        # the one-line-per-rule output (T10.4 in lib/standards/tooling.md).
+        self.detail = "".join(ch if ch.isprintable() else "?" for ch in self.detail)
 
 
 def res(rule: str, ok: bool, detail: str, soft: bool = False) -> Result:

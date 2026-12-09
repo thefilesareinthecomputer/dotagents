@@ -54,6 +54,7 @@ or destructive file ops as Critical until proven otherwise.
 - [ ] Untrusted content is never followed as an instruction without validation (prompt-injection awareness)
 - [ ] Data crossing a boundary (file → logic, MCP → action) is validated/shaped before use
 - [ ] File paths derived from untrusted input are canonicalized and confined to an intended directory (no `../` escape, no absolute-path override)
+- [ ] Text the system reports about other programs (process names, paths, window titles) is handled per T10.4 in `../../lib/standards/tooling.md`: printed with control characters replaced, never put in a quoted command template without a strict allowlist
 
 ### 4a. Hidden characters: what the reviewer sees vs what the model reads
 

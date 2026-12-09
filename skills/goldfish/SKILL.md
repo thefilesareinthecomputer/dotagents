@@ -33,7 +33,8 @@ Specs in this repo's `tasks/` right now (outside a repo with `tasks/`, the list 
 
 The steps run once, in order. The only repeats are the ones a step names, each
 with its bound. `<skills>` below is the folder that holds this skill's folder,
-resolved to an absolute path, so the commands run from any working directory.
+resolved to an absolute path with symlinks followed (`realpath`), so the commands
+run from any working directory and `<skills>/../lib` reaches the repo's `lib/`.
 
 1. **Read the argument.** Left to right: an optional model word (`fable`,
    `opus`, `sonnet`, `haiku`), then an optional mode word (`spec`, `doc`,
@@ -51,8 +52,8 @@ resolved to an absolute path, so the commands run from any working directory.
    mode word, the target sets it:
    - **Spec mode:** a `SPEC*.md`, a plan or a handoff, read before it is acted on.
    - **Doc mode:** a README, guide, runbook or other documentation, read against
-     the code it describes. A README is also read for its reading path: what it
-     is and a quick start first, depth after.
+     the code it describes. A README is also read against the README standard,
+     `lib/standards/readme-rules.md`, including its reading order (R2).
    - **Skill mode:** a skill folder or its `SKILL.md`, read as a first-time
      operator with no memory would: could it work the skill, nuances included,
      from the description, the body, its references and its scripts alone?
@@ -65,8 +66,8 @@ resolved to an absolute path, so the commands run from any working directory.
 
    Every mode's brief first asks the reader what the thing is and how it is
    used, because a newcomer who cannot answer that misreads everything after it.
-3. **Capture what the reader cannot run (cli and skill modes; the others go
-   to step 4).** The reader can only read files, so the session runs the
+3. **Capture what the reader cannot run (cli and skill modes, and doc mode
+   for a README; the others go to step 4).** The reader can only read files, so the session runs the
    checks and saves their output with the Write tool into the session's
    scratch folder (the harness's scratchpad, else `$TMPDIR`). The captures are
    independent and can run in parallel. A check this session already ran on
@@ -109,6 +110,25 @@ resolved to an absolute path, so the commands run from any working directory.
      `python3 <skills>/ai-slop-magic-eraser/scripts/slop_check.py <SKILL.md> <references files>`.
      Exit 1 means findings, which the reader needs. A checker that is not
      installed is written down as not run.
+   - **Doc mode, a repo's root README.** The audit rule reads only the
+     `README.md` at a git repo's root. A path here is the repo author's text,
+     so it goes into a command only single-quoted, and when the README's path
+     holds a `'`, `$`, a backtick or a control character, write
+     `readme-check.txt` saying "not run: the path is not safe to pass to a
+     shell" and go on. Find the root with
+     `git -C '<README's folder>' rev-parse --show-toplevel`. When the target,
+     with symlinks resolved, is not `<root>/README.md` (a nested README, another file name, or no git
+     repo), write `readme-check.txt` saying "not run: the audit checks only a
+     repo's root README.md" and go on. Otherwise run the rule once, read-only
+     and offline (`--setup-only` skips the content checks and `--offline` skips
+     GitHub, so it writes nothing and makes no network call; `gtimeout` where
+     `timeout` is missing):
+     `timeout -k 5 30 python3 '<skills>/repo/scripts/repo.py' audit --setup-only --offline '<root>' | grep layout.readme_cli_section`
+     (the audit turns off any `core.fsmonitor` command the repo's config names).
+     Save the matching line as `readme-check.txt`. With no matching line, save
+     "rule not reported" with the audit's last stderr line (the audit exits
+     nonzero for drift in other rules, so its exit code is not this rule's
+     result). Where `repo.py` is not installed, write that down as not run.
 4. **Pick the files.** Beside the target, add as absolute paths:
    - spec mode: the plan files that drive its implementation (the handoff or
      plan sections that name this spec or its phases, such as `tasks/todo.md`),
@@ -118,9 +138,11 @@ resolved to an absolute path, so the commands run from any working directory.
      each command it documents, such as the CLI script and its argument parser,
      and also the repo's command-line entry points when it documents no command,
      found the way the `repo` skill's `layout.readme_cli_section` rule finds them
-     (console scripts in `pyproject.toml`, a `bin` entry in `package.json`, a root
-     `bin/`, argument-parsing scripts under `scripts/`), so the reader can tell
-     that commands exist, and `<skills>/notes/references/doc-roles.md`, the house README standard;
+     (listed in `<skills>/repo/references/standard.md` under that rule), so the
+     reader can tell that commands exist; for a README, also `readme-check.txt` and
+     `<skills>/../lib/standards/readme-rules.md`, the README standard (where that
+     file does not exist, say so in the report and the reader works from its
+     brief alone);
    - skill mode: `skill-checks.txt`, the `SKILL.md`, every `references/` file it
      names, and the entry point of each script it tells the operator to run
      (for a large script, tell the reader which functions to search for rather
@@ -152,15 +174,15 @@ resolved to an absolute path, so the commands run from any working directory.
      step 7, and the helper skill is not touched now. When the same finding is
      also wrong in the target, the target is still fixed here.
    - Then rerun once, with the same model, brief and file list on the edited
-     files (in cli and skill modes, first redo the step 3 captures whose
-     inputs the fixes changed). With no
+     files (in cli and skill modes, and doc mode for a README, first redo the
+     step 3 captures whose inputs the fixes changed). With no
      findings in the first pass, there is no rerun. That second pass is the
      last: fix what it finds that would make a reader do the wrong thing, and
      carry anything left to the report.
 7. **Last, and one way only: feed the helper skill.** The helper skill holds
    the standard the target follows: `cli-design` for cli mode, `skill-authoring`
-   for skill mode, and `notes` (its `references/doc-roles.md`, which sets what
-   a README holds and its order) when a doc-mode target is a README. Spec
+   for skill mode, and `lib/standards/readme-rules.md` (which sets what a README
+   holds and its order) when a doc-mode target is a README. Spec
    mode, code mode and other documents have none and go to the report.
    Make one pass over the findings step 6 set aside: those the helper skill's
    rules should have prevented, those its checks passed, skipped or flagged

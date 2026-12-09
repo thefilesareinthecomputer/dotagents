@@ -164,6 +164,7 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 | `update` | `/update [plugins\|global\|system\|repos]` inspects pending updates read-only: what each incoming version changes, its new setting defaults against the station seed, and a cutover plan with rollback. The `plugins` scope is built. |
 | `agent-mail` | File-based messages between agents working separate repos on the same machine. |
 | `nuke` | `nuke` stops every AI process on the machine at once, with `list`, `only`, `except`, `verify`, `--freeze` and `doctor`; it kills anything spawned or connecting out during shutdown and reports writes and persistence changes. It is a standalone command installed as a real copy, with a shell fallback when Python is broken and an independent check after each stop. `/nuke` runs it from a session and keeps that session up. |
+| `system-resources` | A quick, read-only check of what is using a Mac or Linux machine's memory, CPU, swap, disk and heat, with helper processes grouped under their app, the background services running, and with `--settings` the macOS switches behind them; each finding comes with a suggested setting or action. |
 
 ### Subagents (`agents/*.md`)
 

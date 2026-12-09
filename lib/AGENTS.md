@@ -1,9 +1,10 @@
 # lib/
 
-What more than one skill shares, so it exists once: Python modules that skills import, and the standards that several kinds of tooling follow.
-Today that is `kg_core.py`, the core of the code-kg and markdown-kg engines, and `standards/tooling.md`, the rules that skills, command-line programs and hooks share.
+What more than one skill shares, so it exists once: Python modules that skills import, and the standards that several kinds of tooling or several skills follow.
+Today that is `kg_core.py`, the core of the code-kg and markdown-kg engines; `standards/tooling.md`, the rules that skills, command-line programs and hooks share; and `standards/readme-rules.md`, the README rules that notes, goldfish, repo and cli-design cite.
 
-- A standard lands in `standards/` only when two or more kinds of tooling follow the same rule. Each kind's own standard (skill-authoring, cli-design, hook-design) keeps only what is particular to it and links here for the rest, citing rules by id (`T3.2`). A rule is stated in one of the two places, never both.
+- A standard lands in `standards/` only when two or more kinds of tooling, or two or more skills, follow the same rule. Each follower (such as skill-authoring, cli-design, hook-design, notes or repo) keeps only what is particular to it and links here for the rest, citing rules by id (`T3.2`, `R3.1`). A rule is stated in one of the two places, never both.
+- A standard's file name says what it governs and is never a name a host or tool reads as something else, such as `README.md` in any letter case.
 - Linking a standard does not make a skill `repo-lib`: that marker is for imports only (below).
 
 The rest of this file is about modules.

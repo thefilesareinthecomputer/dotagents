@@ -22,6 +22,27 @@ def git(root: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, timeout=30)
 
 
+class RepoConfigCommands(unittest.TestCase):
+    def test_a_repo_fsmonitor_command_does_not_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            git(root, "init", "-q")
+            sentinel = Path(tmp) / "fsmonitor-ran"
+            git(root, "config", "core.fsmonitor", f"touch {sentinel}")
+            (root / "a").write_text("x\n")
+            git(root, "-c", "core.fsmonitor=false", "add", "a")
+            code, out, _ = rp.run(["git", "-C", str(root), "ls-files", "-z"])
+            self.assertEqual((code, out), (0, "a\0"))
+            self.assertFalse(sentinel.exists())
+
+
+class ResultDetail(unittest.TestCase):
+    def test_control_characters_in_a_detail_are_replaced(self):
+        r = rp.res("layout.readme_cli_section", False, "heading 'x\x1b[2J\ny'")
+        self.assertEqual(r.detail, "heading 'x?[2J?y'")
+
+
 class TempRepo(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
