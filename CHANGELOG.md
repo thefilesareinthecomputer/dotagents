@@ -2,6 +2,20 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-09 (2)
+
+### Action needed
+
+- Re-run `sync-skills.sh`.
+
+### Changed
+
+- `wrap-up` `claims.py`: a claim's identity leaves out its list marker and item number, so renumbering a list or moving a line makes no new claim; an edited line is a claim only on its new sentences (a sentence counts as already said only when its own diff hunk removed it), which `extract` lists as `changed` and the `claims-auditor` rules on. `check` refuses a `downgraded` resolution when the line still holds the sentence that made the claim.
+- `wrap-up` `affected_tests.py`: a failing suite's result names its FAIL and ERROR lines, up to 20.
+- `hook-design` standard H8.3: the corpus replay runs once per change, on the final diff, and the user is told before it starts.
+- `wrap-up` `claims.py`: `extract --split DIR` writes the claims as batches of 20, at most 6 (past 120 claims each batch grows), one `claims-auditor` per batch, all started in the fan-out. `check` takes one verdict file per batch, at most 6 and no more than the `--claims` list has batches, and the one follow-up pass with `--follow-up`; it refuses a verdict file older than the `--claims` list and a claim two files rule on differently. **Breaking:** a follow-up file passed as a second positional file now counts as a batch.
+- `wrap-up`: the security reviewer, the claims auditor and a cold reader of the handoff start together in one message after `notes` has written its files (step 4b), and step 5 makes one pass of fixes when all have returned. A section ahead of the steps states the rule: checks in parallel, nothing fixed while one is still running, one round of fixes. Step 2 runs the sweep and the tests and starts no agent; the tests run in the background beside the notes, and a failure there is fixed in step 5's one round. Every rerun and resume in the steps runs once: step 5's test and sweep rerun, the cold read (goldfish's own rerun does not run inside wrap-up), and step 7 after a divergence stop.
+
 ## 2026-12-09
 
 ### Action needed

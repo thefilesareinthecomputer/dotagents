@@ -88,7 +88,7 @@ Each manifest entry carries a `contract` object, the one place the hook's behavi
 
 1. Tests run a hook as a station holds it: staged flat with `skills/` beside it by `tests/hook_stage.py`, from `tests/station-hooks/test-<name>.py` or `.sh`.
 2. Each reason has its refused fixture and its passing remedy as cases; the fail-closed case forces the hook's own error and asserts the block or the visible message; a 300 KB payload runs under 2 seconds.
-3. A shell guard is replayed against a corpus of real commands from session transcripts (`hook_replay.py`), with expected verdicts, before and after any change to what it matches. The corpus stays in the station's state folder.
+3. A shell guard is replayed against a corpus of real commands from session transcripts (`hook_replay.py`), with expected verdicts, once per change to what it matches: on the final diff, after the review's fixes are in, against the seeded version with `--compare`. Its output is read before anything else runs, and it is not run again because a later edit touched the guard; that edit's own cases go in the suite. A replay of 14 days holds a laptop's CPU for about 15 minutes, so the user is told before it starts. The corpus stays in the station's state folder.
 4. Suites pass on `/usr/bin/python3` (3.9) and stock bash 3.2.
 
 ## H9. Shipping and health

@@ -2,9 +2,11 @@
 """Claims audit for wrap-up: list the status claims a session wrote, then hold the close until each
 one is verified, fixed or rewritten.
 
-  claims.py extract [--repo PATH] [--base REV]          the claims, as JSON on stdout
-  claims.py check VERDICTS.json [VERDICTS2.json] [--repo PATH] [--base REV] [--resolutions FILE] [--claims FILE]
-                  [--unrecorded 'accepted: <ruling>']   (more than one verdicts file may be given)
+  claims.py extract [--repo PATH] [--base REV] [--split DIR]   the claims, as JSON on stdout; --split
+                  also writes them as batches, DIR/claims-1.json and on, one per auditor
+  claims.py check VERDICTS-1.json [VERDICTS-2.json ...] [--follow-up FILE] [--repo PATH] [--base REV]
+                  [--resolutions FILE] [--claims FILE] [--unrecorded 'accepted: <ruling>']
+                  (one verdicts file per batch, at most MAX_AUDITORS; one follow-up file)
   claims.py pushed [--repo PATH] < pre-push lines       the git pre-push check (hooks/dispatch runs it)
 
 `pushed` reads git's pre-push lines (`<local ref> <local sha> <remote ref> <remote sha>`) and, for each
@@ -76,6 +78,9 @@ HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 VERDICTS = {"confirmed", "partial", "false", "not-a-claim"}   # not-a-claim: the auditor's ruling that a line
                                                               # the word rules picked up states no checkable status
 REPORT = "tasks/reviews/claims-latest.md"
+# One auditor reads BATCH claims; at most MAX_AUDITORS run together. 20 keeps one auditor to a few
+# minutes; 6 covers 120 claims at that size, past which each batch grows rather than adding auditors.
+BATCH, MAX_AUDITORS = 20, 6
 # Written by the station's auditor_verdict_record.py hook when a claims-auditor subagent stops: one JSON
 # line per verdict file, with its sha256. It is the one record of an audit the session did not write.
 RECORDS = (Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
@@ -168,8 +173,22 @@ def context(lines: list[str]) -> tuple[set[int], dict[int, str]]:
     return fenced, heading
 
 
+LIST_MARK = re.compile(r"^(?:[-*+]|\d+[.)])\s+(?!\[[ xX]\])")   # a bullet or item number, not a checkbox
+SENTENCE_END = re.compile(r"(?<=[.!?;])\s+")
+
+
+def assertion(text: str) -> str:
+    """What a line asserts, without the list marker or item number in front of it, so renumbering a
+    list or changing a bullet leaves it the same claim. A checkbox stays: ticking one is a new claim."""
+    return LIST_MARK.sub("", text.strip(), count=1)
+
+
+def sentences(text: str) -> list[str]:
+    return [s for s in SENTENCE_END.split(assertion(text)) if s.strip()]
+
+
 def claim_id(path: str, text: str) -> str:
-    return hashlib.sha1(f"{path}\0{text.strip()}".encode()).hexdigest()[:12]
+    return hashlib.sha1(f"{path}\0{assertion(text)}".encode()).hexdigest()[:12]
 
 
 def lines_of(repo: Path, path: str, head: str | None) -> list[str] | None:
@@ -183,8 +202,13 @@ def lines_of(repo: Path, path: str, head: str | None) -> list[str] | None:
 
 def extract(repo: Path, base: str, head: str | None = None) -> list[dict]:
     """The claims added between `base` and the working tree, or between `base` and commit `head`."""
-    added: dict[str, list[tuple[int, str]]] = {}
-    removed: set[str] = set()
+    added: dict[str, list[tuple[int, str, int]]] = {}
+    removed: set[str] = set()               # what removed lines asserted, anywhere in the diff
+    # The sentences removed in each hunk. An in-place edit removes and adds in one hunk, so only a
+    # sentence from the added line's own hunk counts as already said; one removed elsewhere (a
+    # finished item moved out) must not hide a new claim's "Done." in an unrelated line.
+    old_sentences: dict[int, set[str]] = {}
+    hunk = 0
     diff = git(repo, "diff", "-M", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", base,
                *([head] if head else []), "--", "README.md", "docs/SPEC.md", "tasks")
     path = None
@@ -204,35 +228,47 @@ def extract(repo: Path, base: str, head: str | None = None) -> list[dict]:
                     raise Usage(f"cannot read the changed path in the diff line {line[:80]!r}")
             path = name[2:] if name.startswith("b/") else None
         elif (m := HUNK.match(line)):
-            header, lineno = False, int(m.group(1))
+            header, lineno, hunk = False, int(m.group(1)), hunk + 1
         elif header:
             continue
         elif line.startswith("+") and path:
-            added.setdefault(path, []).append((lineno, line[1:]))
+            added.setdefault(path, []).append((lineno, line[1:], hunk))
             lineno += 1
         elif line.startswith("-"):
-            removed.add(line[1:].strip())
+            removed.add(assertion(line[1:]))
+            old_sentences.setdefault(hunk, set()).update(sentences(line[1:]))
     untracked = "" if head else git(repo, "ls-files", "-z", "--others", "--exclude-standard", "--",
                                     "README.md", "docs/SPEC.md", "tasks")
     for path in filter(None, untracked.split("\0")):
         file = repo / path
         if in_scope(path) and file.is_file() and not file.is_symlink():
-            added[path] = list(enumerate(file.read_text(encoding="utf-8", errors="replace").splitlines(), 1))
+            added[path] = [(n, t, 0) for n, t in enumerate(file.read_text(encoding="utf-8", errors="replace")
+                                                           .splitlines(), 1)]
     claims = []
     for path in sorted(p for p in added if in_scope(p)):
         lines = lines_of(repo, path, head)
         if lines is None:
             continue
         fenced, heading = context(lines)
-        for n, text in added[path]:
+        for n, text, at in added[path]:
             body = text.strip()
             under_status = bool(HEADING_WORDS.search(heading.get(n, "")))
-            # A moved line is not a new claim, unless it moved under a Done, Built or Status heading,
-            # which is how a todo item is usually marked done.
-            if not body or body.startswith("#") or n in fenced or (body in removed and not under_status):
+            # A moved or renumbered line is not a new claim, unless it moved under a Done, Built or
+            # Status heading, which is how a todo item is usually marked done.
+            if not body or body.startswith("#") or n in fenced or (assertion(body) in removed and not under_status):
                 continue
-            if CHECKED.match(text) or WORDS.search(body) or under_status or STATUS_LINE.search(body):
-                claims.append({"id": claim_id(path, body), "file": path, "line": n, "text": body[:400]})
+            # An edited line asserts again only what its new sentences say: a sentence that stood in a
+            # removed line was already in the repo, so its claim words do not make the line a claim,
+            # and the auditor is told which sentences to rule on.
+            new = [s for s in sentences(body) if s not in old_sentences.get(at, set())]
+            if not new and not under_status and not CHECKED.match(text):
+                continue
+            fresh = " ".join(new)
+            if CHECKED.match(text) or under_status or WORDS.search(fresh) or (STATUS_LINE.search(body) and new):
+                claim = {"id": claim_id(path, body), "file": path, "line": n, "text": body[:400]}
+                if new and len(new) < len(sentences(body)):
+                    claim["changed"] = [s[:400] for s in new]
+                claims.append(claim)
     return claims
 
 
@@ -277,34 +313,67 @@ def read_list(path: Path) -> list[dict]:
     return data
 
 
+def batches(claims: list) -> list[list]:
+    """The claims cut into the lists the auditors get, in order: BATCH to a list, at most MAX_AUDITORS
+    lists. Past BATCH * MAX_AUDITORS claims the lists grow instead of multiplying, so every claim is
+    audited and the number of auditors running at once stays capped."""
+    if not claims:
+        return []
+    size = max(BATCH, -(-len(claims) // MAX_AUDITORS))
+    return [claims[i:i + size] for i in range(0, len(claims), size)]
+
+
 def check(repo: Path, base: str, verdicts_file: Path | list, resolutions_file: Path | None = None,
-          claims_file: Path | None = None, covered: frozenset = frozenset()) -> tuple[list[str], list[dict]]:
+          claims_file: Path | None = None, covered: frozenset = frozenset(),
+          follow_up: Path | None = None) -> tuple[list[str], list[dict]]:
     """Problems that hold the close, and the verdicts with their resolutions joined on. A verdicts
     file is the auditor's own, passed unedited; what the session did about a partial or false claim
     comes from the resolutions file, so the session never rewrites a verdict or its evidence.
 
-    The audit has a fixed end. There are at most two auditor files: the audit, and one follow-up
-    pass over claims written after it. A claim still without a verdict after that is settled only by
-    the user, recorded as an `accepted: <their ruling>` resolution; it is never reworded to slip past."""
+    The audit has a fixed end. The audit is one auditor file per batch (at most MAX_AUDITORS, run
+    together), then at most one follow-up file over claims written after it (`follow_up`). A claim
+    still without a verdict after that is settled only by the user, recorded as an
+    `accepted: <their ruling>` resolution; it is never reworded to slip past."""
     files = [verdicts_file] if isinstance(verdicts_file, Path) else list(verdicts_file)
-    if len(files) > 2:
-        raise Usage("a third auditor pass is not run: after the audit and one follow-up, take each claim "
-                    "still without a verdict to the user and record 'accepted: <their ruling>' for it")
+    if len(files) > MAX_AUDITORS:
+        raise Usage(f"{len(files)} audit files given; the audit is at most {MAX_AUDITORS} (one per batch "
+                    "from `extract --split`), and a pass after it goes in --follow-up")
+    listed = read_list(claims_file) if claims_file else []
+    if claims_file and len(files) > max(1, len(batches(listed))):
+        raise Usage(f"{len(files)} audit files given for {len(batches(listed))} batch(es) in {claims_file}; pass one "
+                    "verdict file per batch, and a pass after the audit with --follow-up")
+    files += [follow_up] if follow_up else []
+    stale_problems = []
+    if claims_file:
+        # A verdict file older than the extract it answers was written for an earlier list, perhaps in
+        # an earlier session, and an identical line written again would take its old verdict.
+        listed_at = claims_file.stat().st_mtime
+        stale_problems = [f"{f} was written before {claims_file}, so it is not this audit's; spawn the auditor for "
+                          "it again or take its claims to the user" for f in files if f.stat().st_mtime < listed_at]
     given = {}
-    for c in read_list(claims_file) if claims_file else []:
+    for c in listed:
         # `extract` cuts a claim's text at 400 characters, so only a shorter text can be re-hashed
         if len(str(c.get("text"))) < 400 and claim_id(str(c.get("file")), str(c.get("text"))) != str(c.get("id")):
             raise Usage(f"{claims_file} is not an unedited `extract` output: entry {c.get('id')} does not "
                         "match its own file and text")
         given[str(c["id"])] = c
-    audit, seen_ids = [], set()
-    for v in (v for f in files for v in read_list(f)):
-        vid = str(v.get("id"))
-        if vid not in seen_ids:         # the first auditor file to rule on a claim stands
+    audit, seen_ids, ruled = [], set(), {}
+    conflicts = []
+    for f in files:
+        for v in read_list(f):
+            vid = str(v.get("id"))
+            if vid in seen_ids:
+                # Each claim is in one batch, so a second ruling means an auditor was run again on it.
+                if v.get("verdict") != ruled[vid][1]:
+                    conflicts.append(f"[{vid}] {ruled[vid][0]} rules {ruled[vid][1]!r} and {f} rules "
+                                     f"{v.get('verdict')!r}; a claim is audited once, so take it to the user")
+                continue
             seen_ids.add(vid)
+            ruled[vid] = (f, v.get("verdict"))
             audit.append({**{k: given[vid][k] for k in ("file", "line") if vid in given}, **v})
-    problems = [f"[{v.get('id')}] the auditor's file carries a resolution; pass that file unedited and put "
-                "resolutions in the --resolutions file" for v in audit if str(v.get("resolution") or "").strip()]
+    problems = stale_problems + conflicts + [
+        f"[{v.get('id')}] the auditor's file carries a resolution; pass that file unedited and put "
+        "resolutions in the --resolutions file" for v in audit if str(v.get("resolution") or "").strip()]
     resolved: dict[str, str] = {}
     for r in read_list(resolutions_file) if resolutions_file else []:
         extra = sorted(set(r) - {"id", "resolution"})
@@ -333,8 +402,8 @@ def check(repo: Path, base: str, verdicts_file: Path | list, resolutions_file: P
                              "resolution": resolved[cid]})
             continue
         problems.append(f"{c['file']}:{c['line']} [{cid}] has no verdict: {c['text'][:120]}. Next step: one "
-                        "follow-up auditor pass over the claims written after the audit (pass its file as a "
-                        "second verdicts file); after that, the user's ruling as 'accepted: <ruling>'")
+                        "follow-up auditor pass over the claims written after the audit (pass its file with "
+                        "--follow-up); after that, the user's ruling as 'accepted: <ruling>'")
     for cid, v in by_id.items():
         verdict, evidence = v.get("verdict"), str(v.get("evidence") or "").strip()
         resolution = str(v.get("resolution") or "").strip()
@@ -350,6 +419,14 @@ def check(repo: Path, base: str, verdicts_file: Path | list, resolutions_file: P
             if cid in current:
                 problems.append(f"{where} is marked downgraded but the line still reads the same: "
                                 f"{current[cid]['text'][:120]}")
+            elif cid in given and v.get("file") and isinstance(v.get("line"), int):
+                # A downgrade that adds a sentence but keeps the one that made the claim still makes it.
+                now = lines_of(repo, str(v["file"]), None) or []
+                line_now = now[v["line"] - 1] if 0 < v["line"] <= len(now) else ""
+                kept = [s for s in sentences(str(given[cid].get("text") or ""))
+                        if WORDS.search(s) and s in sentences(line_now)]
+                if kept:
+                    problems.append(f"{where} is marked downgraded but still says: {kept[0][:120]}")
         elif not re.match(r"(fixed|accepted):\s*\S", resolution):
             problems.append(f"{where} is {verdict} and unresolved: fix it and record 'fixed: <what changed>', "
                             "rewrite the line to say it is not done and record 'downgraded', or ask the user "
@@ -415,8 +492,10 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name)
         if name == "check":
             p.add_argument("verdicts", type=Path, nargs="+",
-                           help="the auditor's own JSON list of verdicts, unedited; a second file is the one "
-                                "follow-up pass over claims written after the audit")
+                           help=f"each auditor's own JSON list of verdicts, unedited: one per batch, at most "
+                                f"{MAX_AUDITORS}")
+            p.add_argument("--follow-up", type=Path, dest="follow_up",
+                           help="the one follow-up auditor's file, over claims written after the audit")
             p.add_argument("--resolutions", type=Path,
                            help="JSON list of {id, resolution} for the partial and false claims")
             p.add_argument("--claims", type=Path,
@@ -424,6 +503,10 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--unrecorded", metavar="'accepted: <ruling>'",
                            help="the user's ruling that lets a verdict file with no harness record stand; "
                                 "it is written into the report")
+        if name == "extract":
+            p.add_argument("--split", type=Path, metavar="DIR",
+                           help=f"also write the claims as batches, DIR/claims-1.json and on, one per auditor "
+                                f"({BATCH} to a batch, at most {MAX_AUDITORS} batches)")
         p.add_argument("--repo", type=Path, default=Path("."), help="repo root (default: the current folder)")
         if name != "pushed":
             p.add_argument("--base", help="commit to diff from (default: the last claims report, else the upstream)")
@@ -454,15 +537,24 @@ def main(argv: list[str] | None = None) -> int:
         ignored = tasks_ignored(repo)
         if args.cmd == "extract":
             claims = [c for c in extract(repo, base) if c["id"] not in covered]
+            if args.split and args.split.is_dir() and sorted(args.split.glob("claims-*.json")):
+                raise Usage(f"{args.split} already holds batch files; give an empty folder")
             print(json.dumps(claims, indent=1))
             print(f"claims: {len(claims)} claim(s) since {base[:12]}" + ("; nothing to audit." if not claims else "."),
                   file=sys.stderr)
+            if args.split:
+                args.split.mkdir(parents=True, exist_ok=True)
+                for n, batch in enumerate(batches(claims), 1):
+                    out = args.split / f"claims-{n}.json"
+                    out.write_bytes((json.dumps(batch, indent=1) + "\n").encode("utf-8"))
+                    print(f"claims: batch {n}: {len(batch)} claim(s) -> {out}", file=sys.stderr)
             if ignored:
                 print(unscanned, file=sys.stderr)
             return 3 if ignored else 0
-        problems, verdicts = check(repo, base, args.verdicts, args.resolutions, args.claims, covered)
+        problems, verdicts = check(repo, base, args.verdicts, args.resolutions, args.claims, covered, args.follow_up)
         note = ""
-        missing = unrecorded(args.verdicts)
+        audit_files = list(args.verdicts) + ([args.follow_up] if args.follow_up else [])
+        missing = unrecorded(audit_files)
         if args.unrecorded is not None:
             if not re.match(r"accepted:\s*\S", args.unrecorded):
                 raise Usage("--unrecorded takes the user's ruling as 'accepted: <their ruling>'")
@@ -474,7 +566,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             problems = missing + problems
         if not problems:
-            report = write_report(repo, base, verdicts, args.verdicts, note)
+            report = write_report(repo, base, verdicts, audit_files, note)
     except (Usage, OSError, subprocess.SubprocessError) as exc:
         print(f"claims: {exc}", file=sys.stderr)
         return 2

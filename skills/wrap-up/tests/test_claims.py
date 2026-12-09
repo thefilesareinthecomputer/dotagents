@@ -98,6 +98,7 @@ class Claims(unittest.TestCase):
         self.assertTrue(any("resolution(s) for nope" in p for p in problems), problems)
         # the auditor's file need not echo file and line: the extract output it was given supplies them
         claims.write_text(json.dumps(given))
+        os.utime(claims, (1, 1))                       # the extract came before the auditor wrote
         res.write_text(json.dumps([{"id": cid, "resolution": "downgraded"}]))
         self.write("tasks/todo.md", TODO + "- Store not built yet.\n")
         self.assertEqual(cl.check(self.root, self.base, audit, res, claims)[0], [])
@@ -301,6 +302,106 @@ class Claims(unittest.TestCase):
         self.assertEqual([c["text"] for c in cl.extract(self.root, base) if c["id"] not in covered],
                          ["- Index verified."])
 
+    def test_renumbering_a_list_makes_no_new_claim(self):
+        start = self.commit("tasks/todo.md", TODO + "1. Store built.\n2. Index verified.\n3. Docs done.\n")
+        self.write("tasks/todo.md", TODO + "1. Index verified.\n2. Docs done.\n")      # item 1 removed
+        self.assertEqual(cl.extract(self.root, start), [])
+        self.assertEqual(cl.claim_id("t.md", "3. Docs done."), cl.claim_id("t.md", "- Docs done."))
+        self.assertNotEqual(cl.claim_id("t.md", "- [ ] Docs done."), cl.claim_id("t.md", "- [x] Docs done."))
+
+    def test_an_edited_line_is_audited_on_the_sentences_it_changed(self):
+        old = "Status: the store is built. The index is verified. Docs are next."
+        start = self.commit("tasks/todo.md", TODO + old + "\n")
+        # one new sentence with a claim word: a claim, and the auditor is told which sentence is new
+        self.write("tasks/todo.md", TODO + old + " The cache is done.\n")
+        (c,) = cl.extract(self.root, start)
+        self.assertEqual(c["changed"], ["The cache is done."])
+        # a dropped clause leaves no new sentence: no claim
+        self.write("tasks/todo.md", TODO + "Status: the store is built. Docs are next.\n")
+        self.assertEqual(cl.extract(self.root, start), [])
+        # a new sentence without a claim word in a line that is not a status line: no claim
+        base2 = self.commit("tasks/todo.md", TODO + "- The store is built.\n")
+        self.write("tasks/todo.md", TODO + "- The store is built. Ask the user first.\n")
+        self.assertEqual(cl.extract(self.root, base2), [])
+        # a status line keeps being a claim on any new sentence, with that sentence named
+        self.write("tasks/todo.md", TODO + old.replace("Docs are next.", "Docs wait on the user.") + "\n")
+        (c,) = cl.extract(self.root, start)
+        self.assertEqual(c["changed"], ["Docs wait on the user."])
+
+    def test_a_sentence_removed_elsewhere_hides_no_new_claim(self):
+        # a finished item moved out of one file, and a new "Done." line written in another
+        start = self.commit("tasks/todo.md", TODO + "- Cache rework. Done.\n")
+        self.write("tasks/todo.md", TODO)
+        self.write("tasks/plan.md", "# Plan\n\n- Search index rebuilt for every repo. Done.\n")
+        (c,) = cl.extract(self.root, start)
+        self.assertEqual((c["file"], c.get("changed")), ("tasks/plan.md", None))
+        # the same in one file, in another hunk
+        start = self.commit("tasks/todo.md", TODO + "- Cache rework. Done.\n" + "\n" * 12 + "- Tail.\n")
+        self.write("tasks/todo.md", TODO + "\n" * 12 + "- Tail.\n- Search index rebuilt. Done.\n")
+        self.assertEqual([c["text"] for c in cl.extract(self.root, start)], ["- Search index rebuilt. Done."])
+
+    def test_a_downgrade_that_keeps_the_claim_sentence_is_refused(self):
+        self.write("tasks/todo.md", TODO + "- Store built.\n")
+        (c,) = cl.extract(self.root, self.base)
+        audit, res, listed = self.tmp / "audit.json", self.tmp / "res.json", self.tmp / "claims.json"
+        listed.write_text(json.dumps([c]))
+        os.utime(listed, (1, 1))
+        audit.write_text(json.dumps([{"id": c["id"], "verdict": "false", "evidence": "no store"}]))
+        res.write_text(json.dumps([{"id": c["id"], "resolution": "downgraded"}]))
+        self.write("tasks/todo.md", TODO + "- Store built. Index pending.\n")
+        problems = cl.check(self.root, self.base, audit, res, listed)[0]
+        self.assertTrue(any("still says: Store built." in p for p in problems), problems)
+        self.write("tasks/todo.md", TODO + "- Store not built yet.\n")
+        self.assertEqual(cl.check(self.root, self.base, audit, res, listed)[0], [])
+
+    def test_batches_cap_the_auditors_and_drop_no_claim(self):
+        for n, sizes in ((0, []), (1, [1]), (20, [20]), (45, [20, 20, 5]), (120, [20] * 6),
+                         (121, [21, 21, 21, 21, 21, 16]), (300, [50] * 6)):
+            with self.subTest(n=n):
+                got = cl.batches(list(range(n)))
+                self.assertEqual([len(b) for b in got], sizes)
+                self.assertEqual([c for b in got for c in b], list(range(n)))
+
+    def test_cli_extract_split_writes_one_file_per_batch(self):
+        self.write("tasks/todo.md", TODO + "".join(f"- Part {i} built.\n" for i in range(45)))
+        out = self.tmp / "split"
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cl.main(["extract", "--repo", str(self.root), "--base", self.base,
+                                      "--split", str(out)]), 0)
+        files = sorted(out.glob("claims-*.json"))
+        self.assertEqual([len(json.loads(f.read_text())) for f in files], [20, 20, 5])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cl.main(["extract", "--repo", str(self.root), "--base", self.base,
+                                      "--split", str(out)]), 2)       # a folder holding batches is refused
+
+    def test_a_rerun_auditor_and_an_old_verdict_file_are_refused(self):
+        self.write("tasks/todo.md", TODO + "- Store built.\n")
+        (a,) = cl.extract(self.root, self.base)
+        old, listed, again = self.tmp / "old.json", self.tmp / "claims.json", self.tmp / "again.json"
+        old.write_text(json.dumps([{"id": a["id"], "verdict": "confirmed", "evidence": "x"}]))
+        listed.write_text(json.dumps([a]))
+        os.utime(old, (1, 1))                          # written before this extract
+        problems = cl.check(self.root, self.base, old, claims_file=listed)[0]
+        self.assertIn("was written before", problems[0])
+        # two rulings on one claim: the earlier one does not silently win
+        first = self.tmp / "first.json"
+        first.write_text(json.dumps([{"id": a["id"], "verdict": "false", "evidence": "x"}]))
+        again.write_text(json.dumps([{"id": a["id"], "verdict": "confirmed", "evidence": "y"}]))
+        problems = cl.check(self.root, self.base, first, follow_up=again)[0]
+        self.assertTrue(any("a claim is audited once" in p for p in problems), problems)
+
+    def test_cli_follow_up_file_needs_its_own_record(self):
+        self.write("tasks/todo.md", TODO + "- Store built.\n- Index verified.\n")
+        a, b = cl.extract(self.root, self.base)
+        v = self.verdicts({"id": a["id"], "verdict": "confirmed", "evidence": "ran it"})
+        follow = self.tmp / "follow.json"
+        follow.write_text(json.dumps([{"id": b["id"], "verdict": "confirmed", "evidence": "ran it"}]))
+        code, out, _ = self.check_cli(v, "--follow-up", str(follow))
+        self.assertEqual(code, 1)
+        self.assertIn("follow.json", out)
+        self.harness_records(follow)
+        self.assertEqual(self.check_cli(v, "--follow-up", str(follow))[0], 0)
+
     def test_one_follow_up_pass_then_the_user(self):
         self.write("tasks/todo.md", TODO + "- Store built.\n- Index verified.\n")
         a, b = cl.extract(self.root, self.base)
@@ -308,10 +409,18 @@ class Claims(unittest.TestCase):
         first.write_text(json.dumps([{"id": a["id"], "verdict": "confirmed", "evidence": "x"}]))
         self.assertIn("one follow-up auditor pass", cl.check(self.root, self.base, first)[0][0])
         second.write_text(json.dumps([{"id": b["id"], "verdict": "not-a-claim", "evidence": "an instruction"}]))
-        self.assertEqual(cl.check(self.root, self.base, [first, second])[0], [])
+        self.assertEqual(cl.check(self.root, self.base, first, follow_up=second)[0], [])
         with self.assertRaises(cl.Usage) as ctx:
-            cl.check(self.root, self.base, [first, second, second])
-        self.assertIn("a third auditor pass is not run", str(ctx.exception))
+            cl.check(self.root, self.base, [first] * (cl.MAX_AUDITORS + 1))
+        self.assertIn(f"at most {cl.MAX_AUDITORS}", str(ctx.exception))
+        # with the extract given, a pass after the audit cannot ride in as an extra batch file
+        listed = self.tmp / "claims.json"
+        listed.write_text(json.dumps([a, b]))
+        os.utime(first), os.utime(second)
+        with self.assertRaises(cl.Usage) as ctx:
+            cl.check(self.root, self.base, [first, second], claims_file=listed)
+        self.assertIn("2 audit files given for 1 batch(es)", str(ctx.exception))
+        self.assertEqual(cl.check(self.root, self.base, first, claims_file=listed, follow_up=second)[0], [])
         # with no verdict at all, only the user's ruling settles the claim
         res.write_text(json.dumps([{"id": b["id"], "resolution": "accepted: the user keeps the line"}]))
         problems, verdicts = cl.check(self.root, self.base, first, res)

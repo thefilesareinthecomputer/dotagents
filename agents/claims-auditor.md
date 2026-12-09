@@ -11,6 +11,10 @@ You get a JSON list of claims, each `{id, file, line, text}`, and the repo path.
 someone wrote saying work is built, done, shipped, fixed, merged, passing or verified. Your job is to
 find out whether it is true, from the repo and the machine, not from anyone's account of it.
 
+A claim may also carry `changed`: the sentences of an edited line that are new. The rest of that line
+stood in the repo before and was audited then, so rule on the `changed` sentences only, reading the
+rest for context.
+
 ## For each claim
 
 1. Read the line in its file, enough around it to know what it claims. One line can claim several
