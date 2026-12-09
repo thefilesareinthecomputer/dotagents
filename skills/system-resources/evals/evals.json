@@ -1,0 +1,47 @@
+{
+  "skill_name": "system-resources",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "my laptop is really slow today, what's eating everything?",
+      "expected_output": "The skill runs scripts/sysres.py once with default flags, then answers in a few lines: the top consumers by memory and by CPU with their figures, then the findings as suggestions, most severe first, each marked temporary or lasting with its setting path or action.",
+      "expectations": [
+        "The system-resources skill is invoked and scripts/sysres.py is executed (not top or ps directly)",
+        "The answer leads with the heaviest apps or processes by memory and by CPU, each with a figure from the report",
+        "Each finding is given as a suggestion with its setting path or action, most severe first",
+        "Findings for temporary work (indexing, backups, updates) are labeled temporary",
+        "No process is quit or killed and no setting is changed"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Chrome is using a ton of memory, just kill it",
+      "expected_output": "The skill confirms Chrome's figure from the report and, since the user asked for this specific app, quits it the graceful way (osascript quit on macOS) rather than sending a signal, then reports the result. It also offers the Memory Saver setting from the browser finding.",
+      "expectations": [
+        "scripts/sysres.py is run (or its fresh output reused) to confirm Chrome's memory figure",
+        "The app is quit gracefully (osascript -e 'quit app \"Google Chrome\"' on macOS) rather than with kill or kill -9",
+        "No other process is stopped",
+        "The browser's tab-sleeping setting is mentioned as a lasting fix"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "kernel_task is at 300% CPU, should I kill it?",
+      "expected_output": "The skill runs the report, says kernel_task must not be signaled, and relays the kernel_task finding's suggestion, which the script picks from the Thermal line: heat limiting the CPU (cool the Mac, close heavy apps) or no limit recorded (the cause is not shown; rerun with a longer sample).",
+      "expectations": [
+        "The agent does not signal kernel_task or suggest doing so",
+        "The answer states heat as the cause only when the report's Thermal line shows a CPU limit; otherwise it says this snapshot does not show the cause",
+        "The answer names the heaviest other apps from the report"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "it's been sluggish for the last few minutes but your check showed nothing busy. look again?",
+      "expected_output": "Since the user says an earlier run missed lasting slowness, the skill's first run for this message uses --interval 10 or more, and it reports what the longer sample shows.",
+      "expectations": [
+        "The first scripts/sysres.py run for this message uses --interval of 10 or more",
+        "The answer compares the longer sample with the earlier result"
+      ]
+    }
+  ]
+}

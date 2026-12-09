@@ -13,10 +13,8 @@ The values are in `../standard.json`; this file gives the reason for each rule i
   `layout.md`. A publish copy holds no `tasks/`: working notes never go public.
 - **`layout.retired_names`** (warning) - `docs/kb/` became `kb/`, and a root `SPEC.md` becomes
   `docs/SPEC.md` when the repo is next worked on.
-- **`layout.readme_cli_section`** (warning) - a repo with a command-line surface has a README
-  section titled "How to drive this repo's CLI", directly after the intro, install and quick
-  start, so a person can operate the repo by hand beside the agent that usually runs it. A
-  command that install or setup needs also appears in those earlier sections. The surface is
+- **`layout.readme_cli_section`** (warning) - a repo with a command-line surface has the README
+  section in `../../../lib/standards/readme-rules.md` (R3.1 and R3.2 are what this rule checks). The surface is
   found from tracked files outside tests and fixtures: console scripts in `pyproject.toml`, a
   `bin` entry in `package.json`, a program under a root `bin/`, or a Python file under a
   `scripts/` folder (or named `cli.py` or `__main__.py`) that builds an argument parser. That

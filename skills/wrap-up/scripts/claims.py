@@ -55,6 +55,7 @@ were not scanned (said on stderr). Stdlib only, Python 3.9 or newer.
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -323,6 +324,27 @@ def batches(claims: list) -> list[list]:
     return [claims[i:i + size] for i in range(0, len(claims), size)]
 
 
+# How alike a rewritten line must stay to the audited one to be taken for it (difflib ratio).
+# A downgrade or fix edits a line's wording and keeps its subject; an unrelated line scores lower.
+REWRITE_MIN = 0.5
+
+
+def relocate(repo: Path, path: str, text: str, taken: set, old_line: int) -> int | None:
+    """The claim's old line number when the line there is still a rewrite of it, else None.
+
+    Only the old line is read, and only a line that still resembles the audited text counts:
+    a rewrite keeps its subject, an unrelated line that slid into that number does not. A
+    rewrite that moved because lines were added or removed above it is not searched for: every
+    search for "the same line elsewhere" let a reworded, unaudited claim pass as settled, so a
+    moved rewrite stays unsettled and is audited in the follow-up pass instead (fail closed).
+    """
+    now = lines_of(repo, path, None) or []
+    if (path, old_line) in taken or not 0 < old_line <= len(now):
+        return None
+    m = difflib.SequenceMatcher(None, text, now[old_line - 1][:400], autojunk=False)
+    return old_line if m.ratio() >= REWRITE_MIN else None
+
+
 def check(repo: Path, base: str, verdicts_file: Path | list, resolutions_file: Path | None = None,
           claims_file: Path | None = None, covered: frozenset = frozenset(),
           follow_up: Path | None = None) -> tuple[list[str], list[dict]]:
@@ -389,10 +411,26 @@ def check(repo: Path, base: str, verdicts_file: Path | list, resolutions_file: P
     verdicts = [{**v, "resolution": resolved.get(str(v.get("id")), "")} for v in audit]
     by_id = {str(v.get("id")): v for v in verdicts}
     # A line rewritten in place by a fix or a downgrade is a new claim with no verdict of its own; it is
-    # settled by the resolved verdict for the same file and line, so the auditor never runs twice.
-    rewritten = {(v.get("file"), v.get("line")) for v in verdicts
-                 if str(v.get("resolution") or "").strip() == "downgraded"
-                 or re.match(r"fixed:\s*\S", str(v.get("resolution") or ""))}
+    # settled by the resolved verdict it rewrote, so the auditor never runs twice. Only the verdict's
+    # own line counts, and only while it still resembles the audited text (relocate); a rewrite that
+    # moved is audited in the follow-up pass. Without the audited text, the verdict's line is used.
+    rewritten: set = set()
+    located: dict = {}
+    for v in verdicts:
+        res_text = str(v.get("resolution") or "")
+        if not (res_text.strip() == "downgraded" or re.match(r"fixed:\s*\S", res_text)):
+            continue
+        vid, vfile = str(v.get("id")), v.get("file")
+        if vid in current:
+            continue                                        # unchanged: the downgrade check below reports it
+        original = str(given.get(vid, {}).get("text") or "")
+        if original and vfile and isinstance(v.get("line"), int):
+            n = relocate(repo, str(vfile), original, rewritten, v["line"])
+        else:
+            n = v.get("line")
+        located[vid] = n                                    # None: removed or moved, so not read below
+        if n is not None:
+            rewritten.add((vfile, n))
     for cid, c in current.items():
         if cid in by_id or (c["file"], c["line"]) in rewritten:
             continue
@@ -419,10 +457,13 @@ def check(repo: Path, base: str, verdicts_file: Path | list, resolutions_file: P
             if cid in current:
                 problems.append(f"{where} is marked downgraded but the line still reads the same: "
                                 f"{current[cid]['text'][:120]}")
-            elif cid in given and v.get("file") and isinstance(v.get("line"), int):
+            elif cid in given and v.get("file") and isinstance(located.get(cid, v.get("line")), int):
                 # A downgrade that adds a sentence but keeps the one that made the claim still makes it.
+                # The line is read only where relocate found the rewrite; a removed or moved line
+                # (located None) is not read, since its old number may now hold unrelated text.
+                n = located.get(cid, v.get("line"))
                 now = lines_of(repo, str(v["file"]), None) or []
-                line_now = now[v["line"] - 1] if 0 < v["line"] <= len(now) else ""
+                line_now = now[n - 1] if 0 < n <= len(now) else ""
                 kept = [s for s in sentences(str(given[cid].get("text") or ""))
                         if WORDS.search(s) and s in sentences(line_now)]
                 if kept:

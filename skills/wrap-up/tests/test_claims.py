@@ -354,6 +354,60 @@ class Claims(unittest.TestCase):
         self.write("tasks/todo.md", TODO + "- Store not built yet.\n")
         self.assertEqual(cl.check(self.root, self.base, audit, res, listed)[0], [])
 
+    def test_only_a_rewrite_on_the_claims_own_line_is_settled(self):
+        self.write("tasks/todo.md", TODO + "- Store built and every suite passes on both pythons.\n")
+        (c,) = cl.extract(self.root, self.base)
+        audit, res, listed = self.tmp / "audit.json", self.tmp / "res.json", self.tmp / "claims.json"
+        listed.write_text(json.dumps([c]))
+        os.utime(listed, (1, 1))
+        audit.write_text(json.dumps([{"id": c["id"], "verdict": "partial", "evidence": "one python only"}]))
+        res.write_text(json.dumps([{"id": c["id"], "resolution": "downgraded"}]))
+        # rewritten in place: settled
+        self.write("tasks/todo.md", TODO + "- Store built; the suite passes on the newest python only.\n")
+        self.assertEqual(cl.check(self.root, self.base, audit, res, listed)[0], [])
+        # rewritten in place but keeping the claim sentence: refused
+        self.write("tasks/todo.md", TODO + "- Store built and every suite passes on both pythons. Docs next.\n")
+        problems = cl.check(self.root, self.base, audit, res, listed)[0]
+        self.assertTrue(any("still says: Store built and every suite passes on both pythons." in p
+                            for p in problems), problems)
+        # moved by lines added above: not searched for, so it fails closed and is audited
+        moved = "Two notes added above.\n\nAnother note.\n\n"
+        self.write("tasks/todo.md", TODO + moved + "- Store built; the suite passes on the newest python only.\n")
+        problems = cl.check(self.root, self.base, audit, res, listed)[0]
+        self.assertTrue(any("has no verdict: - Store built; the suite passes" in p for p in problems), problems)
+        # an unrelated claim that slid into the old line number is not taken for the rewrite
+        self.write("tasks/todo.md", TODO + "- Cache layer shipped.\n")
+        problems = cl.check(self.root, self.base, audit, res, listed)[0]
+        self.assertTrue(any("has no verdict: - Cache layer shipped." in p for p in problems), problems)
+
+    def test_a_look_alike_far_from_a_removed_claim_is_not_taken_for_its_rewrite(self):
+        # The false line is deleted (a valid downgrade) and a reworded, still-false line is written
+        # further down: it must reach the auditor, not pass as the settled rewrite.
+        tail = "".join(f"- Note {i}.\n" for i in range(12))
+        self.write("tasks/todo.md", TODO + "- The Linux suite passes on every supported runtime.\n" + tail)
+        (c,) = cl.extract(self.root, self.base)
+        audit, res, listed = self.tmp / "audit.json", self.tmp / "res.json", self.tmp / "claims.json"
+        listed.write_text(json.dumps([c]))
+        os.utime(listed, (1, 1))
+        audit.write_text(json.dumps([{"id": c["id"], "verdict": "false", "evidence": "never run on Linux"}]))
+        res.write_text(json.dumps([{"id": c["id"], "resolution": "downgraded"}]))
+        self.write("tasks/todo.md", TODO + tail + "- The Linux suite passes on every runtime, checked on CI.\n")
+        problems = cl.check(self.root, self.base, audit, res, listed)[0]
+        self.assertTrue(any("has no verdict: - The Linux suite passes on every runtime" in p for p in problems),
+                        problems)
+        # removed outright, with nothing resembling it left: settled, and no stale line is read
+        self.write("tasks/todo.md", TODO + tail)
+        self.assertEqual(cl.check(self.root, self.base, audit, res, listed)[0], [])
+        # the reviews' probes: deleted, a look-alike lower down with many lines added elsewhere, and
+        # a look-alike at the end of the file; each must still be audited
+        extra = "".join(f"- Added {i}.\n" for i in range(13))
+        for text in (TODO + tail + "- The Linux suite passes on every runtime, checked on CI.\n" + extra,
+                     TODO + tail + extra + "- The Linux suite passes on every runtime, checked on CI.\n"):
+            self.write("tasks/todo.md", text)
+            problems = cl.check(self.root, self.base, audit, res, listed)[0]
+            self.assertTrue(any("has no verdict: - The Linux suite passes on every runtime" in p for p in problems),
+                            problems)
+
     def test_batches_cap_the_auditors_and_drop_no_claim(self):
         for n, sizes in ((0, []), (1, [1]), (20, [20]), (45, [20, 20, 5]), (120, [20] * 6),
                          (121, [21, 21, 21, 21, 21, 16]), (300, [50] * 6)):

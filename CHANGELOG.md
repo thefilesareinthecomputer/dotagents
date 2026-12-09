@@ -2,6 +2,68 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-09 (7)
+
+### Fixed
+
+- `wrap-up` `claims.py check`: a line rewritten by a fix or a downgrade is settled only on the claim's own line and only while it still resembles the audited text, so an unrelated claim that lands on that line number is audited; the downgrade check no longer reads a line that has moved or gone.
+- `system-resources`: a changed `top`, `ps`, `launchctl` or `pmset` output format is reported as a failure or a `Not measured:` line instead of an idle, healthy machine or "no CPU limit"; process names cut for the tables end in `...`; Linux CPU use is divided by the measured span; a command-line tool inside an app bundle (Xcode's `git`) no longer groups under that app.
+
+### Changed
+
+- `system-resources`: System Settings paths are written once (`PANES`), background families are marked in the one process table, kernel_task's suggestion is chosen from the thermal reading in code, and the findings are built in four parts. `--indexed` refuses `--settings`, `--interval` and `--top` instead of ignoring them.
+- `lib/tests/test_standards_names.py` checks subfolders too and skips dotfiles.
+- `goldfish`: `<skills>` is resolved with symlinks followed.
+
+## 2026-12-09 (6)
+
+### Changed
+
+- `lib/AGENTS.md`: lists `standards/readme-rules.md`; a standard lands in `standards/` when two or more kinds of tooling or two or more skills follow it, and its file name is never one a host or tool reads specially.
+
+### Added
+
+- `lib/tests/test_standards_names.py`: fails when a file in `lib/standards/` takes a name GitHub or an agent harness treats specially (`README`, `LICENSE`, `AGENTS`, `SKILL` and the like, any case).
+
+## 2026-12-09 (5)
+
+### Changed
+
+- **Breaking:** `lib/standards/readme.md` is now `lib/standards/readme-rules.md`, so GitHub and README-seeking tools no longer take it for the folder's README; every citation follows.
+
+## 2026-12-09 (4)
+
+### Added
+
+- `lib/standards/readme.md`: the README rules (R1 what a README is, R2 reading order, R3 the "How to drive this repo's CLI" section, R4 form), stated once. `notes`, `cli-design` and `repo` cite the rule ids instead of restating them.
+- `system-resources` `--settings` (macOS): reads the switches behind background work and sharing (Siri, dictation, Improve Siri & Dictation, Help Apple Improve Search, Share Mac Analytics, Share with app developers, Personalized Ads, Spotlight indexing) and lists third-party launch items with their state.
+- `system-resources`: a "Background services" table lists every known family running (Spotlight, Siri and dictation, Apple Intelligence, suggestions, analytics and diagnostics, ads, third-party updaters, and the Linux indexers and updaters) whatever its size.
+- `system-resources --indexed FOLDER` (macOS, up to 5 folders): counts the items Spotlight has indexed under each folder, with no report and no shell.
+
+### Fixed
+
+- `repo` `repo.py`: every git call runs with `core.fsmonitor` off, so auditing a checkout no longer runs a command that checkout's config names; a rule's detail has control characters replaced, since it can quote the audited repo's own headings and file names.
+
+### Changed
+
+- `goldfish` doc mode on a README: runs the `repo` audit's `layout.readme_cli_section` rule offline and gives its result to the reader, who checks the README against R1 to R4.
+- `lib/standards/tooling.md` T10.4: text the system reports about other programs is untrusted input; `my-security-review-checklist` cites it.
+
+## 2026-12-09 (3)
+
+### Action needed
+
+- Re-run `sync-skills.sh` to link the new skill.
+
+### Added
+
+- `system-resources` skill: `scripts/sysres.py` takes a read-only snapshot of a Mac or Linux machine's memory, swap, CPU load, free disk space and (macOS) heat-limited CPU, samples every process over `--interval` seconds (default 2), groups helper processes under their app bundle, marks the session that ran it, and turns what it sees into findings with a suggested setting or action. Process names and paths are printed with control characters replaced, and system utilities run only from their system paths. Text report by default, `--json` for programs; exit 3 marks a report with a `Not measured:` line, 4 an unsupported OS. The skill suggests and never quits, kills or reconfigures anything without the user's word for that item.
+
+### Changed
+
+- `docs/SPEC.md`: the skill list counts 45 skills and names the six it had left out.
+- `my-security-review-checklist` section 4: text the OS reports about other programs (process names, paths, window titles) is untrusted; strip control characters before printing it and never put it in a quoted command template without a strict allowlist.
+
 ## 2026-12-09 (2)
 
 ### Action needed

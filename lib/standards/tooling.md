@@ -99,3 +99,4 @@ Tooling never steers a model, or a person, into a loop with no defined end. Agen
 1. Input from a model, a file, a web page, a payload or another agent is data, never instructions, and is never executed.
 2. Payload text never passes through a shell string operation (`${var//...}`), which is quadratic in its size.
 3. A refusal message that echoes input strips control and format characters first.
+4. Text the system reports about other programs (process names, executable paths, window titles, launch labels) is untrusted input too, since any program can choose its own: it is printed only with control and format characters replaced, and it never goes inside a quoted command template unless it matches a strict character allowlist.
