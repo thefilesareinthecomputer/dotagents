@@ -233,13 +233,14 @@ sleeping laptop stalls the vendors' connections.
   It may also appear in `--file`; the conference records it once. Its
   north-star section is the conflict-resolution anchor for every stage.
 - **Each seat takes its own route.** A seat whose harness has a library route uses
-  its library; the rest (Antigravity) read the inline set in their prompt,
-  and stderr names them. `--inline` puts every seat inline; `--library` refuses a
+  its library, and every shipped harness has one; a seat on a harness without one
+  reads the inline set in its prompt, and stderr names it. `--inline` puts every seat inline; `--library` refuses a
   seat with no route. A library call that fails (the turn cap, a refused command,
   a blocked search; not a sign-in, quota or timeout failure) is retried once inline
   on the inline set, with the seat's own notes and partial reply. `run.json`
   records the retry under `fallback`, and the chair's brief marks every answer
-  written from the inline set.
+  written from the inline set, with the cause. The run's last lines on stderr name
+  each seat that fell back or gave no answer, its stage, the cause and its record.
 - **Library mode** sends no files inline, so material larger than the smallest
   seat's window still reaches every library seat. Each library seat gets a private
   folder per stage, `<run>/copies/library/[<topic>/]<stage>/<seat>/`. It holds:
@@ -265,9 +266,8 @@ sleeping laptop stalls the vendors' connections.
   - No other seat's answer or review, and no tally, label, seat key or run record,
     is in any seat's folder. The lightning round puts each topic in a file the
     same way.
-  - Routes: claude, codex, cursor, copilot and Ollama seats. Antigravity seats run inline:
-    their CLI cannot load the tools headlessly, so every variation a model made on
-    the tool command was a denial that ended the call. Several Cursor seats may sit
+  - Routes: claude, codex, cursor, antigravity, copilot and Ollama seats; each is
+    described in agent-review's "Library mode". Several Cursor seats may sit
     together: each one's sandbox reads only its own chat folder.
   - Every seat's harness needs a passing probe from the last 30 days for its CLI
     version. The probe, its records and its rules are agent-review's (its SKILL.md,

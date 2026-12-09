@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -51,6 +53,15 @@ class Claims(unittest.TestCase):
         shutil.copytree(self.template, self.root)
         self.base = git(self.root, "rev-parse", "HEAD").strip()
         self.tmp = Path(tmp.name)
+        records = mock.patch.object(cl, "RECORDS", self.tmp / "state" / "agent-hooks" / "claims-auditor.log")
+        records.start()
+        self.addCleanup(records.stop)
+
+    def harness_records(self, f: Path) -> None:
+        """What the station's auditor_verdict_record.py hook writes when a claims auditor stops."""
+        cl.RECORDS.parent.mkdir(parents=True, exist_ok=True)
+        with cl.RECORDS.open("a") as fh:
+            fh.write(json.dumps({"file": str(f), "sha256": hashlib.sha256(f.read_bytes()).hexdigest()}) + "\n")
 
     def write(self, rel: str, text: str) -> None:
         p = self.root / rel
@@ -60,10 +71,12 @@ class Claims(unittest.TestCase):
     def texts(self) -> list[str]:
         return [c["text"] for c in cl.extract(self.root, self.base)]
 
-    def verdicts(self, *items: dict) -> Path:
+    def verdicts(self, *items: dict, recorded: bool = True) -> Path:
         """The auditor's file; any item's resolution goes to the session's own file, self.res."""
         f = self.tmp / "verdicts.json"
         f.write_text(json.dumps([{k: v for k, v in i.items() if k != "resolution"} for i in items]))
+        if recorded:
+            self.harness_records(f)
         res = [{"id": i["id"], "resolution": i["resolution"]} for i in items if "resolution" in i]
         self.res = self.tmp / "resolutions.json" if res else None
         if res:
@@ -316,9 +329,50 @@ class Claims(unittest.TestCase):
             cl.check(self.root, self.base, self.verdicts(), None, claims)
         self.assertIn("is not an unedited `extract` output", str(ctx.exception))
 
+    def check_cli(self, v: Path, *flags: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cl.main(["check", str(v), "--repo", str(self.root), "--base", self.base, *flags])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_verdict_file_the_harness_did_not_record_is_refused(self):
+        self.write("tasks/todo.md", TODO + "- Store built.\n")
+        cid = cl.extract(self.root, self.base)[0]["id"]
+        item = {"id": cid, "verdict": "confirmed", "evidence": "ran it"}
+        code, out, _ = self.check_cli(self.verdicts(item, recorded=False))
+        self.assertEqual(code, 1)
+        self.assertIn("has no record", out)
+        self.assertIn("--unrecorded 'accepted: <their ruling>'", out)
+        self.assertFalse((self.root / cl.REPORT).exists())
+        # recorded by the harness, then edited by the session: the record no longer matches
+        v = self.verdicts(item)
+        v.write_text(v.read_text().replace("ran it", "ran it twice"))
+        self.assertEqual(self.check_cli(v)[0], 1)
+        # a record log holding a cut-off line and another file's record still refuses this one
+        cl.RECORDS.write_text('{"sha256": "0000"}\n{"sha256": "ab')
+        self.assertEqual(self.check_cli(v)[0], 1)
+
+    def test_the_users_ruling_lets_an_unrecorded_file_stand_and_is_reported(self):
+        self.write("tasks/todo.md", TODO + "- Store built.\n")
+        cid = cl.extract(self.root, self.base)[0]["id"]
+        item = {"id": cid, "verdict": "confirmed", "evidence": "ran it"}
+        v = self.verdicts(item, recorded=False)
+        code, _, err = self.check_cli(v, "--unrecorded", "the user said fine")
+        self.assertEqual(code, 2)
+        self.assertIn("'accepted: <their ruling>'", err)
+        ruling = "accepted: the hook is\nnot seeded \x1b[31mon this station"       # one printable line reaches the report
+        self.assertEqual(self.check_cli(v, "--unrecorded", ruling)[0], 0)
+        self.assertIn("1 file(s) with no harness record; accepted: the hook is not seeded [31mon this station).",
+                      (self.root / cl.REPORT).read_text())
+        code, _, err = self.check_cli(self.verdicts(item), "--unrecorded", "accepted: not needed")
+        self.assertEqual(code, 2)
+        self.assertIn("drop the flag", err)
+
     def test_cli_extract_and_usage_errors(self):
         script = str(SKILL / "scripts" / "claims.py")
-        run = lambda *a: subprocess.run([sys.executable, script, *a], capture_output=True, text=True, timeout=30)
+        env = dict(os.environ, XDG_STATE_HOME=str(self.tmp / "state"))
+        run = lambda *a: subprocess.run([sys.executable, script, *a], capture_output=True, text=True, timeout=30,
+                                        env=env)
         self.write("tasks/todo.md", TODO + "- A done.\n")
         p = run("extract", "--repo", str(self.root), "--base", self.base)
         self.assertEqual(p.returncode, 0)

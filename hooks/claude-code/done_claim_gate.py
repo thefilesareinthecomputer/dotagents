@@ -9,7 +9,10 @@ Inputs, from the harness's Stop and SubagentStop payload:
 - `last_assistant_message`: the reply being sent (the transcript may not hold it yet, so it is
   never read from there).
 - `background_tasks` (Stop only): jobs still in flight, each with `id`, `type`, `status` and
-  `description`. Long-lived watchers (monitors and the like) are not jobs and are skipped. A
+  `description`. Long-lived watchers (monitors and the like) are not jobs and are skipped. The list
+  also holds jobs a subagent launched; only a job whose id appears in this session's own transcript
+  is this session's to account for. The others do not hold the reply: when it claims completion
+  they are logged and named to the user in a systemMessage, since no other check reads them. A
   SubagentStop payload carries the whole session's list, the subagent itself included, so it is not
   read there.
 - `transcript_path` (Stop) or `agent_transcript_path` (SubagentStop): read for the completion notices
@@ -21,17 +24,19 @@ Inputs, from the harness's Stop and SubagentStop payload:
 Rule:
 1. A finished job is open when it failed (status failed, or a nonzero exit code) and no reply since its
    notice states its exit (`exit 4`, `exit code 4`, `exited with code 4`; `failed` when the notice has
-   no code). An in-flight job is open unless this reply, or any reply after its launch (the first
-   row naming its id), says running, in progress, in the background, started, launched or waiting.
-   The statement is not tied to a job by name: any reply saying `exit 4` clears every job that exited
-   4, and a killed or stopped job is not treated as failed. Both are known gaps, kept for simplicity.
-2. The reply claims completion when its text outside code contains done, complete, completed,
-   finished, clean, passed, verified, fixed or ready.
+   no code). An in-flight job is open unless this reply says running, in progress, in the background,
+   started, launched or waiting; an earlier reply does not clear it, because the person reading a
+   completion claim reads that reply. The statement is not tied to a job by name: any reply saying
+   `exit 4` clears every job that exited 4, and a killed or stopped job is not treated as failed.
+   Both are known gaps, kept for simplicity.
+2. The reply claims completion when its text outside code contains one of the CLAIM words below
+   (done, completed, passed, verified, fixed, built, shipped, seeded, works, live and the like).
 3. A completion claim with any open job blocks (exit 2) with a reason naming each job.
 4. With `stop_hook_active` true it never blocks: the reply goes out, and a systemMessage tells the
    user which jobs the claim did not account for.
 5. Every decision that involves an open job is appended to `agent-hooks/done-claim-gate.log` under
-   the state folder, so false blocks can be counted. Reply text is never logged.
+   the state folder, so false blocks can be counted. Reply text is never logged. Past 1 MiB the log
+   is cut to its last 2000 lines.
 6. An error of its own blocks once (the agent is told to state each job's real result), and on the
    second stop it lets the reply through with a systemMessage. Nothing passes silently.
 
@@ -51,13 +56,15 @@ HOOK = "done_claim_gate.py"
 LOG = (Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
        / "agent-hooks" / "done-claim-gate.log")
 
-CLAIM = re.compile(r"\b(done|complete|completed|finished|clean|passed|verified|fixed|ready)\b", re.I)
+CLAIM = re.compile(r"\b(done|complete|completed|finished|clean|passed|passes|verified|fixed|ready|built|shipped|"
+                   r"merged|implemented|seeded|works|working|live|succeeded)\b", re.I)
 CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`", re.S)
 IN_FLIGHT_WORDS = re.compile(r"\b(running|in progress|in the background|started|launched|waiting)\b", re.I)
 FAILED_WORD = re.compile(r"\bfail(?:ed|s|ure)?\b", re.I)
 NOTICE = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
 WATCHER = re.compile(r"monitor|auto_mode_scan|dream|teammate|remote_agent", re.I)
 FINISHED = {"completed", "failed", "killed", "stopped", "cancelled", "canceled"}
+LOG_MAX_BYTES, LOG_KEEP_LINES = 1 << 20, 2000
 
 
 def exit_pattern(code: str) -> re.Pattern:
@@ -102,12 +109,11 @@ class Job:
 def failed_jobs(transcript: Path, sidechain_ok: bool,
                 running: tuple[str, ...] = ()) -> tuple[list[Job], int, set[str]]:
     """Failed jobs whose exit no later reply states; the count of unreadable rows that could have
-    mattered (a corrupt last line is a write in progress and is not counted); and the running jobs an
-    earlier reply already said were running. A running job's launch is the first row naming its id."""
+    mattered (a corrupt last line is a write in progress and is not counted); and the running jobs
+    this transcript names, which are the ones launched here."""
     jobs: list[Job] = []
     seen: set[str] = set()
     launched: set[str] = set()
-    stated: set[str] = set()
     corrupt = 0
     pending = False
     with transcript.open(encoding="utf-8", errors="replace") as fh:
@@ -117,7 +123,7 @@ def failed_jobs(transcript: Path, sidechain_ok: bool,
                 pending = False
             launched.update(r for r in running if r and r in line)
             notice = "<task-notification>" in line and ('"user"' in line or '"attachment"' in line)
-            reply = bool(jobs or launched - stated) and '"assistant"' in line
+            reply = bool(jobs) and '"assistant"' in line
             if not (notice or reply):
                 continue
             try:
@@ -149,9 +155,7 @@ def failed_jobs(transcript: Path, sidechain_ok: bool,
             elif kind == "assistant":
                 text = text_of(row)
                 jobs = [j for j in jobs if not j.stated_in(text)]
-                if IN_FLIGHT_WORDS.search(text):
-                    stated |= launched
-    return jobs, corrupt, stated
+    return jobs, corrupt, launched
 
 
 def running_jobs(tasks: object) -> list[Job]:
@@ -172,6 +176,11 @@ def running_jobs(tasks: object) -> list[Job]:
 def log(event: str, decision: str, jobs: list[Job], **extra) -> None:
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)
+        if LOG.is_file() and LOG.stat().st_size > LOG_MAX_BYTES:
+            kept = LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-LOG_KEEP_LINES:]
+            part = LOG.with_name(f"{LOG.name}.{os.getpid()}.part")       # swapped in whole, so a parallel
+            part.write_text("\n".join(kept) + "\n", encoding="utf-8")    # session never reads a half-cut log
+            os.replace(part, LOG)
         with LOG.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "event": event, "decision": decision,
                                  "jobs": [j.record() for j in jobs], **extra}) + "\n")
@@ -189,14 +198,19 @@ def main(payload: dict) -> int:
     claim = CLAIM.search(CODE.sub(" ", reply))
 
     corrupt = 0
+    elsewhere: list[Job] = []
     if event == "Stop":
         running = running_jobs(payload.get("background_tasks"))
         path = payload.get("transcript_path")
         if not path:
             raise ValueError("the payload names no transcript_path, so finished jobs cannot be checked")
-        failed, corrupt, stated = failed_jobs(Path(path), sidechain_ok=False,     # a missing transcript raises
-                                              running=tuple(j.ident for j in running))
-        jobs = [j for j in running if j.ident not in stated] + failed
+        failed, corrupt, launched = failed_jobs(Path(path), sidechain_ok=False,   # a missing transcript raises
+                                                running=tuple(j.ident for j in running))
+        # A job with no id cannot be placed, so it counts as this session's.
+        elsewhere = [j for j in running if j.ident and j.ident not in launched]
+        if elsewhere and claim:
+            log(event, "skip-launched-elsewhere", elsewhere)
+        jobs = [j for j in running if j not in elsewhere] + failed
     else:
         # A subagent's payload lists the whole session's jobs, the subagent itself included, so only
         # the jobs in its own transcript are its own. No transcript on disk means it recorded none.
@@ -205,23 +219,29 @@ def main(payload: dict) -> int:
         if path and Path(path).is_file():
             jobs, corrupt, _ = failed_jobs(Path(path), sidechain_ok=True)
         else:
-            log(event, "no-agent-transcript", [], has_path=bool(path))
+            log(event, "no-agent-transcript", [], has_path=bool(path),
+                agent_type=str(payload.get("agent_type") or "")[:60])
     damaged = (f" The transcript has {corrupt} unreadable row(s), so a job notice may have been missed; "
                "tell the user the transcript looks damaged.") if corrupt else ""
+    # A subagent's running job holds no reply, so the user is told about it: nothing else checks it.
+    unheld = [j for j in elsewhere if not j.stated_in(reply)] if claim else []
+    others = (f" This reply says '{claim.group(1)}' while a job a subagent launched has not finished, and the "
+              f"reply was not held for it: {'; '.join(j.describe() for j in unheld)}. Check it before relying "
+              "on the claim.") if unheld else ""
 
     open_jobs = [j for j in jobs if not j.stated_in(reply)]
     if not claim or not open_jobs:
         if open_jobs:
             log(event, "pass-no-claim", open_jobs)
-        if damaged:
-            print(json.dumps({"systemMessage": f"{HOOK}:{damaged}"}))
+        if damaged or others:
+            print(json.dumps({"systemMessage": f"{HOOK}:{others}{damaged}"}))
         return 0
 
     listing = "; ".join(j.describe() for j in open_jobs)
     if payload.get("stop_hook_active"):
         log(event, "pass-after-block", open_jobs, word=claim.group(1).lower())
         print(json.dumps({"systemMessage": f"{HOOK}: this reply says '{claim.group(1)}' but does not account for: "
-                                           f"{listing}. Check those jobs before relying on the claim.{damaged}"}))
+                                           f"{listing}. Check those jobs before relying on the claim.{others}{damaged}"}))
         return 0
     log(event, "block", open_jobs, word=claim.group(1).lower())
     print(f"{HOOK}: this reply says '{claim.group(1)}', but these session jobs did not succeed or have not "

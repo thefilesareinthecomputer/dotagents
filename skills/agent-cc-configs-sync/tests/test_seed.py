@@ -771,6 +771,57 @@ class TablesAgreeWithSpecs(unittest.TestCase):
                     self.assertIn(name.casefold(), table, f"{h}: {name} not in the spec's Seeding table")
                     self.assertEqual(table[name.casefold()], row["shape"], f"{h}: {name} shape differs")
 
+    def table_cells(self, harness):
+        """element -> (shape cell, notes cell) for the harness's Seeding table."""
+        text = next((REPO / "specs" / harness).glob("SPEC-*.md")).read_text()
+        m = re.search(r"^#{2,3} Seeding\n(.*?)(?=^#{2,3} |\Z)", text, re.S | re.M)
+        out = {}
+        for line in (m.group(1).splitlines() if m else []):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) >= 4 and cells[0] not in ("Element", "---"):
+                out[cells[0]] = (cells[1], cells[3])
+        return out
+
+    @staticmethod
+    def named_keys(notes):
+        """Keys a Notes cell names as `key = value` or `key: value` code spans."""
+        return {m.group(1) for m in re.finditer(r"`([A-Za-z_][\w.]*)\s*(?:=|:)\s[^`]*`", notes)}
+
+    # Known gaps; D3 of the seed review spec closes them. A new gap fails the test,
+    # and a closed gap must have its line removed here.
+    KNOWN_GAPS = {
+        "codex: table row 'Rules' (`NATIVE`) has no seed.json row",
+        "codex: table row 'Permissions' (`FRAGMENT`) has no seed.json row",
+        "cursor: table row 'Subagents' (`LINK`) has no seed.json row",
+        "cursor: table row 'Rules' (`NATIVE`) has no seed.json row",
+        "cursor: table row 'Permissions, global' (`FRAGMENT`) has no seed.json row",
+        "cursor: table row 'Permissions, project' (`COPY`) has no seed.json row",
+        "cursor: table row 'Hooks' (`COPY`) has no seed.json row",
+        "copilot: table row 'Rules, project' (`POINTER`) has no seed.json row",
+    }
+
+    def test_each_table_row_is_seeded_or_marked(self):
+        """The reverse of test_each_row_matches: every Seeding-table row is seeded in
+        seed.json, is N/A, or is marked pending; a row naming keys names the seed's set."""
+        gaps = []
+        for h in [r.harness for r in seed.harness_probe.ROWS]:
+            if not (REPO / "specs" / h / "seed.json").is_file():
+                continue
+            seeded = {}
+            for row in seed.load_table(REPO, h):
+                for name in [row["element"], *row.get("also", [])]:
+                    seeded[name.casefold()] = row
+            for element, (shape, notes) in self.table_cells(h).items():
+                row = seeded.get(element.casefold())
+                if row is None:
+                    if "N/A" not in shape and "pending" not in shape:
+                        gaps.append(f"{h}: table row '{element}' ({shape}) has no seed.json row")
+                    continue
+                named = self.named_keys(notes)
+                if named and "N/A" not in shape and set(row.get("keys", {})) != named:
+                    gaps.append(f"{h}: '{element}' table keys {sorted(named)} != seed keys {sorted(row.get('keys', {}))}")
+        self.assertEqual(set(gaps), self.KNOWN_GAPS, "\n" + "\n".join(gaps))
+
 
 if __name__ == "__main__":
     unittest.main()

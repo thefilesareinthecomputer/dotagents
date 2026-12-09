@@ -13,6 +13,17 @@ The values are in `../standard.json`; this file gives the reason for each rule i
   `layout.md`. A publish copy holds no `tasks/`: working notes never go public.
 - **`layout.retired_names`** (warning) - `docs/kb/` became `kb/`, and a root `SPEC.md` becomes
   `docs/SPEC.md` when the repo is next worked on.
+- **`layout.readme_cli_section`** (warning) - a repo with a command-line surface has a README
+  section titled "How to drive this repo's CLI", directly after the intro, install and quick
+  start, so a person can operate the repo by hand beside the agent that usually runs it. A
+  command that install or setup needs also appears in those earlier sections. The surface is
+  found from tracked files outside tests and fixtures: console scripts in `pyproject.toml`, a
+  `bin` entry in `package.json`, a program under a root `bin/`, or a Python file under a
+  `scripts/` folder (or named `cli.py` or `__main__.py`) that builds an argument parser. That
+  search is a heuristic, which is why the rule warns. `baseline` does not write the section:
+  what a person runs by hand is the repo's own knowledge. The headings allowed before the
+  section, at its own heading level, are the `may_precede` list in `standard.json`, matched as
+  substrings, and the title is matched without regard to case or apostrophe style.
 
 ## Ignore rules
 
@@ -67,7 +78,9 @@ The values are in `../standard.json`; this file gives the reason for each rule i
   advisories, finds no known vulnerable dependency. It runs only where local-security's
   dependency lane covers the repo: add the repo's folder to `[deps] roots` in
   local-security's config, then run `local-security signatures update` to fetch the databases
-  (that fetch is the user's call, since it adds a download). Otherwise the rule is unchecked.
+  (that fetch is the user's call, since it adds a download). Only exit 1 of `scan deps` is a
+  finding and only exit 0 is clean; any other exit (not covered, no lockfile, stale databases, a
+  timeout, an interrupt) leaves the rule unchecked, with the exit code and local-security's reason.
 - **`content.sanitize`** - the station's sanitize gate, at its review tier, over every tracked
   file. A finding warns rather than drifts, because test fixtures hold secret and identifier
   shapes on purpose; read each before calling it a leak.

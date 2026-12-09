@@ -57,7 +57,7 @@ if [ "$resolved" = "$here" ]; then
   exit 0
 fi
 if [ -n "$current" ] && [ "${1:-}" != "--force" ]; then
-  echo "refusing to replace an existing global hooks path; rerun with --force to replace it" >&2
+  echo "refusing to replace an existing global hooks path; ask the user to rerun it with --force from their own terminal to replace it" >&2
   exit 1
 fi
 if [ ! -x "$here/dispatch" ] || [ ! -L "$here/pre-commit" ]; then

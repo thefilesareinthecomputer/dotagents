@@ -3,7 +3,8 @@
 one is verified, fixed or rewritten.
 
   claims.py extract [--repo PATH] [--base REV]          the claims, as JSON on stdout
-  claims.py check VERDICTS.json [--repo PATH] [--base REV]
+  claims.py check VERDICTS.json [VERDICTS2.json] [--repo PATH] [--base REV] [--resolutions FILE] [--claims FILE]
+                  [--unrecorded 'accepted: <ruling>']   (more than one verdicts file may be given)
   claims.py pushed [--repo PATH] < pre-push lines       the git pre-push check (hooks/dispatch runs it)
 
 `pushed` reads git's pre-push lines (`<local ref> <local sha> <remote ref> <remote sha>`) and, for each
@@ -27,7 +28,7 @@ The base is --base, else the commit that recorded the last claims report (tasks/
 else where HEAD meets its upstream. So every claim is audited once, whether or not it was pushed.
 
 VERDICTS.json is the auditor's own file, passed unedited: a list of {"id", "file", "line", "verdict":
-"confirmed"|"partial"|"false", "evidence"}. What the session did about a partial or false claim goes
+"confirmed"|"partial"|"false"|"not-a-claim", "evidence"}. What the session did about a partial or false claim goes
 in a second file, `--resolutions`: a list of {"id", "resolution"}, the resolution being "fixed: <what
 changed>", "downgraded" (the line was rewritten to say it is not done) or "accepted: <the user's
 ruling>" (asked in wrap-up's one question). A resolution inside the auditor's file, or a verdict or
@@ -35,7 +36,10 @@ evidence inside the resolutions file, fails the check. `check` re-extracts the c
 claim has no verdict, a verdict has no evidence, a partial or false claim is unresolved, or a
 downgraded claim's line still reads the same. A line rewritten in place by a fix or a downgrade needs
 no second verdict: the resolved verdict's file and line cover it (`--claims`, the extract output the
-auditor was given, fills them in when the auditor's file does not echo them). On a pass it writes
+auditor was given, fills them in when the auditor's file does not echo them). `check` also refuses an
+auditor's file whose sha256 the station's auditor_verdict_record.py hook did not record when the
+auditor stopped (RECORDS below), unless `--unrecorded 'accepted: <the user's ruling>'` is passed; the
+ruling goes into the report. On a pass it writes
 tasks/reviews/claims-latest.md (evidence cut to 300 characters, and the sha256 of the auditor's file)
 and prints its path.
 
@@ -51,6 +55,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -71,6 +76,10 @@ HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 VERDICTS = {"confirmed", "partial", "false", "not-a-claim"}   # not-a-claim: the auditor's ruling that a line
                                                               # the word rules picked up states no checkable status
 REPORT = "tasks/reviews/claims-latest.md"
+# Written by the station's auditor_verdict_record.py hook when a claims-auditor subagent stops: one JSON
+# line per verdict file, with its sha256. It is the one record of an audit the session did not write.
+RECORDS = (Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+           / "agent-hooks" / "claims-auditor.log")
 EVIDENCE_CAP = 300
 
 
@@ -348,7 +357,35 @@ def check(repo: Path, base: str, verdicts_file: Path | list, resolutions_file: P
     return problems, verdicts
 
 
-def write_report(repo: Path, base: str, verdicts: list[dict], audit_files: list) -> Path:
+def unrecorded(files: list) -> list[str]:
+    """One problem per auditor file whose sha256 the harness did not record when a claims auditor
+    stopped: the file was edited afterwards, was not written by an auditor, or the station's hook is
+    not seeded. A record log that cannot be read raises, which refuses the check."""
+    known: set = set()
+    try:
+        lines = RECORDS.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        lines = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue                    # a cut-off line records nothing
+        if isinstance(row, dict):
+            known.add(row.get("sha256"))
+    out = []
+    for f in files:
+        digest = hashlib.sha256(Path(f).read_bytes()).hexdigest()
+        if digest not in known:
+            out.append(f"{f} (sha256 {digest[:16]}) has no record in {RECORDS} that a claims auditor left it "
+                       "as it is. Next step: pass the auditor's file unedited; where the file is unedited, seed "
+                       "the station's hooks (`seed_hooks.py apply --harness claude-code` wires "
+                       "auditor_verdict_record.py) and run the auditor once more over the same claims; where no "
+                       "auditor can run, ask the user and pass --unrecorded 'accepted: <their ruling>'")
+    return out
+
+
+def write_report(repo: Path, base: str, verdicts: list[dict], audit_files: list, note: str = "") -> Path:
     """The report, which also marks where the next audit starts: the commit this check ran at (HEAD)
     and the ids of every claim settled now that is not committed yet (`report_mark` reads both back)."""
     head = git(repo, "rev-parse", "HEAD").strip()
@@ -359,15 +396,19 @@ def write_report(repo: Path, base: str, verdicts: list[dict], audit_files: list)
     verdicts = [{**v, "evidence": str(v.get("evidence") or "")[:EVIDENCE_CAP]} for v in verdicts]
     rows = "\n".join(f"| {v.get('id')} | {v.get('verdict')} | {str(v.get('resolution') or '').replace('|', '/')} |"
                      for v in verdicts)
-    out.write_text(f"# Claims audit {time.strftime('%Y-%m-%d')}\n\nStation: all\n\nBase {base[:12]}, HEAD {head}. "
-                   f"{len(verdicts)} claim(s). Auditor's file sha256 {digest}.\n\n"
-                   f"Covered claim ids: {settled}\n\n"
-                   f"| id | verdict | resolution |\n|----|---------|------------|\n"
-                   f"{rows}\n\n```json\n{json.dumps(verdicts, indent=1)}\n```\n", encoding="utf-8")
+    text = (f"# Claims audit {time.strftime('%Y-%m-%d')}\n\nStation: all\n\nBase {base[:12]}, HEAD {head}. "
+            f"{len(verdicts)} claim(s). Auditor's file sha256 {digest}{note}.\n\n"
+            f"Covered claim ids: {settled}\n\n"
+            f"| id | verdict | resolution |\n|----|---------|------------|\n"
+            f"{rows}\n\n```json\n{json.dumps(verdicts, indent=1)}\n```\n")
+    out.write_bytes(text.encode("utf-8"))       # bytes, so the line endings are the same on every OS
     return out
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description="List a session's status claims, and gate the close on their audit.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("extract", "check", "pushed"):
@@ -380,6 +421,9 @@ def main(argv: list[str] | None = None) -> int:
                            help="JSON list of {id, resolution} for the partial and false claims")
             p.add_argument("--claims", type=Path,
                            help="the extract output the auditor was given, for each verdict's file and line")
+            p.add_argument("--unrecorded", metavar="'accepted: <ruling>'",
+                           help="the user's ruling that lets a verdict file with no harness record stand; "
+                                "it is written into the report")
         p.add_argument("--repo", type=Path, default=Path("."), help="repo root (default: the current folder)")
         if name != "pushed":
             p.add_argument("--base", help="commit to diff from (default: the last claims report, else the upstream)")
@@ -417,8 +461,20 @@ def main(argv: list[str] | None = None) -> int:
                 print(unscanned, file=sys.stderr)
             return 3 if ignored else 0
         problems, verdicts = check(repo, base, args.verdicts, args.resolutions, args.claims, covered)
+        note = ""
+        missing = unrecorded(args.verdicts)
+        if args.unrecorded is not None:
+            if not re.match(r"accepted:\s*\S", args.unrecorded):
+                raise Usage("--unrecorded takes the user's ruling as 'accepted: <their ruling>'")
+            if not missing:
+                raise Usage("--unrecorded was given, but every verdict file has a harness record; drop the flag")
+            # one printable line, since the report is committed and this text comes from the command line
+            ruling = "".join(ch for ch in " ".join(args.unrecorded.split()) if ch.isprintable())[:300]
+            note = f" ({len(missing)} file(s) with no harness record; {ruling})"
+        else:
+            problems = missing + problems
         if not problems:
-            report = write_report(repo, base, verdicts, args.verdicts)
+            report = write_report(repo, base, verdicts, args.verdicts, note)
     except (Usage, OSError, subprocess.SubprocessError) as exc:
         print(f"claims: {exc}", file=sys.stderr)
         return 2

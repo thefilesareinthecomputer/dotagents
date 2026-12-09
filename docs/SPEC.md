@@ -224,6 +224,50 @@ stays rejected as over-scaled,
 and an MCP wrapper waits until the CLI surface settles. The full design and the
 dropped-with-reasons list are in the archived vault-kg spec in the repo's working notes.
 
+## `code-kg` scope
+
+`skills/code-kg/` is one stdlib script that keeps, in one SQLite file per repo, file-to-file edges (imports and the other link kinds), symbol edges in `symbol_edges` (call, ref, import, decorated-by, extends, depends-on) and data edges in `data_edges` (reads and writes of globals, tables, files, environment variables and config keys).
+A symbol-edge row has the status resolved, weak, ambiguous, external or unresolved, and only a resolved row names a target; weak and ambiguous rows list candidates instead of guessing one.
+Provenance labels: rows read from the source are `extracted`, rows that `flow` chains through calls or that `--include-inferred` joins from recorded relations are `inferred`, and what a traced run saw is held in separate run-keyed tables and reported as `observed`.
+Python is read with `ast`; bash, SQL, JavaScript, TypeScript, HTML, CSS, Dockerfile, compose, CI workflow, package.json, Makefile and Terraform go through stdlib scanners, with no tree-sitter or other parser dependency.
+Observed edges are opt-in: `coverage <repo> run --yes --calls` runs the repo's own tests with a stdlib tracer on `PYTHONPATH`, and refuses to run without `--yes`.
+`observed <symbol>` marks each static edge observed, `caller_never_ran`, `line_never_ran` or `line_ran_not_called`, and only the last counts against an edge, and only for that run's inputs.
+An observed run can therefore add evidence of use and never remove it, and a run that executed little code proves little.
+Static reading cannot see `getattr`, registries or dispatch through overrides, so a symbol with no resolved use is reported as having none, never as dead.
+
+## `kg` engines: local config and cross-graph joins
+
+Each engine keeps its config in `.kg/` at the root it indexes, beside its database: `code-kg-config.json` for a repo and `markdown-kg-config.json` for a notes folder, with a legacy folder read in place until `migrate` moves it.
+The folder's `.gitignore` keeps `*.db*` and `kg.local.json` out of git and lets the configs in.
+A workspace config in the workspace root's `.kg/` (`kg.json` committed, `kg.local.json` ignored and winning key by key) names extra lanes, excluded lanes and test-file patterns.
+Config is untrusted input because it sits in the tree being indexed: path patterns go through a linear-time glob matcher, and a config string that reaches a terminal must be one printable line.
+The engines read each other through the other's CLI, never its database: `run_sibling` in `lib/kg_core.py` runs `<command> <subcommand> --json [flags] -- <args>` with no shell and a 120 second timeout, and the other engine refreshes its own database first when its tree changed.
+Finding the other graph tests that its database file exists and skips a symlinked store; the few direct reads are all read-only: `kg`'s check of whether the code graph indexed a file, `kg graphs` reading each lane's stored ingest time (`stored_ingested_at`), and `Store.recorded_manifest`.
+A missing sibling is reported in one line and the command still answers from its own graph.
+The `kg` skill is the front door over both: it finds the lanes, searches them together into one lane-labeled list, outlines a file, reads a hit by id and follows links and backlinks, and it reads without writing.
+
+## `nuke` (emergency stop)
+
+`skills/nuke/` is a standalone CLI that stops every AI process on the machine (agent CLIs, desktop apps, local model servers and runners, and their children) from a plain terminal, and the `/nuke` skill runs it from a session with model invocation off.
+`scripts/catalog.json` defines what counts as an AI process, `make_fallback.py` generates `fallback.tsv` and the Windows program list in `nuke.cmd` from it, and the installer (when a Python is available to check it) and a test refuse a stale copy.
+The launcher `scripts/nuke` is POSIX sh, calls most system tools by absolute path (`readlink` and the `--help` text's `cat` are called by name), finds a Python 3.9 or newer that passes a 5 second probe, and runs `nuke.py` in isolated mode.
+The shell stop runs in its place when no Python passes, when `nuke.py` or `catalog.json` differs from the install manifest, when `nuke.py` exits with a code other than 0, 1, 2, 3 or 130, or with `--fallback`; it matches by name and says it does not watch children, connections, file writes or persistence.
+After a Python stop the launcher scans again in sh and turns exit 0 or 3 into 1 when a catalog process is still running or the scan could not run.
+On Windows `nuke.cmd` runs `nuke.ps1`, and when PowerShell cannot start it ends the listed programs with `taskkill` and exits 1 because it cannot check the result.
+nuke runs as the invoking user, never uses `sudo`, has no network code and never writes or deletes a file; exit codes are 0 stopped, 1 survivor or unchecked, 2 usage, 3 stopped with flagged activity, 4 normal path unavailable.
+The install is described in ADR 0004.
+
+## Test runner and seed drift
+
+`tests/run_all.py` runs every suite: each folder named `tests` at any depth that is not inside another suite's `tests` folder, plus each `test-*.sh` and `test-*.py` file in `tests/station-hooks/`, named by its path from the repo root.
+A folder suite runs under `unittest discover`, two named script suites run their own command, and the table of suites that need a project's own `.venv` is empty.
+Suites run in parallel by default, `--serial` times them one at a time and marks any over 60 seconds, `--only` takes an exact suite name or else a substring and exits 2 on no match, and `--failures-only` prints only what failed and writes the full log to a file.
+Nothing skips silently: a folder that finds no tests fails, a suite whose runtime is missing fails unless `--skip-missing` reports it as SKIP, and each suite runs under `procguard` so a timeout kills its whole process tree.
+`seed.py plan --check` and `seed_hooks.py plan --check` print the plan and exit 1 when the station needs action, 0 when it needs none and 3 on an error, so a traceback never reads as drift.
+The hook `hooks/claude-code/seed_drift_check.py` runs at session start, advisory and at most once a day, and runs `seed.py plan --harness claude-code --check` with a 7 second deadline from the local checkout; it never applies anything.
+It relays only plan lines that match an allow-list of the exact shapes the seed scripts print, so diff bodies that quote station files never reach the session, and it adds the two apply commands unless every action is one to take by hand.
+A check that could not run is reported as such rather than as clean, the hook always exits 0, and `--report` runs the same check in the foreground without touching the once-a-day state.
+
 ---
 
 See `README.md` → Install for how the sync view is built and why it's safe.

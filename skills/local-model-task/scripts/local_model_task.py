@@ -282,10 +282,11 @@ def check_memory(min_gb: float) -> None:
         return
     free = free_memory_bytes()
     if free is None:
-        raise TaskError("cannot measure free memory; pass --min-free-gb 0 to skip the check")
+        raise TaskError("cannot measure free memory; check memory and retry, or ask the user to approve skipping the check (--min-free-gb 0)")
     if free < min_gb * (1 << 30):
         raise TaskError(f"only {free / (1 << 30):.1f} GB of memory is free and a local run needs "
-                        f"{min_gb:g} GB (--min-free-gb)")
+                        f"{min_gb:g} GB (--min-free-gb); check memory and retry, or ask the user to approve "
+                        f"skipping the check")
 
 
 # ------------------------------------------------------------------ helpers

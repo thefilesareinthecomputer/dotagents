@@ -69,7 +69,7 @@ Each manifest entry carries a `contract` object, the one place the hook's behavi
 1. Hook input is harness-specific: a script reads it through `hooks/_input.py`, or its manifest marks it as tested for one harness only.
 2. Fixtures are cut from a captured payload of the harness version the station runs, scrubbed of private values (T5.1). A field read from documentation only is labeled as such until a capture confirms it.
 3. A hook on an event or field no existing hook reads ships record-only first: it logs the decision it would make and blocks nothing, and it starts blocking only after its log has been read against real traffic.
-4. A guard logs each refusal with its reason id to `agent-hooks/<hook>.log` under the state folder, without payload text, so its block rate and false blocks can be counted.
+4. A guard logs each refusal with its reason id to `agent-hooks/<hook>.log` under the state folder, without payload text, so its block rate and false blocks can be counted. A shell guard calls `hook_decision` from `hooks/_require.sh`, which also trims the log (T3.6).
 
 ## H6. Reading shell commands
 

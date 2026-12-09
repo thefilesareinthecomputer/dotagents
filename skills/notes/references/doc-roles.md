@@ -1,4 +1,4 @@
-# What each of the six paths is for
+# What each of the seven paths is for
 
 Standing detail behind the step 2 table. Read once; the table carries enough to
 run the sweep.
@@ -43,8 +43,15 @@ so the order does the progressive disclosure:
 1. One or two sentences: what it is and who it is for.
 2. A quick start or quick reference they can copy: install, the first command,
    the few uses most readers need.
-3. The commands or parts, at roster level, each linking to its own file for depth.
-4. Depth last: configuration, the mechanism when the reader operates it (the
+3. When the repo has a command-line surface, a section titled "How to drive this
+   repo's CLI", directly after the intro, install and quick start. It shows a
+   person how to operate the repo by hand, beside the agent that usually runs it:
+   each command a person would run, what it does, and how to read its output and
+   exit codes. A command that install, setup or onboarding needs also appears in
+   those earlier sections, where the reader needs it. A repo with many commands
+   names them here and links each to its own file.
+4. The commands or parts, at roster level, each linking to its own file for depth.
+5. Depth last: configuration, the mechanism when the reader operates it (the
    carve-out above), troubleshooting.
 
 Headings a reader can scan, plain prose that reads naturally in order, and every

@@ -500,7 +500,16 @@ class TestRun(Base):
             code, _, err = self.main("run", "--brief", self.brief(), "--min-free-gb", "4")
         self.assertEqual(code, mt.EXIT_ARGS)
         self.assertIn("free", err)
+        self.assertIn("check memory and retry, or ask the user to approve skipping the check", err)
+        self.assertNotIn("pass --min-free-gb 0", err)
         self.assertEqual(fake.requests, [])
+
+    def test_unmeasurable_memory_names_an_allowed_next_step(self):
+        with mock.patch.object(mt, "free_memory_bytes", return_value=None):
+            with self.assertRaises(mt.TaskError) as cm:
+                mt.check_memory(4)
+        self.assertIn("check memory and retry, or ask the user to approve skipping the check", str(cm.exception))
+        self.assertNotIn("pass --min-free-gb 0", str(cm.exception))
 
     def test_input_caps(self):
         fake = self.serve()

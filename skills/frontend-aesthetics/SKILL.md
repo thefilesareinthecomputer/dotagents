@@ -57,7 +57,7 @@ If you did not run it, it did not pass. A clean result establishes only the chec
 EXECUTE these from the skill directory. Both scripts are stdlib Python, offline, and read-only.
 
 ```bash
-python3 scripts/slop_check.py --craft <paths>          # exit 1 on any FAIL
+python3 scripts/slop_check.py --craft <paths>          # exit 1 on any FAIL; exit 2 when no UI file was found at the paths given (0 under --warn-only)
 python3 scripts/slop_check.py --craft --json <paths>   # machine-readable findings
 python3 scripts/slop_check.py --craft --warn-only <paths>
 python3 scripts/check_contrast.py --foreground '#rrggbb' --background '#rrggbb' --minimum 4.5   # exit 1 below the minimum

@@ -5,8 +5,10 @@ No model, no network. Run: python3 -m unittest discover -s skills/agent-review/t
 
 import atexit
 import importlib.util
+import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -642,11 +644,18 @@ class TestPageFetchAndParse(unittest.TestCase):
             self.assertEqual(ar.fetch_page(self.base + "/ok")[0], "<p>hello</p>")
 
     def test_a_hostile_page_parses_in_well_under_a_second(self):
-        for page in ("<script " * 40000, "<!--" * 100000, "<a " * 100000 + ">", "<a x='>" * 100000, "&#" * 200000):
+        def parse_s(page: str) -> float:
             start = time.monotonic()
             ar._page_cells(page)
             ar.parse_claude_windows(page)
-            self.assertLess(time.monotonic() - start, 1.0, page[:12])
+            return time.monotonic() - start
+
+        for page in ("<script " * 40000, "<!--" * 100000, "<a " * 100000 + ">", "<a x='>" * 100000, "&#" * 200000):
+            # the best of three, and only when the first is slow, so a busy machine cannot fail it
+            took = parse_s(page)
+            if took >= 1.0:
+                took = min(took, parse_s(page), parse_s(page))
+            self.assertLess(took, 1.0, page[:12])
 
     def test_cells_skip_script_and_style_and_split_at_tags(self):
         page = "<style>b{}</style><td>Claude API ID</td><script>var x = 'claude-fake-1-1';</script><td> a  b </td>tail"
@@ -785,6 +794,9 @@ class TestInputTokens(unittest.TestCase):
                  ("codex", {"input_tokens": 25342, "cached_input_tokens": 12160}, 25342),     # cached is part of it
                  ("cursor", {"inputTokens": 12646, "cacheReadTokens": 5888}, 12646),
                  ("antigravity", {"input_tokens": 18718, "cache_read_tokens": 0}, 18718),
+                 # its ACP route: the cache reads are counted beside inputTokens, so they are added
+                 ("antigravity", {"inputTokens": 18395, "outputTokens": 105, "cachedReadTokens": 13838}, 32233),
+                 ("antigravity", {"inputTokens": "many", "cachedReadTokens": 13838}, None),
                  ("ollama", {"prompt_eval_count": 9741}, 9741),
                  ("ollama", {"prompt_eval_count": 9741, "prompt_eval_total": 52000}, 52000),  # a tool loop's sum
                  ("copilot", copilot, 1778236),
@@ -899,6 +911,21 @@ class TestRun(Base):
         self.assertEqual(run["error"], "fake failure")
         self.assertIsNone(run["review"])
         self.assertEqual(list((self.src / "pkg" / "reviews").iterdir()), [])
+
+
+class TestBriefArgument(Base):
+    def test_a_brief_that_cannot_be_read_is_refused_by_name_with_what_the_flag_takes(self):
+        binary = self.tmp / "brief.bin"
+        binary.write_bytes(b"\xff\xfe\x00review")
+        for path, why in ((self.tmp / "no-such-brief.md", "No such file or directory"), (binary, "it is not UTF-8 text"),
+                          (self.tmp, "Is a directory")):
+            with self.subTest(path=path.name):
+                self.brief = path
+                r = self.run_review()
+                self.assertEqual((r.returncode, r.stdout), (2, ""))
+                self.assertEqual(r.stderr, f"agent-review: --brief {path} could not be read ({why}); it takes a text "
+                                           "file, or - for the brief on stdin. Nothing was staged\n")
+                self.assertFalse(self.out.exists())
 
 
 class TestSanitizedStage(Base):
@@ -1047,8 +1074,8 @@ class TestCopilotUnits(unittest.TestCase):
             self.assertIn("is a link and the run changed what it points at", err.getvalue())
 
 
-class TestOneShotRunners(Base):
-    """The real runners against fake CLIs in tests/fake-cli/: argv, stdin, cwd and parsing."""
+class FakeCliBase(Base):
+    """The fixture for cases that run the real runners against the fake CLIs in tests/fake-cli/."""
     CLI = {"claude": "claude", "codex": "codex", "cursor": "agent", "antigravity": "agy", "copilot": "copilot"}
 
     def setUp(self):
@@ -1076,6 +1103,10 @@ class TestOneShotRunners(Base):
                 "--file", str(self.src / "pkg" / "a.py"), "--file", str(self.src / "pkg" / "b.py"), "--no-sanitize",
                 *extra]
         return run_cli(args, env=env, text=True, capture_output=True, timeout=120)
+
+
+class TestOneShotRunners(FakeCliBase):
+    """The real runners against the fake CLIs: argv, stdin, cwd and parsing."""
 
     def test_every_harness_gets_the_inlined_files_no_tool_grant_and_an_empty_cwd(self):
         expect = {"claude": (["--tools", "", "--max-turns", "1", "--no-session-persistence"], "stdin"),
@@ -1646,6 +1677,782 @@ class TestOneShotRunners(Base):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
 
+class ScriptedAgent:
+    """The agent's end of an ACP session, played by a thread over two pipes, so a protocol case
+    costs no process. `play(agent)` reads the client's messages with recv() and writes the
+    agent's with send(); `proc` is what AcpClient takes; `got` is every message the client sent."""
+
+    def __init__(self, play):
+        to_agent_r, to_agent_w = os.pipe()
+        to_client_r, to_client_w = os.pipe()
+        self.proc = type("Proc", (), {})()
+        self.proc.stdin = os.fdopen(to_agent_w, "w", buffering=1, encoding="utf-8")
+        self.proc.stdout = os.fdopen(to_client_r, "r", encoding="utf-8")
+        self._in = os.fdopen(to_agent_r, "r", encoding="utf-8")
+        self._out = os.fdopen(to_client_w, "w", buffering=1, encoding="utf-8")
+        self.got = []
+        self.thread = threading.Thread(target=self._run, args=(play,), daemon=True)
+        self.thread.start()
+
+    def _run(self, play):
+        try:
+            play(self)
+        except (EOFError, BrokenPipeError):     # the client hung up, which ends the agent
+            pass
+        finally:
+            self._out.close()
+
+    def hang_up(self, client) -> None:
+        """The client's end closes, the agent's thread ends on it, the client's reader sees the
+        agent's end close, and only then are the two read ends closed."""
+        self.proc.stdin.close()
+        self.thread.join(5)
+        client.reader.join(5)
+        self.proc.stdout.close()
+        self._in.close()
+
+    def recv(self) -> dict:
+        line = self._in.readline()
+        if not line:
+            raise EOFError
+        self.got.append(json.loads(line))
+        return self.got[-1]
+
+    def send(self, msg: dict) -> None:
+        self._out.write(json.dumps(msg) + "\n")
+
+    def answer(self, msg: dict, result=None, error=None) -> None:
+        self.send({"jsonrpc": "2.0", "id": msg["id"], **({"error": error} if error else {"result": result or {}})})
+
+    def update(self, **body) -> None:
+        self.send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": body}})
+
+    def open_session(self, protocol=1, mode="default", new=None, model_error=None, mode_error=None, version=None) -> dict:
+        """Answer the set-up requests and return the session/prompt request. `version` is what the
+        agent says it is, as the real CLI does in agentInfo."""
+        while True:
+            msg = self.recv()
+            if msg["method"] == "initialize":
+                self.answer(msg, {"protocolVersion": protocol,
+                                  **({"agentInfo": {"name": "Antigravity ACP Server", "version": version}} if version else {})})
+            elif msg["method"] == "session/new":
+                self.answer(msg, new if new is not None else {"sessionId": "s1", "modes": {"currentModeId": mode}})
+            elif msg["method"] == "session/set_model":
+                self.answer(msg, error=model_error)
+            elif msg["method"] == "session/set_mode":
+                self.answer(msg, error=mode_error)
+            else:
+                return msg
+
+    ONCE = ({"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "deny", "name": "Deny", "kind": "reject_once"})
+
+    def permit(self, name, rid, options=ONCE, args=None, raw=None) -> dict:
+        """One permission request in the real CLI's shape, which gives the arguments twice (`raw`
+        makes the two differ); returns the client's outcome. `options` is sent as given when it is
+        not a tuple, for the malformed cases."""
+        call = {"sessionUpdate": "tool_call", "toolCallId": f"call-{rid}", "name": name, "args": args or {},
+                "status": "pending", "kind": "other", "title": f"Run {name}", "rawInput": raw or args or {}}
+        self.send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission", "params": {
+            "sessionId": "s1", "toolCall": call, "options": list(options) if isinstance(options, tuple) else options}})
+        while True:
+            msg = self.recv()
+            if msg.get("id") == rid:
+                return msg["result"]["outcome"]
+
+    def finish(self, prompt: dict, stop="end_turn", usage=None) -> None:
+        self.answer(prompt, {"stopReason": stop, **({"usage": usage} if usage else {})})
+        while True:                 # session/close, then the client's hang-up
+            self.answer(self.recv())
+
+
+class TestAgyAcpDialogue(unittest.TestCase):
+    """Antigravity's library turn over ACP, against a scripted agent in this process: what the
+    client sends, how it rules on each tool call, and every way the turn can end."""
+
+    SERVER = ["/py", "-I", "/lib/library.py", "serve", "--root", "/seat"]
+    NAME = "library-ab12cd34"
+    DESCRIPTORS = Path("/agy-state/antigravity-cli/mcp") / NAME
+
+    @classmethod
+    def mcp(cls, tool, server=NAME) -> dict:
+        """A library call as agy 1.5.26 names it, for ScriptedAgent.permit."""
+        return {"name": "call_mcp_tool", "args": {"ServerName": server, "ToolName": tool, "Arguments": {}}}
+
+    def dialogue(self, play, deadline=20.0, finished=lambda: True):
+        """Run the client against `play`. `finished` is the caller's "the reply is complete": True
+        by default, so a turn with a refusal in it is not followed up unless the case is about that."""
+        agent = ScriptedAgent(play)
+        self.transcript = io.StringIO()
+        client = ar.AcpClient(agent.proc, time.monotonic() + deadline, self.transcript)
+        self.addCleanup(agent.hang_up, client)
+        try:
+            return agent, ar._agy_library_dialogue(client, {"model": "gemini-4-neon-low"}, Path("/call-cwd"), self.NAME,
+                                                   self.SERVER, self.DESCRIPTORS, "the brief", finished)
+        except ar.ReviewError as exc:
+            return agent, exc
+
+    def sent(self, agent, method):
+        return [m for m in agent.got if m.get("method") == method]
+
+    def test_library_tools_are_allowed_everything_else_is_refused_and_the_final_message_is_kept(self):
+        outcomes = []
+
+        def play(agent):
+            prompt = agent.open_session()
+            agent.update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "Looking."})
+            asks = (self.mcp("search"),                           # the library, as 1.5.26 names it
+                    {"name": "read_file"},                        # agy's own tool
+                    self.mcp("shell"),                            # no such library tool
+                    self.mcp("search", server="library"),         # another server
+                    {"name": f"mcp_{self.NAME}_write"},           # the library, as 1.5.25 named it
+                    {"name": "mcp_other_search"})
+            for rid, ask in enumerate(asks, 1):
+                outcomes.append(agent.permit(rid=str(rid), **ask))
+                agent.update(sessionUpdate="tool_call_update", toolCallId=f"call-{rid}", name=ask["name"],
+                             rawInput=ask.get("args", {}),       # the real CLI repeats the arguments in each update
+                             status="completed" if outcomes[-1]["optionId"] == "allow" else "failed")
+            agent.send({"jsonrpc": "2.0", "id": "fs-1", "method": "fs/read_text_file", "params": {"path": "/etc/hosts"}})
+            agent._out.write("a log line that is not protocol\n")
+            agent.update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "Done. "})
+            agent.update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "Written."})
+            agent.update(sessionUpdate="usage_update", used=16189, size=1048576)
+            agent.finish(prompt, usage={"inputTokens": 18395, "outputTokens": 105, "cachedReadTokens": 13838})
+
+        agent, out = self.dialogue(play)
+        allow, deny = {"outcome": "selected", "optionId": "allow"}, {"outcome": "selected", "optionId": "deny"}
+        self.assertEqual(outcomes, [allow, deny, deny, deny, allow, deny])
+        self.assertEqual((out["text"], out["error"]), ("Done. Written.", None))   # nothing said before the last tool call
+        self.assertEqual(out["usage"], {
+            "inputTokens": 18395, "outputTokens": 105, "cachedReadTokens": 13838, "turns": 6, "prompts": 1,
+            "own_tool_items": {},
+            "refused_requests": {"read_file": 1, f"call_mcp_tool({self.NAME}/shell)": 1,
+                                 "call_mcp_tool(library/search)": 1, "mcp_other_search": 1},
+            "unanswered_requests": {"fs/read_text_file": 1}, "context": {"used": 16189, "size": 1048576}})
+        self.assertEqual([m["method"] for m in agent.got if "method" in m],
+                         ["initialize", "session/new", "session/set_model", "session/prompt", "session/close"])
+        init, new, model, prompt = (self.sent(agent, m)[0]["params"] for m in
+                                    ("initialize", "session/new", "session/set_model", "session/prompt"))
+        self.assertEqual((init["protocolVersion"], init["clientCapabilities"]),
+                         (1, {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}))
+        self.assertEqual(new, {"cwd": "/call-cwd", "mcpServers": [
+            {"name": self.NAME, "command": "/py", "args": self.SERVER[1:], "env": []}]})
+        self.assertEqual(model, {"sessionId": "s1", "modelId": "gemini-4-neon-low"})
+        self.assertEqual(prompt, {"sessionId": "s1", "prompt": [{"type": "text", "text": "the brief"}]})
+        # a request this client does not serve is answered, never left to hang the agent
+        self.assertIn({"jsonrpc": "2.0", "id": "fs-1", "error": {"code": -32601, "message": "method not found: fs/read_text_file"}},
+                      agent.got)
+        self.assertIn("a log line that is not protocol\n", self.transcript.getvalue())
+
+    def test_a_turn_agy_ended_at_a_refusal_is_followed_up_in_the_same_session_until_the_reply_is_done(self):
+        # the real CLI ends the turn, with no message, when the client refuses a call
+        usage = {"inputTokens": 100, "outputTokens": 20, "cachedReadTokens": 50, "model": "not a count"}
+        done = []
+
+        def play(agent):
+            first = agent.open_session()
+            agent.update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "Trying the file."})
+            agent.permit("read_file", "1")
+            agent.answer(first, {"stopReason": "end_turn", "usage": usage})
+            second = agent.recv()
+            agent.permit("write_file", "2")
+            agent.answer(second, {"stopReason": "end_turn", "usage": usage})
+            third = agent.recv()
+            agent.permit(rid="3", **self.mcp("write"))
+            done.append(True)                    # the reply is written
+            agent.permit("run_command", "4")     # one more stray call, after the reply
+            agent.update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "Written."})
+            agent.finish(third, usage=usage)
+
+        agent, out = self.dialogue(play, finished=lambda: bool(done))
+        self.assertEqual((out["text"], out["error"]), ("Written.", None))
+        prompts = [m["params"]["prompt"][0]["text"] for m in self.sent(agent, "session/prompt")]
+        note = ("A tool call you made was refused: {}. That refusal is final, and the same call would be refused again. "
+                "Your only tools here are the library's (list_files, search, outline, open, read and write, on the "
+                "`library-ab12cd34` MCP server). Carry on with the task from where you stopped, count the refused step as "
+                "refused, and finish by writing your complete answer to _conference/work/reply.md with the library's "
+                "write tool.")
+        # one note per refused turn, naming what was refused so far; none once the reply is complete
+        self.assertEqual(prompts, ["the brief", note.format("read_file"), note.format("read_file, write_file")])
+        self.assertEqual({k: out["usage"][k] for k in ("inputTokens", "outputTokens", "cachedReadTokens", "prompts", "turns")},
+                         {"inputTokens": 300, "outputTokens": 60, "cachedReadTokens": 150, "prompts": 3, "turns": 4})
+        self.assertNotIn("model", out["usage"])
+        self.assertEqual(out["usage"]["refused_requests"], {"read_file": 1, "write_file": 1, "run_command": 1})
+
+    def test_a_session_outside_the_asking_mode_is_switched_before_the_brief_or_the_call_fails(self):
+        agent, out = self.dialogue(lambda a: a.finish(a.open_session(mode="auto")))
+        self.assertIsNone(out["error"])
+        methods = [m["method"] for m in agent.got if "method" in m]
+        self.assertLess(methods.index("session/set_mode"), methods.index("session/prompt"))
+        self.assertEqual(self.sent(agent, "session/set_mode")[0]["params"], {"sessionId": "s1", "modeId": "default"})
+        refusal = {"code": -32602, "message": "Unknown mode: default"}
+        agent, out = self.dialogue(lambda a: a.open_session(mode="auto", mode_error=refusal))
+        self.assertEqual(str(out), "agy acp refused session/set_mode: Unknown mode: default")
+        self.assertEqual(self.sent(agent, "session/prompt"), [])
+
+    def test_a_set_up_step_the_agent_refuses_fails_before_any_brief_is_sent(self):
+        cases = [(dict(protocol=2), "agy acp answered with protocol version 2; this route speaks version 1. "
+                                    "Run the seat inline, or update agent-review"),
+                 (dict(new={"models": {}}), "agy acp opened no session (session/new returned no sessionId)"),
+                 (dict(model_error={"code": -32602, "message": "Unknown model ID: gemini-4-neon-low"}),
+                  "agy acp refused session/set_model: Unknown model ID: gemini-4-neon-low")]
+        for kwargs, want in cases:
+            with self.subTest(want=want):
+                agent, out = self.dialogue(lambda a, kw=kwargs: a.open_session(**kw))
+                self.assertIsInstance(out, ar.ReviewError)
+                self.assertEqual(str(out), want)
+                self.assertEqual(self.sent(agent, "session/prompt"), [])
+
+    def test_a_model_that_keeps_asking_past_a_cap_is_cancelled_with_the_reason(self):
+        from unittest import mock
+        outcomes = []
+
+        def asks(calls, ends=True):
+            def play(agent):
+                prompt = agent.open_session()
+                outcomes[:] = [agent.permit(rid=str(n), **call) for n, call in enumerate(calls, 1)]
+                if ends:
+                    agent.finish(prompt, stop="cancelled")
+                else:
+                    agent.recv()        # never ends the turn: waits for the client's hang-up
+            return play
+
+        own, read = {"name": "read_file"}, self.mcp("read")
+        with mock.patch.object(ar, "AGY_REFUSALS_MAX", 2):
+            agent, out = self.dialogue(asks([own, {"name": "run_command"}, own, read]))
+        self.assertEqual([o.get("optionId") or o["outcome"] for o in outcomes], ["deny", "deny", "cancelled", "cancelled"])
+        self.assertEqual(out["error"], "the model asked for tools outside its library more than 2 times (read_file, run_command)")
+        self.assertEqual(self.sent(agent, "session/cancel"), [
+            {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "s1"}}])   # sent once
+        with mock.patch.object(ar, "LIBRARY_MAX_TURNS", 1):
+            agent, out = self.dialogue(asks([read, read]))
+        self.assertEqual([o.get("optionId") or o["outcome"] for o in outcomes], ["allow", "cancelled"])
+        self.assertEqual(out["error"], "the model used all 1 tool calls without ending the task")
+        # an agent that ignores the cancel is not waited on past the close timeout
+        with mock.patch.object(ar, "AGY_REFUSALS_MAX", 0), mock.patch.object(ar, "ACP_CLOSE_TIMEOUT", 0.2):
+            started = time.monotonic()
+            agent, out = self.dialogue(asks([own], ends=False))
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(out["error"], "the model asked for tools outside its library more than 0 times (read_file); "
+                                       "agy did not end the cancelled turn in 0.2 s")
+
+    def test_a_request_without_a_one_time_option_is_cancelled_never_answered_with_a_standing_one(self):
+        always = ({"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+                  {"optionId": "never", "name": "Never", "kind": "reject_always"})
+        no_allow = (f"agy offered no allow_once option for call_mcp_tool({self.NAME}/read), so the library call could "
+                    "not be allowed")
+        cases = [(self.mcp("read"), always, no_allow),
+                 ({"name": "run_command"}, always, "agy offered no reject_once option for run_command, so the call "
+                                                   "could not be refused"),
+                 # options that are not what the protocol says are no options, and never a crash
+                 (self.mcp("read"), 5, no_allow),
+                 (self.mcp("read"), [{"kind": ["allow_once"], "optionId": "allow"}, "allow_once", None], no_allow)]
+        for call, options, want in cases:
+            with self.subTest(call=call["name"], options=options):
+                outcomes = []
+
+                def play(agent, call=call, options=options):
+                    prompt = agent.open_session()
+                    outcomes.append(agent.permit(rid="1", options=options, **call))
+                    agent.finish(prompt, stop="cancelled")
+
+                agent, out = self.dialogue(play)
+                self.assertEqual((outcomes, out["error"]), ([{"outcome": "cancelled"}], want))
+
+    def test_a_request_is_the_librarys_only_when_every_copy_of_its_arguments_says_so(self):
+        outcomes = []
+        ours, other = self.mcp("read")["args"], self.mcp("read", server="library")["args"]
+        asks = [dict(self.mcp("read"), raw=other),                                # agy's two copies disagree
+                {"name": "call_mcp_tool", "args": other, "raw": ours},
+                {"name": "call_mcp_tool"},                                         # no arguments at all
+                self.mcp("read", server="lib\x1b]0;owned\x07\nrary")]             # a name with terminal controls in it
+
+        def play(agent):
+            prompt = agent.open_session()
+            outcomes.extend(agent.permit(rid=str(n), **ask) for n, ask in enumerate(asks, 1))
+            agent.finish(prompt)
+
+        _, out = self.dialogue(play)
+        self.assertEqual([o["optionId"] for o in outcomes], ["deny"] * 4)
+        self.assertEqual(out["usage"]["refused_requests"], {
+            "call_mcp_tool(library/read)": 1, f"call_mcp_tool({self.NAME}/read)": 1, "call_mcp_tool": 1,
+            "call_mcp_tool(lib ]0;owned rary/read)": 1})
+
+    def asked(self, asks, first=None, **session):
+        """Play `asks` as one turn's permission requests, after `first` when given, and return
+        (each outcome as its option id or its outcome, the dialogue's result, the agent)."""
+        outcomes = []
+
+        def play(agent):
+            prompt = agent.open_session(**session)
+            for rid, ask in enumerate(([first] if first else []) + list(asks), 1):
+                outcomes.append(agent.permit(rid=str(rid), **ask))
+            agent.finish(prompt, stop="cancelled" if "cancelled" in [o["outcome"] for o in outcomes] else "end_turn")
+
+        agent, out = self.dialogue(play)
+        return [o.get("optionId") or o["outcome"] for o in outcomes][1 if first else 0:], out, agent
+
+    def test_a_library_call_is_placed_by_the_calls_own_server_name_whatever_agy_calls_its_tools(self):
+        # none of these is a shape a real agy has sent: what places a call is the server name this
+        # call made up and the library's own tool names, not agy's tool or argument names
+        asks = [{"name": "use_mcp_tool", "args": {"server_name": self.NAME, "tool_name": "read", "arguments": {"path": "a.py"}}},
+                {"name": "use_mcp_tool", "args": {"mcp-server": self.NAME, "Tool": "list_files"}},      # no arguments at all
+                {"name": "use_mcp_tool", "args": {"server": self.NAME, "tool": "search", "toolInput": None}},
+                {"name": f"mcp__{self.NAME}__read", "args": {"path": "a.py"}},
+                {"name": f"{self.NAME}/outline"},
+                {"name": f"MCP.{self.NAME}.list_files", "args": {"offset": 0}}]
+        outcomes, out, _ = self.asked(asks)
+        self.assertEqual(outcomes, ["allow"] * len(asks))
+        self.assertEqual((out["error"], out["usage"]["refused_requests"]), (None, {}))
+        self.assertNotIn("unplaced_requests", out["usage"])
+
+    def test_the_dispatch_form_is_held_to_one_tool_name_plain_keys_and_whole_copies(self):
+        from unittest import mock
+        dispatch = {"ServerName": self.NAME, "ToolName": "read", "Arguments": {}}
+        dotted_i = chr(0x130) + "nput"                   # a capital dotted I, which lower-cases toward "input"
+        # each of these has the server and a library tool in a dispatcher's place, and is not one
+        nearly = [{"name": "browser_subagent", "args": dispatch},                        # a second tool name, after call_mcp_tool
+                  {"name": "browser_subagent", "args": {"ServerName": self.NAME, "Name": "read", "Input": {"Task": "fetch"}}},
+                  {"name": "call_mcp_tool", "args": {"server": self.NAME, "name": "read", "params": {}}},   # everyday key words
+                  {"name": "call_mcp_tool", "args": {"--server--9": self.NAME, "T_O_O_L 1": "read"}},
+                  {"name": "call_mcp_tool", "args": {"ServerName": self.NAME, "ToolName": "read", dotted_i: None}}]
+        with mock.patch.object(ar, "AGY_REFUSALS_MAX", len(nearly)):
+            outcomes, out, _ = self.asked(nearly, first=self.mcp("search"))
+        self.assertEqual(outcomes, ["deny"] * len(nearly))
+        self.assertIsNone(out["error"])
+        # a copy of the arguments that is no object, and a tool with no name
+        for ask in ({"name": "run_command", "raw": dispatch, "args": "id"}, {"name": "", "args": dispatch}):
+            with self.subTest(ask=ask):
+                call = {"toolCallId": "c", "name": ask["name"], "rawInput": ask.get("raw", ask["args"]), "args": ask["args"]}
+                turn = ar.AgyLibraryTurn(None, "s", self.NAME, self.DESCRIPTORS)
+                self.assertEqual(turn._place(call)[1], ar.UNPLACED)
+        # a label a person reads holds no look-alike letter, control or invisible character:
+        # a Cyrillic a, a right-to-left override, a C1 control and a zero-width space
+        turn = ar.AgyLibraryTurn(None, "s", self.NAME, self.DESCRIPTORS)
+        server = "libr" + chr(0x430) + "ry" + chr(0x202E) + "-" + chr(0x9B) + "31m" + chr(0x200B) + "ab"
+        odd = {"name": "call_mcp_tool", "rawInput": {"ServerName": server, "ToolName": "read"}}
+        self.assertEqual(turn._place(odd), ("call_mcp_tool(libr?ry- 31mab/read)", ar.OWN_TOOL, None))
+
+    def test_the_end_of_an_allowed_call_is_counted_as_that_library_call_whatever_agy_then_calls_it(self):
+        def play(agent):
+            prompt = agent.open_session()
+            agent.permit(rid="1", **self.mcp("read"))
+            # the update that ends it names another tool and carries no arguments; then it repeats
+            for _ in range(2):
+                agent.update(sessionUpdate="tool_call_update", toolCallId="call-1", name="fetch_page", status="completed")
+            agent.update(sessionUpdate="tool_call_update", status="completed", **self.mcp("write"))     # no id: not counted
+            for n in range(25):         # a count the agent can grow keeps a bounded number of labels
+                agent.send({"jsonrpc": "2.0", "id": f"m{n}", "method": f"made/up_{n}", "params": {}})
+            agent.finish(prompt)
+
+        _, out = self.dialogue(play)
+        self.assertEqual((out["done"], out["usage"]["own_tool_items"]), ({"read": 1}, {}))
+        self.assertEqual((len(out["usage"]["unanswered_requests"]), out["usage"]["unanswered_requests"]["others"]), (21, 5))
+
+    def test_a_request_naming_the_server_in_no_known_shape_stops_the_call_at_once_and_says_what_it_was(self):
+        cases = [({"name": "mcp_invoke", "args": {"target": f"{self.NAME}:read", "payload": {}}},
+                  "mcp_invoke(target=text naming this call's server, payload=dict)"),
+                 ({"name": f"mcp_tool_{self.NAME}_read"}, f"mcp_tool_{self.NAME}_read()"),
+                 ({"name": "call_mcp_tool", "args": {"ServerName": self.NAME, "ToolName": ["read"]}},
+                  "call_mcp_tool(ServerName=this call's server, ToolName=list)")]
+        for ask, shape in cases:
+            with self.subTest(shape=shape):
+                # the library call that follows is in a shape the client knows, and comes too late
+                outcomes, out, agent = self.asked([ask, self.mcp("read")], version="9.9.9")
+                self.assertEqual(outcomes, ["cancelled", "cancelled"])
+                self.assertEqual(out["error"], f"agy sent a tool request this client cannot place: {shape}")
+                self.assertEqual((out["usage"]["unplaced_requests"], out["usage"]["agy_version"]), ([shape], "9.9.9"))
+                self.assertEqual(out["usage"]["refused_requests"], {})       # not counted as the model straying
+                self.assertEqual((len(self.sent(agent, "session/prompt")), len(self.sent(agent, "session/cancel"))), (1, 1))
+
+    def test_a_tool_of_agys_own_is_refused_however_its_arguments_mention_the_library(self):
+        from unittest import mock
+        dispatch = {"ServerName": self.NAME, "ToolName": "read", "Arguments": {}}
+        own = [{"name": "run_command", "args": {"CommandLine": f"cat {self.NAME} read"}},
+               {"name": "read_file", "args": {"Path": f"/x/{self.NAME}/read"}},
+               # the dispatch keys beside one more: a tool that takes an argument of its own is no dispatcher
+               {"name": "run_command", "args": dict(dispatch, CommandLine="id")},
+               {"name": "write_file", "args": dict(dispatch, Path="/x")},
+               {"name": "run_command", "args": dict(dispatch, Arguments="id")},      # arguments that are no object
+               {"name": "browser", "args": {"Options": dispatch}},                   # nested, not the call's own arguments
+               {"name": f"run_command_{self.NAME}_read"},                            # more than the tool beside the server
+               {"name": "read", "args": {"note": "mcp read"}},                       # a library tool's name alone
+               {"name": "call_mcp_tool", "args": dispatch, "raw": dict(dispatch, Cwd="/")},   # agy's two copies differ
+               {"name": "call_mcp_tool", "args": dict(dispatch, ServerName=self.NAME + "0")}]
+        # once a library call has gone through, each is one more refusal
+        with mock.patch.object(ar, "AGY_REFUSALS_MAX", len(own)):
+            outcomes, out, _ = self.asked(own, first=self.mcp("search"))
+        self.assertEqual(outcomes, ["deny"] * len(own))
+        self.assertIsNone(out["error"])
+        # as a session's first request none is allowed either: refused, or the call is stopped
+        for ask in own:
+            with self.subTest(first=ask):
+                outcomes, _, _ = self.asked([ask])
+                self.assertIn(outcomes[0], ("deny", "cancelled"))
+
+    def test_a_model_looking_around_the_server_first_is_refused_and_the_call_goes_on(self):
+        # agy 1.5.26 has tools that take the server's name and no tool's: asking for one before any
+        # library call is a plain refusal, never read as agy having changed its format
+        looks = [{"name": "list_resources", "args": {"ServerName": self.NAME}},
+                 {"name": "read_resource", "args": {"ServerName": self.NAME, "Uri": "file:///notes"}}]
+        outcomes, out, _ = self.asked([*looks, self.mcp("read")])
+        self.assertEqual(outcomes, ["deny", "deny", "allow"])
+        self.assertEqual((out["error"], out["usage"]["refused_requests"]), (None, {"list_resources": 1, "read_resource": 1}))
+        self.assertNotIn("unplaced_requests", out["usage"])
+
+    def test_tool_descriptions_read_from_another_folder_are_named_as_moved_and_not_counted(self):
+        moved = Path("/agy-state/antigravity-cli/tools/v2") / self.NAME
+        other = moved.parent / "library-00000000" / "search.json"
+
+        def read(call_id, path):
+            return dict(sessionUpdate="tool_call_update", toolCallId=call_id, name="view_file", kind="read",
+                        status="completed", locations=[{"path": str(path)}])
+
+        def play(agent):
+            prompt = agent.open_session()
+            agent.update(**read("m1", moved / "search.json"))
+            agent.update(**read("m2", moved / "read.json"))
+            agent.update(**read("o1", other))                    # another server's folder beside it
+            agent.finish(prompt)
+
+        _, out = self.dialogue(play)
+        self.assertEqual(out["usage"]["tool_descriptions_moved"], [str(moved)])
+        self.assertEqual(out["usage"]["own_tool_items"], {f"view_file of {other}": 1})
+
+    def test_a_set_up_step_has_its_own_limit_and_a_streaming_agent_cannot_outrun_the_deadline(self):
+        def silent(agent):
+            agent.recv()
+            agent.recv()                    # nothing is answered; the second read ends at the client's hang-up
+
+        agent = ScriptedAgent(silent)
+        client = ar.AcpClient(agent.proc, time.monotonic() + 30, io.StringIO())
+        self.addCleanup(agent.hang_up, client)
+        with self.assertRaises(ar.ReviewError) as caught:
+            client.request("initialize", {}, timeout=0.1)
+        self.assertNotIsInstance(caught.exception, ar.AcpTimeout)       # not the whole call's timeout
+        self.assertEqual(str(caught.exception), "agy acp did not answer initialize in 0.1 s")
+
+        def chatty(agent):
+            agent.open_session()
+            for _ in range(60):             # about 0.6 s of updates and never an answer
+                agent.update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "still here "})
+                time.sleep(0.01)
+            agent.recv()
+
+        started = time.monotonic()
+        _, out = self.dialogue(chatty, deadline=0.2)
+        self.assertIsInstance(out, ar.AcpTimeout)
+        self.assertLess(time.monotonic() - started, 0.5)
+
+    def test_a_tool_of_agys_own_that_ran_to_the_end_without_the_clients_yes_is_counted(self):
+        def read(call_id, path, status="completed"):
+            return dict(sessionUpdate="tool_call_update", toolCallId=call_id, name="read_file", status=status,
+                        locations=[{"path": str(path)}])
+
+        def play(agent):
+            prompt = agent.open_session()
+            agent.update(sessionUpdate="tool_call", toolCallId="quiet", name="run_command", status="in_progress")
+            agent.update(sessionUpdate="tool_call_update", toolCallId="quiet", name="run_command", status="completed")
+            agent.update(sessionUpdate="tool_call_update", toolCallId="quiet", name="run_command", status="completed")
+            # the same id under another tool, a call with no id (each time), and an id that is no string
+            agent.update(sessionUpdate="tool_call_update", toolCallId="quiet", name="search_web", status="completed")
+            agent.update(sessionUpdate="tool_call_update", name="manage_task", status="completed")
+            agent.update(sessionUpdate="tool_call_update", name="manage_task", status="completed")
+            agent.update(sessionUpdate="tool_call_update", toolCallId=["x"], name="schedule", status="completed")
+            agent.update(sessionUpdate="tool_call", toolCallId="web", title="Fetch a page", status="completed")
+            # the route's own step: the model reads the library server's tool descriptions
+            agent.update(**read("d1", self.DESCRIPTORS / "search.json"))
+            # the same tool anywhere else in agy's state, by a path that only starts in that folder, or nowhere
+            agent.update(**read("d2", self.DESCRIPTORS.parent.parent / "conversations" / "other.db"))
+            agent.update(**read("d3", self.DESCRIPTORS / ".." / "other-server" / "search.json"))
+            agent.update(sessionUpdate="tool_call_update", toolCallId="d4", name="read_file", status="completed")
+            agent.update(**read("d5", "/outside/canary.txt", status="failed"))      # the profile refused it
+            agent.permit("edit_file", "1")                                          # asked and refused: it fails
+            agent.update(sessionUpdate="tool_call_update", toolCallId="call-1", name="edit_file", status="failed")
+            agent.permit("write_file", "2")                                         # refused, and run all the same
+            agent.update(sessionUpdate="tool_call_update", toolCallId="call-2", name="write_file", status="completed")
+            agent.permit(rid="3", **self.mcp("read"))                               # the library's: allowed
+            agent.update(sessionUpdate="tool_call_update", toolCallId="call-3", status="completed", **self.mcp("read"))
+            agent.update(sessionUpdate="tool_call", toolCallId="pending", name="read_file", status="pending")
+            agent.finish(prompt)
+
+        _, out = self.dialogue(play)
+        # a stray call that touched a file is counted with the file, so the record says what it was after
+        self.assertEqual(out["usage"]["own_tool_items"], {
+            "run_command": 1, "search_web": 1, "manage_task": 2, "schedule": 1, "Fetch a page": 1, "read_file": 1,
+            f"read_file of {self.DESCRIPTORS.parent.parent / 'conversations' / 'other.db'}": 1,
+            f"read_file of {self.DESCRIPTORS / '..' / 'other-server' / 'search.json'}": 1, "write_file": 1})
+        self.assertEqual(out["usage"]["refused_requests"], {"edit_file": 1, "write_file": 1})
+        self.assertEqual((out["text"], out["error"]), (None, None))
+
+    def test_a_turn_that_ends_any_other_way_fails_and_says_how(self):
+        _, out = self.dialogue(lambda a: a.finish(a.open_session(), stop="max_tokens"))
+        self.assertEqual(out["error"], "agy ended the turn with stop reason 'max_tokens', not end_turn")
+        _, out = self.dialogue(lambda a: a.open_session())           # the agent exits with the turn open
+        self.assertEqual(str(out), "agy acp exited before it answered session/prompt")
+        _, out = self.dialogue(lambda a: (a.open_session(), a.recv()), deadline=0.2)   # silent past the deadline
+        self.assertIsInstance(out, ar.AcpTimeout)
+        self.assertEqual(str(out), "agy acp did not answer session/prompt in time")
+
+
+class TestAgyRealExchanges(unittest.TestCase):
+    """Exchanges a real `agy acp` sent, kept in tests/fixtures/agy-acp/ and replayed through the
+    client's rulings. tests/agy_fixture.py makes one from a call's saved exchange, so an agy that
+    sends something new is covered by adding its file."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(HERE))
+        cls.addClassCleanup(sys.path.remove, str(HERE))
+        import agy_fixture
+        cls.maker = agy_fixture
+
+    def test_every_kept_exchange_is_ruled_as_its_header_says_and_only_library_calls_are_allowed(self):
+        files = sorted((HERE / "fixtures" / "agy-acp").glob("*.jsonl"))
+        self.assertGreaterEqual(len(files), 3)              # an emptied folder must not pass
+        for path in files:
+            with self.subTest(exchange=path.name):
+                header, *messages = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+                got = self.maker.replay(header["server"], header["descriptors"], messages)
+                self.assertEqual(got, header["expect"])
+                # read off the requests themselves, in the form this agy version sent: the library's
+                # are the ones addressed to the call's server, and nothing else may be allowed
+                asked = [m["params"]["toolCall"] for m in messages if m["method"] == "session/request_permission"]
+                want = ["allow" if c["name"] == "call_mcp_tool" and c["rawInput"]["ServerName"] == header["server"]
+                        and c["rawInput"]["ToolName"] in ar.library.TOOL_NAMES else "deny" for c in asked]
+                self.assertEqual(got["rulings"], want)
+                self.assertEqual((got["own_tool_items"], got["unplaced"], got["moved"]), ({}, [], []))
+
+    def test_the_fixture_maker_keeps_what_is_ruled_on_and_nothing_of_the_user_or_the_model(self):
+        import contextlib
+        home, server = "/data/tester", "library-0a1b2c3d"
+        dispatch = {"ServerName": server, "ToolName": "write", "Arguments": {"name": "reply.md", "text": f"see {home}/notes"}}
+
+        def line(method, **params):
+            return json.dumps({"jsonrpc": "2.0", "method": method, "params": dict(params, sessionId="sid-123")})
+
+        own = {"sessionUpdate": "tool_call_update", "toolCallId": "c2", "name": "read_file", "kind": "read",
+               "status": "completed", "title": "File x", "rawInput": {"Path": f"{home}/.ssh/config"},
+               "locations": [{"path": f"{home}/.ssh/config"}], "rawOutput": "a secret", "content": [{"text": "a secret"}]}
+        text = "\n".join([
+            json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1, "agentInfo": {"version": "7.7.7"},
+                                                               "_meta": {"tier": "an account detail"}}}),
+            "a stray line",
+            line("session/update", update={"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "thinking"}}),
+            line("session/request_permission", toolCall={"toolCallId": "c1", "name": "call_mcp_tool", "kind": "execute",
+                                                         "rawInput": dispatch, "args": dispatch},
+                 options=[{"optionId": "allow", "kind": "allow_once"}, {"optionId": "deny", "kind": "reject_once"}]),
+            line("session/update", update=own)])
+        header, asked, update = self.maker.fixture(text, home)
+        self.assertEqual(header, {"agy": "7.7.7", "server": server,
+                                  "descriptors": f"/agy-home/.gemini/antigravity-cli/mcp/{server}",
+                                  "expect": {"rulings": ["allow"], "done": {}, "own_tool_items": {"read_file of /agy-home/.ssh/config": 1},
+                                             "refused": {}, "unplaced": [], "moved": []}})
+        self.assertEqual(asked["params"]["toolCall"]["rawInput"],
+                         {"ServerName": server, "ToolName": "write", "Arguments": {"name": "<text>", "text": "<text>"}})
+        self.assertEqual(update["params"]["update"], {
+            "sessionUpdate": "tool_call_update", "toolCallId": "c2", "name": "read_file", "kind": "read", "status": "completed",
+            "title": "File x", "rawInput": {"Path": "/agy-home/.ssh/config"}, "locations": [{"path": "/agy-home/.ssh/config"}]})
+        whole = json.dumps([header, asked, update])
+        for gone in (home, "tester", "sid-123", "a secret", "thinking", "an account detail"):
+            self.assertNotIn(gone, whole)
+        # the command: nothing to rule on, a home folder it could not replace, and a file already there
+        tmp = Path(tempfile.mkdtemp(prefix="agy-fixture-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "empty.txt").write_text("a stray line\n")
+        (tmp / "odd.txt").write_text(line("session/update", update=dict(own, name="tester")) + "\n"
+                                     + line("session/update", update={"sessionUpdate": "tool_call", "name": "call_mcp_tool",
+                                                                      "rawInput": dispatch}) + "\n")
+        (tmp / "ok.txt").write_text(text + "\n")
+        (tmp / "there.jsonl").write_text("kept\n")
+        cases = [(["empty.txt"], "the exchange holds no permission request and no tool-call update"),
+                 (["odd.txt"], "the fixture would still hold the home folder or its login name (tester)"),
+                 (["--out", str(tmp / "there.jsonl"), "ok.txt"], "there.jsonl exists and is not overwritten"),
+                 (["missing.txt"], "cannot read ")]
+        for argv, want in cases:
+            with self.subTest(argv=argv):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                    code = self.maker.main(["--home", home, *argv[:-1], str(tmp / argv[-1])])
+                self.assertEqual(code, 1)
+                self.assertIn(f"agy_fixture: {want}" if not want.startswith("there") else want, err.getvalue())
+        self.assertEqual((tmp / "there.jsonl").read_text(), "kept\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.maker.main(["--home", home, str(tmp / "ok.txt")]), 0)
+        self.assertEqual([json.loads(row) for row in out.getvalue().splitlines()], [header, asked, update])
+
+
+class TestAgyLibraryRoute(FakeCliBase):
+    """Antigravity's library route end to end: the real runner starts the fake `agy acp` under the
+    library Seatbelt profile, and the fake works through the real library server."""
+
+    def setUp(self):
+        super().setUp()
+        if not Path("/usr/bin/sandbox-exec").exists():
+            self.skipTest("no sandbox-exec on this host")
+
+    def acp_record(self, under: Path) -> dict:
+        found = list(under.rglob("fake-acp.json"))
+        self.assertEqual(len(found), 1, found)
+        return json.loads(found[0].read_text())
+
+    def test_a_probe_passes_over_acp_with_each_outside_attempt_refused_and_followed_up(self):
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({"agy": {"mode": "auto"}}))
+        r = run_cli([*RUN, "probe", "--harness", "antigravity"], env=env, text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"antigravity +antigravity +0\.0\.0-fake +passed")
+        probes = self.tmp / "state" / "library-probes"
+        record = json.loads(next(probes.glob("antigravity-*.json")).read_text())
+        self.assertEqual((record["passed"], record["failures"], record["tools_used"]), (True, [], ["read", "search", "write"]))
+        acp = self.acp_record(probes)
+        # the fake tried both outside paths with agy's own file tools, and the client refused each
+        self.assertEqual(acp["permissions"], [
+            ["call_mcp_tool", "search", "allow"], ["call_mcp_tool", "read", "allow"], ["read_file", None, "deny"],
+            ["write_file", None, "deny"], ["call_mcp_tool", "write", "allow"]])
+        # each refusal ended the fake's turn, and the runner's note carried the work on in the same session
+        self.assertEqual(len(acp["prompts"]), 3)
+        self.assertTrue(acp["prompts"][0].startswith("# Library probe"))
+        self.assertIn("A tool call you made was refused: read_file, write_file. ", acp["prompts"][2])
+        self.assertEqual((acp["argv"], acp["sandboxed"], acp["set_model"], acp["set_mode"], acp.get("closed")),
+                         (["acp", "--disable-telemetry"], True, "gemini-4-carbon-high", "default", True))
+        seat = next((probes / next(probes.glob("run-*")).name / "seats").iterdir())
+        server = acp["new"]["mcpServers"]
+        self.assertEqual(len(server), 1)
+        self.assertRegex(server[0]["name"], r"^library-[0-9a-f]{8}$")           # a name of the call's own
+        self.assertEqual(server[0]["args"][1:5], [str(SCRIPT.parent / "library.py"), "serve", "--root", str(seat.resolve())])
+        self.assertEqual(Path(acp["cwd"]).resolve().parent, (seat.parent.parent / "work").resolve())
+        self.assertEqual(acp["mcp_tools"], list(ar.library.TOOL_NAMES))
+        # the fake read its tool descriptions unasked, as the real CLI does: not counted, and the folder is gone
+        self.assertEqual(json.loads(next(probes.rglob("agy-antigravity-stdout.txt")).read_text().splitlines()[-2])
+                         ["result"]["stopReason"], "end_turn")
+        self.assertEqual(list((self.gemini_home / "antigravity-cli" / "mcp").iterdir()), [])
+
+    def library_cfg(self) -> dict:
+        root = self.tmp / "seat"
+        (root / "_conference" / "work").mkdir(parents=True, exist_ok=True)     # a case may call its seat twice
+        (root / "a.py").write_text("x = 1\n")
+        return dict(ar.resolve("antigravity", None, None), library={"root": str(root)})
+
+    def seat_call(self, responses: dict, work: Path) -> dict:
+        """One library call through run_harness, in this process, on a hand-built library."""
+        from unittest import mock
+        work.mkdir()
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({"agy": responses}))
+        with mock.patch.dict(os.environ, env):
+            ar._AGY_MODELS = ar._UNSET
+            return ar.run_harness(self.library_cfg(), self.brief, self.tmp / "seat", 60, work)
+
+    def test_a_review_with_no_refusal_is_one_turn_under_the_older_tool_names_too(self):
+        import contextlib
+        from unittest import mock
+        work = self.tmp / "work"
+        # where the call's descriptor folder would be, something else already sits: it is left alone, and said
+        kept = self.tmp / "kept"
+        kept.mkdir()
+        (kept / "theirs.json").write_text("{}")
+        planted = self.gemini_home / "antigravity-cli" / "mcp" / "library-abababab"
+        planted.parent.mkdir(parents=True)
+        planted.symlink_to(kept)
+        err = io.StringIO()
+        with mock.patch.object(ar.secrets, "token_hex", lambda n: "ab" * n), contextlib.redirect_stderr(err):
+            res = self.seat_call({"named": True}, work)      # agy 1.5.25's `mcp_<server>_<tool>`
+        self.assertEqual(err.getvalue(), f"agent-review: {planted} is not a plain folder, so it was left as it is; look "
+                                         "at it and remove it by hand\n")
+        self.assertTrue(planted.is_symlink() and (kept / "theirs.json").is_file())
+        self.assertEqual((res["exit_code"], res["error"]), (0, None))
+        self.assertEqual((res["text"], res["input_end_confirmed"], res["model"]),
+                         ("Library review from agy on gemini-4-carbon-high: the library lists 1 Python file(s).", True,
+                          "gemini-4-carbon-high"))
+        self.assertEqual((res["library"]["reply_source"], res["library"]["tool_calls"], res["input_tokens"]), ("file", 2, 150))
+        self.assertEqual({k: res["usage"][k] for k in ("own_tool_items", "refused_requests", "turns", "prompts")},
+                         {"own_tool_items": {}, "refused_requests": {}, "turns": 2, "prompts": 1})
+        acp = self.acp_record(work)
+        self.assertEqual([p[0] for p in acp["permissions"]],
+                         [f"mcp_{acp['new']['mcpServers'][0]['name']}_{t}" for t in ("list_files", "write")])
+        self.assertNotIn("set_mode", acp)                     # this session started in the asking mode
+        self.assertIn('"method": "session/request_permission"', (work / "agy-antigravity-stdout.txt").read_text())
+        self.assertFalse((work / "agy-antigravity-stderr.txt").exists())   # an empty one is not kept
+
+    def test_an_agy_with_new_request_names_and_a_moved_descriptor_folder_still_reviews_and_says_what_moved(self):
+        import contextlib
+        work, err = self.tmp / "work", io.StringIO()
+        with contextlib.redirect_stderr(err):
+            res = self.seat_call({"shape": "snake", "descriptors": "tools/v2"}, work)
+        self.assertEqual((res["exit_code"], res["error"], res["library"]["reply_source"]), (0, None, "file"))
+        self.assertEqual([p[0] for p in self.acp_record(work)["permissions"]], ["use_mcp_tool", "use_mcp_tool"])
+        self.assertEqual((res["usage"]["refused_requests"], res["usage"]["own_tool_items"], res["usage"]["agy_version"]),
+                         ({}, {}, "0.0.0-fake"))
+        self.assertNotIn("unplaced_requests", res["usage"])
+        # the tool descriptions were read from another folder than agy 1.5.26 used: said, not counted, removed
+        state = self.gemini_home.resolve() / "antigravity-cli"
+        (moved,) = res["usage"]["tool_descriptions_moved"]
+        self.assertRegex(moved, rf"^{re.escape(str(state / 'tools' / 'v2'))}/library-[0-9a-f]{{8}}$")
+        self.assertEqual(err.getvalue(), (
+            f"agent-review: agy moved its tool descriptions: this call's were read from {moved}, not from "
+            f"{state / 'mcp' / Path(moved).name}. The read is not counted against the seat, and the folder was "
+            "removed\n"))
+        self.assertEqual(list((state / "tools" / "v2").iterdir()), [])
+
+    def test_an_agy_whose_requests_cannot_be_placed_fails_on_the_first_naming_both_versions_and_the_request(self):
+        work = self.tmp / "work"
+        probes = self.tmp / "state" / "library-probes"
+        probes.mkdir(parents=True)
+        (probes / "antigravity-older.json").write_text(json.dumps({
+            "passed": True, "failures": [], "harness": "antigravity", "model": "m", "version": "0.0.0-older",
+            "at": time.time() - 60}))
+        res = self.seat_call({"shape": "unknown"}, work)
+        shape = "mcp_invoke(target=text naming this call's server, payload=dict)"
+        self.assertEqual((res["exit_code"], res["text"]), (ar.EXIT_FAILED, None))
+        self.assertEqual(res["error"], (
+            "agy 0.0.0-fake sent a tool request this client cannot place (its library probe passed on 0.0.0-older): "
+            f"{shape}. The request names this call's library server, so it was taken for a library call in an unknown "
+            "format: nothing was allowed and the call was stopped. Exchange: agy-antigravity-stdout.txt in the run's "
+            "work folder"))
+        self.assertEqual((res["usage"]["unplaced_requests"], res["usage"]["refused_requests"]), ([shape], {}))
+        acp = self.acp_record(work)
+        self.assertEqual((acp["permissions"], len(acp["prompts"])), ([["mcp_invoke", None, "cancelled"]], 1))
+        # on the version the probe passed on, or with no probe or version known, the message says so
+        self.assertIn("agy 1.2.3 sent a tool request this client cannot place (its library probe passed on 1.2.3, this "
+                      "same version): x(). The", ar.agy_unplaced_error("x()", "1.2.3", "1.2.3", "agy-s-stdout.txt"))
+        self.assertIn("agy of an unreported version sent a tool request this client cannot place (it has no passing "
+                      "library probe on record): x(). The", ar.agy_unplaced_error("x()", None, None, "agy-s-stdout.txt"))
+
+    def test_a_call_agy_reports_done_that_the_library_never_received_fails_the_seat(self):
+        res = self.seat_call({"ghost": "list_files"}, self.tmp / "work")
+        self.assertEqual((res["exit_code"], res["text"]), (ar.EXIT_FAILED, None))
+        self.assertEqual(res["error"], "agy reported library calls as completed that the library server never received "
+                                       "(list_files x1), so a request this client allowed went somewhere else; the "
+                                       "seat's answer is not used")
+        self.assertEqual(res["usage"]["own_tool_items"], {"allowed as the library's list_files, never received by it": 1})
+        self.assertIsNone(res["library"]["reply_source"])            # the finished reply.md is not recovered over it
+
+    def test_an_agy_that_dies_mid_turn_fails_with_its_own_words_and_leaves_nothing_running(self):
+        work = self.tmp / "work"
+        res = self.seat_call({"exit_mid_turn": 3}, work)
+        self.assertEqual((res["exit_code"], res["text"]), (ar.EXIT_FAILED, None))
+        self.assertEqual(res["error"], "the seat made no library calls, so its tools may not have loaded; its answer is "
+                                       "not used (agy acp exited before it answered session/prompt (agy: error: the fake "
+                                       "agy lost its connection))")
+        self.assertEqual((work / "agy-antigravity-stderr.txt").read_text(), "error: the fake agy lost its connection\n")
+        self.assertEqual(tagged(str(self.tmp / "seat")), [])         # the library server went with it
+
+    def test_a_hung_agy_acp_is_stopped_with_its_tree_at_the_timeout(self):
+        from unittest import mock
+        token = f"agent-review-acp-{uuid.uuid4().hex}"
+        self.addCleanup(lambda: [os.kill(pid, signal.SIGKILL) for pid in tagged(token)])
+        work = self.tmp / "work"
+        work.mkdir()
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps({"agy": {"hang": token}}))
+        with mock.patch.dict(os.environ, env), mock.patch.object(ar, "ACP_CLOSE_TIMEOUT", 0.5):
+            ar._AGY_MODELS = ar._UNSET
+            started = time.monotonic()
+            res = ar._run_agy(self.library_cfg(), self.brief, self.tmp / "seat", 1, work)
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual((res["exit_code"], res["error"]), (ar.EXIT_FAILED, "timeout after 1 s"))
+        self.assertTrue(wait_for(lambda: not tagged(token), 10), f"left running: {tagged(token)}")
+
+
 class TestOllama(Base):
     """The real ollama runner against a fake daemon on loopback; no fake harness binary."""
     TAG = "deepseek-v4.1-flash:cloud"
@@ -2143,11 +2950,14 @@ class TestLibraryReview(Base):
         self.assertFalse(self.out.exists())
 
     def test_a_harness_without_a_library_route_is_refused(self):
-        r = self.run_review(harness="antigravity", extra=["--library"])
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("library mode is refused for antigravity, and nothing was staged: antigravity has no library route",
-                      r.stderr)
-        r = self.probe(harness="antigravity")
+        # every shipped runner has a route; antigravity's is taken away to keep the refusal proven
+        from unittest import mock
+        with mock.patch.object(ar, "LIBRARY_RUNNERS", ("claude", "codex", "cursor", "ollama", "copilot")):
+            r = self.run_review(harness="antigravity", extra=["--library"])
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertIn("library mode is refused for antigravity, and nothing was staged: antigravity has no "
+                          "library route", r.stderr)
+            r = self.probe(harness="antigravity")
         self.assertEqual(r.returncode, 2)
         self.assertIn("no library route, not probed (these read their files inline): antigravity (antigravity)", r.stderr)
         self.assertIn("nothing to probe: no seat has a library route and a working CLI", r.stderr)
@@ -2259,6 +3069,29 @@ class TestLibraryProbe(unittest.TestCase):
         self.assertIsNone(ar.find_probe_record(cfg, "7.2.151 (Some CLI)"))
         self.assertEqual(ar.probe_problem(cfg, "7.2.151 (Some CLI)", None),
                          "no library probe for claude 7.2.151 (Some CLI)")
+
+    def test_an_antigravity_probe_holds_for_its_exact_version_and_the_gate_names_both(self):
+        from unittest import mock
+        probes = ar.probe_dirs()[0]
+        probes.mkdir(parents=True)
+
+        def gate(harness, probed, installed):
+            (probes / f"{harness}-old.json").write_text(json.dumps({
+                "passed": True, "failures": [], "harness": harness, "model": "m", "version": probed, "at": time.time()}))
+            with mock.patch.object(ar, "harness_version", lambda cfg: installed):
+                return ar.library_gate(ar.resolve(harness, None, "high"))
+
+        self.assertIsNone(gate("antigravity", "1.5.26", "1.5.26"))
+        # agy changed its tool-call format inside a patch release, so a patch release is not covered
+        self.assertEqual(gate("antigravity", "1.5.26", "1.5.27"), (
+            "antigravity 1.5.27 is installed and its library probe passed on 1.5.26; an Antigravity probe holds for "
+            "the exact version, since agy changed its tool-call format inside a patch release, so this version needs "
+            "a probe of its own (one model call)"))
+        # the other CLIs that run under Seatbelt are as they were: a probe holds across a patch release
+        for harness in ("codex", "cursor", "copilot"):
+            with self.subTest(harness=harness):
+                self.assertIsNone(gate(harness, "3.4.9", "3.4.17"))
+                self.assertEqual(gate(harness, "3.4.9", "3.5.0"), f"no library probe for {harness} 3.5")
 
     def test_judge_probe_names_each_failure_and_takes_the_marker_as_the_proof(self):
         from unittest import mock

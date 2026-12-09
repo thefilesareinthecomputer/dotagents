@@ -447,14 +447,17 @@ def report_ready(results: dict[str, dict]) -> bool:
 
 # ---------------------------------------------------------------- stages ---
 
-def route_banner(res: dict, lib: dict | None, staged: int) -> str:
+def route_banner(res: dict, lib: dict | None, staged: int, scrub=str) -> str:
     """For the chair: an answer written from the inline set rather than a library saw fewer files,
     when the panel was mixed or the inline set was a part of the bundle. `staged` excludes the
-    intent record, which every brief carries."""
+    intent record, which every brief carries. A fallback's cause goes through `scrub`, which
+    masks what would tell the chair whose answer it is."""
     fb = res.get("fallback")
     if fb:
+        cause = fb.get("error") or fb.get("why")
+        why = f" ({scrub(ar.one_line(cause, SEAT_CAUSE_MAX))})" if cause else ""
         return (f"\n\n> Written inline from the inline set ({fb.get('inline_files')} of {staged} files) after this "
-                "seat's library call failed; it saw fewer files than a library seat.")
+                f"seat's library call failed{why}; it saw fewer files than a library seat.")
     inline = (lib or {}).get("inline")
     if res.get("route") == "inline" and inline is not None and ((lib or {}).get("on") or len(inline) < staged):
         return f"\n\n> Written from the inline set ({len(inline)} of {staged} files) in its prompt, with no library."
@@ -1391,8 +1394,12 @@ def chair_labels(answered: list[str]) -> tuple[dict[str, str], int]:
 
 
 def scrubber(cfgs: dict, tally: dict):
-    """A function that masks every seat name and model string in a text the chair reads."""
+    """A function that masks every seat name, model string, harness name and CLI name in a text the
+    chair reads: a failure's cause names its CLI ("agy 1.5.26 sent ..."), which would tell whose answer it is."""
     terms = set(cfgs) | {c["model"] for c in cfgs.values()} | {v for v in (tally.get("models") or {}).values() if v}
+    for c in cfgs.values():
+        if c.get("runner") != USER_MEMBER:      # "user" and Cursor's CLI name, "agent", are everyday words
+            terms |= {c.get("harness"), c.get("runner"), (ar.HARNESSES.get(c.get("harness")) or {}).get("bin")} - {"agent"}
     terms = sorted((t for t in terms if t), key=len, reverse=True)
     pattern = re.compile("|".join(re.escape(t) for t in terms), re.I) if terms else None
     return (lambda text: pattern.sub("[a seat]", text) if pattern else text)
@@ -1553,8 +1560,9 @@ def chair_brief(question: str, rels: list[str], answers: dict, reviews: dict, ta
                    f"{field_lines(parsed.get('missing_context'), name)}" if parsed.get("missing_context") else ""))
 
     by_label = sorted(plabels, key=lambda lab: int(lab[1:]))
+    scrub = scrubber(cfgs, tally)
     parts = [f"## Answer from {lab}{scan_banner(answers[plabels[lab]])}{unconfirmed_banner(answers[plabels[lab]])}"
-             f"{route_banner(answers[plabels[lab]], lib, len(rels) - 1)}\n\n{answers[plabels[lab]]['text']}"
+             f"{route_banner(answers[plabels[lab]], lib, len(rels) - 1, scrub)}\n\n{answers[plabels[lab]]['text']}"
              for lab in by_label if plabels[lab] in tally["answered"]]
     rev_parts = []
     for r, res in sorted(reviews.items(), key=lambda kv: int(to_label.get(kv[0], "P99")[1:])):
@@ -1895,6 +1903,13 @@ def say(ctx: dict, line: str) -> None:
         print(ctx.get("tag", "") + line, flush=True)
 
 
+def warn_seats(ctx: dict, answers: dict, reviews: dict) -> None:
+    """Print seat_notices on stderr, tagged like the topic's other lines."""
+    with _print_lock:
+        for line in seat_notices(ctx["members"], answers, reviews, len(ctx["rels"]) - 1):
+            print(ctx.get("tag", "") + line, file=sys.stderr, flush=True)
+
+
 def _run_topic(ctx: dict) -> int:
     """One topic's stages. Any failure stays inside the topic, so the others finish and the
     run still records every topic's exit code."""
@@ -2048,11 +2063,39 @@ def carried_work(lib_root: Path) -> str:
             + "\n\n".join(parts)) if parts else ""
 
 
+SEAT_CAUSE_MAX = 500    # a seat's failure cause as printed and kept: one line, the cap every runner's error has
+
+
 def merged_fallback(first: dict, res: dict, files: int) -> dict:
     """The inline retry's result, recording the library call it replaced."""
     res["fallback"] = {"from": "library", "why": fallback_why(first), "library_elapsed_s": first.get("elapsed_s"),
-                       "library_input_tokens": first.get("input_tokens"), "inline_files": files}
+                       "library_input_tokens": first.get("input_tokens"), "inline_files": files,
+                       # the library call's whole error, for the chair and the run's last lines
+                       "error": ar.one_line(first.get("error") or "no reply", SEAT_CAUSE_MAX)}
     return res
+
+
+def seat_notices(members: list[str], answers: dict, reviews: dict, staged: int) -> list[str]:
+    """One line for each seat and stage that did not run as it was seated: a library call that
+    failed and was answered inline, or no answer at all. Each names the seat, the stage, the cause
+    and the record to read. They are the run's last lines on stderr, so neither can pass unseen."""
+    lines = []
+    for n, results in ((1, answers), (2, reviews)):
+        for m in members:
+            res = results.get(m)
+            if not isinstance(res, dict):
+                continue            # stage 2 has no entry for a seat that gave no stage-1 answer
+            record = f"its record is stage{n}/{m}.json in the run folder"
+            fb = res.get("fallback")
+            if fb:
+                cause = ar.one_line(fb.get("error") or fb.get("why") or "no reason recorded", SEAT_CAUSE_MAX)
+                lines.append(f"conference: {m} did not run from its library in stage {n} (the library call failed: "
+                             f"{cause}) and answered inline from {fb.get('inline_files')} of {staged} staged files; {record}")
+            if not res.get("text"):
+                what = "answer" if n == 1 else "review"
+                cause = ar.one_line(res.get("error") or "no reason recorded", SEAT_CAUSE_MAX)
+                lines.append(f"conference: {m} gave no {what} in stage {n} ({cause}); {record}")
+    return lines
 
 
 def on_library(lib: dict | None, cfgs: dict, name: str) -> bool:
@@ -2202,7 +2245,7 @@ def library_cfgs(cfgs: dict, briefs: dict[str, Path], stage: Path | None, base: 
 
 def library_gate(cfgs: dict) -> None:
     """Refuse library mode unless every model seat's harness passes agent-review's library gate: a
-    library route and a passing probe for its CLI version family. Several Cursor seats may sit
+    library route and a passing probe for the CLI version it holds for. Several Cursor seats may sit
     together: each one's sandbox reads only its own chat folder (agent-review's own_chats_only)."""
     problems = [f"{name}: {why}" for name, cfg in cfgs.items()
                 if not is_user(cfgs, name) and (why := ar.library_gate(cfg))]
@@ -2891,6 +2934,7 @@ def _continue(ctx: dict, answers: dict | None) -> int:
     if len(answered) < 2:
         ctx["run_extra"]["status"] = "failed"
         _write_run(out, ctx["run_id"], cfgs, rels, answers, {}, {}, None, ctx["started"], EXIT_FAILED, ctx["run_extra"])
+        warn_seats(ctx, answers, {})
         raise ConferenceError("fewer than two members answered; nothing to review", EXIT_FAILED)
 
     if (out / "blinding.json").exists():
@@ -3047,6 +3091,7 @@ def _finish(ctx: dict, answers: dict, reviews: dict) -> int:
             [f"{m} failed stage 1 ({err})" for m, err in dropped.items()]
             + [f"{m} review excluded" for m in tally.get("invalid_reviews", [])]))
     say(ctx, f"  out     : {out}")
+    warn_seats(ctx, answers, reviews)
     return code
 
 
@@ -4608,7 +4653,7 @@ def main(argv: list[str] | None = None) -> int:
                            "needs a passing `probe` first")
     mode.add_argument("--inline", action="store_true",
                       help="the older inline mode: the files go into every seat's prompt and must fit its window; for "
-                           "a seat with no library route (antigravity) or a panel not yet probed")
+                           "a panel not yet probed")
     add_panel_flags(r)
     r.set_defaults(fn=cmd_run)
     pr = sub.add_parser("probe", help="library mode's gate: one probe call per harness whose probe does not "

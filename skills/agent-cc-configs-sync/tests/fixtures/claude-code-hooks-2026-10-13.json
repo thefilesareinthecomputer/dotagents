@@ -34,7 +34,8 @@
       {"hooks": [{"type": "command", "command": "python3 ~/.claude/hooks/done_claim_gate.py", "timeout": 10}]}
     ],
     "SubagentStop": [
-      {"hooks": [{"type": "command", "command": "python3 ~/.claude/hooks/done_claim_gate.py", "timeout": 10}]}
+      {"hooks": [{"type": "command", "command": "python3 ~/.claude/hooks/done_claim_gate.py", "timeout": 10},
+                 {"type": "command", "command": "python3 ~/.claude/hooks/auditor_verdict_record.py", "timeout": 10}]}
     ],
     "SessionEnd": [
       {"hooks": [{"type": "command", "command": "python3 ~/.claude/hooks/web_session_end.py", "timeout": 10},

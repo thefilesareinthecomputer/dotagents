@@ -40,6 +40,24 @@ It also installs the `nuke` command as a real copy in `~/.local/bin` when the co
 It is safe to re-run; run it after any pull that adds or removes an entry.
 Skills hot-reload; a new subagent or command registers after a session restart.
 
+## How to drive this repo's CLI
+
+An agent runs most of these for you, and each one also runs by hand from the repo root.
+
+| Task | Command | Reading the result |
+|---|---|---|
+| Link skills, subagents and commands into `~/.claude` | `bash sync-skills.sh --dry-run`, then `bash sync-skills.sh` | safe to re-run; see [Install](#install) |
+| Run every test suite | `python3 tests/run_all.py --failures-only` | exit 0 when no suite failed, 1 when one did, 2 when `--only` matched no suite; the path of the full log is printed at the end |
+| Run one suite | `python3 tests/run_all.py --only <name>` | `--list` prints each suite and its command |
+| See what seeding the Claude Code hooks would change | `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py plan --harness claude-code` | a diff of the files and the wiring; nothing is written |
+| Seed the hooks | `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py apply --harness claude-code` | seeds nothing, and says why, when a hook fails the check in the next row |
+| Check every hook against the hook standard | `python3 skills/hook-design/scripts/check_hooks.py check` | one line per hook, `PASS`, `PENDING` or `FAIL`; exit 1 when one fails |
+| Audit a repo against the house standard | `python3 skills/repo/scripts/repo.py audit <path>` | one line per rule; it changes nothing |
+| Search the code and docs graphs | `python3 skills/kg/scripts/kg.py search "<question>"` | one line per hit, each with an id that `kg.py read '<id>'` opens |
+| Check every skill description | `python3 skills/skill-authoring/scripts/check_descriptions.py` | exit 1 when a description is over the length cap or will not parse |
+
+Each skill's own commands are in its `SKILL.md`; the skills are listed under [What's inside](#whats-inside).
+
 ## Harnesses
 
 | Harness | Setup | Note | Spec |
@@ -120,7 +138,7 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 | `compact-notes` | Rewrites one meeting-note section into a fixed summary format, with a backup and a verify. |
 | `get-ready` | Claims audit before a meeting or a piece of work, written into the vault's run sheet. |
 | `pr-review` | Drafts PR comments and replies in the user's voice, in both directions. |
-| `sprint-board` | Plans, writes and audits agile backlogs as markdown, with a scaffolder and a linter. |
+| `sprint-board` | Plans, writes and audits agile backlogs as markdown, with a scaffolder and a linter. A story's State field is read by the linter and queries, each story keeps an append-only COMMENTS record, and `board_state.py` sets a State and stamps that record in one checked write. |
 | `goldfish` | Before a spec is built, a fresh-context `reader` reads it, its plan files and the code they name, and lists every guess, dangling reference and contradiction; the session fixes the docs. |
 | `teach-me` | Teaches a topic and certifies understanding with a scored retrieval check. |
 | `ai-engineering` | AI and agent stack knowledge from a dated catalog, with read, write and build modes. |

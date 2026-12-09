@@ -2,6 +2,157 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-09
+
+### Action needed
+
+- Re-seed the Claude Code hooks: `seed_hooks.py plan --harness claude-code`, read it, then `apply`.
+
+### Fixed
+
+- `deny-bash-file-writes.sh`: a redirect after a double-quoted string was not read when a `$(...)` or backtick substitution inside that string held a quote (`echo "$(echo "it's")" > notes.md` passed). A substitution inside double quotes now keeps its own quoting, and a quoted `>` in its body is data (`echo "$(awk "NR>3" notes.md)"` passes). A body with a bare parenthesis, a bracket, a backtick, a comment, a heredoc, `case` or a `${...}` holding a quote or parenthesis is read as before.
+- `deny-bash-file-writes.sh`: a plain arithmetic expansion is no longer refused for its `>` (`sed -n "$((n>12?n-12:1)),$((n+34))p" notes.md`). Plain is names, digits, blanks, operators, parentheses, `$name` and `${name}`; any other `$((...))` is read as shell text as before, and so is the `((...))` command.
+- `_copy_out.py`: a command that names a copy tool and does not tokenize because of quotes inside a `$(...)` body is read without its substitution bodies instead of being refused, when the text settles where each body ends; the bodies are still read with their quotes off.
+
+## 2026-12-08 (9)
+
+### Action needed
+
+- Re-seed the Claude Code hooks: `seed_hooks.py plan --harness claude-code`, read it, then `apply`.
+
+### Fixed
+
+- `auditor_verdict_record.py`: a claims auditor that ends on a hand-back tool call sends no closing reply, and the hook then wrote no record. It now reads the report from the subagent's own transcript when the payload carries no reply, and records the files the report names that the auditor's own commands wrote, so a file it only read gets no record.
+
+## 2026-12-08 (8)
+
+### Action needed
+
+- Re-seed the Claude Code hooks: `seed_hooks.py plan --harness claude-code`, read it, then `apply`. Until then `claims.py check` refuses every verdict file.
+
+### Added
+
+- `hooks/claude-code/auditor_verdict_record.py` (SubagentStop): when a `claims-auditor` subagent stops, the sha256 of the verdict file its reply names is appended to `agent-hooks/claims-auditor.log` under the state folder.
+- `repo` `audit` rule `layout.readme_cli_section` (warning): a repo with a command-line surface has a README section titled "How to drive this repo's CLI", directly after the intro, install and quick start. The requirement is stated in the README standard (`notes` `references/doc-roles.md`), `cli-design` `references/standard.md` section 15, `repo` `references/layout.md` and the `goldfish` doc-mode brief.
+- `README.md`: that section, for this repo's own commands.
+- `docs/SPEC.md`: sections for `code-kg` scope, the `kg` engines' config and cross-graph joins, `nuke`, and the test runner and seed drift. `docs/adr/` 0002 to 0005: code-kg's static edges with opt-in observed calls, the engines joined by a CLI seam, `nuke` as an installed copy with a layered fallback, and `focus` replacing the earlier supervisor entries.
+- The root `.kg/` folder's configs are tracked (the databases stay ignored), and `.kg/kg.json` declares `tasks/` as a graph lane.
+- `AGENTS.md`, CODING: the repo's frame as an AI software factory, and how hooks, rules, the shared standards in `lib/standards/` and the knowledge graph enforce it together.
+
+### Changed
+
+- `wrap-up` `claims.py check` refuses an auditor's verdict file with no record in that log. On a station where the hook is not seeded yet, seed it and run the audit again, or pass `--unrecorded 'accepted: <the user's ruling>'`, which the report records.
+- `done_claim_gate.py`: more claim words (built, shipped, merged, implemented, seeded, works, working, live, passes, succeeded); a running job is cleared only by the reply being sent; a running job a subagent launched no longer holds the main reply, and the user is told when a reply claims completion over one; the decision log is cut past 1 MiB and records the agent type when a subagent's transcript is missing.
+- `daily_scan_check.py` (SessionStart): when local-security's daily scan has not run, the hook starts `local-security signatures scan --update` in the background under `procguard.py --detached` (stopped after 6600 seconds) and says nothing, where it used to ask. The start is held while the memory gate reads warn or critical. A scan that did not finish whole, ended without a result or could not update its databases is reported once a day with a pointer to `local-security status`.
+- `repo` `audit`, `content.osv_offline`: only exit 1 of `local-security scan deps` is a finding and only exit 0 is clean; any other exit is unchecked, with the exit code and the scanner's reason. A pass quotes the scanner's own summary of how many packages and files it judged.
+- `code-kg` test fixtures: the version floors in `fixture-django/requirements.txt` and `fixture-relay/pyproject.toml` are raised past the advisories an offline dependency scan reports, and the `fixture-relay` golden output is regenerated for the changed file.
+- A selection that matches nothing is now an error on stderr with a nonzero exit: `ai-engineering` `ledger.py advisories <url>` with no matching row, `support-local` `eval_goals.py --only` with an unknown id, `frontend-aesthetics` `slop_check.py` with no UI files (still exit 0 under `--warn-only`), and `ai-slop-magic-eraser` `slop_check.py` with a path that is not a file (exit 2, each path named).
+- `hooks/install-git-hooks.sh` and `local-model-task` `check_memory`: each message now names a next step an agent is allowed to take.
+- `specs/README.md` and `specs/codex/SPEC-CODEX.md` state the six keys the Codex seed holds; the seeding suite gains the reverse table check, recorded as an expected failure until the eight unseeded table rows are settled.
+- `tests/README.md` no longer describes a suite under `app/`, which this repo no longer holds.
+- `lib/standards/tooling.md` T7.4: a version number may be stated in committed files.
+
+## 2026-12-08 (7)
+
+### Changed
+
+- `skill-authoring` `references/test-speed.md`: one more cause of a slow suite, a costly check the product keeps per process and every subprocess case pays for again. `lib/standards/tooling.md` (T9) links the reference.
+
+## 2026-12-08 (6)
+
+### Changed
+
+- `agent-cc-configs-sync` tests: `test_seed_hooks.py` runs `seed_hooks.py` in-process, so `apply`'s hook check is not paid once per case, and the seed gate has its own cases (a missing checker, a failing one, a pass kept for the process).
+
+## 2026-12-08 (5)
+
+### Action needed
+
+- Each station, once: `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py plan --harness claude-code`, read it, then `apply`. It copies the changed `deny-bash-file-writes.sh`.
+
+### Fixed
+
+- hooks: `deny-bash-file-writes.sh` no longer reads the code string of `python3 -c`, `node -e`, `perl -e` or `ruby -e` as shell text when it looks for a nested shell. `python3 -c 'print("bash -c x", "->")'` was refused as a nested shell writing a file. A shell that such code starts itself is outside what the guard reads, as its contract now says.
+
+## 2026-12-08 (4)
+
+### Action needed
+
+- Each station, after agy updates itself: `python3 skills/agent-review/scripts/agent_review.py probe --harness antigravity` (one model call; `--model` and `--effort` pick a small one). An Antigravity probe now holds for the exact agy version, so library mode refuses an Antigravity seat on any other version and names both versions.
+
+### Changed
+
+- `agent-review` library mode on Antigravity: a tool request is recognized as the library's by the call's own server name and the library's tool names, in the tool's name or as the whole argument list of a dispatch tool, whatever that tool is called and however its keys are cased. It no longer matches the two exact request formats agy has sent so far.
+- `agent-review`: text from a remote error or a tool request is printed without C1 control characters and invisible codepoints, and an Antigravity request label is ASCII only.
+- `agent-review`: an Antigravity request that names the call's server and a library tool in a form the client cannot place stops the call on that request. The error names the installed agy, the version its probe passed on and the request's shape, and `usage.unplaced_requests` keeps the shape. It was refused five times and reported as the seat making no library calls.
+- `agent-review`: a library call agy reports as completed that the library server never received fails the seat, and its reply is not used.
+- `agent-review`: tool descriptions agy keeps in another folder than before are reported on stderr as moved, listed in `usage.tool_descriptions_moved` and not counted against the seat. A tool of agy's own that touched a file is counted in `usage.own_tool_items` with that file.
+- `agent-conference`: the run's last lines on stderr name each seat that fell back to the inline set or gave no answer, with its stage, the cause and its record. The chair's brief gives the cause of a fallback, with seat, model, harness and CLI names masked.
+
+### Added
+
+- `agent-review` `tests/agy_fixture.py`: turns a library call's saved `agy acp` exchange into a cleaned fixture. The suite replays every fixture in `tests/fixtures/agy-acp/`, so a new agy request format is covered by adding its exchange.
+
+## 2026-12-08 (3)
+
+### Fixed
+
+- `wrap-up` `review_gate.py check`: an edit to a tracked file marked `assume-unchanged` or `skip-worktree` reopens the review; it had passed as unchanged. The tree is hashed from file content, whatever the repo's stat or file-watcher settings, and a file outside a sparse checkout counts.
+
+### Changed
+
+- `wrap-up` `review_gate.py`: a git command that fails prints what failed and exits 2, in place of a traceback.
+
+## 2026-12-08 (2)
+
+### Changed
+
+- `agent-review` library mode: the refusal for a reviewed file that sits in a folder the library tools run from now names the denied folder it hit and says what to do (review a copy kept elsewhere, or run without `--library`).
+
+## 2026-12-08
+
+### Action needed
+
+- Each station, once: `python3 skills/agent-review/scripts/agent_review.py probe --harness antigravity` (one model call; `--model` and `--effort` pick a small one). An Antigravity seat runs in library mode only after it passes.
+
+### Added
+
+- `agent-review` library mode: an `antigravity` route. One session over `agy acp` (the Agent Client Protocol), under the library Seatbelt profile, with the library server passed for that session under a name of the call's own. The client allows the library's six tools and refuses every other tool request. agy ends a turn at a refusal, so the seat is told and the session carries on; past 5 refusals or 75 tool requests the turn is cancelled. `run.json` records `prompts`, `turns`, `refused_requests` and `own_tool_items`, and the exchange is kept as `agy-<seat>-stdout.txt`.
+- `agent-conference`: an Antigravity seat runs in library mode like the other seats once its harness has a passing probe.
+
+### Changed
+
+- `agent-review`: the earlier Antigravity library route, which ran the tools as a shell command, is removed. `library.py call` stays.
+- `agent-review` `input_tokens`: an Antigravity library call counts `inputTokens` plus `cachedReadTokens`, the shape `agy acp` reports.
+- `agent-conference run --inline` help no longer names Antigravity as a seat without a library route.
+
+### Fixed
+
+- `agent-review run --brief <path>`: a brief that is missing, a folder or not UTF-8 is refused with a message naming the flag and what it takes, in place of a traceback.
+
+## 2026-12-07 (5)
+
+### Action needed
+
+- Each station: `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py plan --harness claude-code`, read it, then `apply`. It copies the changed `deny-bash-file-writes.sh`, `_copy_out.py` and `_require.sh`.
+
+### Added
+
+- `hooks/claude-code/manifest.json`: `deny-bash-file-writes.sh` has a full contract: one reason id per cause, each with a fixture that is refused and a fixture of its remedy that passes this hook and every neighbor. `check_hooks.py check` runs them.
+- `hooks/_require.sh`: `hook_decision REASON_ID` appends a guard's refusal (time, hook, reason id, no command text) to `agent-hooks/<hook>.log` under the state folder, and cuts the log to its newest 2000 lines once it passes 1 MiB.
+
+### Changed
+
+- **Breaking:** `deny-bash-file-writes.sh` prints one message per reason, `Blocked (deny-bash-file-writes.sh: <id>): ...`, in place of one paragraph for every cause. Anything that matched the old opening words needs the new ones.
+- `deny-bash-file-writes.sh`: a redirect into a temp folder that does not exist yet (`mkdir -p /tmp/x && cmd > /tmp/x/out`) passes, judged by its nearest existing ancestor, unless the same command links, copies, moves, extracts or clones. A plain file directly in `/tmp` named `claude-...` takes a redirect; a folder with such a name still does not.
+- `hooks/_copy_out.py`: it reads a variable in the forms where the command's text fixes its value (`S=path; cp "$S" dest`, `cd d && f=path && cp "$f" dest`, the body of `for f in a b`), `TMPDIR` and `HOME` from the environment, and a glob in the last part of a path; any other form is still an unknown source. A git subcommand word such as `mv` in `git mv` is not a copier, `git -C dir apply` is checked in `dir`, and `install` after a package manager's name is that program's subcommand. It prints `<reason id><TAB><detail>` and imports `_shell_dirs.py`.
+- `tests/station-hooks/test-deny-bash-file-writes.sh`: the cases run eight at a time.
+
+### Fixed
+
+- `deny-bash-file-writes.sh`: a read such as `open("analysis.json")` is no longer refused as a write; `open()` counts only with a whole quoted write mode after a comma or `mode=`, or as `.open("w")`. A write behind a nested call, `open(os.path.join(d, name), "w")`, is now refused.
+- `deny-bash-file-writes.sh`: a line of its own source no longer trips `check_spawns.py`'s background-job rule.
+
 ## 2026-12-07 (4)
 
 ### Changed

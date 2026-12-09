@@ -491,13 +491,13 @@ class TestCraftCLI(unittest.TestCase):
             self.assertTrue(lines[0].startswith(f"{readme}:0: WARN: scan-incomplete: no UI files found"))
             self.assertEqual(lines[1:], ["", "0 fail, 1 warn, 0 file(s)"])
 
-    def test_no_targets_keep_legacy_behavior_without_craft(self) -> None:
+    def test_no_targets_exit_nonzero_with_the_message_on_stderr_without_craft(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             readme = write(Path(tmp), "readme.md", "Lorem ipsum\n")
             for flags in ((), ("--json",), ("--warn-only",), ("--json", "--warn-only")):
                 with self.subTest(flags=flags):
                     proc = run(*flags, readme, tmp)
-                    self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+                    self.assertEqual((proc.returncode, proc.stdout), (0 if "--warn-only" in flags else 2, ""))
                     self.assertEqual(proc.stderr, f"no UI files found {LOOKED_FOR}\n")
 
     def test_unmatched_input_is_reported_beside_scanned_targets(self) -> None:

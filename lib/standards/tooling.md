@@ -78,7 +78,7 @@ Tooling never steers a model, or a person, into a loop with no defined end. Agen
 1. Paths come from `~`, `$HOME`, the tool's own real location or an argument, never a literal home folder, user name or one machine's layout.
 2. Python is the standard library and runs on 3.9 (stock macOS) through current; bash scripts run on bash 3.2. `from __future__ import annotations` for `X | None` annotations.
 3. A missing or broken dependency is found at run time and named, with what to install.
-4. Personal and station facts live in gitignored manifests or are asked live; nothing committed names a person, account, host, address or installed version.
+4. Personal and station facts live in gitignored manifests or are asked live; nothing committed names a person, account, host or address. A version number is not a secret and may be stated.
 5. Cross-OS rules: `skills/skill-authoring/references/cross-os.md`.
 
 ## T8. Processes and time
@@ -89,7 +89,7 @@ Tooling never steers a model, or a person, into a loop with no defined end. Agen
 
 ## T9. Tests
 
-1. Suites are designed, not accumulated: seconds, under a minute when large; shared fixtures; logic in-process before subprocess runs; no sleeps. The full rules: the user-level `tests.md` rule, seeded from `specs/claude-code/rules/tests.md`.
+1. Suites are designed, not accumulated: seconds, under a minute when large; shared fixtures; logic in-process before subprocess runs; no sleeps. The full rules: the user-level `tests.md` rule, seeded from `specs/claude-code/rules/tests.md`. The known causes of a slow suite, each with its fix: `skills/skill-authoring/references/test-speed.md`.
 2. Every check has a test that shows it failing on bad input, and every refusal has a test that shows its remedy passing (T3.2).
 3. A suite leaves the machine as it found it: no temp folders, processes or state left behind.
 4. Tests run on both Python 3.9 and current.

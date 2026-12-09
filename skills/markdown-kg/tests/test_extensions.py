@@ -7,7 +7,15 @@ Behavior tests run against a temp copy of tests/wiki-fixture-vault: an
 LLM-wiki shaped vault (index, log, entity and concept pages, sources) with a
 docs-style guides tree that uses standard markdown links. The file-link tests
 run against a temp copy of tests/linked-fixture-repo, a small repo that holds
-code and its docs together."""
+code and its docs together.
+
+Why this skill's suite runs over a minute (about 75 s serial): the two engines
+ask each other through the sibling's command line, one process per question at
+about 0.1 s each, and a `docs` or `code` query asks several. The cases that
+check both sides agree are therefore slow by the product's own design: a
+profile of `test_both_sides_agree_on_every_mention` showed 116 sibling
+processes, 11.6 of its 12.7 s. The fix belongs in the engines (one sibling
+process per query, or the sibling loaded in-process), not in these cases."""
 import contextlib
 import importlib.util
 import io
