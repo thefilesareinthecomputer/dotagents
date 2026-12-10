@@ -1,0 +1,4 @@
+# package-map.tsv - package name to catalogued URL, for packages whose name differs
+# from their repo's (a repo-name match already covers the rest). Read by ledger.py repo-scan.
+# ecosystem: pypi, npm, go or cargo. url: canonical and already in catalog.tsv.
+ecosystem	package	url

@@ -27,11 +27,12 @@ Commands:
   field-note URL --verdict V --finding "..."   append first-hand experience
   field-notes [URL] [--verdict V]              read field notes back
   render-notes                regenerate field-notes.md from field-notes.tsv
+  repo-scan PATH [--json]     match a working repo against the corpus (read-only)
 
-Stdlib only. Python 3.8+.
+Stdlib only. Python 3.9+.
 """
 from __future__ import annotations
-import argparse, csv, datetime, os, re, sys, urllib.request, urllib.error, urllib.parse
+import argparse, csv, datetime, os, re, stat, sys, urllib.request, urllib.error, urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -329,6 +330,13 @@ def extract_urls(text: str):
 # ---------- upsert with conflict resolution ----------
 def upsert(rows, url, source, rules, seed, manual_sections=None):
     c = canon(url)
+    if c not in rows and REPO_ROOT_RE.match(c):
+        # GitHub owner and repo names are case-insensitive, so a casing variant of a
+        # catalogued repo is the same entity, not a new row.
+        twin = next((k for k in rows if k.lower() == c.lower()), None)
+        if twin:
+            record_conflict(twin, 'case-variant', f"{c} folded into {twin}")
+            c = twin
     new_sec = manual_sections if manual_sections is not None else classify(c, rules, seed)
     status = 'triage' if new_sec == 'triage' else 'active'
     if c not in rows:
@@ -433,7 +441,7 @@ def cmd_render(args):
         secs = r['sections'].replace('|', ', ')
         flag = ' (stale)' if args.mark_stale and _is_stale(r, args.ttl) else ''
         lines.append(f"- {r['url']}  - `{secs}`{flag}{_facts_suffix(facts.get(canon(r['url'])))}")
-    LEDGER_MD.write_text("\n".join(lines) + "\n")
+    LEDGER_MD.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     print(f"render: wrote {len(rows)} rows -> {LEDGER_MD}")
 
 
@@ -507,7 +515,7 @@ def cmd_github_sync(args):
     with ThreadPoolExecutor(8) as ex:
         results = list(ex.map(one, targets))
     facts = load_github()
-    errors, moved, archived, unlicensed, dormant = [], [], [], [], []
+    errors, moved, archived, unlicensed, unrecognized, dormant = [], [], [], [], [], []
     cutoff = (datetime.date.today() - datetime.timedelta(days=args.dormant_days)).isoformat()
     for c, d, err in results:
         if err:
@@ -521,15 +529,18 @@ def cmd_github_sync(args):
             moved.append((c, d['full_name']))
         if row['archived'] == 'true':
             archived.append(c)
-        if row['license'] in ('NO-LICENSE', 'NOASSERTION'):
+        if row['license'] == 'NO-LICENSE':
             unlicensed.append(c)
-        elif row['archived'] != 'true' and row['pushed'] and row['pushed'] < cutoff:
+        elif row['license'] == 'NOASSERTION':
+            unrecognized.append(c)
+        if row['archived'] != 'true' and row['pushed'] and row['pushed'] < cutoff:
             dormant.append((c, row['pushed']))
     facts = {c: r for c, r in facts.items() if c in catalog}
     save_github(facts)
     print(f"github-sync: {len(results) - len(errors)} of {len(targets)} repos refreshed -> {GITHUB.name}")
     for label, items in (("MOVED (run: ledger.py rename OLD NEW)", moved), ("ARCHIVED", archived),
                          ("NO LICENSE (all rights reserved; never copy source)", unlicensed),
+                         ("LICENSE NOT IDENTIFIED (GitHub found a license file it could not classify; read it before relying on it)", unrecognized),
                          (f"NO PUSH IN {args.dormant_days}d", dormant), ("LOOKUP FAILED", errors)):
         if items:
             print(f"  {label}: {len(items)}")
@@ -728,7 +739,7 @@ def cmd_render_advisories(args):
         for r in rs:
             lines.append(f"- {r['date']} · {r['severity']} · {r['kind']} · [{r['id']}]({r['source']}) - {r['summary']}")
         lines.append("")
-    ADVISORIES_MD.write_text("\n".join(lines))
+    ADVISORIES_MD.write_bytes("\n".join(lines).encode("utf-8"))
     print(f"render-advisories: {len(rows)} records for {len(by_url)} tools, {len(cands)} pattern candidate(s) -> {ADVISORIES_MD.name}")
 
 
@@ -812,7 +823,7 @@ def cmd_rename(args):
             text = md.read_text()
             new_text, k = pat.subn(lambda m: new, text)
             if k:
-                md.write_text(new_text); n_prose += k
+                md.write_bytes(new_text.encode("utf-8")); n_prose += k
     print(f"rename: {old} -> {new}: {len(moved)} catalog row(s), {n_notes} field note(s), "
           f"{n_decs} decision(s), {n_prose} link(s) in the map and reference catalog")
 
@@ -950,7 +961,7 @@ def cmd_render_notes(args):
             evidence = f" - {r['evidence']}" if r['evidence'] else ''
             lines.append(f"- **{r['verdict']}** {r['date']}{scope}: {r['finding']}{evidence}")
         lines.append("")
-    FIELD_NOTES_MD.write_text("\n".join(lines) + "\n")
+    FIELD_NOTES_MD.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     print(f"render-notes: wrote {len(rows)} notes across {len(by_url)} tools -> {FIELD_NOTES_MD}")
 
 
@@ -965,8 +976,9 @@ def cmd_decision(args):
 def cmd_outcome(args):
     row = stamp_outcome(args.use_case, args.layer, args.outcome)
     if row is None:
-        print(f"outcome: no open decision for '{args.use_case}' / {args.layer}")
-        return
+        print(f"outcome: no open decision for '{args.use_case}' / {args.layer}; nothing was stamped. "
+              f"Run `ledger.py decisions --open` and copy the use case and layer exactly", file=sys.stderr)
+        sys.exit(1)
     print(f"outcome: {row['layer']} {row['component_url']} -> {row['outcome']}"
           f" (decided {row['date']})")
 
@@ -1079,18 +1091,533 @@ def cmd_conflicts(args):
         print(f"    HOT  {r['date']}  [{r['kind']}]  {r['url']}  {r['resolution']}")
 
 
+# ---------- repo scan (what in a working repo the corpus already knows) ----------
+# Read-only on both sides: it reads a target repo and the corpus, and writes neither.
+# The script surfaces matches; the operator (cross-pollinate mode) judges them.
+PACKAGE_MAP = RES / "package-map.tsv"
+PACKAGE_MAP_FIELDS = ["ecosystem", "package", "url"]
+ECOSYSTEMS = ("pypi", "npm", "go", "cargo")
+SCAN_SKIP_DIRS = frozenset({
+    ".git", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".mypy_cache",
+    ".pytest_cache", ".ruff_cache", "dist", "build", "target", "site-packages",
+    ".next", ".cache"})
+# First path segments that are site pages, not an owner, so owner/name never matches them.
+_NOT_OWNER = {
+    "github.com": {"orgs", "topics", "sponsors", "features", "marketplace", "apps",
+                   "collections", "settings", "about", "enterprise"},
+    "huggingface.co": {"papers", "docs", "blog", "spaces", "datasets", "collections",
+                       "learn", "models", "tasks", "organizations"},
+}
+SLUG_RE = re.compile(r'(?<![\w./@:-])([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)(?![\w/-])')
+BARE_GITHUB_RE = re.compile(r'(?<![\w/.])github\.com/([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)')
+REQUIREMENTS_RE = re.compile(r'^requirements[\w.-]*\.(txt|in)$')
+PEP508_NAME_RE = re.compile(r'^\s*([A-Za-z0-9][A-Za-z0-9._-]*)')
+PACKAGE_NAME_RE = re.compile(r'^@?[A-Za-z0-9][\w.+~-]*(/[\w.+~-]+)*$')
+# Files that hold credentials are never read: their values would land in an agent's context.
+PROTECTED_FILE_RE = re.compile(
+    r'^(\.env(\..*)?|.*\.env|\.netrc|_netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|'
+    r'credentials(\.json)?|.*\.(pem|key|p12|pfx|jks|keystore|kdbx)|id_(rsa|dsa|ecdsa|ed25519)(\..*)?)$',
+    re.I)
+# An uncatalogued URL is listed only in this plain shape, so no shell or terminal
+# metacharacter from the scanned repo reaches the agent as a candidate.
+SAFE_URL_RE = re.compile(r'^https?://[a-z0-9.-]+(:\d{1,5})?(/[A-Za-z0-9._~%/+-]*)?$')
+USERINFO_RE = re.compile(r'^[a-z][a-z0-9+.-]*://[^/?#]*@', re.I)
+UNCAT_TEXT_CAP = 200
+EVIDENCE_KEEP = 3
+
+
+class ScanRefused(Exception):
+    """A scan that cannot produce a trustworthy report; the message names the remedy."""
+
+
+def _norm_pkg(name):
+    return re.sub(r'[-_.]+', '-', name.strip().lower())
+
+
+def load_package_map(catalog):
+    """ecosystem/package -> catalogued URL aliases, for packages whose name differs from
+    their repo's. Returns (rows, errors); a row naming an uncatalogued URL is an error,
+    not a silent skip, because it would never match anything."""
+    rows, errors = [], []
+    if not PACKAGE_MAP.exists():
+        return rows, errors
+    with PACKAGE_MAP.open(newline='') as f:
+        numbered = [(i, line) for i, line in enumerate(f, start=1) if not line.startswith('#')]
+    reader = csv.DictReader((line for _, line in numbered), delimiter='\t')
+    for (n, _), r in zip(numbered[1:], reader):  # n is the file line, comments included
+        eco, pkg, url = (r.get('ecosystem') or '').strip(), (r.get('package') or '').strip(), canon(r.get('url') or '')
+        if eco not in ECOSYSTEMS or not pkg:
+            errors.append(f"{PACKAGE_MAP.name} line {n}: ecosystem must be one of {', '.join(ECOSYSTEMS)} and package non-empty")
+        elif url not in catalog:
+            errors.append(f"{PACKAGE_MAP.name} line {n}: {url} is not in the catalog; ingest it or fix the line")
+        else:
+            rows.append((eco, pkg, url))
+    return rows, errors
+
+
+def _site_root(u):
+    """(host, owner/name) for a github.com or huggingface.co URL whose first two path
+    segments name a repo or model, else (None, None)."""
+    m = re.match(r'^https?://(github\.com|huggingface\.co)/([^/?#]+)/([^/?#]+)', u, re.I)
+    if not m:
+        return None, None
+    host, owner, name = m.group(1).lower(), m.group(2), m.group(3)
+    if owner.lower() in _NOT_OWNER[host]:
+        return None, None
+    if host == 'github.com':
+        name = name.split('@', 1)[0]  # a pip-style git ref, repo@v1.2; '@' is not valid in a repo name
+        if name.endswith('.git'):
+            name = name[:-4]
+    return host, f"{owner}/{name}"
+
+
+def build_scan_index(catalog, package_rows):
+    """slugs: lowercased owner/name -> [url] for github and Hugging Face roots.
+    names: (ecosystem, normalized package) -> [(url, how)]."""
+    slugs, names = {}, {}
+    for c in sorted(catalog):
+        host, slug = _site_root(c)
+        if slug and c == f"https://{host}/{slug}":
+            slugs.setdefault(slug.lower(), []).append(c)
+            if host == 'github.com':
+                names.setdefault(('*', _norm_pkg(slug.split('/')[1])), []).append((c, 'repo-name'))
+            continue
+        m = re.match(r'^https://(pypi\.org/project|www\.npmjs\.com/package|npmjs\.com/package|crates\.io/crates)/(.+)$', c)
+        if m:
+            eco = {'pypi.org/project': 'pypi', 'crates.io/crates': 'cargo'}.get(m.group(1), 'npm')
+            names.setdefault((eco, _norm_pkg(m.group(2))), []).append((c, 'registry'))
+    for eco, pkg, url in package_rows:
+        names.setdefault((eco, _norm_pkg(pkg)), []).append((url, 'mapped'))
+    return slugs, names
+
+
+def match_package(eco, pkg, slugs, names):
+    """Exact (mapped or registry) matches win; a same-named GitHub repo is only a
+    candidate, so it is labelled `repo-name` for the operator to confirm. A scoped npm
+    package's bare name is too generic to match on repo name alone."""
+    if eco == 'go':
+        m = re.match(r'^github\.com/([^/]+/[^/]+)', pkg)
+        if m and m.group(1).lower() in slugs:
+            return [(u, 'go-module') for u in slugs[m.group(1).lower()]]
+    exact = names.get((eco, _norm_pkg(pkg)), [])
+    if exact:
+        return exact
+    if eco == 'npm' and pkg.startswith('@'):
+        return []
+    bare = re.sub(r'/v\d+$', '', pkg).rsplit('/', 1)[-1] if eco == 'go' else pkg
+    return names.get(('*', _norm_pkg(bare)), [])
+
+
+def _strip_quoted(s):
+    return re.sub(r'"[^"]*"|\'[^\']*\'', '', s)
+
+
+def _quoted_names(s):
+    s = re.sub(r'\{[^}]*\}', '', s)  # inline tables, such as {include-group = "x"}, name no package
+    out = []
+    for q in re.findall(r'"([^"]*)"|\'([^\']*)\'', s):
+        m = PEP508_NAME_RE.match(q[0] or q[1])
+        if m:
+            out.append(m.group(1))
+    return out
+
+
+def parse_requirements(text):
+    out = []
+    for line in text.splitlines():
+        s = line.split('#', 1)[0].strip()
+        if not s or s.startswith('-'):
+            continue
+        m = PEP508_NAME_RE.match(s)
+        if m and '://' not in s.split()[0]:
+            out.append(m.group(1))
+    return out
+
+
+def parse_pyproject(text):
+    """PEP 621 dependencies and optional-dependencies, PEP 735 dependency-groups and
+    Poetry dependency tables, line by line so it runs on 3.9 (no tomllib)."""
+    out, table, key, in_array = [], '', '', False
+    for raw in text.splitlines():
+        line = raw.split(' #', 1)[0].strip() if not raw.lstrip().startswith('#') else ''
+        if not line:
+            continue
+        if in_array:
+            out += _quoted_names(line)
+            in_array = ']' not in _strip_quoted(line)
+            continue
+        m = re.match(r'^\[\[?\s*([^\]]+?)\s*\]\]?$', line)
+        if m:
+            table = m.group(1).replace('"', '')
+            continue
+        key, sep, val = line.partition('=')
+        if not sep:
+            continue
+        key, val = key.strip().strip('"\''), val.strip()
+        if re.match(r'^tool\.poetry(\.group\.[^.]+)?\.(dev-)?dependencies$', table):
+            if key.lower() != 'python':
+                out.append(key)
+            continue
+        wanted = ((table == 'project' and key == 'dependencies')
+                  or table in ('project.optional-dependencies', 'dependency-groups'))
+        if wanted and val.startswith('['):
+            out += _quoted_names(val)
+            in_array = ']' not in _strip_quoted(val)
+    return out
+
+
+def parse_package_json(text):
+    import json
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("top level is not an object")
+    out = []
+    for k in ('dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'):
+        field = data.get(k) or {}
+        if not isinstance(field, dict):
+            raise ValueError(f"{k} is not an object")
+        out += sorted(field.keys())
+    return out
+
+
+def parse_go_mod(text):
+    out, in_req = [], False
+    for line in text.splitlines():
+        s = line.split('//', 1)[0].strip()
+        if s.startswith('require ('):
+            in_req = True
+        elif in_req and s == ')':
+            in_req = False
+        elif in_req and s:
+            out.append(s.split()[0])
+        elif s.startswith('require ') and len(s.split()) >= 2:
+            out.append(s.split()[1])
+    return out
+
+
+def parse_cargo(text):
+    out, table = [], ''
+    dep_table = re.compile(r'^(workspace\.|target\..+\.)?(dev-|build-)?dependencies$')
+    for line in text.splitlines():
+        s = line.split('#', 1)[0].strip()
+        m = re.match(r'^\[\s*([^\]]+?)\s*\]$', s)
+        if m:
+            table = m.group(1)
+            head, _, last = table.rpartition('.')
+            if dep_table.match(head):
+                out.append(last.strip('"'))
+            continue
+        if dep_table.match(table) and '=' in s:
+            out.append(s.split('=', 1)[0].strip().strip('"'))
+    return out
+
+
+def manifest_parser(filename):
+    if REQUIREMENTS_RE.match(filename):
+        return 'pypi', parse_requirements
+    return {'pyproject.toml': ('pypi', parse_pyproject), 'package.json': ('npm', parse_package_json),
+            'go.mod': ('go', parse_go_mod), 'Cargo.toml': ('cargo', parse_cargo)}.get(filename, (None, None))
+
+
+def iter_scan_files(root, max_files, max_bytes, skipped):
+    """Yield (relative path, text) for every text file under root, sorted, skipping
+    dependency and build folders and the corpus's own resources folder. Exceeding
+    max_files raises rather than truncating, because a capped scan reports a false
+    clean for everything past the cap."""
+    corpus = HERE.parent.resolve()  # this skill's own folder: its corpus would match itself
+    seen = 0
+    def unreadable_dir(err):
+        skipped['unreadable'] += 1
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=unreadable_dir):
+        keep = []
+        for d in sorted(dirnames):
+            full = Path(dirpath, d)
+            if d in SCAN_SKIP_DIRS:
+                skipped['dependency or build folder'] += 1
+                continue
+            if full.resolve() == corpus:
+                skipped['corpus'] += 1
+                continue
+            keep.append(d)
+        dirnames[:] = keep
+        for fn in sorted(filenames):
+            full = Path(dirpath, fn)
+            seen += 1
+            if seen > max_files:
+                raise ScanRefused(f"more than {max_files} files under {root}; point repo-scan at the "
+                                  f"repo root rather than a parent folder, or raise --max-files")
+            rel = full.relative_to(root).as_posix()
+            # The path is printed into an agent's context, so only a plain, bounded one passes.
+            if not rel.isprintable() or len(rel) > 300:
+                skipped['unprintable name'] += 1
+                continue
+            if PROTECTED_FILE_RE.match(fn):
+                skipped['protected file'] += 1
+                continue
+            try:
+                st = full.lstat()
+                if stat.S_ISLNK(st.st_mode):
+                    skipped['symlink'] += 1
+                    continue
+                if not stat.S_ISREG(st.st_mode):  # a FIFO or device would block the read
+                    skipped['special file'] += 1
+                    continue
+                if st.st_size > max_bytes:
+                    skipped['large'] += 1
+                    continue
+                data = full.read_bytes()
+            except OSError:
+                skipped['unreadable'] += 1
+                continue
+            if b'\0' in data[:8192]:
+                skipped['binary'] += 1
+                continue
+            yield rel, data.decode('utf-8', errors='replace')
+
+
+def repo_scan(root, max_files=20000, max_bytes=1_000_000):
+    """Match a working repo against the corpus. Returns the report dict."""
+    root = Path(root).expanduser().resolve()
+    if not root.is_dir():
+        raise ScanRefused(f"{root} is not a directory; pass the path of the repo to scan")
+    catalog = load_catalog()
+    package_rows, data_errors = load_package_map(catalog)
+    slugs, names = build_scan_index(catalog, package_rows)
+    skipped = {'large': 0, 'binary': 0, 'symlink': 0, 'unreadable': 0, 'corpus': 0,
+               'dependency or build folder': 0, 'protected file': 0, 'special file': 0,
+               'unprintable name': 0}
+    withheld = {'login in URL': 0, 'unsafe characters': 0}
+    hits = {}            # url -> {'how': set, 'evidence': [], 'count': n}
+    uncat = {}           # url -> {'sections': s, 'evidence': []}
+    uncat_other = set()
+    deps = {}            # (eco, pkg) -> first manifest
+    manifests, manifest_errors = [], []
+    rules, seed = load_rules(), load_seed()
+    files = 0
+
+    def hit(url, how, where):
+        h = hits.setdefault(url, {'how': set(), 'evidence': [], 'count': 0})
+        h['how'].add(how)
+        h['count'] += 1
+        if len(h['evidence']) < EVIDENCE_KEEP and where not in h['evidence']:
+            h['evidence'].append(where)
+
+    for rel, text in iter_scan_files(root, max_files, max_bytes, skipped):
+        files += 1
+        eco, parser = manifest_parser(rel.rsplit('/', 1)[-1])
+        if parser:
+            manifests.append(rel)
+            try:
+                odd = 0
+                for pkg in parser(text):
+                    # Names come from the scanned repo and are printed into a model's
+                    # context, so only package-name characters pass.
+                    if PACKAGE_NAME_RE.match(pkg):
+                        deps.setdefault((eco, pkg), rel)
+                    else:
+                        odd += 1
+                if odd:
+                    manifest_errors.append({'path': rel, 'error': f"{odd} dependency name(s) with characters no package name uses were ignored"})
+            except (ValueError, RecursionError) as e:
+                manifest_errors.append({'path': rel, 'error': str(e)[:200]})
+        for n, line in enumerate(text.splitlines(), start=1):
+            where = f"{rel}:{n}"
+            for raw in URL_RE.findall(line):
+                raw = raw.split('\\', 1)[0]  # an escaped newline in JSON text ends the URL
+                if USERINFO_RE.match(raw):  # user:password@host - never echoed
+                    withheld['login in URL'] += 1
+                    continue
+                c = canon(raw)
+                if c in catalog:
+                    hit(c, 'url', where)
+                    continue
+                c = c.split('?', 1)[0]  # a query string can carry a token
+                if c in catalog:
+                    hit(c, 'url', where)
+                    continue
+                host, slug = _site_root(c)
+                if slug and not REPO_NAME_RE.match(slug):
+                    withheld['unsafe characters'] += 1
+                    continue
+                root_url = f"https://{host}/{slug}" if slug else None
+                if root_url and root_url in catalog:
+                    hit(root_url, 'url', where)
+                elif root_url or classify(c, rules, seed) != 'adjacent':
+                    key = root_url or c
+                    if not SAFE_URL_RE.match(key):
+                        withheld['unsafe characters'] += 1
+                        continue
+                    u = uncat.setdefault(key, {'sections': classify(key, rules, seed), 'evidence': []})
+                    if len(u['evidence']) < EVIDENCE_KEEP:
+                        u['evidence'].append(where)
+                else:
+                    uncat_other.add(c)
+            for slug in BARE_GITHUB_RE.findall(line):
+                for u in slugs.get(slug.rstrip('.').lower(), []):
+                    if u.startswith('https://github.com/'):
+                        hit(u, 'slug', where)
+            for slug in SLUG_RE.findall(line):
+                for u in slugs.get(slug.rstrip('.').lower(), []):
+                    hit(u, 'slug', where)
+    if files == 0:
+        raise ScanRefused(f"no readable text files under {root}; check the path")
+
+    unmatched = []
+    for (eco, pkg), rel in sorted(deps.items()):
+        found = match_package(eco, pkg, slugs, names)
+        for url, how in found:
+            hit(url, how, f"{rel} ({eco}: {pkg})")
+        if not found:
+            unmatched.append({'ecosystem': eco, 'package': pkg, 'manifest': rel})
+
+    github, notes, advs, decs = load_github(), load_field_notes(), load_advisories(), load_decisions()
+    pattern = {u: reasons for u, reasons, _ in pattern_candidates(advs)}
+    cutoff = (datetime.date.today() - datetime.timedelta(days=24 * 30)).isoformat()
+    matched, layers = [], {}
+    for url in sorted(hits):
+        row, h = catalog[url], hits[url]
+        for s in (row.get('sections') or '').split('|'):
+            if s and s not in ('map', 'triage', 'deepwiki'):
+                layers[s] = layers.get(s, 0) + 1
+        mine = [a for a in advs if a['url'] == url]
+        mine_notes = sorted((r for r in notes if r['url'] == url), key=lambda r: r['date'], reverse=True)
+        gh = github.get(url)
+        flags = []
+        if gh and gh.get('archived') == 'true':
+            flags.append('archived')
+        if row.get('status') and row['status'] != 'active':
+            flags.append(row['status'])
+        if 'avoid' in (row.get('sections') or '').split('|'):
+            flags.append('avoid')
+        if pattern.get(url):
+            flags.append('advisory-pattern')
+        if mine_notes and mine_notes[0]['verdict'] != 'works':
+            flags.append(f"latest-note-{mine_notes[0]['verdict']}")
+        matched.append({
+            'flags': flags,
+            'url': url, 'sections': row.get('sections', ''), 'status': row.get('status', ''),
+            'how': sorted(h['how']), 'evidence': h['evidence'], 'evidence_count': h['count'],
+            'github': gh,
+            'field_notes': mine_notes,
+            'advisories': {'total': len(mine),
+                           'severe_24m': sum(1 for a in mine if a['date'] >= cutoff and a['severity'] in ('critical', 'high')),
+                           'pattern': pattern.get(url, [])},
+            'decisions': [r for r in decs if r['component_url'] == url],
+        })
+    return {
+        'root': str(root), 'files_scanned': files, 'skipped': skipped,
+        'manifests': manifests, 'manifest_errors': manifest_errors, 'data_errors': data_errors,
+        'matched': matched, 'layers': dict(sorted(layers.items(), key=lambda kv: (-kv[1], kv[0]))),
+        'uncatalogued': [{'url': u, 'classified_as': v['sections'], 'evidence': v['evidence']}
+                         for u, v in sorted(uncat.items())],
+        'uncatalogued_other': len(uncat_other),
+        'withheld_urls': withheld,
+        'unmatched_dependencies': unmatched,
+    }
+
+
+def _print_scan(rep):
+    sk = rep['skipped']
+    print(f"repo-scan: {rep['root']}")
+    skipped = ", ".join(f"{v} {k}" for k, v in sk.items() if v)
+    print(f"  {rep['files_scanned']} text files scanned, {len(rep['manifests'])} manifests"
+          + (f"; skipped {skipped}" if skipped else ''))
+    def on_record(m):
+        return m['field_notes'] or m['advisories']['total'] or m['decisions']
+
+    flagged = [m for m in rep['matched'] if m['flags']]
+    recorded = [m for m in rep['matched'] if not m['flags'] and on_record(m)]
+    plain = [m for m in rep['matched'] if not m['flags'] and not on_record(m)]
+    print(f"\nmatched {len(rep['matched'])} catalogued tool(s): {len(flagged)} flagged, "
+          f"{len(recorded)} with notes, advisories or decisions, {len(plain)} catalog entry only")
+    for m in flagged + recorded:
+        print(f"\n  {m['url']}  [{m['sections']}]  via {', '.join(m['how'])}"
+              + (f"  FLAGS: {', '.join(m['flags'])}" if m['flags'] else ''))
+        if m['how'] == ['repo-name']:
+            print("    name match only: confirm this repo is the package's source")
+        if m['github']:
+            print(f"    github:{_facts_suffix(m['github']).lstrip(' ·')}")
+        fn = m['field_notes']
+        if fn:
+            print(f"    field notes: {len(fn)}")
+            for r in fn[:3]:
+                print(f"      {r['date']} {r['verdict']}: {r['finding'][:160]}")
+            if len(fn) > 3:
+                print(f"      ({len(fn) - 3} more: ledger.py field-notes {m['url']})")
+        a = m['advisories']
+        if a['total']:
+            print(f"    advisories: {a['total']} total, {a['severe_24m']} critical/high in 24 months"
+                  + (f"; pattern: {'; '.join(a['pattern'])}" if a['pattern'] else '')
+                  + f" (ledger.py advisories {m['url']})")
+        for d in m['decisions']:
+            print(f"    decision {d['date']}: {d['layer']} for '{d['use_case']}' [{d['outcome'] or 'open'}]")
+        more = m['evidence_count'] - len(m['evidence'])
+        print(f"    seen at: {', '.join(m['evidence'])}" + (f" (+{more} more)" if more > 0 else ''))
+    if plain:
+        print("\n  catalog entry only (the map and reference catalog may still discuss these):")
+        for m in plain:
+            name_only = '  name match only' if m['how'] == ['repo-name'] else ''
+            print(f"    {m['url']}  [{m['sections']}]  at {m['evidence'][0]}{name_only}")
+    if rep['layers']:
+        print("\nlayers: " + ", ".join(f"{k} {v}" for k, v in rep['layers'].items()))
+    print(f"\nuncatalogued candidates: {len(rep['uncatalogued'])}")
+    for u in rep['uncatalogued'][:UNCAT_TEXT_CAP]:
+        print(f"  {u['url']}  [{u['classified_as']}]  at {', '.join(u['evidence'])}")
+    if len(rep['uncatalogued']) > UNCAT_TEXT_CAP:
+        print(f"  ... {len(rep['uncatalogued']) - UNCAT_TEXT_CAP} more; --json lists them all")
+    w = rep['withheld_urls']
+    if any(w.values()):
+        print(f"  withheld, never printed: {w['login in URL']} URL(s) with a user:password part, "
+              f"{w['unsafe characters']} with characters outside a plain URL")
+    if rep['uncatalogued_other']:
+        print(f"  plus {rep['uncatalogued_other']} other uncatalogued URL(s) on hosts no rule classifies; counted only, so grep the repo if one matters")
+    print(f"\nunmatched dependencies: {len(rep['unmatched_dependencies'])}")
+    by_manifest = {}
+    for d in rep['unmatched_dependencies']:
+        by_manifest.setdefault((d['manifest'], d['ecosystem']), []).append(d['package'])
+    for (manifest, eco), pkgs in sorted(by_manifest.items()):
+        print(f"  {manifest} ({eco}): {', '.join(pkgs)}")
+
+
+def cmd_repo_scan(args):
+    import json
+    try:
+        rep = repo_scan(args.path, max_files=args.max_files, max_bytes=args.max_bytes)
+    except ScanRefused as e:
+        print(f"repo-scan: {e}", file=sys.stderr)
+        sys.exit(2)
+    if args.json:
+        print(json.dumps(rep, indent=2, sort_keys=True))
+    else:
+        _print_scan(rep)
+    problems = ([f"manifest {e['path']} not parsed: {e['error']}" for e in rep['manifest_errors']]
+                + rep['data_errors'])
+    for p in problems:
+        print(f"repo-scan: {p}", file=sys.stderr)
+    if not rep['matched']:
+        print("repo-scan: no catalogued tool matched; the uncatalogued candidates and unmatched "
+              "dependencies above are what the corpus does not know yet", file=sys.stderr)
+    if problems:
+        print("repo-scan: the report above is incomplete for the files named; fix them and rerun",
+              file=sys.stderr)
+        sys.exit(3)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="ai-engineering ledger engine")
     sub = p.add_subparsers(dest='cmd', required=True)
 
     s = sub.add_parser('seed'); s.add_argument('--from-md', dest='from_md', required=True); s.set_defaults(fn=cmd_seed)
-    i = sub.add_parser('ingest')
+    i = sub.add_parser('ingest', help='add URLs: canonicalize, dedupe, classify, log conflicts')
     i.add_argument('urls', nargs='*'); i.add_argument('--from', dest='from_file')
     i.add_argument('--source', default='ingest'); i.set_defaults(fn=cmd_ingest)
     st = sub.add_parser('set'); st.add_argument('url'); st.add_argument('--sections', required=True); st.set_defaults(fn=cmd_set)
-    r = sub.add_parser('render'); r.add_argument('--mark-stale', action='store_true')
+    r = sub.add_parser('render', help='regenerate link-ledger.md from the catalog')
+    r.add_argument('--mark-stale', action='store_true')
     r.add_argument('--ttl', type=int, default=90); r.set_defaults(fn=cmd_render)
-    c = sub.add_parser('check'); c.add_argument('--ttl', type=int, default=90)
+    c = sub.add_parser('check', help='freshness: rows unchecked past a TTL; --claims queues map rows whose claims are unverified')
+    c.add_argument('--ttl', type=int, default=90)
     c.add_argument('--probe', action='store_true'); c.add_argument('--limit', type=int, default=0)
     c.add_argument('--claims', action='store_true',
                    help='queue map rows whose CLAIMS are unverified, not just their URLs')
@@ -1134,7 +1661,8 @@ def main(argv=None):
     fns = sub.add_parser('field-notes', help='read field notes back')
     fns.add_argument('url', nargs='?'); fns.add_argument('--verdict', choices=VERDICTS)
     fns.set_defaults(fn=cmd_field_notes)
-    rn = sub.add_parser('render-notes'); rn.set_defaults(fn=cmd_render_notes)
+    rn = sub.add_parser('render-notes', help='regenerate field-notes.md from field-notes.tsv')
+    rn.set_defaults(fn=cmd_render_notes)
 
     dec = sub.add_parser('decision', help='record a committed stack slot')
     dec.add_argument('--use-case', dest='use_case', required=True,
@@ -1154,9 +1682,29 @@ def main(argv=None):
                       help='only rows whose outcome is unstamped')
     decs.set_defaults(fn=cmd_decisions)
 
+    rs = sub.add_parser(
+        'repo-scan', help='match a working repo against the corpus (read-only on both)',
+        description='Match a working repo against the corpus: dependency manifests '
+                    '(requirements*.txt/.in, pyproject.toml, package.json, go.mod, Cargo.toml), '
+                    'URLs, and bare owner/name references to GitHub repos and Hugging Face models. '
+                    'Writes nothing.',
+        epilog='exit 0 report complete (zero matches included, noted on stderr); '
+               '2 refused (not a directory, no text files, too many files); '
+               '3 report printed but a manifest or package-map.tsv row could not be read, named on stderr')
+    rs.add_argument('path', help='root of the repo to scan')
+    rs.add_argument('--json', action='store_true', help='full report as JSON on stdout')
+    rs.add_argument('--max-files', dest='max_files', type=int, default=20000,
+                    help='refuse past this many files instead of truncating (default 20000)')
+    rs.add_argument('--max-bytes', dest='max_bytes', type=int, default=1_000_000,
+                    help='skip, and count, files larger than this (default 1000000)')
+    rs.set_defaults(fn=cmd_repo_scan)
+
     args = p.parse_args(argv)
     args.fn(args)
 
 
 if __name__ == '__main__':
+    if sys.platform == "win32":  # the console code page is not UTF-8; corpus text often is
+        for _stream in (sys.stdout, sys.stderr):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     main()

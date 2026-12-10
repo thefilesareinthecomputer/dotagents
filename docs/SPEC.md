@@ -49,8 +49,10 @@ stop charging every session; restoring one is a `git mv` back plus
 > SKILL.md (knowledge, comparison, architecture review), the **write mode** in
 > `references/corpus-update.md` (discover, verify, and record first-hand
 > experience), and the **build mode** in `references/project-scaffold.md`
-> (intake that exits with a named component per stack slot). The `ai-engineer`
-> subagent serves all three. Anything learned in one mode reaches the others
+> (intake that exits with a named component per stack slot). A fourth,
+> **cross-pollinate mode** (`references/cross-pollinate.md`), exchanges what a
+> working repo and the corpus each know. The `ai-engineer` subagent serves the
+> first three. Anything learned in one mode reaches the others
 > through a single store and a single write command
 > rather than a policy asking three skills to remember each other.
 > `ledger.py` holds the catalog, field notes, stack decisions, a

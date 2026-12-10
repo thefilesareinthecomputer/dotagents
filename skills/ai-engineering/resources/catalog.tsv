@@ -16,6 +16,7 @@ https://airflow.apache.org/docs/task-sdk/stable/api.html	adjacent	active	AI-AGEN
 https://airflow.apache.org/docs/task-sdk/stable/index.html	adjacent	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://aitmpl.com/component/mod/productivity/jev-skill-suggestion	skills	active	2026-09-23 Jev deep-research	2026-09-23		2026-09-23	manual
 https://antigravity.google/	docs|harnesses|map	active	ai-tooling-refresh-2026-07	2026-07-01			
+https://antigravity.google/docs/settings	docs|harnesses|map	active	ingest	2026-12-09			
 https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice/open-weights	media|eval	active	ingest	2026-11-06			manual
 https://arxiv.org/abs/2307.14335	papers|media	active	ingest	2026-09-18			manual
 https://arxiv.org/abs/2309.02427	papers|memory	active	ingest	2026-11-28			manual
@@ -145,6 +146,7 @@ https://cognition.com/blog/devin-can-now-manage-devins	adjacent	active	ingest	20
 https://community.atlassian.com/forums/Atlassian-Remote-MCP-Server/Announcing-GA-of-the-Atlassian-Rovo-MCP-server/ba-p/3186690	adjacent	active	ingest	2026-11-21			
 https://community.openai.com/t/openai-privacy-filter-for-detecting-and-masking-pii-in-text/1379537	security	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://cursor.com/docs/agent/voice-chat	adjacent	active	ingest	2026-11-21			
+https://cursor.com/docs/cloud-agent/security	docs|harnesses|map	active	ingest	2026-12-09			manual
 https://datasciencedojo.com/blog/llm-wiki-tutorial	learning	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://deepmind.google/blog/pushing-the-frontiers-of-audio-generation	media|learning|map	active	ingest	2026-09-18			manual
 https://deepwiki.com/D4Vinci/Scrapling	ingestion|deepwiki	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
@@ -350,6 +352,7 @@ https://docs.usemotion.com/cookbooks/getting-started	adjacent	active	AI-AGENT-DE
 https://docs.usemotion.com/cookbooks/rate-limits	adjacent	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://elevenlabs.io/docs/overview/capabilities/text-to-speech/best-practices	docs|media	active	ingest	2026-09-18			
 https://eqbench.com/creative_writing.html	eval	active	ingest	2026-09-18			manual
+https://geminicli.com/docs/reference/configuration	docs|harnesses|map	active	ingest	2026-12-09			manual
 https://genai.owasp.org/2025/12/09/owasp-top-10-for-agentic-applications-the-benchmark-for-agentic-security-in-the-age-of-autonomous-ai	security|docs|map	active	ingest	2026-09-02			manual
 https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026	adjacent	active	ingest	2026-11-21			
 https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f	memory|learning|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			manual
@@ -443,6 +446,7 @@ https://github.com/NVIDIA/NeMo-Agent-Toolkit	frameworks|map	active	2026-07-28 NV
 https://github.com/NVIDIA/NeMo-Aligner	tuning|map	active	2026-07-28 NVIDIA NeMo directed refresh	2026-07-28		2026-07-28	
 https://github.com/NVIDIA/cloud-native-stack	serving|adjacent	active	ingest	2026-08-14			manual
 https://github.com/NVIDIA/cuml	adjacent|ingestion|map	active	manual	2026-08-07			manual
+https://github.com/NVIDIA/garak	security|eval|map	active	ingest	2026-12-09			manual
 https://github.com/NVIDIA/skills	skills|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/Neywa-Labs/mlx-audio	media|serving|map	active	ingest	2026-09-18			
 https://github.com/Neywa-Labs/mlx-vlm	serving|models	active	ingest	2026-09-18			
@@ -474,6 +478,7 @@ https://github.com/a2aproject/A2A	frameworks|docs|map	active	ingest	2026-11-01		
 https://github.com/a2aproject/A2A/blob/main/docs/roadmap.md	frameworks|docs	active	ingest	2026-11-21			
 https://github.com/a2aproject/a2a-python	frameworks	active	ingest	2026-11-01			manual
 https://github.com/aaif-goose/goose	harnesses|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
+https://github.com/aaif-goose/goose/issues/12412	harnesses|map	active	ingest	2026-12-09			
 https://github.com/abhigyanpatwari/GitNexus	codeintel|map	active	ingest	2026-11-28			manual
 https://github.com/activeloopai/deeplake	vectordb	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/adbar/trafilatura	ingestion	active	ingest	2026-09-18			
@@ -504,10 +509,12 @@ https://github.com/alibaba/open-code-review	codeintel	active	AI-AGENT-DEV-TOOLS-
 https://github.com/alookai/alook	frameworks|harnesses|map	active	2026-07-14 firehose paste	2026-07-14			
 https://github.com/andrewyng/openworker	harnesses|frameworks|map	active	2026-07-26 directed refresh	2026-07-27		2026-08-14	
 https://github.com/anomalyco/opencode	harnesses|map	active	ai-tooling-refresh-2026-07	2026-07-01			
+https://github.com/anomalyco/opencode/issues/41117	harnesses|map	active	ingest	2026-12-09			
 https://github.com/anthropics/claude-code-playground	triage	triage	ingest	2026-11-21			
 https://github.com/anthropics/claude-code/issues/24537	harnesses	active	ingest	2026-11-21			manual
 https://github.com/anthropics/skills	skills|map	active	phase0-map-reconcile	2026-07-27			
 https://github.com/apache/age	vectordb|map	active	ingest	2026-10-29			
+https://github.com/apache/airflow	adjacent|map	active	ingest	2026-12-09			manual
 https://github.com/arcee-ai/mergekit	tuning|map	active	research-2026-11-29	2026-11-29			
 https://github.com/asg017/sqlite-vec	vectordb	active	ingest	2026-09-18			
 https://github.com/asheshgoplani/agent-deck	harnesses|map	active	ingest	2026-11-21			manual
@@ -518,6 +525,7 @@ https://github.com/ayghri/i-have-adhd	skills	active	ingest	2026-09-18			manual
 https://github.com/band-ai/band-sdk-python	frameworks|harnesses|map	active	ingest	2026-11-01			manual
 https://github.com/band-ai/codeband	harnesses|map	active	ingest	2026-11-01			manual
 https://github.com/basicmachines-co/basic-memory	memory|map	active	ingest	2026-10-29			
+https://github.com/beelzebub-labs/beelzebub	security|map	active	ingest	2026-12-09			manual
 https://github.com/block/buzz	harnesses|map	active	ingest	2026-09-25		2026-09-25	
 https://github.com/bmad-code-org/bmad-method	skills	active	ingest	2026-11-21			manual
 https://github.com/boson-ai/higgs-audio	media|models	active	ingest	2026-09-18			
@@ -529,6 +537,7 @@ https://github.com/can1357/oh-my-pi	harnesses	active	ai-tooling-refresh-2026-07	
 https://github.com/cathrynlavery/diagram-design	skills|frontend	active	ingest	2026-09-02		2026-09-02	manual
 https://github.com/charmbracelet/crush	harnesses|map	active	ai-tooling-refresh-2026-07	2026-07-01			
 https://github.com/chroma-core/chroma	vectordb	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
+https://github.com/cisco-ai-defense/mcp-scanner	security|skills|map	active	ingest	2026-12-09			manual
 https://github.com/cline/cline	harnesses|map	active	ai-tooling-refresh-2026-07	2026-07-01			
 https://github.com/cloudflare/agentic-inbox	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/cloudflare/security-audit-skill	security|skills|map	active	research-list-2026-11-10	2026-11-10		2026-11-10	
@@ -538,6 +547,7 @@ https://github.com/colbymchenry/codegraph	codeintel|map	active	AI-AGENT-DEV-TOOL
 https://github.com/coldteadotai/abide	security|map	active	ingest	2026-09-25		2026-09-25	
 https://github.com/comet-ml/opik	eval|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/confident-ai/deepeval	eval|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
+https://github.com/confident-ai/deepteam	security|eval|map	active	ingest	2026-12-09			manual
 https://github.com/copilotkit/copilotkit	frontend|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/crewAIInc/crewAI	frameworks|map	active	phase0-map-reconcile	2026-07-27			
 https://github.com/cth9191/chase-ai-skills	skills	active	ingest	2026-11-21			manual
@@ -551,6 +561,7 @@ https://github.com/deeplethe/sandstorm	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	
 https://github.com/deepseek-ai/deepseek-harness	harnesses|frameworks|eval	active	ingest	2026-08-14			manual
 https://github.com/deepset-ai/haystack	frameworks|rag|map	active	phase0-map-reconcile	2026-07-27			
 https://github.com/deta/surf	frontend|ingestion	active	ingest	2026-11-28			
+https://github.com/devwhodevs/engraph	rag|memory	active	ingest	2026-12-09			manual
 https://github.com/dmtrKovalenko/fff	adjacent	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/docling-project/docling	ingestion|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/dograh-hq/dograh	media|avoid	active	ingest	2026-11-28			manual
@@ -563,6 +574,7 @@ https://github.com/eyaltoledano/claude-task-master	skills|harnesses|map	active	i
 https://github.com/falkordb/falkordb	vectordb|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/finos/cucumber-testing-steps	eval	active	ingest	2026-11-21			manual
 https://github.com/firecrawl/firecrawl	ingestion|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
+https://github.com/flowsint/flowsint	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/gabrielchua/open-notebooklm	media|learning	active	ingest	2026-09-18			
 https://github.com/garrytan/gbrain	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/gboeing/osmnx	adjacent	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
@@ -570,6 +582,7 @@ https://github.com/getzep/graphiti	memory|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	
 https://github.com/getzep/graphiti/issues/1728	memory	active	ingest	2026-11-28			
 https://github.com/getzep/graphiti/issues/2165	memory	active	ingest	2026-11-28			
 https://github.com/ggml-org/llama.cpp	serving|map	active	deep-research 2026-11-24 local harness	2026-11-24			manual
+https://github.com/github/copilot-cli/issues/903	harnesses|map	active	ingest	2026-12-09			manual
 https://github.com/github/spec-kit	learning|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/google-gemini/gemini-cli	harnesses|map	active	ai-tooling-refresh-2026-07	2026-07-01			
 https://github.com/google-research/harness2	harnesses|tuning|map	active	2026-10-19 harness self-improvement + Tencent memory research	2026-10-19		2026-12-02	
@@ -585,6 +598,7 @@ https://github.com/google/magika	security	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026
 https://github.com/gradium-ai/xn-ptts	media|models|map	active	ingest	2026-11-27			manual
 https://github.com/graykode/abtop	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/gridex/gridex	adjacent	active	ingest	2026-09-02		2026-09-02	manual
+https://github.com/guardrails-ai/guardrails	security|map	active	ingest	2026-12-09			manual
 https://github.com/gusye1234/nano-graphrag	rag|map	active	ingest	2026-10-29			
 https://github.com/haydenschmitty/floorplan	codeintel|skills|map	active	ingest	2026-11-01			manual
 https://github.com/headroomlabs-ai/headroom	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
@@ -599,6 +613,7 @@ https://github.com/huggingface/smolagents	frameworks|map	active	phase0-map-recon
 https://github.com/huggingface/trl	tuning|map	active	phase0-map-reconcile	2026-07-27			
 https://github.com/iOfficeAI/OfficeCLI	ingestion|adjacent	active	2026-07-14 firehose paste	2026-07-14			
 https://github.com/infiniflow/ragflow	rag|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
+https://github.com/invariantlabs-ai/invariant	security|map	active	ingest	2026-12-09			manual
 https://github.com/jennyzzt/dgm	harnesses|tuning|map	active	2026-10-19 harness self-improvement + Tencent memory research	2026-10-19		2026-10-19	
 https://github.com/jingyaogong/minimind	tuning|learning|map	active	ingest	2026-11-21			manual
 https://github.com/jsvine/pdfplumber	ingestion|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
@@ -608,6 +623,7 @@ https://github.com/kuzudb/kuzu	vectordb|map	active	ingest	2026-10-29
 https://github.com/kyegomez/OpenMythos	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/kyutai-labs/pocket-tts	serving|adjacent	active	2026-07-14 firehose paste	2026-07-14			
 https://github.com/labring/FastGPT	frameworks|rag|map	active	phase0-map-reconcile	2026-07-27			
+https://github.com/lakeraai/pint-benchmark	security|eval|map	active	ingest	2026-12-09			manual
 https://github.com/lancedb/lancedb	vectordb	active	ingest	2026-09-18			
 https://github.com/langchain-ai/deepagents	frameworks|harnesses|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29		2026-07-29	
 https://github.com/langchain-ai/deepagentsjs	frameworks|harnesses	active	ai-tooling-refresh-2026-07	2026-07-01		2026-07-29	
@@ -619,6 +635,7 @@ https://github.com/langflow-ai/langflow	frameworks|avoid	active	ingest	2026-10-2
 https://github.com/langgenius/dify	frameworks|map	active	phase0-map-reconcile	2026-07-27			
 https://github.com/langroid/langroid	frameworks	active	ingest	2026-11-28			
 https://github.com/letta-ai/letta	frameworks|memory|map	active	phase0-map-reconcile	2026-07-27			
+https://github.com/letta-ai/letta-code	harnesses|memory|map	active	ingest	2026-12-09			manual
 https://github.com/lfnovo/open-notebook	media|rag|frontend	active	ingest	2026-09-18			
 https://github.com/lfnovo/open-notebook/blob/main/docs/2-CORE-CONCEPTS/podcasts-explained.md	media|docs	active	ingest	2026-09-18			manual
 https://github.com/lfnovo/open-notebook/blob/main/docs/3-USER-GUIDE/creating-podcasts.md	media|docs	active	ingest	2026-09-18			manual
@@ -638,6 +655,7 @@ https://github.com/mem0ai/mem0	memory|map	active	phase0-map-reconcile	2026-07-27
 https://github.com/memgraph/memgraph	vectordb|map	active	ingest	2026-10-29			
 https://github.com/memodb-io/Acontext	memory|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/mermaid-js/mermaid	adjacent	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
+https://github.com/meta-llama/PurpleLlama	security|eval|models|map	active	ingest	2026-12-09			manual
 https://github.com/microsoft/AI-Engineering-Coach	learning	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/microsoft/agent-framework	frameworks|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/microsoft/agent-governance-toolkit	security|harnesses|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29		2026-09-02	manual
@@ -649,8 +667,11 @@ https://github.com/microsoft/semantic-kernel	frameworks|map	active	phase0-map-re
 https://github.com/microsoft/tgrep	adjacent	active	ingest	2026-10-09			manual
 https://github.com/milvus-io/milvus	vectordb	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/mintplex-labs/anything-llm	frontend|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
+https://github.com/mistralai/mistral-vibe	harnesses|map	active	ingest	2026-12-09			manual
 https://github.com/mitkox/ai-coding-factory	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/ml-explore/mlx-lm	tuning|serving|map	active	ingest	2026-09-18			manual
+https://github.com/ml-explore/mlx-lm/pull/2086	serving|models|tuning|map	active	ingest	2026-12-09			
+https://github.com/ml-explore/mlx/issues/3267	serving|map	active	ingest	2026-12-09			manual
 https://github.com/mlflow/mlflow	eval|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/modelcontextprotocol/modelcontextprotocol	skills|docs|map	active	ingest	2026-11-01			manual
 https://github.com/modelcontextprotocol/python-sdk	skills|frameworks	active	ingest	2026-11-01			manual
@@ -670,10 +691,14 @@ https://github.com/neo4j/neo4j	vectordb|map	active	ingest	2026-10-29
 https://github.com/neuml/txtai	rag|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/nexu-io/open-design	frontend|harnesses	active	research-list-2026-11-10	2026-11-10			
 https://github.com/nicedreamzapp/claude-code-local	harnesses|serving	active	ingest	2026-11-28			
-https://github.com/nousresearch/hermes-agent	harnesses|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/nv-morpheus/Morpheus	security|serving|adjacent|map	active	manual	2026-08-07			manual
+https://github.com/obra/knowledge-graph	rag|memory	active	ingest	2026-12-09			manual
 https://github.com/ollama/ollama	serving	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/ollama/ollama/issues/17902	serving|models|map	active	ingest	2026-11-27			manual
+https://github.com/ollama/ollama/issues/18125	serving|map	active	ingest	2026-12-09			
+https://github.com/ollama/ollama/issues/19819	serving|map	active	ingest	2026-12-09			
+https://github.com/ollama/ollama/issues/19934	serving|map	active	ingest	2026-12-09			
+https://github.com/ollama/ollama/pull/19280	serving|map	active	ingest	2026-12-09			
 https://github.com/omnigent-ai/omnigent	harnesses|frameworks|security|map	active	2026-07-14 firehose paste	2026-07-14			
 https://github.com/open-gitagent/gitagent	harnesses	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/open-gsd/gsd-core	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
@@ -697,13 +722,15 @@ https://github.com/patoles/agent-flow	harnesses|eval|map	active	2026-07-26 direc
 https://github.com/phuryn/pm-skills	skills	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/pipecat-ai/pipecat	media	active	ingest	2026-10-29			
 https://github.com/presenton/presenton	frontend	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
+https://github.com/promptfoo/promptfoo	security|eval|map	active	ingest	2026-12-09			manual
+https://github.com/protectai/llm-guard	security|map	active	ingest	2026-12-09			manual
+https://github.com/protectai/rebuff	security|map	active	ingest	2026-12-09			manual
 https://github.com/public-apis/public-apis	adjacent|learning	active	research-list-2026-11-10	2026-11-10			
 https://github.com/punkpeye/awesome-mcp-servers	skills|learning	active	research-list-2026-11-10	2026-11-10			
 https://github.com/pydantic/pydantic-ai	frameworks|map	active	phase0-map-reconcile	2026-07-27			
 https://github.com/pymupdf/PyMuPDF4LLM	ingestion	active	ingest	2026-09-18			
 https://github.com/rafska/awesome-local-llm	serving|learning	active	ingest	2026-11-28			
 https://github.com/raullenchai/Rapid-MLX	serving	active	ingest	2026-11-28			
-https://github.com/reconurge/flowsint	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/refactoringhq/tolaria	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/repowise-dev/repowise	codeintel|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/resemble-ai/chatterbox	media|models	active	ingest	2026-09-18			
@@ -728,6 +755,7 @@ https://github.com/simplifaisoul/osiris	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md
 https://github.com/sindresorhus/awesome	learning	active	research-list-2026-11-10	2026-11-10			
 https://github.com/smtg-ai/claude-squad	harnesses|map	active	ingest	2026-11-21			manual
 https://github.com/snakers4/silero-vad	media	active	ingest	2026-10-29			
+https://github.com/snyk/agent-scan	security|skills|avoid|map	active	ingest	2026-12-09			manual
 https://github.com/softcery/claude-code-voice-relay	media	active	ingest	2026-11-21			manual
 https://github.com/souzatharsis/podcastfy	media|learning|map	active	ingest	2026-09-18			
 https://github.com/souzatharsis/podcastfy/blob/main/usage/conversation_custom.md	media|docs|map	active	ingest	2026-09-18			manual
@@ -735,6 +763,7 @@ https://github.com/souzatharsis/podcastfy/blob/main/usage/how-to.md	media|docs|m
 https://github.com/souzatharsis/podcastfy/issues/19	media|learning|map	active	ingest	2026-09-18			
 https://github.com/souzatharsis/podcastfy/issues/221	media|learning	active	ingest	2026-09-18			
 https://github.com/souzatharsis/podcastfy/issues/48	media|learning	active	ingest	2026-09-18			
+https://github.com/splx-ai/agentic-radar	security|map	active	ingest	2026-12-09			manual
 https://github.com/stanford-iris-lab/meta-harness	harnesses|tuning|map	active	2026-10-19 harness self-improvement + Tencent memory research	2026-10-19		2026-10-19	
 https://github.com/stanford-oval/storm	rag	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/stanfordnlp/dspy	frameworks	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
@@ -751,6 +780,7 @@ https://github.com/temporalio/temporal	frameworks	active	ingest	2026-11-21			man
 https://github.com/tensorlakeai/tensorlake	ingestion	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/thedotmack/claude-mem	memory|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/thewh1teagle/kokoro-onnx	media|serving|map	active	ingest	2026-11-07			
+https://github.com/thinkst/canarytokens	security|map	active	ingest	2026-12-09			manual
 https://github.com/tirth8205/code-review-graph	codeintel|map	active	2026-07-26 directed refresh	2026-07-27			
 https://github.com/togethercomputer/tev1	models|tuning	active	ingest	2026-10-09			manual
 https://github.com/topoteretes/cognee	memory|map	active	phase0-map-reconcile	2026-07-27			
@@ -864,6 +894,7 @@ https://ollama.com/library/tev1	serving|models|map	active	ingest	2026-10-09
 https://openai.com/index/introducing-openai-privacy-filter	security	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://openai.github.io/openai-agents-python/human_in_the_loop	adjacent|map	active	ingest	2026-11-21			
 https://opencode.ai/	docs|harnesses	active	ai-tooling-refresh-2026-07	2026-07-01			
+https://opencode.ai/docs/permissions	docs|harnesses|map	active	ingest	2026-12-09			
 https://openrouter.ai/	serving	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://oumi.ai/blog/how-to-build-a-decision-model-like-jev	models|tuning|map	active	ingest	2026-11-27			manual
 https://pi.dev/	docs|harnesses	active	ai-tooling-refresh-2026-07	2026-07-01			

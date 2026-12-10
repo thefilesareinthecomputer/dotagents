@@ -1,7 +1,7 @@
 ---
 name: data-contract
 description: How the files in this corpus relate to each other - the join key, which files are source of truth, which are generated, the tag vocabulary, and the conventions any new store must honor.
-updated: 2026-07-27
+updated: 2026-12-09
 ---
 
 # Data contract
@@ -46,6 +46,7 @@ Edit these:
 | `seed-sections.tsv` | owner/repo to sections, since a repo URL cannot reveal its category |
 | `field-notes.tsv` | dated observations of what happened when a tool was used |
 | `stack-decisions.tsv` | what was committed for a use-case shape, and whether it held |
+| `package-map.tsv` | package name (per ecosystem: `pypi`, `npm`, `go`, `cargo`) to a catalogued URL, for packages whose name differs from their repo's; `repo-scan` reports a row whose URL is not catalogued as an error |
 | `agent-stack-map.md` | the opinion layer: comparisons, cautions, recommended architectures |
 | `reference-catalog.md` | per-tool descriptions sorted by category |
 

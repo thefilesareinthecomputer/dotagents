@@ -141,7 +141,7 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 | `sprint-board` | Plans, writes and audits agile backlogs as markdown, with a scaffolder and a linter. A story's State field is read by the linter and queries, each story keeps an append-only COMMENTS record, and `board_state.py` sets a State and stamps that record in one checked write. |
 | `goldfish` | Before a spec is built, a fresh-context `reader` reads it, its plan files and the code they name, and lists every guess, dangling reference and contradiction; the session fixes the docs. |
 | `teach-me` | Teaches a topic and certifies understanding with a scored retrieval check. |
-| `ai-engineering` | AI and agent stack knowledge from a dated catalog, with read, write and build modes. |
+| `ai-engineering` | AI and agent stack knowledge from a dated catalog, with read, write, build and cross-pollinate modes. |
 
 **Writing, UI and media**
 

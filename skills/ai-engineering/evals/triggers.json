@@ -1,4 +1,16 @@
 [
+  {"name": "cross-pollinate-this-repo", "should_trigger": true,
+   "query": "I'm in our retrieval service repo. Cross-pollinate it with your AI tooling knowledge - take in what we learned here and tell me what you know that applies to it.",
+   "why": "The cross-pollinate mode by name: inbound folding of the repo's tools and experience into the corpus, then the outbound report."},
+
+  {"name": "what-do-you-know-about-this-stack", "should_trigger": true,
+   "query": "Go through this repo's agent stack and tell me what your AI catalog already knows about the libraries and models it uses - anything we should worry about?",
+   "why": "The outbound half without the mode's name. repo-scan matches the repo against the corpus and the flagged tools lead the answer."},
+
+  {"name": "cross-pollinate-two-docs", "should_trigger": false,
+   "query": "Cross-pollinate the ideas from these two product design docs into one plan for the team offsite.",
+   "why": "The word without the domain: merging two non-AI documents is ordinary writing work, not corpus work."},
+
   {"name": "options-for-a-vector-store", "should_trigger": true,
    "query": "We need a vector store for about two million chunks and we're OSS-only. What are my options?",
    "why": "The canonical read-path options question. The skill surveys the retrieval layer of the bundled map with the OSS framing before recommending one path, and nothing is being built yet."},
