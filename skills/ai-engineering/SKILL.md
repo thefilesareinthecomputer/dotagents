@@ -10,15 +10,20 @@ which component fits a given job - especially OSS.** It carries a curated,
 deduplicated catalog of the agent-stack ecosystem and an opinionated map for
 choosing components.
 
-This file is the read path. The other two modes live behind it and load only
+This file is the read path. The other three modes live behind it and load only
 when their job fires:
 
 - **Build mode** - standing up a new AI project, adding an AI subsystem to an
-  existing repo, or committing a stack for a specific system → read and follow
+  existing repo, or committing a stack for a specific system -> read and follow
   **`references/project-scaffold.md`**.
 - **Write mode** - folding in new tools, verifying what changed, recording
-  first-hand experience with a catalogued tool → read and follow
+  first-hand experience with a catalogued tool -> read and follow
   **`references/corpus-update.md`**. It owns every data file under `resources/`.
+- **Cross-pollinate mode** - the user is in a repo doing AI work and wants it and
+  this corpus to learn from each other: what the repo uses and learned goes into
+  the corpus, and what the corpus knows that applies comes back as a report ->
+  read and follow **`references/cross-pollinate.md`**. `ledger.py repo-scan <repo>`
+  does the matching.
 
 **Read the bundled resources instead of answering from training memory.** Versions,
 licenses, maintenance status and governance all move after a model's training data
@@ -35,15 +40,16 @@ more current than the model reading them.
 - **Tooling currency** - being right about what's GA, abandoned, source-available-with-conditions, or newly relevant.
 - **Architecture review** - whether a proposed AI design honors the engineering principles below.
 
-**The other two modes own the rest:**
-- **Standing up a project** - intake, committing to a full stack, generating the repo → build mode (`references/project-scaffold.md`). That includes adding an AI subsystem to an existing codebase. Advising on components stays in the read path; the moment the job is to *build* one, switch modes.
-- **Changing the corpus** - folding in new tools, verifying what changed, recording what we learned by using something → write mode (`references/corpus-update.md`).
-- **Deep web research** on a tool → the `deep-research` skill, then offer to fold the result in via write mode.
+**The other modes own the rest:**
+- **Standing up a project** - intake, committing to a full stack, generating the repo -> build mode (`references/project-scaffold.md`). That includes adding an AI subsystem to an existing codebase. Advising on components stays in the read path; the moment the job is to *build* one, switch modes.
+- **Changing the corpus** - folding in new tools, verifying what changed, recording what we learned by using something -> write mode (`references/corpus-update.md`).
+- **A working repo and the corpus, both ways** - folding a repo's tools and experience in, and reporting what the corpus knows about its work -> cross-pollinate mode (`references/cross-pollinate.md`).
+- **Deep web research** on a tool -> the `deep-research` skill, then offer to fold the result in via write mode.
 
 **And general engineering is not reimplemented here:**
-- Spec / plan / build / test / review / ship → `agent-skills` (`/spec`, `/plan`, `/build`, `/test`, `/review`, `/ship`). Use this skill to choose the AI components, then those to build them well.
-- **Building an MCP server** → the system's `build-mcp-server` / `build-mcp-app` skills (official `mcp-server-dev` plugin) and `plugin-dev`'s `mcp-integration`. Do not hand-roll MCP scaffolding here.
-- **A fresh-context build pass** → delegate to the `ai-engineer` subagent, under the guard below.
+- Spec / plan / build / test / review / ship -> `agent-skills` (`/spec`, `/plan`, `/build`, `/test`, `/review`, `/ship`). Use this skill to choose the AI components, then those to build them well.
+- **Building an MCP server** -> the system's `build-mcp-server` / `build-mcp-app` skills (official `mcp-server-dev` plugin) and `plugin-dev`'s `mcp-integration`. Do not hand-roll MCP scaffolding here.
+- **A fresh-context build pass** -> delegate to the `ai-engineer` subagent, under the guard below.
 
 **Delegation guard (applies wherever this skill hands work to `ai-engineer`).** Delegate
 only genuinely heavy, *new* build/scaffold work, and only as a **one-shot task with a
@@ -62,7 +68,7 @@ Read these before answering - they are the source of truth, not your training me
 
 - **`resources/memory-systems.md`** - the house doctrine for agent memory: why it is layers over one source of truth rather than links or embeddings, twelve principles (one record with rebuildable indexes, raw kept under extraction, stable identity, bitemporal facts, authored structure first, deterministic fusion with agent escalation, scope in every answer, project scoping, load by cost, a gated write path with source roles, purge as the only deletion, your own evals), memory types (working, episodic, semantic, procedural) and the layers that hold them, a technique map (SQL and NoSQL stores, keyword search, chunking, links, taxonomies, embeddings, reranking, NER and entity resolution, ontologies, knowledge graphs, time, LLM wikis, session memory and summaries, auto-memory, code graphs, documents) with when to adopt each, a reference local design with where memory lives, an eval-first build order, anti-patterns, checked projects and the evidence grades. *Read for any question about designing, choosing or reviewing agent memory.*
 - **`resources/harness-engineering.md`** - the house doctrine for agent harnesses: the de facto conventions to follow (settings, permission rules, hooks, AGENTS.md, skills), context and compaction, limits and sensors, long-running work, what changes with local models, a component table and the evidence grades. *Read for any question about building, extending or reviewing an agent harness.*
-- **`resources/agent-stack-map.md`** - opinionated comparison tables (frameworks, harnesses, memory, retrieval, skills, ingestion, local model creation and fine-tuning in Section G (with the Apple silicon pipeline in G.0), RL, self-improvement, the NVIDIA NeMo stack in Section J, local speech and podcast pipelines in Section L, knowledge graphs, graph databases and markdown knowledge bases as agent grounding in Section M, and open-weight local models, decision models and runner behavior in Section N), a layer-by-layer index of the local agent stack, per-harness permission, telemetry and headless mechanics in B.2, recommended architectures by use case, current shortlist, and licensing/security cautions. *Start here for "what should I use for X".*
+- **`resources/agent-stack-map.md`** - opinionated comparison tables (frameworks, harnesses, memory, retrieval, skills, ingestion, local model creation and fine-tuning in Section G (with the Apple silicon pipeline in G.0), RL, self-improvement, the NVIDIA NeMo stack in Section J, local speech and podcast pipelines in Section L, knowledge graphs, graph databases and markdown knowledge bases as agent grounding in Section M, and open-weight local models, decision models and runner behavior in Section N, and AI security - red-team scanners, runtime guards, agent and MCP scanners, deception - in Section O), a layer-by-layer index of the local agent stack, per-harness permission, telemetry and headless mechanics in B.2, recommended architectures by use case, current shortlist, and licensing/security cautions. *Start here for "what should I use for X".*
 - **`resources/advisories.md`** - the security record per tool (generated): every published GitHub advisory plus vetted supply-chain incidents, with the tools that meet the repeat-pattern rule marked. *Read before recommending a tool for anything that touches credentials, the network or production.*
 - **`resources/reference-catalog.md`** - every tool/repo/doc sorted by category, with confident one-liners and a to-triage bucket. *Start here for "is there a tool for Y / where are the docs".*
 - **`resources/link-ledger.md`** - the alphabetized, deduplicated record of **every URL** already folded in. **Always grep this before adding a new link** - if it's here, it's already covered. Prevents re-discovering the same resource.
@@ -86,7 +92,7 @@ Read these before answering - they are the source of truth, not your training me
 2. Lead with the **architecture decision and rationale**, then components. Name the bill: cost, complexity, lock-in, license, skill gap.
 3. Honor stated constraints (existing footprint, no-lock-in mandate, local-first). Default to OSS / portable when no lock-in mandate exists; default to the user's footprint for active projects.
 4. Flag any **license trap** (AGPL, SSPL, source-available-with-conditions) and any **maintenance/security** caution from the map.
-5. If the map is stale or the tool isn't covered → `deep-research`, then offer to fold the result in via write mode. Never bluff a version, GA status, or star count.
+5. If the map is stale or the tool isn't covered -> `deep-research`, then offer to fold the result in via write mode. Never bluff a version, GA status, or star count.
 
 ### Answering "what are my options for X"
 Survey the relevant layer in `agent-stack-map.md` with the cloud-native / cross-cloud / OSS framing **before** recommending one path. Then recommend, opinionated, with the tradeoff that decided it.
@@ -118,8 +124,8 @@ evidence rather than a claim.
 
 ## Maintenance contract
 
-- `link-ledger.md` is **generated** from `resources/catalog.tsv` by `scripts/ledger.py` - never hand-edit it. To add a resource, run `ledger.py ingest <url>` (it canonicalizes + dedupes + classifies + logs conflicts), then `ledger.py render`. Re-adding a known link reports `unchanged` - that's the duplicate guard that the original bundle lacked.
-- Classification is data-driven: domain rules in `resources/rules.tsv`, repo→section map in `resources/seed-sections.tsv`. Teaching a new category is a data edit, not a code change - it scales without limit.
+- `link-ledger.md` is **generated** from `resources/catalog.tsv` by `scripts/ledger.py` - never hand-edit it. To add a resource, run `ledger.py ingest <url>` (it canonicalizes + dedupes + classifies + logs conflicts), research the new row per write mode, then `ledger.py render`. Re-adding a known link reports `unchanged` - that's the duplicate guard that the original bundle lacked.
+- Classification is data-driven: domain rules in `resources/rules.tsv`, repo->section map in `resources/seed-sections.tsv`. Teaching a new category is a data edit, not a code change - it scales without limit.
 - The full discovery + freshness + conflict loop (seed aggregators, reading a repo source-first, `deep-research`, `check --probe`) belongs to **write mode** (`references/corpus-update.md`), which owns this engine.
 - For a heavy build/scaffold pass, delegate to the **`ai-engineer`** subagent.
 - **The corpus stays portable.** `resources/*` describes the outside world and is read by people who do not share this environment. Keep environment-specific skill, agent and config names out of it - an entry saying a tool "overlaps my X skill" or "is where our house rules came from" means nothing to another reader and rots when X is renamed. Overlap between the catalog and locally-installed tooling belongs in a separate map keyed on catalog URL, not in prose beside an entry. Routing to sibling skills stays here in SKILL.md, where declaring boundaries is the point.

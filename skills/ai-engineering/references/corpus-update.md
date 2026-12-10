@@ -52,11 +52,13 @@ store that does not join to the catalog produces an island nothing else can see.
 | `field-notes [URL] [--verdict V]` | read experience back |
 | `render-notes` | regenerate `field-notes.md` from the notes (idempotent) |
 | `decision / outcome / decisions` | record a committed stack slot and later stamp whether it held |
+| `repo-scan PATH [--json]` | match a working repo's manifests, URLs and `owner/name` references against the corpus; read-only, used by cross-pollinate mode (`references/cross-pollinate.md`) |
 
 Data files (edit these, not the generated `link-ledger.md`):
 - `resources/catalog.tsv` - source of truth, one row per URL.
 - `resources/rules.tsv` - `domain → sections` auto-classify rules (add a row to teach a new domain).
 - `resources/seed-sections.tsv` - `owner/repo → sections` for github/deepwiki repos (URL can't reveal category).
+- `resources/package-map.tsv` - `ecosystem, package` to `url` for packages whose name differs from their catalogued repo's, so `repo-scan` matches them exactly.
 
 Engine-managed (do not hand-edit):
 - `resources/_conflicts.tsv` - tracked hot/cold conflict ledger. Each conflict is one row
@@ -177,8 +179,9 @@ a tool that failed at one version and is sound at the next is real history, and 
 dates carry it. Run `ledger.py render-notes` to regenerate the readable view.
 
 Stack decisions work the same way (`ledger.py decision` / `outcome`), and are
-written by build mode (`references/project-scaffold.md`) at the end of its run
-rather than here.
+written by build mode (`references/project-scaffold.md`) at the end of its run, and by
+cross-pollinate mode (`references/cross-pollinate.md`) from a working repo's settled
+choices, rather than here.
 
 ## Workflow
 

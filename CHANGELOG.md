@@ -2,6 +2,70 @@
 
 What each push changes, newest first, for machines pulling this repo.
 
+## 2026-12-09 (14)
+
+### Changed
+
+- `ai-engineering` `ledger.py repo-scan`: the skip and withheld counters are named `protected file` and `login in URL` (were `secret store` and `credentials`), so code scanning does not read them as secrets; `--json` output carries the new keys.
+
+## 2026-12-09 (13)
+
+### Fixed
+
+- `ai-engineering` cross-pollinate mode: a run from another repo takes a lock before writing to the skill's repo and commits only files under `resources/`, so it never commits another session's work; ledger arguments are single-quoted text in the agent's own words; non-GitHub candidates are never fetched from hosts the scanned repo names (Hugging Face is checked through its fixed public API); the inbox fallback passes its body with `--body-file`.
+
+## 2026-12-09 (12)
+
+### Changed
+
+- `ai-engineering` cross-pollinate mode: a run from another repo writes to the skill's repo only when that repo has no uncommitted changes and is in sync with its upstream, then commits and pushes what it wrote at once; otherwise it mails its findings to that repo's inbox.
+- `ai-engineering` corpus: the CrewAI row carries its task contract, bounded guardrail loop, flow persistence and pause-for-human patterns; Airflow's durable step journal, state machine, stale sweep, jittered backoff and deferral are in the map's adjacent infrastructure; `harness-engineering.md` gains a retries-and-resumed-runs convention.
+
+## 2026-12-09 (11)
+
+### Changed
+
+- `ai-engineering` corpus: Snyk agent-scan is marked `avoid` (it uploads tool descriptions and skill content and runs the MCP servers it scans); deepeval joins Section O with its telemetry and `.env` loading; the OpenHarness, Raven and Grok Build rows carry their vetting, Grok Build's telemetry read from source; atomic-agent, claude-code-local and oh-my-pi lines carry theirs.
+
+## 2026-12-09 (10)
+
+### Added
+
+- `ai-engineering` `agent-stack-map.md` Section O, AI security: red-team scanners (garak, promptfoo, PurpleLlama, deepteam), runtime guards (Guardrails, Invariant), agent, MCP and skill scanners (Snyk agent-scan, Cisco mcp-scanner, agentic-radar) and deception (beelzebub, canarytokens), with what each sends off the machine and the patterns a local harness can copy. The tools are catalogued, and three archived guards are marked as not to adopt.
+
+## 2026-12-09 (9)
+
+### Added
+
+- `ai-engineering` corpus: `mistralai/mistral-vibe` and `letta-ai/letta-code` in the map's harness and memory tables, `devwhodevs/engraph` and `obra/knowledge-graph` in the reference catalog, and the 13 map URLs that were not yet catalogued.
+
+### Changed
+
+- `ai-engineering` corpus: the Letta row says its source moved to `letta-ai/letta-code`; the Hermes row carries its MIT license; GitHub facts refreshed.
+
+### Fixed
+
+- `ai-engineering` `ledger.py github-sync`: a license GitHub cannot classify (`NOASSERTION`) is reported as not identified rather than as no license, and those repos are still checked for dormancy.
+
+## 2026-12-09 (8)
+
+### Added
+
+- `ai-engineering`: cross-pollinate mode (`references/cross-pollinate.md`). In a repo doing AI work, it folds the repo's tools, first-hand findings and stack decisions into the corpus, then reports what the corpus knows that applies: flagged tools, notes, advisories, doctrine and alternatives.
+- `ai-engineering` `ledger.py repo-scan PATH [--json]`: matches a repo's dependency manifests (`requirements*.txt`, `pyproject.toml`, `package.json`, `go.mod`, `Cargo.toml`), URLs and bare `owner/name` references against the catalog. It is read-only, refuses rather than truncating past `--max-files`, and exits 3 when a manifest or mapping row cannot be read.
+- `ai-engineering` `resources/package-map.tsv`: package-name aliases for packages whose name differs from their catalogued repo's.
+
+### Fixed
+
+- `ai-engineering` `ledger.py ingest`: a GitHub repo URL that differs from a catalogued one only in letter case folds into the existing row and logs a `case-variant` conflict instead of adding a duplicate; the one existing duplicate (`hermes-agent`) is merged.
+- `ai-engineering` `ledger.py`: generated views are written as UTF-8 bytes and the console is set to UTF-8 on Windows.
+
+### Changed
+
+- `ai-engineering` corpus: GitHub facts refreshed for every catalogued repo; `reconurge/flowsint` renamed to `flowsint/flowsint`; `apache/airflow` catalogued as `adjacent`.
+- `ai-engineering` `ledger.py outcome`: when no open decision matches the use case and layer, it reports on stderr and exits 1 instead of exiting 0.
+- `ai-engineering` `ledger.py`: `check`, `render` and `render-notes` carry a help line.
+
 ## 2026-12-09 (7)
 
 ### Fixed

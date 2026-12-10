@@ -51,6 +51,7 @@ A source-code study of eleven harnesses pinned in July 2026 (Claude Code, Codex,
 | Sandbox | an OS-level boundary for shell commands, separate from permission rules | a documented choice: OS sandbox, separate account, or none with that risk stated | Claude Code docs; arXiv 2609.00006 |
 | Compaction | threshold, buffer, verbatim tail, merged summary, tool-result clearing | the four, plus a PreCompact hook | arXiv 2609.00006 |
 | Sessions | one append-only JSONL transcript per session, grouped per project | scrubbed of secrets on write; it is the memory's episode record (`memory-systems.md`) | Claude Code (secondary for paths) |
+| Retries and resumed runs | replay completed model and tool steps from a journal keyed by position, step name and an input fingerprint; run live from the first mismatch; let a tool opt out of replay | a retried or resumed run never repeats a side effect it already completed | Airflow's AI provider (source-read 2026-12-09, `agent-stack-map.md` "Adjacent infrastructure"); CrewAI flow persistence |
 | Memory | per project, with a review queue for facts that change standing behavior | see `memory-systems.md` | arXiv 2609.00006 |
 | Subagents | a clean context that returns a 1,000-2,000-token summary | only once the main loop is solid | Anthropic, context engineering |
 | Editor and harness surface | ACP for editors, MCP for tools | after the core | goose (ACP server); arXiv 2609.00006 |

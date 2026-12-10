@@ -1,7 +1,7 @@
 ---
 name: advisories
 description: Security record per catalogued tool. GENERATED from advisories.tsv by scripts/ledger.py render-advisories - do not hand-edit.
-updated: 2026-11-28
+updated: 2026-12-09
 ---
 
 # Security record
@@ -1864,12 +1864,6 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2024-03-27 · high · vuln · [CVE-2024-0081](https://github.com/NVIDIA-NeMo/Speech/security/advisories/GHSA-x392-p65g-4rxx) - Unicode use in a user-controlled filename may cause a server-side DoS
 - 2022-01-06 · low · vuln · [CVE-2022-22821](https://github.com/NVIDIA-NeMo/Speech/security/advisories/GHSA-rpx7-33j2-xx9x) - Arbitrary file deletion in NeMo ASR webapp
 
-## https://github.com/NVIDIA/OpenShell
-
-- 2026-11-27 · medium · vuln · [GHSA-ph5m-9489-x9qm](https://github.com/ai-openshell/openshell/security/advisories/GHSA-ph5m-9489-x9qm) - Credential boundary bypass: provider secrets resolved into any request location and reflected to the sandboxed agent
-- 2026-11-27 · medium · vuln · [GHSA-rh98-cmrc-mr4w](https://github.com/ai-openshell/openshell/security/advisories/GHSA-rh98-cmrc-mr4w) - Policy DNS destination authorization
-- 2026-11-24 · medium · vuln · [GHSA-94c7-w546-2p4f](https://github.com/ai-openshell/openshell/security/advisories/GHSA-94c7-w546-2p4f) - Sandbox Landlock policy follows a workload-planted symlink at the working directory on later exec sessions
-
 ## https://github.com/NousResearch/hermes-agent
 
 - 2026-11-19 · high · vuln · [CVE-2026-130164](https://github.com/NousResearch/hermes-agent/security/advisories/GHSA-p22p-9ph6-gmrh) - Bot Desktop screen env file from the terminal backend sets arbitrary environment variables for agent-machine processes
@@ -1901,6 +1895,12 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-09-28 · medium · vuln · [GHSA-6q4g-4xp9-ch96](https://github.com/agentclientprotocol/typescript-sdk/security/advisories/GHSA-6q4g-4xp9-ch96) - Denial of service via uncapped message buffering
 - 2026-09-28 · medium · vuln · [GHSA-xwmv-pq97-hp3w](https://github.com/agentclientprotocol/typescript-sdk/security/advisories/GHSA-xwmv-pq97-hp3w) - Denial of service via unbounded session-routing growth
 - 2026-09-23 · high · vuln · [CVE-2026-97374](https://github.com/agentclientprotocol/typescript-sdk/security/advisories/GHSA-p29f-jffj-96g8) - Unbounded HTTP Request Body Buffering Causes Remote DoS in experimental Node adapter
+
+## https://github.com/ai-openshell/openshell
+
+- 2026-11-27 · medium · vuln · [GHSA-ph5m-9489-x9qm](https://github.com/ai-openshell/openshell/security/advisories/GHSA-ph5m-9489-x9qm) - Credential boundary bypass: provider secrets resolved into any request location and reflected to the sandboxed agent
+- 2026-11-27 · medium · vuln · [GHSA-rh98-cmrc-mr4w](https://github.com/ai-openshell/openshell/security/advisories/GHSA-rh98-cmrc-mr4w) - Policy DNS destination authorization
+- 2026-11-24 · medium · vuln · [GHSA-94c7-w546-2p4f](https://github.com/ai-openshell/openshell/security/advisories/GHSA-94c7-w546-2p4f) - Sandbox Landlock policy follows a workload-planted symlink at the working directory on later exec sessions
 
 ## https://github.com/alibaba/open-code-review
 
@@ -1944,6 +1944,15 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 - 2026-06-08 · low · vuln · [CVE-2026-54326](https://github.com/earendil-works/pi/security/advisories/GHSA-7v5m-pr3q-6453) - Potential XSS in HTML session exports via Markdown URL sanitization bypass
 - 2026-06-08 · low · vuln · [CVE-2026-54327](https://github.com/earendil-works/pi/security/advisories/GHSA-r95r-rj6r-c39x) - Race condition in Pi auth.json writes could expose stored credentials
 - 2026-06-08 · high · vuln · [CVE-2026-54328](https://github.com/earendil-works/pi/security/advisories/GHSA-jfgx-wxx8-mp94) - Predictable temporary extension install paths allow local privilege escalation on shared Linux hosts
+
+## https://github.com/flowsint/flowsint
+
+- 2026-05-06 · medium · vuln · [CVE-2026-44352](https://github.com/reconurge/flowsint/security/advisories/GHSA-9r98-g8q5-cpq5) - Broken Access Control allows reading of sketch logs from any user
+- 2026-04-30 · medium · vuln · [CVE-2026-42159](https://github.com/reconurge/flowsint/security/advisories/GHSA-w233-5mmx-cr7x) - Stored XSS in description of node
+- 2026-04-29 · high · vuln · [CVE-2026-42156](https://github.com/reconurge/flowsint/security/advisories/GHSA-h5m2-c2c5-968p) - Cypher query injection in node type on node creation
+- 2026-04-29 · medium · vuln · [CVE-2026-42157](https://github.com/reconurge/flowsint/security/advisories/GHSA-gj93-2vcq-729w) - Stored XSS on map node marker in map page
+- 2026-04-29 · low · vuln · [CVE-2026-42158](https://github.com/reconurge/flowsint/security/advisories/GHSA-5h6v-5hv3-3jjw) - Broken Access Control allows modification of investigation metadata from any user
+- 2026-04-20 · critical · vuln · [CVE-2026-32311](https://github.com/reconurge/flowsint/security/advisories/GHSA-9g44-8xv2-f2m9) - Command Injection and Docker container escape allows root on host machine
 
 ## https://github.com/garrytan/gbrain
 
@@ -2059,22 +2068,9 @@ Published advisories and vetted incidents per tool, newest first. A tool marked 
 
 - 2026-10-25 · high · vuln · [GHSA-xqc9-f3vr-p5pp](https://github.com/nicedreamzapp/claude-code-local/security/advisories/GHSA-xqc9-f3vr-p5pp) - limit-handoff hook: folder names with control characters can inject commands into the Terminal fallback
 
-## https://github.com/nousresearch/hermes-agent
-
-- 2026-11-19 · high · vuln · [CVE-2026-130164](https://github.com/NousResearch/hermes-agent/security/advisories/GHSA-p22p-9ph6-gmrh) - Bot Desktop screen env file from the terminal backend sets arbitrary environment variables for agent-machine processes
-
 ## https://github.com/openai/codex
 
 - 2025-09-19 · high · vuln · [CVE-2025-59532](https://github.com/openai/codex/security/advisories/GHSA-w5fx-fh39-j5rw) - Sandbox bypass due to bug in path configuration logic
-
-## https://github.com/reconurge/flowsint
-
-- 2026-05-06 · medium · vuln · [CVE-2026-44352](https://github.com/reconurge/flowsint/security/advisories/GHSA-9r98-g8q5-cpq5) - Broken Access Control allows reading of sketch logs from any user
-- 2026-04-30 · medium · vuln · [CVE-2026-42159](https://github.com/reconurge/flowsint/security/advisories/GHSA-w233-5mmx-cr7x) - Stored XSS in description of node
-- 2026-04-29 · high · vuln · [CVE-2026-42156](https://github.com/reconurge/flowsint/security/advisories/GHSA-h5m2-c2c5-968p) - Cypher query injection in node type on node creation
-- 2026-04-29 · medium · vuln · [CVE-2026-42157](https://github.com/reconurge/flowsint/security/advisories/GHSA-gj93-2vcq-729w) - Stored XSS on map node marker in map page
-- 2026-04-29 · low · vuln · [CVE-2026-42158](https://github.com/reconurge/flowsint/security/advisories/GHSA-5h6v-5hv3-3jjw) - Broken Access Control allows modification of investigation metadata from any user
-- 2026-04-20 · critical · vuln · [CVE-2026-32311](https://github.com/reconurge/flowsint/security/advisories/GHSA-9g44-8xv2-f2m9) - Command Injection and Docker container escape allows root on host machine
 
 ## https://github.com/rtk-ai/rtk
 

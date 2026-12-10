@@ -46,6 +46,7 @@ seq	date	url	kind	resolution	state
 197	2026-11-28	https://claude.com/resources/articles/harnessing-claudes-intelligence	manual-override	'adjacent' -> 'harnesses|learning'	cold
 204	2026-11-28	https://claude.com/resources/articles/harnessing-claudes-intelligence	kept-manual	kept 'harnesses|learning', auto said 'adjacent'	hot
 222	2026-11-28	https://code.claude.com/docs/en/memory	manual-override	'docs|harnesses' -> 'memory|harnesses|docs'	hot
+260	2026-12-09	https://cursor.com/docs/cloud-agent/security	manual-override	'adjacent|map' -> 'docs|harnesses|map'	hot
 46	2026-09-18	https://deepmind.google/blog/pushing-the-frontiers-of-audio-generation	manual-override	'adjacent' -> 'media|learning'	cold
 52	2026-09-18	https://deepmind.google/blog/pushing-the-frontiers-of-audio-generation	kept-manual	kept 'media|learning|map', auto said 'adjacent'	hot
 124	2026-11-06	https://developer.apple.com/documentation/speech/speechtranscriber	manual-override	'adjacent' -> 'media|docs'	hot
@@ -58,6 +59,7 @@ seq	date	url	kind	resolution	state
 223	2026-11-28	https://docs.langchain.com/oss/python/langgraph/add-memory	manual-override	'docs|frameworks' -> 'memory|frameworks|docs'	hot
 75	2026-09-23	https://docs.typesafe.ai/	manual-override	'adjacent' -> 'serving|docs'	hot
 49	2026-09-18	https://eqbench.com/creative_writing.html	manual-override	'adjacent' -> 'eval'	hot
+261	2026-12-09	https://geminicli.com/docs/reference/configuration	manual-override	'adjacent|map' -> 'docs|harnesses|map'	hot
 43	2026-09-02	https://genai.owasp.org/2025/12/09/owasp-top-10-for-agentic-applications-the-benchmark-for-agentic-security-in-the-age-of-autonomous-ai	manual-override	'adjacent' -> 'security|docs'	hot
 220	2026-11-28	https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f	manual-override	'papers|map' -> 'memory|learning'	cold
 226	2026-11-28	https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f	kept-manual	kept 'memory|learning', auto said 'papers'	hot
@@ -85,7 +87,9 @@ seq	date	url	kind	resolution	state
 139	2026-11-21	https://github.com/MrLesk/Backlog.md	manual-override	'triage' -> 'skills|harnesses'	hot
 10	2026-07-28	https://github.com/NVIDIA-AI-Blueprints	manual-override	'adjacent' -> 'learning|frameworks'	hot
 17	2026-08-14	https://github.com/NVIDIA/cloud-native-stack	manual-override	'triage' -> 'serving|adjacent'	hot
+262	2026-12-09	https://github.com/NVIDIA/garak	manual-override	'triage' -> 'security|eval'	hot
 16	2026-08-14	https://github.com/NanoNets/Graft	manual-override	'triage' -> 'codeintel|rag|harnesses'	hot
+252	2026-12-09	https://github.com/NousResearch/hermes-agent	merge	merged https://github.com/nousresearch/hermes-agent (moved repo) into https://github.com/NousResearch/hermes-agent	hot
 233	2026-11-28	https://github.com/PurpleDoubleD/locally-uncensored	manual-override	'frontend|serving' -> 'frontend|serving|avoid'	hot
 155	2026-11-22	https://github.com/RikiyaT/lm_understand-logs	manual-override	'triage' -> 'tuning|papers'	hot
 18	2026-08-14	https://github.com/SonarSource/sonarqube-cli	manual-override	'triage' -> 'codeintel|security|harnesses'	hot
@@ -107,35 +111,45 @@ seq	date	url	kind	resolution	state
 105	2026-11-01	https://github.com/agntcy/slim	manual-override	'triage' -> 'frameworks'	hot
 89	2026-10-29	https://github.com/anomalyco/opencode	merge	merged https://github.com/sst/opencode (moved repo) into https://github.com/anomalyco/opencode	hot
 146	2026-11-21	https://github.com/anthropics/claude-code/issues/24537	manual-override	'triage' -> 'harnesses'	hot
+253	2026-12-09	https://github.com/apache/airflow	manual-override	'triage' -> 'adjacent'	hot
 132	2026-11-21	https://github.com/asheshgoplani/agent-deck	manual-override	'triage' -> 'harnesses'	hot
 133	2026-11-21	https://github.com/automazeio/ccpm	manual-override	'triage' -> 'skills|harnesses'	hot
 97	2026-11-01	https://github.com/band-ai/band-sdk-python	manual-override	'triage' -> 'frameworks|harnesses'	hot
 98	2026-11-01	https://github.com/band-ai/codeband	manual-override	'triage' -> 'harnesses'	hot
+271	2026-12-09	https://github.com/beelzebub-labs/beelzebub	manual-override	'triage' -> 'security'	hot
 135	2026-11-21	https://github.com/bmad-code-org/bmad-method	manual-override	'triage' -> 'skills'	hot
 31	2026-09-02	https://github.com/cathrynlavery/diagram-design	manual-override	'triage' -> 'skills|frontend'	hot
+269	2026-12-09	https://github.com/cisco-ai-defense/mcp-scanner	manual-override	'triage' -> 'security|skills'	hot
+265	2026-12-09	https://github.com/confident-ai/deepteam	manual-override	'triage' -> 'security|eval'	hot
 149	2026-11-21	https://github.com/cth9191/chase-ai-skills	manual-override	'triage' -> 'skills'	hot
 19	2026-08-14	https://github.com/danielmiessler/LifeOS	manual-override	'triage' -> 'harnesses|skills|memory'	hot
 20	2026-08-14	https://github.com/deepseek-ai/deepseek-harness	manual-override	'triage' -> 'harnesses|frameworks|eval'	hot
+254	2026-12-09	https://github.com/devwhodevs/engraph	manual-override	'triage' -> 'rag|memory'	hot
 236	2026-11-28	https://github.com/dograh-hq/dograh	manual-override	'media' -> 'media|avoid'	hot
 136	2026-11-21	https://github.com/eyaltoledano/claude-task-master	manual-override	'triage' -> 'skills|harnesses'	hot
 137	2026-11-21	https://github.com/finos/cucumber-testing-steps	manual-override	'triage' -> 'eval'	hot
 205	2026-11-28	https://github.com/getzep/graphiti/issues/1728	tag-union	'memory' + 'memory|map' -> 'memory|map'	hot
 206	2026-11-28	https://github.com/getzep/graphiti/issues/2165	tag-union	'memory' + 'memory|map' -> 'memory|map'	hot
 165	2026-11-24	https://github.com/ggml-org/llama.cpp	manual-override	'triage' -> 'serving|map'	hot
+258	2026-12-09	https://github.com/github/copilot-cli/issues/903	manual-override	'triage|map' -> 'harnesses|map'	hot
 21	2026-08-14	https://github.com/google/adk-samples	manual-override	'triage' -> 'frameworks|memory|rag'	hot
 34	2026-09-02	https://github.com/google/sam	manual-override	'triage' -> 'adjacent'	hot
 175	2026-11-27	https://github.com/gradium-ai/xn-ptts	manual-override	'triage' -> 'media|models'	hot
 39	2026-09-02	https://github.com/gridex/gridex	manual-override	'triage' -> 'adjacent'	hot
+266	2026-12-09	https://github.com/guardrails-ai/guardrails	manual-override	'triage' -> 'security'	hot
 96	2026-11-01	https://github.com/haydenschmitty/floorplan	manual-override	'triage' -> 'codeintel|skills'	hot
 173	2026-11-27	https://github.com/hiyouga/LLaMA-Factory	manual-override	'triage' -> 'tuning'	hot
 180	2026-11-27	https://github.com/huggingface/huggingface_hub	manual-override	'triage' -> 'models|serving|map'	hot
 80	2026-10-09	https://github.com/huggingface/setfit	manual-override	'triage' -> 'tuning'	hot
+267	2026-12-09	https://github.com/invariantlabs-ai/invariant	manual-override	'triage' -> 'security'	hot
 150	2026-11-21	https://github.com/jingyaogong/minimind	manual-override	'triage' -> 'tuning|models|learning'	cold
 171	2026-11-27	https://github.com/jingyaogong/minimind	manual-override	'tuning|models|learning' -> 'tuning|learning'	cold
 229	2026-11-28	https://github.com/jingyaogong/minimind	kept-manual	kept 'tuning|learning|map', auto said 'tuning|models|learning'	hot
 28	2026-09-02	https://github.com/karpathy/llm-council	manual-override	'triage' -> 'frameworks|adjacent'	hot
+275	2026-12-09	https://github.com/lakeraai/pint-benchmark	manual-override	'triage' -> 'security|eval'	hot
 1	2026-07-01	https://github.com/langchain-ai/deepagents	tag-union	'frameworks' + 'frameworks|harnesses|map' -> 'frameworks|harnesses|map'	hot
 95	2026-10-29	https://github.com/langflow-ai/langflow	manual-override	'frameworks' -> 'frameworks|avoid'	hot
+257	2026-12-09	https://github.com/letta-ai/letta-code	manual-override	'triage' -> 'harnesses|memory'	hot
 69	2026-09-18	https://github.com/lfnovo/open-notebook/blob/main/docs/2-CORE-CONCEPTS/podcasts-explained.md	manual-override	'media|rag|frontend' -> 'media|docs'	hot
 70	2026-09-18	https://github.com/lfnovo/open-notebook/blob/main/docs/3-USER-GUIDE/creating-podcasts.md	manual-override	'media|rag|frontend' -> 'media|docs'	hot
 71	2026-09-18	https://github.com/lfnovo/open-notebook/issues/1104	manual-override	'media|rag|frontend' -> 'media|ingestion'	hot
@@ -143,36 +157,47 @@ seq	date	url	kind	resolution	state
 33	2026-09-02	https://github.com/lyogavin/airllm	manual-override	'triage' -> 'serving|models'	hot
 40	2026-09-02	https://github.com/magnitudedev/magnitude	manual-override	'triage' -> 'serving|models'	hot
 151	2026-11-21	https://github.com/mattpocock/skills	manual-override	'triage' -> 'skills'	hot
+264	2026-12-09	https://github.com/meta-llama/PurpleLlama	manual-override	'triage' -> 'security|eval|models'	hot
 41	2026-09-02	https://github.com/microsoft/agent-governance-toolkit	manual-override	'learning' -> 'security|harnesses'	hot
 138	2026-11-21	https://github.com/microsoft/azure-devops-mcp	manual-override	'triage' -> 'adjacent'	hot
 83	2026-10-09	https://github.com/microsoft/tgrep	manual-override	'triage' -> 'adjacent'	hot
+256	2026-12-09	https://github.com/mistralai/mistral-vibe	manual-override	'triage' -> 'harnesses'	hot
 172	2026-11-27	https://github.com/ml-explore/mlx-lm	manual-override	'serving|models|map' -> 'tuning|serving'	cold
 242	2026-11-29	https://github.com/ml-explore/mlx-lm	kept-manual	kept 'tuning|serving|map', auto said 'serving|models|tuning'	hot
+259	2026-12-09	https://github.com/ml-explore/mlx/issues/3267	manual-override	'triage|map' -> 'serving|map'	hot
 101	2026-11-01	https://github.com/modelcontextprotocol/modelcontextprotocol	manual-override	'triage' -> 'skills|docs'	hot
 103	2026-11-01	https://github.com/modelcontextprotocol/python-sdk	manual-override	'triage' -> 'skills|frameworks'	hot
 102	2026-11-01	https://github.com/modelcontextprotocol/registry	manual-override	'triage' -> 'skills'	hot
 86	2026-10-29	https://github.com/multica-ai/andrej-karpathy-skills	merge	merged https://github.com/forrestchang/andrej-karpathy-skills (moved repo) into https://github.com/multica-ai/andrej-karpathy-skills	hot
 140	2026-11-21	https://github.com/n8n-io/n8n	manual-override	'triage' -> 'frameworks'	hot
 166	2026-11-24	https://github.com/nekko-labs/nekko-agent	manual-override	'triage' -> 'harnesses|map'	hot
+255	2026-12-09	https://github.com/obra/knowledge-graph	manual-override	'triage' -> 'rag|memory'	hot
 176	2026-11-27	https://github.com/ollama/ollama/issues/17902	manual-override	'serving' -> 'serving|models'	hot
 93	2026-10-29	https://github.com/openclaw/openclaw	manual-override	'harnesses|map' -> 'harnesses|map|avoid'	hot
 29	2026-09-02	https://github.com/opensandbox-group/OpenSandbox	manual-override	'triage' -> 'security|harnesses|serving'	hot
 157	2026-11-22	https://github.com/openwsp/openwsp	manual-override	'triage' -> 'tuning'	hot
 182	2026-11-28	https://github.com/oraios/serena	manual-override	'triage' -> 'codeintel'	hot
+263	2026-12-09	https://github.com/promptfoo/promptfoo	manual-override	'triage' -> 'security|eval'	hot
+273	2026-12-09	https://github.com/protectai/llm-guard	manual-override	'triage' -> 'security'	hot
+274	2026-12-09	https://github.com/protectai/rebuff	manual-override	'triage' -> 'security'	hot
 141	2026-11-21	https://github.com/ruvnet/ruflo	manual-override	'triage' -> 'harnesses'	hot
 81	2026-10-09	https://github.com/sciences44/mlx-lora-finetune	manual-override	'triage' -> 'tuning'	hot
 26	2026-08-14	https://github.com/semantica-agi/semantica	manual-override	'triage' -> 'memory|rag|frameworks'	hot
 22	2026-08-14	https://github.com/shcherbak-ai/contextgem	manual-override	'triage' -> 'ingestion|rag|frameworks'	hot
 235	2026-11-28	https://github.com/simplexai-labs/linger	manual-override	'harnesses' -> 'harnesses|avoid'	hot
 142	2026-11-21	https://github.com/smtg-ai/claude-squad	manual-override	'triage' -> 'harnesses'	hot
+268	2026-12-09	https://github.com/snyk/agent-scan	manual-override	'triage' -> 'security|skills'	cold
+276	2026-12-09	https://github.com/snyk/agent-scan	manual-override	'security|skills|map' -> 'security|skills|avoid'	hot
 143	2026-11-21	https://github.com/softcery/claude-code-voice-relay	manual-override	'triage' -> 'media'	hot
 73	2026-09-18	https://github.com/souzatharsis/podcastfy/blob/main/usage/conversation_custom.md	manual-override	'media|learning' -> 'media|docs'	hot
 74	2026-09-18	https://github.com/souzatharsis/podcastfy/blob/main/usage/how-to.md	manual-override	'media|learning' -> 'media|docs'	hot
+270	2026-12-09	https://github.com/splx-ai/agentic-radar	manual-override	'triage' -> 'security'	hot
 14	2026-08-14	https://github.com/superlinked/sie	tag-union	'serving' + 'serving|map' -> 'serving|map'	hot
 30	2026-09-02	https://github.com/superloglabs/superlog	manual-override	'triage' -> 'eval|serving|adjacent'	hot
 232	2026-11-28	https://github.com/techjarves/USB-Uncensored-LLM	manual-override	'serving' -> 'serving|avoid'	hot
 144	2026-11-21	https://github.com/temporal-community/temporal-agent-harness	manual-override	'triage' -> 'frameworks'	hot
 145	2026-11-21	https://github.com/temporalio/temporal	manual-override	'triage' -> 'frameworks'	hot
+272	2026-12-09	https://github.com/thinkst/canarytokens	manual-override	'triage' -> 'security'	hot
 82	2026-10-09	https://github.com/togethercomputer/tev1	manual-override	'triage' -> 'models|tuning'	hot
 234	2026-11-28	https://github.com/travisvn/openai-edge-tts	manual-override	'media' -> 'media|avoid'	hot
 27	2026-08-14	https://github.com/vshulcz/deja-vu	manual-override	'triage' -> 'memory|harnesses|eval'	hot
