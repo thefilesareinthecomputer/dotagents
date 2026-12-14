@@ -48,7 +48,10 @@ def run(argv: list[str], cwd: Path | None = None, inp: str | None = None) -> tup
         # auditing someone else's checkout would run it. Turn it off for every call.
         argv = ["git", "-c", "core.fsmonitor=false"] + argv[1:]
     try:
-        p = subprocess.run(argv, cwd=cwd, input=inp, capture_output=True, text=True, timeout=TIMEOUT)
+        # surrogateescape: a file name that is not UTF-8 (possible on Linux) reaches a rule as text
+        # instead of crashing the audit
+        p = subprocess.run(argv, cwd=cwd, input=inp, capture_output=True, text=True, errors="surrogateescape",
+                           timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 127, "", str(exc)
     return p.returncode, p.stdout, p.stderr
@@ -294,6 +297,34 @@ def check_readme_cli(repo: Repo, std: dict) -> Result:
     return res(rule, True, f"present, directly after the intro and quick start ({surface})")
 
 
+def folder_pointers(root: Path, lay: dict) -> tuple[list[str], list[str]] | None:
+    """Folders below the root holding a tracked AGENTS.md: (those with no CLAUDE.md, those whose
+    CLAUDE.md is more than the pointer). Test fixtures and templates are data, not the repo's
+    rules, and are left out. None when git cannot list the tracked files."""
+    code, out, _ = run(["git", "-C", str(root), "ls-files", "-z"])
+    if code:
+        return None
+    skip = set(lay["folder_pointer_skip"])
+    folders = sorted(f[:-len("/AGENTS.md")] for f in out.split("\0")
+                     if f.endswith("/AGENTS.md") and not skip & set(f.split("/")[:-1])
+                     and not any(seg.startswith(("fixture-", "fixture_")) for seg in f.split("/")))
+    missing, wordy = [], []
+    for d in folders:
+        cm = root / d / "CLAUDE.md"
+        if cm.is_symlink():
+            # a link to the sibling AGENTS.md gives Claude Code the same rules; a link elsewhere does not
+            if cm.resolve() != (root / d / "AGENTS.md").resolve():
+                wordy.append(d)
+            continue
+        if not cm.is_file():
+            missing.append(d)
+            continue
+        body = [ln.strip() for ln in cm.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        if body != [lay["claude_md_pointer"]]:
+            wordy.append(d)
+    return missing, wordy
+
+
 def check_local(repo: Repo, std: dict) -> list[Result]:
     root, lay, out = repo.path, std["layout"], []
     missing = [f for f in lay["root_files"] if not (root / f).is_file()]
@@ -304,6 +335,16 @@ def check_local(repo: Repo, std: dict) -> list[Result]:
         ok = any(lay["claude_md_pointer"] in ln or "AGENTS.md" in ln for ln in body) and len(body) <= 3
         out.append(res("layout.claude_md_pointer", ok,
                        "points at AGENTS.md" if ok else "CLAUDE.md should only point at AGENTS.md (`@AGENTS.md`)"))
+    gaps = folder_pointers(root, lay)
+    if gaps is None:
+        out.append(Result("layout.folder_claude_md", UNCHECKED, "git could not list the tracked files"))
+    else:
+        missing, wordy = gaps
+        detail = "; ".join(p for p in (("no CLAUDE.md beside AGENTS.md in " + ", ".join(missing)) if missing else "",
+                                       ("CLAUDE.md is more than `@AGENTS.md` in " + ", ".join(wordy)) if wordy else "")
+                           if p)
+        out.append(res("layout.folder_claude_md", not missing and not wordy,
+                       detail or "every folder AGENTS.md has a CLAUDE.md that only imports it"))
     if repo.kind == "working":
         gone = [f for f in lay["required_folders"] if not (root / f).is_dir()]
         out.append(res("layout.folders", not gone, "missing: " + ", ".join(gone) if gone else "present"))
@@ -321,6 +362,146 @@ def check_local(repo: Repo, std: dict) -> list[Result]:
     loose = [p for p in probes if p not in ignored]
     out.append(res("gitignore.baseline", not loose, "not ignored: " + ", ".join(loose) if loose else "all ignored"))
     out.append(check_dependabot(repo, std))
+    uv = check_uv(repo, std)
+    out += uv if uv else check_version(repo, std)
+    return out
+
+
+VERSION_TEXT = re.compile(r"^\d+\.\d+\.\d+(\.dev\d+)?$")
+
+
+def check_version(repo: Repo, std: dict) -> list[Result]:
+    """A working repo that is not a uv tool keeps its release number in a root VERSION file, carries
+    a dev version on develop, and has CI tag every merge to main: the same flow as a uv tool, with
+    the version script and workflow from template/release/. A publish copy gets no version rule."""
+    if repo.kind != "working":
+        return []
+    root, fix = repo.path, "`baseline --rule version.file` lays out the repo skill's template/release/"
+    vf = root / "VERSION"
+    text = vf.read_text(encoding="utf-8", errors="replace").strip() if vf.is_file() else None
+    out = []
+    if text is None:
+        out.append(res("version.file", False, f"no VERSION file; {fix}", soft=True))
+    else:
+        out.append(res("version.file", bool(VERSION_TEXT.match(text)), f"VERSION {text}" if VERSION_TEXT.match(text)
+                       else f"VERSION holds {text[:40]!r}, not a version like 1.4.2 or 1.4.2.dev0"))
+    code, branch, _ = run(["git", "-C", str(root), "symbolic-ref", "--short", "-q", "HEAD"])
+    if text is None or not VERSION_TEXT.match(text) or branch.strip() != std["branches"]["working"]["integration"]:
+        out.append(Result("version.dev_version", SKIP, "checked only with develop checked out and a VERSION file"))
+    else:
+        dev = ".dev" in text
+        out.append(res("version.dev_version", dev, f"{text}, a dev version" if dev else
+                       f"develop carries {text}, a final version; run `version.py next` after each release"))
+    flows = [f for f in sorted((root / ".github" / "workflows").glob("*.y*ml")) if f.is_file()]
+    released = [f for f in flows if re.search(std["release"]["marker"], f.read_text(encoding="utf-8", errors="replace"))]
+    blind = [f.name for f in released if re.search(r"^\s*paths-ignore\s*:", f.read_text(encoding="utf-8", errors="replace"), re.M)]
+    out.append(res("version.release_job", bool(released) and not blind,
+                   f"no workflow tags a release; {fix}" if not released else
+                   "release workflow behind paths-ignore: " + ", ".join(blind) if blind else
+                   "a release workflow, with no paths-ignore", soft=True))
+    return out
+
+
+# ---------------------------------------------------------------- uv tool rules
+
+def toml_table(text: str, name: str) -> str | None:
+    """The body of one top-level TOML table (`[name]`), up to the next table header; None when absent.
+    A regex reader: enough for the keys these rules read, and the same on Python 3.9 and 3.11+."""
+    m = re.search(rf"^\[{re.escape(name)}\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    return m.group(1) if m else None
+
+
+def toml_value(table: str | None, key: str) -> str | None:
+    m = re.search(rf'^{re.escape(key)}\s*=\s*["\']([^"\']*)["\']', table or "", re.M)
+    return m.group(1) if m else None
+
+
+def check_uv(repo: Repo, std: dict) -> list[Result]:
+    """A uv tool (a root pyproject.toml with [project.scripts], and uv.lock or a [tool.uv] table)
+    keeps the repo half of the uv tools standard: the lock and its run-time pins committed and in
+    step, one version source, one uv version, a dev version on develop, CI that checks the pins and
+    tags every release. Any other repo gets no uv rule."""
+    root, want = repo.path, std["uv"]
+    py = root / "pyproject.toml"
+    if not py.is_file():
+        return []
+    text = py.read_text(encoding="utf-8", errors="replace")
+    tool_uv = toml_table(text, "tool.uv")
+    code, listed, _ = run(["git", "-C", str(root), "ls-files"])
+    if code != 0:
+        return [Result("uv.lock", UNCHECKED, "git could not list the tracked files")]
+    tracked = set(listed.splitlines())
+    # A lock on disk counts even when uncommitted: that is the drift `uv.lock` exists to catch.
+    if toml_table(text, "project.scripts") is None or not ((root / "uv.lock").is_file() or tool_uv is not None):
+        return []
+    out = [res("uv.lock", "uv.lock" in tracked, "committed" if "uv.lock" in tracked else
+               "uv.lock is not committed; commit it")]
+    pins = want["constraints_file"]
+    if pins not in tracked:
+        out.append(res("uv.constraints", False, f"{pins} is not committed; write it with `{want['export']}`"))
+    elif not shutil.which("uv"):
+        out.append(Result("uv.constraints", UNCHECKED, f"{pins} committed; uv is not installed, so its match "
+                                                        "with uv.lock was not checked"))
+    else:
+        argv = want["export"].split()
+        argv = argv[:argv.index("-o")] if "-o" in argv else argv          # to stdout, never over the file
+        code, exported, err = run(argv + ["--frozen", "--offline"], cwd=root)   # the lock as it is: no relock, no network
+        if code != 0:
+            out.append(Result("uv.constraints", UNCHECKED, f"`uv export` failed: {err.strip()[:160]}"))
+        else:
+            same = exported.strip() == (root / pins).read_text(encoding="utf-8", errors="replace").strip()
+            out.append(res("uv.constraints", same, "matches uv.lock" if same else
+                           f"{pins} differs from the export of uv.lock; rerun `{want['export']}`"))
+    hard = []
+    for rel in sorted(tracked):
+        if rel.endswith(".py") and not any(seg in std["dependabot"]["skip_path_segments"] for seg in rel.split("/")):
+            body = (root / rel).read_text(encoding="utf-8", errors="replace") if (root / rel).is_file() else ""
+            if re.search(r'^__version__\s*=\s*["\']', body, re.M):
+                hard.append(rel)
+    out.append(res("uv.version_source", not hard, "the version lives only in pyproject.toml" if not hard else
+                   "a hardcoded __version__ in " + ", ".join(hard[:3]) + "; read it with importlib.metadata"))
+    required = toml_value(tool_uv, "required-version")
+    out.append(res("uv.required_version", bool(required), f"[tool.uv] required-version = {required}" if required
+                   else "pyproject.toml has no [tool.uv] required-version naming the repo's uv version"))
+    flows = {rel: (root / rel).read_text(encoding="utf-8", errors="replace") for rel in sorted(tracked)
+             if rel.startswith(".github/workflows/") and rel.endswith((".yml", ".yaml")) and (root / rel).is_file()}
+    unpinned = [rel for rel, body in flows.items()
+                for step in re.split(r"\n\s*-\s", body) if "astral-sh/setup-uv" in step
+                and not re.search(r"^\s*version\s*:", step, re.M)]
+    out.append(res("uv.ci_pin", bool(flows) and not unpinned,
+                   "no workflow, so CI pins no uv version" if not flows else
+                   "every setup-uv step sets version:" if not unpinned else
+                   "setup-uv without version: in " + ", ".join(sorted(set(unpinned))), soft=True))
+    checks = [rel for rel, body in flows.items() if "uv export" in body and pins in body]
+    out.append(res("uv.ci_constraints", bool(checks), "CI compares constraints.txt with uv.lock in "
+                   + ", ".join(checks) if checks else "no workflow runs `uv export` against constraints.txt",
+                   soft=True))
+    released = [rel for rel, body in flows.items() if re.search(std["release"]["marker"], body)]
+    blind = [rel for rel in released if re.search(r"^\s*paths-ignore\s*:", flows[rel], re.M)]   # a key, not a comment
+    out.append(res("uv.release_job", bool(released) and not blind,
+                   "no workflow tags or publishes a release" if not released else
+                   "release workflow behind paths-ignore: " + ", ".join(blind) if blind else
+                   "a release workflow, with no paths-ignore", soft=True))
+    code, branch, _ = run(["git", "-C", str(root), "symbolic-ref", "--short", "-q", "HEAD"])
+    version = toml_value(toml_table(text, "project"), "version") or ""
+    if branch.strip() == std["branches"]["working"]["integration"]:
+        # A final version on develop is a release in progress until its tag exists; after the tag,
+        # develop should have moved on to the next .dev release.
+        _, tagged, _ = run(["git", "-C", str(root), "tag", "-l", f"v{version}"]) if version else (0, "", "")
+        drift = bool(version) and ".dev" not in version and bool(tagged.strip())
+        out.append(res("uv.dev_version", bool(version) and not drift,
+                       f"{version} on develop" if ".dev" in version else
+                       "pyproject.toml has no [project] version" if not version else
+                       f"develop still carries {version}, released as v{version}; move it to the next "
+                       ".dev with `uv version --bump patch --bump dev` (the release PR sets the real "
+                       "number)" if drift else
+                       f"{version} on develop: a release in progress (no v{version} tag yet)"))
+    readme = root / "README.md"
+    body = readme.read_text(encoding="utf-8", errors="replace") if readme.is_file() else ""
+    lanes = "uv tool install" in body and pins in body and not re.search(r"uv tool install\s+(-e|--editable)\b", body)
+    out.append(res("uv.readme_lanes", lanes, "README installs from a tag with -c constraints.txt" if lanes else
+                   "README lacks the install lanes of lib/standards/readme-rules.md R5 (uv tool install with "
+                   "-c constraints.txt, never -e)", soft=True))
     return out
 
 
@@ -420,7 +601,94 @@ def check_github(repo: Repo, std: dict) -> list[Result]:
     else:
         out.append(Result("github.secret_scanning", SKIP, "private repo"))
         out.append(Result("github.codeql", SKIP, "private repo: not part of the standard"))
+    if repo.kind == "working":
+        out.append(check_release_tags(repo, std))
+        out.append(check_tag_creation(repo, std))
     return out
+
+
+def actions_bypass(repo: Repo) -> dict | None:
+    """The bypass actor for the GitHub Actions app, with its id read from the GitHub the repo is on
+    (never written in: an Enterprise Server's app can differ). None when it cannot be read."""
+    st, app = repo.gh("apps/github-actions")
+    if st != 200 or not isinstance(app, dict) or not isinstance(app.get("id"), int):
+        return None
+    return {"actor_id": app["id"], "actor_type": "Integration", "bypass_mode": "always"}
+
+
+def tag_creation_ruleset(std: dict, actor: dict) -> dict:
+    """The release-tag-creation ruleset: only the Actions app creates v* tags. Its own ruleset,
+    because a bypass covers every rule in a ruleset and release-tags keeps none."""
+    tags = std["github_release_tags"]
+    return {"name": "release-tag-creation", "target": "tag", "enforcement": "active",
+            "bypass_actors": [actor], "conditions": tags["conditions"], "rules": [{"type": "creation"}]}
+
+
+def check_tag_creation(repo: Repo, std: dict) -> Result:
+    """Only GitHub Actions creates `v*` tags: an active tag ruleset on refs/tags/v* with a creation
+    rule whose bypass list is exactly the Actions app."""
+    rule = "github.release_tag_creation"
+    code, tags, _ = run(["git", "-C", str(repo.path), "tag", "-l", "v*"])
+    if code != 0:
+        return Result(rule, UNCHECKED, "git could not list the tags")
+    if not tags.strip():
+        return Result(rule, SKIP, "no v* release tags")
+    st, meta = repo.gh(f"repos/{repo.slug}")
+    if st == 200 and isinstance(meta, dict) and (meta.get("owner") or {}).get("type") == "User":
+        return Result(rule, SKIP, "a personal account owns the repo, and GitHub accepts the Actions app as a "
+                                  "ruleset bypass only in an organization; tags stay creatable by accounts with "
+                                  "push access, and github.release_tags keeps them from moving")
+    actor = actions_bypass(repo)
+    if actor is None:
+        return Result(rule, UNCHECKED, "the GitHub Actions app's id could not be read (gh api apps/github-actions)")
+    st, summaries = repo.gh(f"repos/{repo.slug}/rulesets")
+    if st != 200 or not isinstance(summaries, list):
+        return Result(rule, UNCHECKED, f"rulesets could not be read (HTTP {st or 'none'})")
+    for s in summaries:
+        if s.get("target") != "tag" or s.get("enforcement") != "active":
+            continue
+        st, full = repo.gh(f"repos/{repo.slug}/rulesets/{s.get('id')}")
+        if st != 200 or not isinstance(full, dict):
+            return Result(rule, UNCHECKED, f"ruleset {s.get('name')!r} could not be read (HTTP {st or 'none'})")
+        include = ((full.get("conditions") or {}).get("ref_name") or {}).get("include") or []
+        types = {r.get("type") for r in full.get("rules") or []}
+        if not (set(include) & {"refs/tags/v*", "~ALL"}) or "creation" not in types:
+            continue
+        who = [(b.get("actor_type"), b.get("actor_id")) for b in full.get("bypass_actors") or []]
+        if who == [("Integration", actor["actor_id"])]:
+            return res(rule, True, f"ruleset {full.get('name')!r}: only GitHub Actions creates v* tags")
+        return res(rule, False, f"ruleset {full.get('name')!r} restricts v* tag creation, but its bypass list is "
+                                f"{who or 'empty'}, not only GitHub Actions; with none, the release job cannot tag")
+    return res(rule, False, "anyone with write access can create a v* tag; `baseline --rule "
+                            "github.release_tag_creation` adds a ruleset that lets only GitHub Actions create one")
+
+
+def check_release_tags(repo: Repo, std: dict) -> Result:
+    """A repo that releases by `v*` tags keeps them immutable: installs trust the tag, so a moved or
+    deleted tag would hand every install other code. An active tag ruleset on refs/tags/v* blocks
+    deletion, update and force-update, with no bypass; creation stays open for the release job."""
+    rule, want = "github.release_tags", std["github_release_tags"]
+    code, tags, _ = run(["git", "-C", str(repo.path), "tag", "-l", "v*"])
+    if code != 0:
+        return Result(rule, UNCHECKED, "git could not list the tags")
+    if not tags.strip():
+        return Result(rule, SKIP, "no v* release tags")
+    st, summaries = repo.gh(f"repos/{repo.slug}/rulesets")
+    if st != 200 or not isinstance(summaries, list):
+        return Result(rule, UNCHECKED, f"rulesets could not be read (HTTP {st or 'none'})")
+    needed = {r["type"] for r in want["rules"]}
+    for s in summaries:
+        if s.get("target") != "tag" or s.get("enforcement") != "active":
+            continue
+        st, full = repo.gh(f"repos/{repo.slug}/rulesets/{s.get('id')}")
+        if st != 200 or not isinstance(full, dict):
+            return Result(rule, UNCHECKED, f"ruleset {s.get('name')!r} could not be read (HTTP {st or 'none'})")
+        include = ((full.get("conditions") or {}).get("ref_name") or {}).get("include") or []
+        types = {r.get("type") for r in full.get("rules") or []}
+        if (set(include) & {"refs/tags/v*", "~ALL"}) and needed <= types and not full.get("bypass_actors"):
+            return res(rule, True, f"ruleset {full.get('name')!r} blocks deleting or moving v* tags")
+    return res(rule, False, "no active tag ruleset on refs/tags/v* blocking deletion, update and force-update "
+                            "with no bypass; `baseline --rule github.release_tags` adds it")
 
 
 # ---------------------------------------------------------------- content
@@ -639,12 +907,34 @@ def plan_fix(rule: str, repo: Repo, std: dict) -> tuple[str, callable] | None:
         text = render_dependabot(root, std)
         return ".github/dependabot.yml, generated from the repo's manifests", \
             lambda: write_new(root, ".github/dependabot.yml", text)
+    if rule in ("version.file", "version.release_job") and repo.kind == "working":
+        files = {"VERSION": "0.1.0.dev0\n",
+                 ".github/scripts/version.py": (TEMPLATE / "release" / "version.py").read_text(encoding="utf-8"),
+                 ".github/workflows/release.yml": (TEMPLATE / "release" / "release.yml").read_text(encoding="utf-8")}
+
+        def lay_out():
+            done = [write_new(root, rel, text) for rel, text in files.items()]
+            return all(ok or "exists" in msg for ok, msg in done), "; ".join(m for _, m in done)
+        return ("write VERSION (0.1.0.dev0), .github/scripts/version.py and .github/workflows/release.yml where "
+                "missing; CHANGELOG.md needs a `## Unreleased` section, as the template's has"), lay_out
     if rule == "layout.root_files":
         missing = [f for f in std["layout"]["root_files"] if not (root / f).is_file()]
         return "create " + (", ".join(missing) or "nothing") + " from the template", lambda: write_each(root, missing)
+    if rule == "layout.folder_claude_md":
+        gaps = folder_pointers(root, std["layout"])
+        missing, wordy = gaps if gaps else ([], [])
+
+        def go():
+            if gaps is None:
+                return False, "git could not list the tracked files, so no folder was checked"
+            done = [write_new(root, f"{d}/CLAUDE.md", std["layout"]["claude_md_pointer"] + "\n") for d in missing]
+            notes = [m for _, m in done] + [f"{d}/CLAUDE.md holds more than the pointer (or links elsewhere); "
+                                            f"move its rules into {d}/AGENTS.md by hand" for d in wordy]
+            return bool(done) and all(ok for ok, _ in done) and not wordy, "; ".join(notes) or "nothing to write"
+        return "write a one-line CLAUDE.md (`@AGENTS.md`) beside each folder AGENTS.md that lacks one", go
     if rule == "layout.folders" and repo.kind == "working":
-        return "create docs/SPEC.md, tasks/plan.md and tasks/todo.md where missing", \
-            lambda: write_each(root, ["tasks/plan.md", "tasks/todo.md", "docs/SPEC.md"])
+        return "create docs/SPEC.md, tasks/plan.md and tasks/handoff.md where missing", \
+            lambda: write_each(root, ["tasks/plan.md", "tasks/handoff.md", "docs/SPEC.md"])
     if rule == "gitignore.baseline":
         def go():
             gi = inside(root, ".gitignore")
@@ -690,6 +980,17 @@ def plan_fix(rule: str, repo: Repo, std: dict) -> tuple[str, callable] | None:
         body = {"security_and_analysis": {"secret_scanning": {"status": "enabled"},
                                           "secret_scanning_push_protection": {"status": "enabled"}}}
         return "turn on secret scanning and push protection", lambda: gh_write("PATCH", f"repos/{slug}", body)
+    if rule == "github.release_tags":
+        return ("add the release-tags ruleset: v* tags can be created, never deleted, updated or force-updated",
+                lambda: gh_write("POST", f"repos/{slug}/rulesets", std["github_release_tags"]))
+    if rule == "github.release_tag_creation":
+        def create():
+            actor = actions_bypass(repo)
+            if actor is None:
+                return False, "the GitHub Actions app's id could not be read (gh api apps/github-actions), so no " \
+                              "ruleset was written"
+            return gh_write("POST", f"repos/{slug}/rulesets", tag_creation_ruleset(std, actor))
+        return "add the release-tag-creation ruleset: only GitHub Actions creates v* tags", create
     if rule == "github.codeql" and repo.public:
         return ("configure CodeQL default setup (the merge gate is a ruleset step: see references/standard.md)",
                 lambda: gh_write("PATCH", f"repos/{slug}/code-scanning/default-setup",
@@ -730,11 +1031,24 @@ def scaffold(dest: Path, public: bool, dry: bool) -> list[str]:
 RULES = {
     "layout.root_files": "README.md, AGENTS.md, CLAUDE.md and CHANGELOG.md at the root",
     "layout.claude_md_pointer": "CLAUDE.md only points at AGENTS.md",
+    "layout.folder_claude_md": "every folder AGENTS.md has a CLAUDE.md beside it that only imports it",
     "layout.folders": "docs/ and tasks/ in a working repo; no tasks/ in a publish copy",
     "layout.retired_names": "no docs/kb/ or root SPEC.md (warning)",
     "layout.readme_cli_section": "a repo with a command line has \"How to drive this repo's CLI\" in its README, "
                                  "after the quick start (warning)",
     "gitignore.baseline": "secrets, inboxes, graphs and caches ignored; tasks/ too when public",
+    "uv.lock": "a uv tool commits uv.lock",
+    "uv.constraints": "a uv tool commits constraints.txt, equal to the export of uv.lock",
+    "uv.version_source": "a uv tool's version lives only in pyproject.toml (no hardcoded __version__)",
+    "uv.required_version": "a uv tool names its uv version in [tool.uv] required-version",
+    "uv.ci_pin": "every setup-uv step in CI sets version: (warning)",
+    "uv.ci_constraints": "CI compares constraints.txt with the export of uv.lock (warning)",
+    "uv.release_job": "CI tags every release, with no paths-ignore on the release workflow (warning)",
+    "version.file": "a working repo that is not a uv tool keeps its version in a root VERSION file (warning)",
+    "version.dev_version": "develop carries a dev version (X.Y.Z.devN) in VERSION",
+    "version.release_job": "CI tags every merge to main as v<VERSION>, with no paths-ignore (warning)",
+    "uv.dev_version": "on develop, a uv tool's version is a .dev release",
+    "uv.readme_lanes": "the README installs from a tag with -c constraints.txt, never -e (warning)",
     "dependabot.config": "weekly updates with a 7-day cooldown for every ecosystem (working repos)",
     "github.default_branch": "develop for a working repo, main for a publish copy",
     "github.protect_main": "main takes changes only by PR; no force-push or deletion",
@@ -744,6 +1058,8 @@ RULES = {
     "github.security_updates": "Dependabot security updates on (working) or off (publish copy)",
     "github.secret_scanning": "secret scanning and push protection on (public repos)",
     "github.codeql": "CodeQL configured and gating merges to main (public repos)",
+    "github.release_tags": "v* release tags can be created, never deleted or moved (a tag ruleset, no bypass)",
+    "github.release_tag_creation": "only GitHub Actions can create a v* tag (a tag ruleset, Actions the one bypass)",
     "content.dependabot_open": "no open Dependabot alert (lockfiles, so transitive dependencies count)",
     "content.osv_offline": "no known vulnerable dependency in local-security's offline OSV check",
     "content.sanitize": "no identifier or secret shape in tracked files (warning: fixtures need judgment)",
@@ -819,7 +1135,8 @@ def main(argv: list[str] | None = None) -> int:
             raise UsageError("--yes applies one named --rule, never every rule at once")
         todo = [x for x in results if (x.rule == args.rule if args.rule else x.status in (DRIFT, WARN))]
         if args.rule and not todo:
-            print(f"{args.rule}: does not apply to a {repo.kind} repo")
+            why = "it is not a uv tool" if args.rule.startswith("uv.") else f"it is a {repo.kind} repo"
+            print(f"{args.rule}: does not apply to this repo ({why})")
             return EXIT_OK
         if args.rule and todo[0].status in (PASS, SKIP):
             print(f"{args.rule}: already meets the standard ({todo[0].detail})")

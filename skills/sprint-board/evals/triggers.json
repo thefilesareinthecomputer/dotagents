@@ -33,7 +33,7 @@
         "name": "audit-existing-board",
         "query": "Go through user-stories.md and tell me what's wrong with it - missing acceptance criteria, orphaned items, anything that won't survive review",
         "should_trigger": true,
-        "why": "The audit catalogue and pre-handoff checklist are part of this skill."
+        "why": "The audit catalog and pre-handoff checklist are part of this skill."
     },
     {
         "name": "write-acceptance-criteria",

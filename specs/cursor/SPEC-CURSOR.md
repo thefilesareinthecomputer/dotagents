@@ -6,7 +6,7 @@ than Claude Code and Gemini CLI that has all three trees**, and the only one tha
 picks up this repo's subagents without any extra work.
 
 **Verified on the laptop 2026-10-14:** `cursor-agent 2026.10.01-e373342`, probed
-with `harness_probe.py` in the `agent-cc-configs-sync` skill; the CLI
+with `harness_probe.py` in the `claude-code-configs-sync` skill; the CLI
 self-updates, so the build in the dated observations below (2026.08.25) is
 older than what runs now. The global permissions object holds 17 deny entries.
 

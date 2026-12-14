@@ -41,3 +41,13 @@ A newcomer reads from the top and stops once they have enough, so the order does
 1. Headings a reader can scan.
 2. Plain prose that reads naturally in order.
 3. Every command is copyable as shown.
+
+## R5. Installing a uv tool
+
+1. A public repo that ships a uv tool documents two install lanes, in both Install and Updating, each pinned to a release tag:
+   - from the remote, with no clone: `uv tool install git+https://github.com/<owner>/<repo>@v<version>`;
+   - from a local clone: `git checkout v<version>`, then `uv tool install --reinstall .`.
+2. A private repo documents the local lane only, since the remote lane needs public access.
+3. Neither lane uses `-e`, and the README says why: an editable install runs from the source folder, so a branch switch, an edit or a moved folder changes or breaks the tool, and harnesses that sandbox tools refuse it.
+4. The repo tags a release for each version it ships, so the remote lane has a tag to pin.
+5. `uv tool install` ignores `uv.lock` in both lanes and resolves the newest version of every dependency, so the repo commits the lock exported as `constraints.txt` (`uv export --format requirements-txt --no-hashes --no-emit-project --all-extras`) and both lanes pass it with `-c`: the remote lane the tagged copy's raw URL, the local lane `-c constraints.txt`. CI refuses a release whose copy is older than the lock.

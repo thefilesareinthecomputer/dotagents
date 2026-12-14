@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the harness_version_check.py SessionStart hook.
-Target: the repo's hooks/claude-code/harness_version_check.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run
+Target: the repo's hooks/harness_version_check.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run
 at a station copy such as ~/.claude/hooks/harness_version_check.py (seeded per SPEC-CLAUDE-CODE.md §8).
 Run: python3 tests/station-hooks/test-harness-version-check.py   (or via unittest discover)
 

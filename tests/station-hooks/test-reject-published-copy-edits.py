@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for reject_published_copy_edits.py, the guard on published verbatim copies.
-Target: the repo's hooks/claude-code/reject_published_copy_edits.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points
+Target: the repo's hooks/reject_published_copy_edits.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points
 the run at a station copy.
 Run: python3 tests/station-hooks/test-reject-published-copy-edits.py
 

@@ -1,6 +1,6 @@
 # Hot-file entries: examples
 
-Hot files (`SPEC.md`, `README.md`, `tasks/plan.md`, `tasks/todo.md`) load into
+Hot files (`SPEC.md`, `README.md`, `tasks/plan.md`, `tasks/handoff.md`) load into
 context every session. Aim for information density: every field load-bearing,
 nothing a future session could reconstruct from the cold store or git.
 
@@ -10,7 +10,7 @@ nothing a future session could reconstruct from the cold store or git.
 
 | Content | Home |
 |---|---|
-| Active task, blocker, owner, next action | `tasks/todo.md` |
+| Active task, blocker, owner, next action | `tasks/handoff.md` |
 | Phase breakdown, acceptance criteria, architecture notes, failure modes | `tasks/plan.md` |
 | Finished work, the full narrative record | `tasks/completed/plan-completed-YYYY-MM-DD.md` |
 | Per-file add / edit / rename / archive | the repo's changelog, if it keeps one |

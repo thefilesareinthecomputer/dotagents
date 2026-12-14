@@ -137,7 +137,16 @@ CONTEXT_FRACTION = 0.8
 # characters of content and thinking; the wire cap only bounds a server sending framing.
 OLLAMA_MAX_TEXT = 8 * 1024 * 1024
 OLLAMA_MAX_RESPONSE = 512 * 1024 * 1024
-OLLAMA_MAX_OUTPUT_TOKENS = 65536   # DeepSeek Flash at high thought 393K tokens on one brief and never answered
+# The default cap on one Ollama reply's thinking plus content. DeepSeek Flash at high thought
+# generated 393K tokens on one brief and never answered; a seat raises its own cap with
+# `max_output_tokens` when its model needs longer to think (output_cap).
+OLLAMA_MAX_OUTPUT_TOKENS = 65536
+
+
+def output_cap(cfg: dict) -> int:
+    """The seat's own `max_output_tokens` when set, else the default cap."""
+    cap = cfg.get("max_output_tokens")
+    return cap if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0 else OLLAMA_MAX_OUTPUT_TOKENS
 LOOP_LINE_REPEATS = 50             # one line this many times in the thinking is a loop, and the record says so
 THINK_LADDER = ("low", "medium", "high", "xhigh", "max")
 OLLAMA_EFFORTS = ("off",) + THINK_LADDER   # what think_setting can map; the tag's /api/show decides what is sent
@@ -549,6 +558,8 @@ def retry_pause_s() -> float:
     return pause
 OLLAMA_IDLE_S = 120            # once streaming, a chat that sends nothing for this long is dead
 OLLAMA_MAX_LINE = 4 * 1024 * 1024   # one NDJSON chunk; a real chunk is a few hundred bytes
+# The message fields the stream reader takes; any other non-empty field is recorded as unread.
+OLLAMA_MESSAGE_KEYS = frozenset({"role", "content", "thinking", "tool_calls", "images", "tool_name"})
 OLLAMA_READ_SIZE = 65536
 
 
@@ -614,6 +625,7 @@ def ollama_chat_stream(body: dict, deadline: float) -> dict:
 
     content, thinking, final, total, text_total, truncated = [], [], None, 0, 0, False
     tool_calls: list[dict] = []
+    unread: set[str] = set()
     buf = b""
 
     def partial() -> dict | None:
@@ -670,6 +682,10 @@ def ollama_chat_stream(body: dict, deadline: float) -> dict:
                         raise ReviewError(f"/api/chat reported: {str(chunk['error'])[:300]}", EXIT_FAILED, kind="app")
                     c, t = _chunk_field(chunk, "content"), _chunk_field(chunk, "thinking")
                     tool_calls.extend(_chunk_tool_calls(chunk))
+                    msg_part = chunk.get("message")
+                    if isinstance(msg_part, dict):
+                        # a field this reader does not take is recorded, never dropped unseen
+                        unread.update(k for k, v in msg_part.items() if k not in OLLAMA_MESSAGE_KEYS and v)
                     if c:
                         content.append(c)
                     if t:
@@ -712,6 +728,7 @@ def ollama_chat_stream(body: dict, deadline: float) -> dict:
     result["truncated"] = truncated
     result["message"] = {"role": "assistant", "content": "".join(content), "thinking": "".join(thinking),
                          **({"tool_calls": tool_calls} if tool_calls else {})}
+    result["unread_fields"] = sorted(unread)
     return result
 
 
@@ -734,27 +751,52 @@ def _retryable(exc: ReviewError) -> bool:
     return (exc.kind == "http" and exc.status is not None and 500 <= exc.status <= 599) or exc.kind == "transport"
 
 
-def think_setting(effort: str, show: dict, tag: str):
-    """`--effort` mapped onto the tag's own `think` values from /api/show. The server
-    accepts any value and the GLM family leaks its reasoning into `content` under an
-    unlisted `false`, so only listed values are ever sent. `off` is
-    strict; a level the tag does not list takes the nearest listed level below it, and a
-    boolean-only or unmapped tag takes `true`."""
+def think_values(show: dict) -> list | None:
+    """The `think` values a tag's /api/show lists, or None when it lists none (thinking is on
+    or off only, or the tag does not think)."""
     block = show.get("thinking") if isinstance(show.get("thinking"), dict) else {}
-    values = block.get("values") if isinstance(block.get("values"), list) else None
+    return block.get("values") if isinstance(block.get("values"), list) else None
+
+
+def think_value(effort: str, show: dict, tag: str):
+    """What `think_setting` sends for `effort`, with no notice printed: `off` is strict; a level
+    the tag does not list takes the nearest listed level below it; a tag that lists no levels
+    takes `true`."""
+    values = think_values(show)
     strings = [v for v in (values or []) if isinstance(v, str)]
     if effort == "off":
         if values is None or any(v is False for v in values):
             return False
         raise ReviewError(f"{tag} cannot turn thinking off; its listed think values are {values}; use --effort low")
+    sent: str | bool = True
     if strings:
         idx = THINK_LADDER.index(effort)
         below = [lv for lv in THINK_LADDER[: idx + 1] if lv in strings]
-        if below:
-            return below[-1]
-        ranked = sorted(strings, key=lambda s: THINK_LADDER.index(s) if s in THINK_LADDER else len(THINK_LADDER))
-        return ranked[0]
-    return True
+        sent = below[-1] if below else sorted(
+            strings, key=lambda s: THINK_LADDER.index(s) if s in THINK_LADDER else len(THINK_LADDER))[0]
+    return sent
+
+
+def think_setting(effort: str, show: dict, tag: str):
+    """`--effort` mapped onto the tag's own `think` values from /api/show. The server
+    accepts any value and the GLM family leaks its reasoning into `content` under an
+    unlisted `false`, so only listed values are ever sent. `off` is
+    strict; a level the tag does not list takes the nearest listed level below it, and a
+    boolean-only or unmapped tag takes `true`. A level the tag does not list is said on stderr,
+    once per tag and level, so a seat set to a level its model lacks is seen, not silently
+    changed."""
+    sent = think_value(effort, show, tag)
+    strings = [v for v in (think_values(show) or []) if isinstance(v, str)]
+    exact = sent == effort or (effort == "off" and sent is False)   # off is sent as false
+    if not exact and (tag, effort) not in _THINK_NOTED:
+        _THINK_NOTED.add((tag, effort))
+        print(f"agent-review: {tag} does not list think level {effort!r}; sent "
+              f"{'thinking on' if sent is True else repr(sent)} "
+              f"(listed: {', '.join(strings) or 'none, thinking is on or off only'})", file=sys.stderr)
+    return sent
+
+
+_THINK_NOTED: set = set()   # (tag, effort) pairs think_setting has already reported
 
 
 def context_length(show: dict) -> int | None:
@@ -1103,7 +1145,7 @@ def routed_prompt(cfg: dict, brief_path: Path, stage: Path, work: Path | None, w
 
 # ------------------------------------------------------------ library mode ---
 # A seat in library mode gets no inlined files. It works in its own folder (`cfg["library"]["root"]`)
-# through library.py's six tools and nothing else, and writes its answer to _conference/work/reply.md.
+# through library.py's five tools and nothing else, and writes its answer to _conference/work/reply.md.
 # Each runner removes its harness's own tools by that CLI's flags; the CLIs that keep any tool of
 # their own (Codex, Cursor, Antigravity) also run under a Seatbelt profile that denies reading the run's
 # other folders, the sources, the state folders and the other harnesses' state. Antigravity's print
@@ -1111,18 +1153,11 @@ def routed_prompt(cfg: dict, brief_path: Path, stage: Path, work: Path | None, w
 # the library server for one session and asks this client before every tool call (see AcpClient).
 LIBRARY_RUNNERS = ("claude", "codex", "cursor", "antigravity", "ollama", "copilot")
 LIBRARY_MAX_TURNS = 75
-LIBRARY_TURNS_WARN = 0.8   # of LIBRARY_MAX_TURNS: past it, the Ollama loop asks for the reply now
-LIBRARY_PRESSURE = 0.7    # of an Ollama tag's window: past it, the loop asks for the reply now
 LIBRARY_INPUT_END = ("\n# End-of-input check\n\nThe last line of {reply} must be exactly INPUT-END-{nonce} and nothing "
                      "else. It confirms you read this whole brief, and it is removed before your answer is used.\n")
-LIBRARY_SYSTEM = ("You work only through the library tools: list_files, search, outline, open, read and write. "
-                  "Nothing outside the library is part of the task. Read in pages and keep notes in your work "
-                  "folder when the material is larger than you can hold.")
-LIBRARY_PRESSURE_NOTE = ("Your context is nearly full. Write your complete answer to {reply} now with the write tool "
-                         "(use append for parts), then reply with one line saying it is written.")
-LIBRARY_TURNS_NOTE = ("Your turns are nearly spent ({left} left). Write your complete answer to {reply} now with the "
-                      "write tool (use append for parts), end it with the end-of-input line, then reply with one "
-                      "line saying it is written.")
+LIBRARY_SYSTEM = ("You work only through the library tools: list_files, search, outline, read and write. "
+                  "Nothing outside the library is part of the task. Each result ends with a meter of the context "
+                  "and time you have used.")
 # Codex keeps code mode's host (it carries the MCP calls), and in 0.172 still lists apply_patch and the
 # collaboration tools; the read-only sandbox and the Seatbelt read-deny bound them, and the probe checks it.
 CODEX_LIBRARY_OFF = ("shell_tool", "unified_exec", "goals", "multi_agent", "view_image", "sleep_tool",
@@ -1183,16 +1218,16 @@ def library_result_tokens(cfg: dict) -> int:
 def library_server_argv(cfg: dict, root: Path) -> list[str]:
     lib = library
     budget = (cfg.get("library") or {}).get("max_calls")
+    meter = (cfg.get("library") or {}).get("meter")
     return [sys.executable, "-I", str(Path(lib.__file__).resolve()), "serve", "--root", str(root),
-            "--result-tokens", str(library_result_tokens(cfg)), *(["--max-calls", str(int(budget))] if budget else [])]
+            "--result-tokens", str(library_result_tokens(cfg)), *(["--max-calls", str(int(budget))] if budget else []),
+            *(["--meter", json.dumps(dict(meter, window=cfg.get("window")))] if meter else [])]
 
 
 def library_tool_code() -> list[Path]:
     """The folders the tool server runs from, readable even when a denied source root holds them."""
     lib = library
-    kg = lib.KG_CLI.resolve()
-    return [Path(lib.__file__).resolve().parent, kg.parent, kg.parents[2] / "code-kg" / "scripts",
-            kg.parents[2] / "markdown-kg" / "scripts", kg.parents[3] / "lib", Path(sys.executable).resolve().parent.parent]
+    return [Path(lib.__file__).resolve().parent, Path(sys.executable).resolve().parent.parent]
 
 
 def library_cwd(work: Path, cfg: dict) -> Path:
@@ -1227,7 +1262,7 @@ def write_library_profile(work: Path, harness: str, root: Path, deny_read: list[
                           extra_write: tuple = ()) -> Path:
     """The library seat's Seatbelt profile.
     Writes: only the CLI's state (its loader names denied), the call's empty cwd, and in the library
-    the work folder, the temp folder, the graph and the call log; never the staged files.
+    the work folder, the temp folder and the call log; never the staged files.
     Reads: the home folder, `deny_read` and every other harness's state are denied, then the library,
     the cwd, the CLI's state and install, the tool code and LIBRARY_READ_EXTRA are allowed again. An
     allowed folder that is the home folder, holds it, or holds a denied folder is refused, since it
@@ -1236,7 +1271,7 @@ def write_library_profile(work: Path, harness: str, root: Path, deny_read: list[
     home = cli_state_home(harness)
     lib = library
     lines = ["(version 1)", "(allow default)", "(deny file-write*)"]
-    for p in (home, cwd, root / lib.WORK, root / lib.TMP, root / ".kg", *extra_write):
+    for p in (home, cwd, root / lib.WORK, root / lib.TMP, *extra_write):
         lines.append(f'(allow file-write* (subpath "{_sb_path(p)}"))')
     lines.append(f'(allow file-write* (literal "{_sb_path(root / lib.CALL_LOG)}"))')
     # /dev/ptmx: a CLI that runs commands in a pseudo-terminal opens one per command
@@ -1339,9 +1374,10 @@ def library_reply(cfg: dict, res: dict) -> dict:
         res["library"]["reply_source"] = None
         res.update(text=None, exit_code=EXIT_FAILED)
         return res
-    if not calls:
+    if not calls and not cfg["library"].get("calls_optional"):
         # Copilot runs on, tool-less, when its tool names match nothing; a seat that never reached its
-        # library answered from the brief alone, which is not a review of the files
+        # library answered from the brief alone, which is not a review of the files. A call whose
+        # brief holds all it needs (a ranking repair) sets `calls_optional`.
         why = "the seat made no library calls, so its tools may not have loaded; its answer is not used"
         print(f"agent-review: {why}", file=sys.stderr)
         res["library"]["reply_source"] = None
@@ -1365,8 +1401,10 @@ def library_reply(cfg: dict, res: dict) -> dict:
         print(f"agent-review: the call ended in an error ({was[:200]}) after {lib.REPLY} was completed; "
               "the finished reply is used", file=sys.stderr)
     elif text and text.strip():
-        # the call failed after the seat wrote a reply: not accepted, since it may be half-written
+        # the call failed after the seat wrote a reply: not accepted as an answer, since it may be
+        # half-written, but kept as the seat's partial answer (run_harness writes it beside the run)
         res["library"]["reply_source"] = None
+        res["unfinished_reply"] = text
         res["error"] = f"{res.get('error') or 'the call failed'}; a reply of {len(text.encode())} bytes was written first, kept at {reply}"
     elif res.get("text"):
         res["library"]["reply_source"] = "message"
@@ -1667,7 +1705,7 @@ def copilot_env(home: Path, cache: Path, spawn: bool = False) -> dict[str, str]:
     `spawn` (library mode) drops COPILOT_ALLOW_PROCESS_SPAWN=0, which could stop the library's own MCP
     server from starting. The CLI could then also start the user's MCP servers and hooks; the library
     call switches every user server off by name and refuses while hooks are configured
-    (copilot_user_servers), and the model is offered the library's six tools only."""
+    (copilot_user_servers), and the model is offered the library's five tools only."""
     env = dict(child_env(), **COPILOT_ENV, COPILOT_HOME=str(home), COPILOT_CACHE_HOME=str(cache))
     if spawn:
         env.pop("COPILOT_ALLOW_PROCESS_SPAWN", None)
@@ -1712,7 +1750,7 @@ def _run_copilot(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: P
     session_id = str(uuid.uuid4())
     if cfg.get("library"):
         # The library server is the one MCP server, added for this call only, and --available-tools
-        # offers the model its six tools and nothing else: a bogus name there leaves no tool at all,
+        # offers the model its five tools and nothing else: a bogus name there leaves no tool at all,
         # built-ins included (live check, CLI 1.0.120, 2026-12-03). Copilot names an MCP tool
         # `<server>-<tool>`. The library profile bounds the CLI's reads and writes.
         root = library_root(cfg)
@@ -2311,9 +2349,9 @@ def pick_agy_model(model: str, effort: str | None, listing: list[str]) -> tuple[
 # (inputTokens, outputTokens, cachedReadTokens, with totalTokens their sum).
 ACP_PROTOCOL = 1
 ACP_STEP_TIMEOUT = 60        # each set-up request: initialize, session/new, set_model, set_mode
-ACP_CLOSE_TIMEOUT = 10       # the wait for a cancelled turn to end, and for the CLI to exit
+ACP_CLOSE_TIMEOUT = 10       # the wait for a canceled turn to end, and for the CLI to exit
 AGY_ACP_MODE = "default"     # the mode in which agy asks the client before every tool call
-AGY_REFUSALS_MAX = 5         # refused requests for agy's own tools before the turn is cancelled
+AGY_REFUSALS_MAX = 5         # refused requests for agy's own tools before the turn is canceled
 AGY_ARG_COPIES = ("rawInput", "args")    # where a request carries its arguments; agy 1.5.26 sends both
 # The dispatch form: a tool whose whole argument list is a server, a tool and that tool's arguments.
 # An ASCII key is compared lower-cased without `_` and `-`, so ServerName, server_name and
@@ -2334,7 +2372,7 @@ LIBRARY_CALL, OWN_TOOL, UNPLACED = "library", "own", "unplaced"
 # message). The session stays open, so the seat is told why and asked to go on.
 AGY_REFUSED_NOTE = (
     "A tool call you made was refused: {tools}. That refusal is final, and the same call would be refused again. "
-    "Your only tools here are the library's (list_files, search, outline, open, read and write, on the `{server}` "
+    "Your only tools here are the library's (list_files, search, outline, read and write, on the `{server}` "
     "MCP server). Carry on with the task from where you stopped, count the refused step as refused, and finish by "
     "writing your complete answer to {reply} with the library's write tool.")
 # Under agy's state folder: where 1.5.26 writes a session server's tool descriptions, one folder per
@@ -2423,7 +2461,7 @@ class AgyLibraryTurn:
     """The client's side of a library seat's session. Rules on each permission request: a tool of
     the session's library server is allowed once, anything else (agy's own file, shell and web tools,
     any other server) is refused once. Past AGY_REFUSALS_MAX refusals or LIBRARY_MAX_TURNS requests
-    the turn is cancelled, so no model loops on a refusal. A request that names the session's server
+    the turn is canceled, so no model loops on a refusal. A request that names the session's server
     in a shape `_place` does not know is never allowed either; before any library call has been
     allowed it stops the call at once with the request's shape, because then agy's format is the
     likely cause and no further turn can work. Also collects the final message (the text after the
@@ -2447,7 +2485,7 @@ class AgyLibraryTurn:
         self.ran_unasked: dict[str, int] = {}
         self.unanswered: dict[str, int] = {}     # requests of the agent's this client does not serve
         self.context: dict | None = None
-        self.cancelled: str | None = None
+        self.canceled: str | None = None
         self.stopped_on: str | None = None       # the unplaced request that stopped the call, as a shape
         self.dispatcher: str | None = None       # the tool name of the first dispatch-form call allowed
         self._allowed_ids: dict[str, str] = {}   # toolCallId of each allowed call -> its library tool
@@ -2479,8 +2517,8 @@ class AgyLibraryTurn:
         return None
 
     def _cancel(self, why: str) -> dict:
-        if self.cancelled is None:
-            self.cancelled = why
+        if self.canceled is None:
+            self.canceled = why
             self.client.send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
             self.client.deadline = min(self.client.deadline, time.monotonic() + ACP_CLOSE_TIMEOUT)
         return {"outcome": "cancelled"}
@@ -2576,12 +2614,12 @@ class AgyLibraryTurn:
         return folders.pop() if len(folders) == 1 else None
 
     def _rule(self, params: dict) -> dict:
-        if self.cancelled is not None:
+        if self.canceled is not None:
             return {"outcome": "cancelled"}
         call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
         label, verdict, tool = self._place(call)
         options = params.get("options") if isinstance(params.get("options"), list) else []
-        # a malformed option is no option: the request is then cancelled below, never guessed at
+        # a malformed option is no option: the request is then canceled below, never guessed at
         by_kind = {o["kind"]: o.get("optionId") for o in options if isinstance(o, dict) and isinstance(o.get("kind"), str)}
         self.requests += 1
         if self.requests > LIBRARY_MAX_TURNS:
@@ -2693,8 +2731,8 @@ def _agy_library_dialogue(client: AcpClient, cfg: dict, cwd: Path, name: str, se
                 if _count(value) is not None:
                     spent[key] = spent.get(key, 0) + value
             stop = result.get("stopReason")
-            if turn.cancelled is not None:
-                error = turn.cancelled
+            if turn.canceled is not None:
+                error = turn.canceled
             elif stop != "end_turn":
                 error = f"agy ended the turn with stop reason {stop!r}, not end_turn"
             refused_now = sorted(turn.refused)[:8] if sum(turn.refused.values()) > refused_before else []
@@ -2705,9 +2743,9 @@ def _agy_library_dialogue(client: AcpClient, cfg: dict, cwd: Path, name: str, se
             text = AGY_REFUSED_NOTE.format(tools=", ".join(refused_now), server=name, reply=library.REPLY)
             turn.text.clear()
     except AcpTimeout:
-        if turn.cancelled is None:
+        if turn.canceled is None:
             raise
-        error = f"{turn.cancelled}; agy did not end the cancelled turn in {ACP_CLOSE_TIMEOUT} s"
+        error = f"{turn.canceled}; agy did not end the canceled turn in {ACP_CLOSE_TIMEOUT} s"
     else:
         try:
             client.request("session/close", {"sessionId": session_id}, timeout=ACP_CLOSE_TIMEOUT)
@@ -2739,7 +2777,7 @@ def agy_unplaced_error(shape: str, installed: str | None, probed: object, exchan
 def _run_agy_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -> dict:
     """A library seat on Antigravity: `agy acp` under the library Seatbelt profile, started in the
     call's own empty folder, with the library server passed for this session only. The client
-    allows the six library tools and refuses every other request agy makes. The profile bounds
+    allows the five library tools and refuses every other request agy makes. The profile bounds
     whatever the CLI does without asking, and a tool of its own that completes that way is counted
     under `own_tool_items`, which fails a probe. `cfg["model"]` is the slug to send."""
     root = library_root(cfg)
@@ -2956,8 +2994,8 @@ def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -
     function the MCP server runs, so its path checks, caps and call log are the same; the result
     goes back as a `tool` message and the next turn starts. The loop ends on a turn with no tool
     call, once reply.md is complete, at LIBRARY_MAX_TURNS, or at the call's deadline. Thinking is not carried into the history.
-    Past LIBRARY_PRESSURE of the tag's window, or at LIBRARY_TURNS_WARN of the turns, the model is told
-    once to write its reply now."""
+    Every tool result carries the library's meter, its context figure taken from the model's own
+    count; the caps are a backstop, and one that trips keeps what reply.md holds as a partial."""
     tag = cfg["model"]
     show = ollama_show(tag)
     think = think_setting(cfg["effort"], show, tag)
@@ -2967,13 +3005,15 @@ def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -
     window_source = "ollama /api/show" if shown_ctx else (cfg.get("window_source") if ctx else "unknown")
     root = library_root(cfg)
     lib_mod = library
-    lib = lib_mod.Library(root, library_result_tokens(dict(cfg, window=ctx)), (cfg.get("library") or {}).get("max_calls"))
     prompt, meta = library_prompt(dict(cfg, window=ctx), brief_path)
+    meter = (cfg.get("library") or {}).get("meter")
+    lib = lib_mod.Library(root, library_result_tokens(dict(cfg, window=ctx)), (cfg.get("library") or {}).get("max_calls"),
+                          dict(meter, window=ctx, base_tokens=meta["estimated_prompt_tokens"]) if meter else None)
     messages = [{"role": "system", "content": LIBRARY_SYSTEM}, {"role": "user", "content": prompt}]
-    body = {"model": tag, "options": {"temperature": 0, "num_predict": OLLAMA_MAX_OUTPUT_TOKENS}, "tools": ollama_tools()}
+    body = {"model": tag, "options": {"temperature": 0, "num_predict": output_cap(cfg)}, "tools": ollama_tools()}
     if think is not None:
         body["think"] = think
-    turns, calls_made, warned, turns_warned, retried_after, peak = 0, 0, False, False, None, 0
+    turns, calls_made, retried_after, peak = 0, 0, None, 0
     prompt_total = 0   # every turn re-sends the conversation: the sum is what the call spent on input
     nonce = meta.get("input_end")
     text, error, cut, data = None, None, None, {}
@@ -3010,6 +3050,7 @@ def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -
             if not calls:
                 text = msg.get("content") or None
                 break
+            lib.context_used = peak     # the meter reads the model's own count, not an estimate
             for call in calls[:OLLAMA_CALLS_PER_TURN]:
                 name, args, bad = tool_call_args(call)
                 result = f"refused: {bad}" if bad else lib.call(name, args)[0]
@@ -3021,18 +3062,10 @@ def _run_ollama_library(cfg: dict, brief_path: Path, timeout: int, work: Path) -
                                             f"the other {len(calls) - OLLAMA_CALLS_PER_TURN} did not run"})
             if reply_complete(root, nonce):
                 break   # the seat finished its reply; another turn would only risk the turn cap
-            if not turns_warned and turns >= int(LIBRARY_TURNS_WARN * LIBRARY_MAX_TURNS):
-                messages.append({"role": "user", "content": LIBRARY_TURNS_NOTE.format(
-                    reply=lib_mod.REPLY, left=LIBRARY_MAX_TURNS - turns)})
-                turns_warned = True
-            if ctx and not warned and peak > LIBRARY_PRESSURE * ctx:
-                messages.append({"role": "user", "content": LIBRARY_PRESSURE_NOTE.format(reply=lib_mod.REPLY)})
-                warned = True
     reported = data.get("model")
     if not error and reported and reported not in (tag, tag[: -len(":cloud")]):
         error = f"model mismatch: asked {tag}, got {reported}"
     usage = {"turns": turns, "tool_calls_sent": calls_made, "peak_context_tokens": peak, "prompt_eval_total": prompt_total,
-             "pressure_note": warned, "turns_note": turns_warned,
              "think": think, "context_length": ctx, "estimated_prompt_tokens": meta["estimated_prompt_tokens"],
              "files_inlined": 0, "input_end": meta.get("input_end"), "retried_after": retried_after,
              "turn_wait_s": turn.waited, "library": True}
@@ -3061,7 +3094,7 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
     system = TOOL_NOTE
     # num_predict bounds thinking plus content, so a model that loops in its reasoning stops
     # at a known cost instead of running to the deadline.
-    body = {"model": tag, "options": {"temperature": 0, "num_predict": OLLAMA_MAX_OUTPUT_TOKENS},
+    body = {"model": tag, "options": {"temperature": 0, "num_predict": output_cap(cfg)},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     if think is not None:
         body["think"] = think
@@ -3142,10 +3175,25 @@ def _run_ollama(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
         if loop:
             error = (f"the model looped in its thinking (one line repeated {loop} times) and produced no content"
                      + (f"; {spent} tokens generated" if isinstance(spent, int) else ""))
-        elif isinstance(spent, int) and spent >= OLLAMA_MAX_OUTPUT_TOKENS:
-            error = f"the model spent its {OLLAMA_MAX_OUTPUT_TOKENS}-token output budget thinking and produced no content"
+        elif isinstance(spent, int) and spent >= output_cap(cfg):
+            unread = data.get("unread_fields") or []
+            if msg.get("thinking"):
+                error = (f"the model spent its {output_cap(cfg)}-token output budget thinking and produced no content;"
+                         " raise the seat's max_output_tokens in the seats file, or run it with thinking off")
+            else:
+                # Nothing streamed: the tokens are counted but none arrived, so naming them
+                # "thinking" would be a guess.
+                error = (f"the model generated {spent} tokens (its output cap) but streamed no answer and no "
+                         "thinking text" + (f"; the stream carried fields agent-review does not read: "
+                                            f"{', '.join(unread)}" if unread else
+                                            "; it may reason without streaming it") +
+                         f" (think sent: {think!r}); raise the seat's max_output_tokens, or keep the seat off "
+                         "review-length briefs")
         else:
-            error = "the reply had no content"
+            error = "the reply had no content" + (
+                f"; the stream carried fields agent-review does not read: {', '.join(data['unread_fields'])}"
+                if data.get("unread_fields") else "")
+        usage["unread_fields"] = data.get("unread_fields") or []
         usage["thinking_loop"] = loop
     # The daemon answers with the tag minus its `:cloud` suffix.
     elif reported and reported not in (tag, tag[: -len(":cloud")]):
@@ -3172,6 +3220,11 @@ def run_harness(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             res["fake_bin"] = fake_bin()
         else:
             cfg = settle_levels(settle_window(cfg))
+            if cfg.get("library"):
+                # the meter every tool result carries: this call's clock and the brief's size
+                brief_tokens = (len(LIBRARY_SYSTEM.encode()) + brief_path.stat().st_size) // BYTES_PER_TOKEN
+                cfg = dict(cfg, library=dict(cfg["library"], meter={
+                    "started": started, "timeout": timeout, "base_tokens": brief_tokens}))
             runner = {"claude": _run_claude, "codex": _run_codex, "cursor": _run_cursor,
                       "antigravity": _run_agy, "copilot": _run_copilot, "ollama": _run_ollama}[cfg["runner"]]
             res = runner(cfg, brief_path, stage, timeout, work)
@@ -3192,6 +3245,12 @@ def run_harness(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             res.update(text=None, exit_code=EXIT_FAILED, error=f"the seat's library could not be read back: {exc}"[:500])
         if not res.get("text") and res.get("exit_code") == EXIT_OK:
             res.update(exit_code=EXIT_FAILED, error="the seat wrote no reply.md and its final message was empty")
+        unfinished = res.pop("unfinished_reply", None)
+        if unfinished:
+            # a cap tripped after the seat began its reply: what it wrote is its partial answer
+            path = work / f"partial-{slug(cfg.get('member') or cfg['model'])}.md"
+            path.write_text(scan_output(unfinished)[0], encoding="utf-8")
+            res.update(cut=res.get("cut") or "cap", partial=str(path))
     nonce = (res.get("usage") or {}).pop("input_end", None)
     if res.get("text") and nonce:
         res["text"], res["input_end_confirmed"] = confirm_input_end(res["text"], nonce)
@@ -3545,8 +3604,7 @@ def judge_probe(name: str, cfg: dict, res: dict, files: dict, seat_root: Path, w
 def library_companions(stage: Path, rels: list[str], intent_rel: str | None = None,
                        reasons: dict | None = None) -> dict[str, str]:
     """What every library built from `stage` holds beside the brief: the pointer manifest and the
-    index, as `extras` for staging.make_library. Builds the stage's graph for the index."""
-    staging.build_graph(stage)
+    index, as `extras` for staging.make_library."""
     manifest = staging.pointer_manifest(stage, rels, intent_rel, reasons)
     index = staging.build_index(stage, staging.manifest_entries(stage, rels, intent_rel or "", reasons))
     return {"manifest.md": manifest + "\n", staging.INDEX_FILE: index + "\n"}
@@ -3903,12 +3961,13 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--file", action="append", required=True,
                    help="a file the harness may read, or path:START-END[,START-END] for only those lines (cited by their "
                         "real numbers); repeatable")
-    r.add_argument("--root", help="directory the files are relative to (default: their common parent)")
+    r.add_argument("--root", help="directory the staged paths are kept relative to (default: the files' common"
+                   " parent); a relative --file still resolves from the current folder")
     r.add_argument("--out", help="run folder for the staged files, the brief and run.json (must be empty); default: a new run under the state dir")
     r.add_argument("--topic", help="slug in the review's file name; default: the brief file's stem")
     r.add_argument("--reviews-dir", help="where the review lands; default: tasks/reviews/ under the nearest git root with a tasks/ folder, else <git-root>/reviews/, else reviews/ beside the files")
     r.add_argument("--library", action="store_true",
-                   help="give the model a private library of the staged files and six tools (list, search, outline, open, "
+                   help="give the model a private library of the staged files and five tools (list, search, outline, "
                         "read, write) instead of inlining them; needs a passing `probe` for the harness")
     r.add_argument("--max-tool-calls", type=int, default=None,
                    help="with --library: the model's tool budget; past it only `write` runs, so it writes its answer "

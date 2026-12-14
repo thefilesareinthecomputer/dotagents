@@ -21,7 +21,7 @@ work, request something, acknowledge, or post an FYI to a peer agent.
 - An agent can list its own unread inbox, read a message, act, and mark it
   `in-progress` / `resolved` / `canceled`, with resolved/canceled items moved
   into a flat `inbox/processed/` (messages are self-dating via their id).
-- Acknowledgement is expressed by the `reply-needed` flag + the `status` tag;
+- Acknowledgment is expressed by the `reply-needed` flag + the `status` tag;
   no separate receipt files.
 - The send guard never silently creates infrastructure in someone else's repo,
   and never *guesses* which agent root to use when more than one is present.
@@ -130,7 +130,7 @@ to a temp name, `mv` into the final `<id>__<slug>.md`). On a losing race the cre
 fails → increment NNN and retry. The pre-scan is only a hint; correctness comes from
 the atomic create, so concurrent same-second sends never clobber each other.
 
-**Ack / acknowledgement:** the sender sets `reply-needed: true`. The recipient
+**Ack / acknowledgment:** the sender sets `reply-needed: true`. The recipient
 acknowledges by (a) updating `status` on the delivered file, and (b) when a reply
 is needed, sending a `type: response` message back to `from-repo` (root re-resolved
 at reply time), carrying `in-reply-to: <original message-id>`. A `type: response`

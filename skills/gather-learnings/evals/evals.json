@@ -4,7 +4,7 @@
         {
             "id": 1,
             "prompt": "Gather the learnings from the last three days of notes.",
-            "expected_output": "The skill lists the lookback window with window.py --days 3, walks it oldest day first, looks up only the named work items, baselines the survivors, holds one checkpoint, writes one dated prose entry, drains the run sheet, and re-ingests the vault's graph.",
+            "expected_output": "The skill lists the lookback window with window.py --days 3, walks it oldest day first, looks up only the named work items, baselines the survivors, holds one checkpoint, writes one dated prose entry, and drains the run sheet.",
             "expectations": [
                 "gather-learnings triggers on a window of notes",
                 "The window comes from `scripts/window.py <vault> --days 3 --today <YYYY-MM-DD>`, and the report states the span as the last three dates per file plus today",
@@ -14,8 +14,8 @@
                 "Survivors are baselined against code-*, the authored notes and notes-learnings.md with the freshness gates, and each lands in matches, absent, contradicts or cannot be resolved",
                 "One AskUserQuestion carries the draft entry, the contradictions with both sides cited, the open NOTE directives and the proposed cut list",
                 "The entry is prose under `## <today>` in the vault's notes-learnings.md, with `###` sentence-shaped findings and coverage_end set to the window ceiling",
-                "Each drained file is reported with a before and after line count, and the vault's graph is re-ingested",
-                "prior_state.py runs against the vault's graph, and a missing or stale graph is ingested before the walk continues",
+                "Each drained file is reported with a before and after line count",
+                "prior_state.py reads the vault's markdown directly and runs with no graph present",
                 "Nothing is written outside the target vault"
             ],
             "should_trigger": true

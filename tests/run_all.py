@@ -30,14 +30,13 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "hooks"))
 import procguard  # noqa: E402
 
-PRUNE_NAMES = {".git", "skills-archive", "_archive", "__archive", "node_modules", ".venv", "__pycache__"}
-# Fixture trees that hold folders named `tests` outside any suite folder.
-PRUNE_PATHS = {"skills/task/tryout/battery"}
+# `evals` holds eval corpora and fixtures, whose `tests` folders are material, never a suite.
+PRUNE_NAMES = {".git", "skills-archive", "hooks-archive", "_archive", "__archive", "node_modules", ".venv",
+               "__pycache__", "evals"}
 STATION_HOOKS = "tests/station-hooks"
 # Suites that are not unittest folders: name -> (argv relative to the suite folder, cwd).
 SCRIPT_SUITES = {
     "skills/agent-mail/tests": (["bash", "run.sh"], "."),
-    "skills/obsidian/tests": ([sys.executable, "test_skill.py"], "."),
 }
 # uv projects run by their own .venv's pytest: suite name -> project folder. None today.
 PYTEST_SUITES: dict[str, str] = {}
@@ -52,9 +51,23 @@ class Suite:
         self.status, self.seconds, self.reason, self.output = "", 0.0, "", ""
 
 
+def ignored_dirs(root: Path) -> set[str]:
+    """The folders git ignores under `root` (relative, no trailing slash): a
+    copy of the repo inside one, such as a conference bundle, is never a
+    suite. Empty when `root` is not a git work tree."""
+    try:
+        r = subprocess.run(["git", "-C", str(root), "ls-files", "--others", "--ignored",
+                            "--exclude-standard", "--directory"],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    return {ln.rstrip("/") for ln in r.stdout.splitlines() if ln.endswith("/")} if r.returncode == 0 else set()
+
+
 def discover(root: Path) -> list[Suite]:
-    """Every suite under `root`, sorted by name."""
+    """Every suite under `root`, sorted by name; folders git ignores are skipped."""
     suites = []
+    ignored = ignored_dirs(root)
     for dirpath, dirnames, _ in os.walk(root):
         here = Path(dirpath)
         rel = here.relative_to(root).as_posix()
@@ -62,7 +75,7 @@ def discover(root: Path) -> list[Suite]:
         def child(d: str) -> str:
             return d if rel == "." else f"{rel}/{d}"
 
-        dirnames[:] = sorted(d for d in dirnames if d not in PRUNE_NAMES and child(d) not in PRUNE_PATHS)
+        dirnames[:] = sorted(d for d in dirnames if d not in PRUNE_NAMES and child(d) not in ignored)
         if here.name != "tests" or here == root:
             continue
         dirnames[:] = []    # a suite's own subfolders are fixtures, never suites
@@ -127,9 +140,11 @@ def run_suite(s: Suite, timeout: float, skip_missing: bool) -> Suite:
     return s
 
 
-def write_log(done: list[Suite], path: Path) -> None:
-    """Every suite's full output, slowest first, each under a header line."""
-    with path.open("w", encoding="utf-8") as f:
+def write_log(done: list[Suite], path: Path, fd: int | None = None) -> None:
+    """Every suite's full output, slowest first, each under a header line; through `fd` when the
+    caller already created the file, so it is never reopened by name."""
+    with (os.fdopen(fd, "w", encoding="utf-8") if fd is not None
+          else path.open("w", encoding="utf-8")) as f:
         for s in sorted(done, key=lambda s: -s.seconds):
             why = f" ({s.reason})" if s.reason else ""
             f.write(f"===== {s.status} {s.seconds:.1f}s {s.name}{why}\n{s.output.rstrip()}\n\n")
@@ -178,8 +193,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="print only failing and skipped suites, their tails and the totals; every suite's "
                          "full output goes to a log file whose path is printed (no progress lines)")
     ap.add_argument("--log", type=Path, metavar="FILE",
-                    help="write every suite's full output to FILE (default with --failures-only: a new "
-                         "run-all-*.log in the temp folder, readable by you only)")
+                    help="write every suite's full output to FILE (default with --failures-only: "
+                         "run-all-<repo>.log in the temp folder, replaced by each run, readable by you only)")
     ap.add_argument("--list", action="store_true", help="print each suite and its command, then exit")
     ap.add_argument("--root", type=Path, default=REPO, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
@@ -228,15 +243,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"interrupted after {len(done)} of {len(suites)} suites", file=sys.stderr)
         return 130
     wall = time.monotonic() - started
-    log = a.log
+    log, fd = a.log, None
     if log is None and a.failures_only:
-        fd, name = tempfile.mkstemp(prefix="run-all-", suffix=".log")
-        os.close(fd)
-        log = Path(name)
+        # One log per repo, replaced by each run, so runs never pile up in the temp folder. Created
+        # fresh with O_EXCL and O_NOFOLLOW, readable by this user only, and written through that
+        # descriptor, so a planted link is refused and the file is never reopened by name.
+        log = Path(tempfile.gettempdir()) / f"run-all-{a.root.resolve().name}.log"
+        try:
+            log.unlink(missing_ok=True)
+            fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        except OSError as e:
+            print(f"error: could not create the log {log}: {e}; remove it, or pass --log FILE",
+                  file=sys.stderr)
+            return report(done, a.serial, wall, a.failures_only) or 1
     rc = report(done, a.serial, wall, a.failures_only)
     if log is not None:
         try:
-            write_log(done, log)
+            write_log(done, log, fd)
             print(f"full output: {log}")
         except OSError as e:
             print(f"error: could not write the log {log}: {e}", file=sys.stderr)

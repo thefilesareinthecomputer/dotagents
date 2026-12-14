@@ -368,6 +368,30 @@ class TestNetworkShapes(unittest.TestCase):
                      "pkg_" + ip4(52, 2, 3, 4)):
             self.assertEqual(classes(text), [], text)
 
+    def test_a_pinned_requirement_is_a_version_and_a_bare_dotted_quad_is_still_an_address(self):
+        """uv export writes four-part pins into constraints.txt (2026-12-12: cuda and nvidia wheels)."""
+        for op in ("==", "===", "~=", ">=", "<=", "!="):
+            line = f"cuda-toolkit{op}" + ip4(13, 0, 3, 0) + " ; sys_platform == 'linux'"
+            self.assertEqual(classes(line), [], line)
+        # uv export writes no space after the operator; a spaced form is not taken as a pin
+        self.assertEqual(classes("nvidia-cudnn-cu13 == " + ip4(9, 24, 0, 43)), ["ip_address"])
+        self.assertEqual(classes("torch[cuda]>=" + ip4(2, 5, 1, 0) + "  # pinned"), [])
+        self.assertEqual(classes("the build host is " + ip4(13, 0, 3, 7)), ["ip_address"])
+        self.assertEqual(classes("redirect > " + ip4(13, 0, 3, 7)), ["ip_address"])
+        self.assertEqual(classes("nas at " + ip4(10, 0, 0, 5)), ["private_ip"])
+        # A comparison that is not a requirements line still names an address (security review,
+        # 2026-12-12): shell tests, code comparisons, a trailing word, IPv6.
+        for line, want in (("if [[ $IP == " + ip4(192, 168, 1, 10) + " ]]; then", "private_ip"),
+                           ("ip != " + ip4(10, 20, 30, 40) + " and more", "private_ip"),
+                           ("  allow >= " + ip4(172, 16, 5, 9) + " now", "private_ip"),
+                           ("peer==" + colons("2a01", "5", "6", "7", "", "2"), "ip_address")):
+            self.assertEqual(classes(line), [want], line)
+
+    def test_ipv4_carrying_ipv6_blocks_named_as_networks_pass(self):
+        """A URL guard names these prefixes to unwrap the IPv4 address inside them."""
+        for block in ("::/96", "::ffff:0:0:0/96", "64:ff9b::/96"):
+            self.assertEqual(classes("blocked: " + block), [], block)
+
     def test_a_private_address_is_its_own_class(self):
         self.assertEqual(classes("nas at " + ip4(192, 168, 1, 20)), ["private_ip"])
         self.assertEqual(classes("vm at " + ip4(10, 0, 0, 5)), ["private_ip"])

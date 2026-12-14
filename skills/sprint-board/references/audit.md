@@ -1,7 +1,7 @@
 # Auditing a board
 
 Defects that part-built boards carry, and the checklist run before handing work
-back. Run the catalogue during Step 2 and the checklist during Step 7.
+back. Run the catalog during Step 2 and the checklist during Step 7.
 
 **`scripts/board_lint.py` decides everything mechanically decidable.** Run it
 before reading any of this by hand:
@@ -174,7 +174,7 @@ grounding source, and they are the ones that make a plausible board wrong.
 - **Renamed subject.** An item using its own vocabulary rather than the source's
   identifiers, so nobody can match the story to the thing.
 - **Unsourced current-state claim.** An assertion about how things work today
-  that traces to no observation. It is an assumption, and it gets labelled as
+  that traces to no observation. It is an assumption, and it gets labeled as
   one or removed.
 - **Stale baseline.** The board was written against an earlier state of the
   source. Worth checking whenever inherited items predate recent changes.
@@ -251,7 +251,7 @@ were left, with the reason.
     performed, and carries no unmeasurable adjective.
 11. At least one criterion per story covers the negative path.
 12. Every claim about current state traces to the grounding source or to the
-    user, and everything else is labelled TBD or assumption.
+    user, and everything else is labeled TBD or assumption.
 13. No item duplicates another's scope.
 14. Nothing was added that the user did not ask for and was not told about.
 15. When closing items: `board_query.py --status` shows no flagged item, every

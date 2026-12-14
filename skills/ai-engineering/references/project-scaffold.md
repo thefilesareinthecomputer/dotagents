@@ -2,8 +2,8 @@
 
 Turns an AI build request into a **grounded, hardened project skeleton** - but only
 after the requirements are clear enough to choose a stack. The orchestrator (you)
-runs the intake; the `agent-stack-map.md` picks the components; the `ai-engineer`
-subagent does the heavy build; `agent-skills` enforce build discipline.
+runs the intake; the `agent-stack-map.md` picks the components; the build runs in
+this session through the `spec` and `build` skills.
 
 Contents: [Intake](#step-1---intake-do-not-skip) · [Select the stack](#step-2---select-the-stack) ·
 [Scaffold](#step-3---scaffold) · [Hand off](#step-4---hand-off-to-build-discipline) ·
@@ -11,10 +11,10 @@ Contents: [Intake](#step-1---intake-do-not-skip) · [Select the stack](#step-2--
 
 ## Step 1 - Intake (do not skip)
 
-This is the AI-specific extension of general elicitation. Call `interview-me` when
-the idea is still vague enough that the fields below cannot be answered, and
-`idea-refine` to stress-test a premise that sounds shaky. Those skills get the idea
-into focus; this mode carries it into a committed stack, which they do not cover.
+This is the AI-specific extension of general elicitation. Run the `spec` skill's
+interview when the idea is still vague enough that the fields below cannot be
+answered, or a premise sounds shaky. That gets the idea into focus; this mode
+carries it into a committed stack, which the interview does not cover.
 
 Gather these before proposing any stack. Use `AskUserQuestion` for choices. Fill
 what's inferable from the repo or context; ask only for the rest. Never fabricate a
@@ -28,7 +28,7 @@ constraint.
 6. **Scale / latency / budget** - rough request volume, latency target, cost ceiling.
 7. **Team** - language (Python vs TypeScript), skill level, who maintains it.
 
-If the request is really a general app with an AI label, route to `agent-skills`
+If the request is really a general app with an AI label, route to the `spec` skill
 (`/spec`) instead of scaffolding an agent stack here. Challenge premises: an agent
 where a script suffices, RAG where a SQL query suffices - say so first.
 
@@ -87,17 +87,13 @@ Generate, matched to the chosen language/stack:
 - **Production-hardening as design, not afterthought** - governance/access, observability (tracing/logging - see eval tools in the map), cost model, CI/CD skeleton, rollback path. No notebooks-in-prod without justification.
 - **README** - architecture decision, how to run locally, how to escalate to cloud.
 
-For a substantial build, delegate the whole pass to the **`ai-engineer`** subagent
-with the intake + chosen stack as its brief; it returns the artifacts. **Delegate
-one-shot with a complete spec, then verify** - never watch the subagent iterate on a
-single file, and keep small or iterative edits inline in your own context. If a
-delegated pass returns wrong twice, stop delegating and finish inline.
+A substantial build runs in this session, with the intake and the chosen stack as the `spec` skill's input.
 
 ## Step 4 - Hand off to build discipline
 
 Scaffolding is the starting line. Route the actual implementation through
-`agent-skills`: `/spec` (if requirements still need a written spec) → `/plan` →
-`/build` (one verified slice at a time) → `/test` → `/review`. If the project needs
+`/spec` (requirements and the slice plan) → `/build` (one verified slice at a time,
+tested and reviewed as it closes). If the project needs
 an MCP server, use `build-mcp-server` / `build-mcp-app` - do not hand-roll it here.
 
 ## Step 5 - Record the decision (part of being done)
@@ -131,6 +127,6 @@ against the component, not just a decision outcome. See `references/corpus-updat
 
 ## Boundaries
 
-- This mode **runs intake, commits a stack, and scaffolds**; it does not reimplement spec/plan/build/test (`agent-skills`). It calls `interview-me` and `idea-refine` rather than duplicating them.
+- This mode **runs intake, commits a stack, and scaffolds**; it does not reimplement spec/plan/build/test (`spec`, `build`). It uses the `spec` skill's interview rather than duplicating it.
 - Component knowledge comes from the read path in SKILL.md; corpus changes go through write mode (`references/corpus-update.md`). Neither comes from memory.
-- One subagent serves the whole bundle: `ai-engineer`. No separate BA/architect agent.
+- No subagent serves this mode: intake, stack and scaffold run in the main session.

@@ -5,7 +5,7 @@ The medium-stakes lane: everyday work that nothing else depends on. Config lives
 
 **Verified on the laptop 2026-10-14:** `codex-cli 0.162.1`, installed by the
 Homebrew cask (`/opt/homebrew/bin/codex` resolves into the cask), probed with
-`harness_probe.py` in the `agent-cc-configs-sync` skill. The desktop was last
+`harness_probe.py` in the `claude-code-configs-sync` skill. The desktop was last
 recorded at 0.155.1 on 2026-09-20 and is re-probed at its next sync.
 
 ## Strengths
@@ -249,7 +249,7 @@ installed. Shapes are defined once in
 | Privacy and hygiene | `FRAGMENT` | `~/.codex/config.toml` | seedable keys: `analytics.enabled = false`, `otel.metrics_exporter = "none"`, `memories.disable_on_external_context = true`, `feedback.enabled = false`, `features.daemon_auto_start = false`, `shell_environment_policy.ignore_default_excludes = false`. Values move only in the restrictive direction; merge into the existing tables, never replace the file (see Station config below) |
 | Permissions | `FRAGMENT` | `~/.codex/config.toml` | seedable keys only: `[projects."<path>"] trust_level`. Never copy the file - it also carries credentials-adjacent state, plugin enablement and machine-specific paths. Path eligibility is bounded: each path is approved by the user at seed time, only a specific repository root is ever written, and no ancestor directory is eligible - trusting `$HOME` or a multi-repo `dev/` would silently trust every repo cloned under it afterward |
 | Sandbox level | `N/A` | - | passed per invocation (`-s`), not configured |
-| Hooks | `FRAGMENT` | `~/.codex/hooks.json`, scripts to `~/.codex/hooks/` | managed entries only, in Claude Code's file shape; plan only, and nothing is wired until a hook has a Codex test |
+| Hooks | `N/A` | `~/.codex/hooks.json` | the repo's hooks are wired for Claude Code only (`sync-hooks.sh`); porting them comes later |
 | MCP servers | `N/A` | `~/.codex/config.toml`, `[mcp_servers.<name>]` | nothing is seeded. This harness has no persistent per-tool allow or deny list, so a server cannot be bounded once registered. A desktop application's installer writes entries into this file without the user registering anything, and one such entry can expose a language runtime as a tool. The file is not even a complete inventory: an enabled plugin supplies its own server, which appears in no file at all and can carry a plugin-side `enabled = false` that config-level plugin enablement overrides. `codex mcp list` is the inventory, and its enabled column is read before trusting anything. Placement rules: [`../MCP-PLACEMENT.md`](../MCP-PLACEMENT.md) |
 
 The two `config.toml` `FRAGMENT` rows are the whole reason this harness cannot be seeded with
@@ -259,11 +259,10 @@ reach nobody intended or removes tools the user relies on. `$CODEX_HOME` selects
 which file is in play, so an isolated profile is a separate seeding target rather
 than a variant of this one.
 
-`seed_hooks.py plan --harness codex` lists what would be wired and why each
-entry is skipped; nothing is wired until a hook has a Codex test. The project
-layer `<repo>/.codex/hooks.json` is not seeded. Codex's hook handling, file
+Nothing is wired into Codex: `sync-hooks.sh` installs the repo's hooks for Claude Code only.
+The project layer `<repo>/.codex/hooks.json` is not seeded. Codex's hook handling, file
 shape included, was verified by capture on 0.162.1 (2026-10-13,
-`hooks/tests/fixtures/codex.json`).
+`tests/fixtures/hooks/codex.json`).
 Hooks are on unless `[features] hooks = false`. Each definition is trusted once
 in `/hooks` (`t` trusts all). The decision is stored as a per-definition sha256
 under `[hooks.state."<path>:<event>:<group>:<index>"]` in `config.toml`, so an

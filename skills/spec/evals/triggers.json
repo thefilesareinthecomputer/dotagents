@@ -1,0 +1,22 @@
+[
+  {"name": "write-spec", "query": "write a spec for a notification service before we build anything", "should_trigger": true,
+   "why": "the core use: a spec before code"},
+  {"name": "plan-the-work", "query": "plan the work for the CSV export feature", "should_trigger": true,
+   "why": "planning folded into spec; /plan itself is Claude Code's built-in plan mode"},
+  {"name": "break-into-tasks", "query": "break this feature into tasks with acceptance criteria so we can build it", "should_trigger": true,
+   "why": "planning and task breakdown folded into spec"},
+  {"name": "underspecified", "query": "build me a dashboard for our metrics", "should_trigger": true,
+   "why": "an underspecified ask with no who, why or success; the interview comes first"},
+  {"name": "rewrite-spec", "query": "rewrite tasks/SPEC-EXPORT.md so every requirement has a command we can run", "should_trigger": true,
+   "why": "bringing an existing spec into the checkable format"},
+  {"name": "implement-plan", "query": "implement the plan in tasks/SPEC-EXPORT.md, one slice at a time", "should_trigger": false,
+   "why": "building a written plan is the build skill"},
+  {"name": "sprint-backlog", "query": "what should the epics, features and stories be for the onboarding goal?", "should_trigger": false,
+   "why": "an agile backlog belongs to sprint-board"},
+  {"name": "cold-read", "query": "goldfish this spec, is it ready to build from?", "should_trigger": false,
+   "why": "a cold read of a finished spec is goldfish"},
+  {"name": "explain-code", "query": "what does this function in parser.py do?", "should_trigger": false,
+   "why": "an information request, nothing to specify"},
+  {"name": "rename", "query": "rename the variable cfg to config across this file", "should_trigger": false,
+   "why": "a mechanical edit with one reading needs no spec"}
+]

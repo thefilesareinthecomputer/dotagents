@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the plugin_update_check.py SessionStart hook and its --refresh and --report modes.
-Target: the repo's hooks/claude-code/plugin_update_check.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
+Target: the repo's hooks/plugin_update_check.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
 station copy such as ~/.claude/hooks/plugin_update_check.py.
 Run: python3 tests/station-hooks/test-plugin-update-check.py   (or via unittest discover)
 
@@ -196,11 +196,17 @@ class Hook(Base):
         self.run_script(payload=START)
         time.sleep(1.0)
         self.assertEqual(self.gh.hits, hits)
+        before = (self.state / "report.json").stat().st_mtime_ns
         self.run_script(payload=START, PLUGIN_UPDATE_TODAY="2026-11-27")
         end = time.monotonic() + 15
         while self.gh.hits == hits and time.monotonic() < end:
             time.sleep(0.05)
         self.assertGreater(self.gh.hits, hits)
+        # the detached refresh is still writing: wait for its report, or cleanup races it
+        end = time.monotonic() + 15
+        while (self.state / "report.json").stat().st_mtime_ns == before and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertGreater((self.state / "report.json").stat().st_mtime_ns, before)
 
     def test_other_events_are_silent(self):
         for payload in (json.dumps({"hook_event_name": "SessionStart", "source": "resume"}),

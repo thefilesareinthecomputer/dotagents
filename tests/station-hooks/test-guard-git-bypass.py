@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the guard_git_bypass.py PreToolUse hook.
-Target: the repo's hooks/claude-code/guard_git_bypass.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
+Target: the repo's hooks/guard_git_bypass.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
 station copy such as ~/.claude/hooks/guard_git_bypass.py.
 Run: python3 tests/station-hooks/test-guard-git-bypass.py
 
@@ -25,9 +25,9 @@ STATE = tempfile.TemporaryDirectory()          # the failure log goes here, neve
 ENV = dict(os.environ, XDG_STATE_HOME=STATE.name)
 
 
-def run(command, tool="Bash"):
+def run(command, tool="Bash", cwd="/home/example/repo"):
     payload = {"hook_event_name": "PreToolUse", "prompt_id": "p", "tool_name": tool,
-               "tool_input": {"command": command}, "cwd": "/tmp"}
+               "tool_input": {"command": command}, "cwd": cwd}
     env = dict(ENV, CLAUDE_PROJECT_DIR="/tmp")
     r = subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload), env=env,
                        capture_output=True, text=True, timeout=30)
@@ -103,6 +103,23 @@ class TestRefused(unittest.TestCase):
     def test_config_writes(self):
         self.assertRefused("git config --global core.hooksPath /tmp/h", "core.hooksPath change")
         self.assertRefused("git config --unset core.hookspath", "core.hooksPath change")
+        self.assertRefused("git config set core.hooksPath /tmp/h", "core.hooksPath change")
+        self.assertIn("git config --get core.hooksPath", run("git config core.hooksPath /tmp/h")[1])
+
+    def test_a_plain_config_read_passes(self):
+        for cmd in ("git config core.hooksPath", "git -C /home/example/clone config --local core.hooksPath"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd)[0], 0)
+
+    def test_a_throwaway_repo_in_the_temp_folder_may_set_its_hooks_path(self):
+        for cmd, cwd in (("git config core.hooksPath /dev/null", "/tmp/fixture-repo"),
+                         ("git -C /tmp/fixture-repo config core.hooksPath /dev/null", "/home/example/repo"),
+                         ("cd /tmp/fixture-repo && git -c core.hooksPath=/dev/null commit -qm x", "/home/example")):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd, cwd=cwd)[0], 0)
+        # still refused: --no-verify anywhere, and the /tmp/claude-* tree
+        self.assertEqual(run("git push --no-verify", cwd="/tmp/fixture-repo")[0], 2)
+        self.assertEqual(run("git config core.hooksPath /dev/null", cwd="/tmp/claude-501/x")[0], 2)
 
     def test_wrappers_are_unwrapped(self):
         for cmd in ("sudo -u me git commit --no-verify", "nice -n 5 git commit -n -m x",

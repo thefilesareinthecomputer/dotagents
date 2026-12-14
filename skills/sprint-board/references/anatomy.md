@@ -305,7 +305,7 @@ within a release or quarter.
 **Key Activities** are the work, as actions. **Acceptance Criteria** are the
 conditions for completion, and each one ends with the stories that satisfy it.
 **Scope Boundary** states what belongs here versus in adjacent work, and matters
-most where a feature could plausibly absorb its neighbours.
+most where a feature could plausibly absorb its neighbors.
 
     - [ ] Every configured row is confirmed as scheduled or manual-only (STORY-NNNN01)
     - [ ] The declared schedule and the runtime configuration agree (STORY-NNNN02, STORY-NNNN01)

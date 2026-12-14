@@ -2,7 +2,7 @@
 
 {{REQUESTS_NOTE}}
 
-Search the source tree at `{{ROOT}}`, not the staged copy, which holds only what was already chosen. Use `kg.py search {{ROOT}}` and `kg.py outline` when the repo has its own graph, otherwise read the files. Then write `{{PATH}}` before the round runs:
+Search the source tree at `{{ROOT}}`, not the staged copy, which holds only what was already chosen. Search and read the files there. Then write `{{PATH}}` before the round runs:
 
 ```json
 {"requests": [{"request": "the name as the reviewer wrote it", "from": "P3", "outcome": "added", "path": "pkg/other.py", "ranges": [[10, 40]], "into": null, "user_approved": false, "why": "one line"}]}

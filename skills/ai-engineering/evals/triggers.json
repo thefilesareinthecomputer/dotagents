@@ -21,7 +21,7 @@
 
   {"name": "what-does-this-license-oblige", "should_trigger": true,
    "query": "If we ship a commercial product on top of that AGPL vector database, what does the license actually oblige us to do?",
-   "why": "License judgment on a catalogued component. License traps are one of the things the read path owns, and the answer comes from the corpus row, not recall."},
+   "why": "License judgment on a cataloged component. License traps are one of the things the read path owns, and the answer comes from the corpus row, not recall."},
 
   {"name": "review-a-proposed-architecture", "should_trigger": true,
    "query": "Here's the design for our support copilot: every user turn re-embeds the whole conversation and fans out to three separate indexes. Does that hold up?",
@@ -29,7 +29,7 @@
 
   {"name": "log-what-broke", "should_trigger": true,
    "query": "Note that the install for that vector DB fails on Python 3.13 - we hit it twice today.",
-   "why": "Write mode's RECORD job. First-hand experience with a catalogued tool, with the version condition that makes the note falsifiable rather than an opinion."},
+   "why": "Write mode's RECORD job. First-hand experience with a cataloged tool, with the version condition that makes the note falsifiable rather than an opinion."},
 
   {"name": "discover-new-tools", "should_trigger": true,
    "query": "Any new agent frameworks worth adding? Give the tooling catalog a refresh pass.",

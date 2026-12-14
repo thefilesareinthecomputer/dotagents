@@ -47,7 +47,7 @@ plugins. Both take the same schema, an `entries` array of paths to scan and an
 model's own report in print mode, since no listing command exists: with
 `"~/.agents/skills"` a run asked to name its loaded skills without tools named
 only the two built-ins; with the home folder spelled out it named 29 of this
-repo's 32 skills, leaving out `agent-cc-configs-sync`, `harness-bench` and
+repo's 32 skills, leaving out `claude-code-configs-sync`, `harness-bench` and
 `plugin-update` for a reason not yet checked. `$HOME` was not tried. Write the
 file with the station's real home path; it is a station-local file and is never
 committed.
@@ -58,7 +58,7 @@ leaves room for device-local skills beside it. It is also the only place in thes
 specs where a harness offers a first-class way to point at an external tree.
 
 **Verified on the laptop 2026-10-14:** `agy 1.3.3` at the first probe with
-`harness_probe.py` in the `agent-cc-configs-sync` skill, and `1.3.5` at a second
+`harness_probe.py` in the `claude-code-configs-sync` skill, and `1.3.5` at a second
 probe the same evening, so the binary updates itself without being asked. The
 probe's canary for this harness is the presence of `skills.json`. The file was
 written that day with the absolute path and discovery was observed as the model's

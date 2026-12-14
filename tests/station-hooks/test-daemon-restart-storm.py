@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the daemon_restart_storm.py SessionStart and UserPromptSubmit hook.
-Target: the repo's hooks/claude-code/daemon_restart_storm.py, staged as a station holds it (tests/hook_stage.py), by
+Target: the repo's hooks/daemon_restart_storm.py, staged as a station holds it (tests/hook_stage.py), by
 default; HOOK_UNDER_TEST points the run at a station copy.
 Run: python3 tests/station-hooks/test-daemon-restart-storm.py   (or via unittest discover)
 

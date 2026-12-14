@@ -33,7 +33,7 @@
         "name": "grown-vault-reading",
         "query": "The meeting and chat notes in my project vault are thousands of lines now - how should agents be reading it without loading whole files?",
         "should_trigger": true,
-        "why": "How a grown vault is read is part of the vault contract, which points at markdown-kg."
+        "why": "How a grown vault is read is part of the vault contract, which says how to search and read one section."
     },
     {
         "name": "sprint-board-not-vault",
@@ -45,7 +45,7 @@
         "name": "markdown-kg-not-vault",
         "query": "What links to notes-learnings, and how are the meeting notes connected to the BRD?",
         "should_trigger": false,
-        "why": "Graph traversal over an existing vault is markdown-kg's job."
+        "why": "Graph traversal over an existing vault is kg's job."
     },
     {
         "name": "generic-obsidian-note",

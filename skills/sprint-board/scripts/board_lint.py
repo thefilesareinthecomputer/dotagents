@@ -164,7 +164,7 @@ ROLE_LABELS = {"OWNER", "OWNERS", "REVIEWER", "REVIEWERS", "PRIMARY OWNER",
                "IMPLEMENTATION OWNER", "CONTRIBUTORS", "APPROVER", "APPROVERS"}
 
 # A role reads as a job, not a person. Anything on a role label that is short and
-# capitalised, and matches none of these, is almost certainly initials.
+# capitalized, and matches none of these, is almost certainly initials.
 ROLE_WORDS = re.compile(
     r"\b(?:engineer|architect|analyst|owner|lead|manager|developer|admin|"
     r"administrator|steward|sme|team|guild|reviewer|approver|scientist|"
@@ -175,7 +175,7 @@ ROLE_WORDS = re.compile(
 # COMMENTS block is its append-only working record: it may be empty or absent, its
 # lines are evidence rather than criteria, and no content check reads it.
 VERBATIM_BLOCKS = {"COMMENTS", "STORY-EDITS-AND-NOTES"}
-# Labelled sections quoting someone else's words, which are preserved as written
+# Labeled sections quoting someone else's words, which are preserved as written
 # and so are not the board's prose to correct.
 VERBATIM_LABELS = {"ORIGINAL REQUEST"}
 # Sections whose job is to explain why. The rule is that reasoning lives in one of
@@ -905,11 +905,11 @@ def split_trace(text):
 
 
 def sections(item):
-    """Every labelled section of an item, in file order, with its form.
+    """Every labeled section of an item, in file order, with its form.
 
     Each entry: {"label": canonical upper-case name, "raw": the spelling as written,
     "line", "boxes": checkbox count, "checked": ticked count, "bullets": plain-bullet
-    count, "open": [line numbers of unticked boxes]}. A block's unlabelled head, such
+    count, "open": [line numbers of unticked boxes]}. A block's unlabeled head, such
     as the criteria that open a story's ACCEPTANCE CRITERIA block, is a section named
     after the block. Labels match case-insensitively here and only here, so that
     "Acceptance Criteria" and "ACCEPTANCE CRITERIA" land in the same bucket.
@@ -976,7 +976,7 @@ def has_exception(item):
 
 
 def section_lines(item, block_name, label):
-    """Checkbox text under one labelled section, mapped to its line number."""
+    """Checkbox text under one labeled section, mapped to its line number."""
     block = item.blocks.get(block_name)
     if not block:
         return {}
@@ -994,7 +994,7 @@ def section_lines(item, block_name, label):
 
 
 def check_sections(item, block_name, body, add):
-    """Walk labelled sections inside one block and apply budgets."""
+    """Walk labeled sections inside one block and apply budgets."""
     sections = []
     current = None
     for lineno, text in body:

@@ -57,10 +57,7 @@ getting the information the next step needs.
 ## 2. Go heads-down
 
 - Work in the order that unblocks the most. Run independent tool calls together in one turn.
-- Find before you read. Where these tools are installed, reach for them first:
-  - `code-kg` for code: what defines or imports a symbol, what a change touches, where an entry point lives.
-  - `markdown-kg` for docs, specs and notes: the section that answers the question, and what links to it.
-  - `kg` for a lookup across a repo's code and docs together.
+- Find before you read: search for the name first, and use a code graph such as `kg` where one is installed.
   - claude-mem for what past sessions learned or decided: its `search`, `timeline` and `get_observations` tools for history, and `smart_outline` and `smart_unfold` for a file's structure and one symbol's body.
 - Then read only the lines that matter, by offset and limit, never a whole large file. Do not re-read a file you already have.
 - Delegate to a subagent only when the work is truly independent and the handoff costs less than doing it yourself.

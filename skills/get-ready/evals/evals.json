@@ -4,10 +4,10 @@
         {
             "id": 1,
             "prompt": "Get me ready for the readout to the platform owners on Thursday about the lookback incident.",
-            "expected_output": "Skill names TALK mode, scopes the target and audience, assembles the surface (vault through its graph, plus the project's knowledge base where it has one), extracts every assertable claim into a table ranked by blast radius, verifies the risky ones by search with source and date, and writes a dated READY section into the vault's run sheet.",
+            "expected_output": "Skill names TALK mode, scopes the target and audience, assembles the surface (the vault's notes searched by topic, plus the project's knowledge base where it has one), extracts every assertable claim into a table ranked by blast radius, verifies the risky ones by search with source and date, and writes a dated READY section into the vault's run sheet.",
             "expectations": [
                 "Skill establishes the audience and what they own before extracting claims, per Step 1 (claims land hardest in front of the people who own that system).",
-                "Assembles the surface explicitly and treats vault notes as hypothesis rather than fact (they may be partial), searching the vault through its graph rather than reading files whole.",
+                "Assembles the surface explicitly and treats vault notes as hypothesis rather than fact (they may be partial), searching the vault's notes and reading matching entries rather than reading files whole.",
                 "Extracts claims into a table one row per assertion, classified as negative/universal, currency, number/limit, attribution, or principle: enumerated, not summarized.",
                 "Verifies capability negatives and universals FIRST as the highest-risk class, per the claim risk hierarchy.",
                 "Every verified claim carries a source and a date; an undated capability claim is treated as unverified.",
@@ -38,7 +38,7 @@
                 "Distinguishes claims the user will make (audited) from questions the audience owns (surfaced in the 'Bring these questions' subsection).",
                 "Includes a 'Check live before you speak' subsection for the questions only the live system or a person can settle.",
                 "Does not auto-run a full research pass; offers it as a follow-up only if verification surfaces a durable general-knowledge void.",
-                "Re-ingests the vault's graph after writing the section."
+                "Writes the section to the run sheet without any graph step."
             ],
             "should_trigger": true
         },
@@ -56,7 +56,7 @@
                 "Finished steps collapse into one done line, and no step asks the operator to redo a check already done.",
                 "Steps are instructions rather than explanations, one or two lines, with the rationale left to the decision record.",
                 "SQL, CLI or API calls are given in exact form as code wherever a scriptable equivalent is documented, in preference to a UI path.",
-                "Writes to the target vault's existing run sheet, then re-ingests the vault's graph. No second run sheet file is created.",
+                "Writes to the target vault's existing run sheet. No second run sheet file is created.",
                 "No READY brief is written; that is TALK mode's output."
             ],
             "should_trigger": true

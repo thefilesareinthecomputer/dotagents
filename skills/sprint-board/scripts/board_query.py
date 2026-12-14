@@ -186,7 +186,7 @@ def print_trace(entries):
 
 # ---- story ----------------------------------------------------------------------
 
-# Label inside a story's ACCEPTANCE CRITERIA block -> list name. The unlabelled head
+# Label inside a story's ACCEPTANCE CRITERIA block -> list name. The unlabeled head
 # of the block is the criteria themselves; COMMENTS is a separate block, listed apart.
 STORY_LISTS = {None: "criteria", "VALIDATION": "validation",
                "DEFINITION OF DONE": "definition_of_done"}

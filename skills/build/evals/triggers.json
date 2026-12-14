@@ -1,0 +1,18 @@
+[
+  {"name": "implement-plan", "query": "implement the plan in tasks/plan.md, one slice at a time", "should_trigger": true,
+   "why": "the core use: building a planned change"},
+  {"name": "next-task", "query": "do the next task from the spec", "should_trigger": true,
+   "why": "single-slice mode"},
+  {"name": "build-auto", "query": "/build auto", "should_trigger": true,
+   "why": "explicit autonomous mode"},
+  {"name": "resume", "query": "pick the build back up where we left off, slice 3 was still open", "should_trigger": true,
+   "why": "resuming a build in progress"},
+  {"name": "ci-build", "query": "the CI build is failing on the lint step, fix it", "should_trigger": false,
+   "why": "the word build meaning a CI pipeline, not a planned change"},
+  {"name": "write-spec", "query": "write a spec for a notification service before we build anything", "should_trigger": false,
+   "why": "spec writing comes before a build and belongs to a spec skill"},
+  {"name": "review-pr", "query": "review this pull request for bugs", "should_trigger": false,
+   "why": "a code review, not a build"},
+  {"name": "debug-failure", "query": "why is this test failing with a KeyError?", "should_trigger": false,
+   "why": "debugging a failure, not implementing a plan"}
+]

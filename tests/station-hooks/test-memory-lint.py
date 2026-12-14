@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the memory_lint.py PostToolUse hook.
-Target: the repo's hooks/claude-code/memory_lint.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points
+Target: the repo's hooks/memory_lint.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points
 the run at a station copy such as ~/.claude/hooks/memory_lint.py (seeded per SPEC-CLAUDE-CODE.md §8).
 Run: python3 tests/station-hooks/test-memory-lint.py   (or via unittest discover)
 
@@ -334,6 +334,43 @@ class TestScopeAndSafety(unittest.TestCase):
     def test_an_input_without_a_path_is_ignored(self):
         p = subprocess.run([sys.executable, str(HOOK)], input="{}", capture_output=True, text=True)
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+
+
+class TestManualCheck(unittest.TestCase):
+    """`--check` lints whole folders by hand with the hook's own checks, and needs no payload."""
+
+    def check(self, *args: str, root: str | None = None) -> subprocess.CompletedProcess:
+        env = {**os.environ, "XDG_STATE_HOME": XDG, **({"CLAUDE_CONFIG_DIR": root} if root else {})}
+        return subprocess.run([sys.executable, str(HOOK), "--check", *args], capture_output=True,
+                              text=True, env=env, stdin=subprocess.DEVNULL, timeout=30)
+
+    def test_a_clean_folder_exits_0_and_a_failing_one_exits_1(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = make_dir(Path(t))
+            p = self.check(str(f.parent))
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("0 failure(s)", p.stdout)
+            f.with_name("other-fact.md").write_text(GOOD_MEM.replace("sample-fact", "other-fact"),
+                                                    encoding="utf-8")
+            p = self.check(str(f.parent))
+            self.assertEqual(p.returncode, 1)
+            self.assertIn("FAIL  other-fact.md: no pointer line in MEMORY.md", p.stdout)
+
+    def test_no_folder_named_checks_every_folder_under_the_config(self):
+        with tempfile.TemporaryDirectory() as t:
+            make_dir(Path(t))
+            p = self.check(root=t)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("some-slug/memory: 0 failure(s)", p.stdout)
+            with tempfile.TemporaryDirectory() as empty:
+                self.assertEqual(self.check(root=empty).returncode, 2)
+
+    def test_a_path_that_is_not_a_folder_or_an_unknown_flag_is_usage(self):
+        self.assertEqual(self.check("/nonexistent-memory-folder").returncode, 2)
+        p = subprocess.run([sys.executable, str(HOOK), "--bogus"], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=30)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("unknown argument --bogus", p.stderr)
 
 
 if __name__ == "__main__":

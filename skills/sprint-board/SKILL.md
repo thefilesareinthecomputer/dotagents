@@ -12,7 +12,7 @@ description: >-
   board's stories - when the user wants to start stories, or validate and
   close stories or a sprint, walking each story's acceptance criteria with
   them and moving closed items to the completed file. A repo's tasks/plan.md
-  and todo.md are working docs, not boards. Also on /sprint-board.
+  and handoff.md are working docs, not boards. Also on /sprint-board.
 ---
 
 # sprint-board
@@ -102,6 +102,7 @@ what was wrong. Extending an audited board is a separate pass the user asks for.
 Each rule in one line; the full rule and its reason are in `references/writing.md`.
 
 - A team's own published story standard outranks these templates; ask for it.
+- A board lives in the project vault (`kb/`), which may be committed: write every story free of identifiers - no real client, project, person or ticket names, hostnames, paths or credentials. A detail that specific goes in `tasks/` as a few lines pointing at the story.
 - Bodies are minimal: field budgets are limits; split an item rather than compress it.
 - Fence content is a paste buffer for a tracker field: plain text, light markdown.
 - A title is `{verb} + {thing operated on} + {reason}`, about twelve words.
@@ -304,6 +305,6 @@ fixes and which go to the user.
 - `references/writing.md` - the writing rules in full.
 - `references/decomposition.md` - epic, feature and story boundaries; sizing and splitting; vertical slicing; INVEST; sequencing.
 - `references/start-end.md` - Start and End: picking up stories, closing them with the user, the EXCEPTION form, and moving them to the completed file.
-- `references/audit.md` - the defect catalogue, the closeout defects `--status` surfaces, and the pre-handoff checklist.
+- `references/audit.md` - the defect catalog, the closeout defects `--status` surfaces, and the pre-handoff checklist.
 - `references/grounding.md` - the grounding source kinds, how to survey each, and the inventory and glossary.
 - `references/fan-out.md` - fanning Step 6 out by feature.

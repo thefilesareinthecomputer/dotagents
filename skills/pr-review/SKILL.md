@@ -1,5 +1,6 @@
 ---
 name: pr-review
+disable-model-invocation: true
 description: >-
   Drafts pull request comments and replies in the user's voice, in both directions:
   reviewing a colleague's PR, and answering reviewers on the user's own PR. Use for
@@ -9,8 +10,8 @@ description: >-
   "respond to their review", "reply to the comments on my PR", "can I approve
   this". It leads the author toward the one or two changes that matter most, as a
   peer, and gives a clear approval when the work is ready. Reviewing the code for
-  bugs is separate. Drafts go in the chat, and into the project's
-  notes-pr-reviews.md when the PR has a section there. Also on /pr-review.
+  bugs is separate. Drafts go in the chat, and into the comments area
+  of the branch's story in the project's notes-pr-reviews.md. Also on /pr-review.
 ---
 
 # pr-review
@@ -111,9 +112,12 @@ user's explicit approval in that session, because it reaches every future one.
 
 ## where drafts live
 
-the draft goes in the chat. when the PR already has a section in the project's
-`notes-pr-reviews.md`, the draft also goes in that section's `**COMMENTS-DRAFT**`
-block, edited in place; a new section is written only when the user asks for one.
+the draft goes in the chat, and in the comments area of the story the branch
+delivers: take the story id in the branch name (`git branch --show-current`, such
+as `feature/STORY-000123-export`), find that story's `## PR-STORY-<id>-...` section
+in the project's `notes-pr-reviews.md`, and edit its `**COMMENTS-DRAFT**` block in
+place. a branch with no story id, or a story with no section yet, gets the draft in
+the chat only, and one line asking the user whether to add the section.
 
 every PR section is one `## PR-STORY-<id>-<initials>-<YYYY-MM-DD>` heading, built
 from the template at the top of that file:
@@ -140,4 +144,10 @@ and reports its length:
 
 ## vault contract
 
-the vault's file families and heading grammar belong to the `project-knowledge-vault` skill, and every seeded vault holds them in its `AGENTS.md`. find the vault by the pointer line in the host repo's root `AGENTS.md`, then memory, then the folder under the host repo whose `AGENTS.md` opens `# Project Knowledge Vault - the contract`. this skill uses one role, the review log `notes-pr-reviews.md`, and the contract's `## PR-STORY-<id>-<initials>-<YYYY-MM-DD>` heading. a vault that does not match is mapped, not refused: find the review log by that name, then by a file whose name or content says review or pull request. a file found by content is confirmed with the user before the first draft is written to it. past reviews kept in another shape still count as exemplars, so read them where they are. `comment_lint.py` takes any file and any block heading. a contract change to the review log's name or heading is made in `project-knowledge-vault` first and applied here in the same pass.
+the vault's file families and heading grammar belong to the `project-knowledge-vault`
+skill; every seeded vault holds them in its `AGENTS.md`. find the vault by the
+pointer line in the host repo's root `AGENTS.md`, else the folder whose `AGENTS.md`
+opens `# Project Knowledge Vault - the contract` (`kb/` in a repo on the `repo`
+baseline). this skill uses one file there, the review log `notes-pr-reviews.md`, and
+its `## PR-STORY-<id>-<initials>-<YYYY-MM-DD>` headings. a vault in another shape:
+ask the user once where the story's comments live, and write nothing until they say.

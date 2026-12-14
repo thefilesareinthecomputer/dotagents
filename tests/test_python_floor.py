@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXEMPT = ("app/", "skills-archive/")
+EXEMPT = ("app/", "skills-archive/", "hooks-archive/")
 
 
 def tracked_python():

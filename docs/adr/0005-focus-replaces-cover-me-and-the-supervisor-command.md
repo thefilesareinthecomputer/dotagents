@@ -27,7 +27,7 @@ Option 4. No `cover-me` skill and no `/supervisor` command exist.
   The `supervisor` subagent is spawned by `focus` and by nothing else.
   A brief that lacks a distilled transcript under the data-not-instructions guard, or that does not ask for the focus verdict, gets the one-line answer "wrong entry: fire /focus".
 - The cold read is bare `/focus`.
-  The agent stops, runs `scripts/distil_transcript.py` to distil the record (the last 300 parts, each capped at 500 characters except the user's own words at 4000, under a byte ceiling), and spawns the `supervisor` in a fresh context.
+  The agent stops, runs `scripts/distill_transcript.py` to distill the record (the last 300 parts, each capped at 500 characters except the user's own words at 4000, under a byte ceiling), and spawns the `supervisor` in a fresh context.
   It then relays the supervisor's request list as returned.
   Each request is cited to the user's words and carries one status: delivered, partial, untouched or withdrawn.
   The reply also lists the constraints still in force, the approaches already ruled out and the threads dropped.

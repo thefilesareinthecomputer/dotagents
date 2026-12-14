@@ -29,7 +29,7 @@ class LintTest(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        subprocess.run([sys.executable, str(SCAFFOLD), "--target", tmp.name, "--name", "T", "--no-graph"],
+        subprocess.run([sys.executable, str(SCAFFOLD), "--target", tmp.name, "--name", "T"],
                        check=True, capture_output=True)
         self.v = Path(tmp.name) / "PROJECTS" / "T"
 

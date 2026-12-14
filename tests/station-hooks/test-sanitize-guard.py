@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for sanitize_guard.py, the outbound sanitize gate.
-Target: the repo's hooks/claude-code/sanitize_guard.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
+Target: the repo's hooks/sanitize_guard.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
 station copy such as ~/.claude/hooks/sanitize_guard.py.
 Run: python3 tests/station-hooks/test-sanitize-guard.py   (or via unittest discover)
 

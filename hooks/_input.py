@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One reader for hook input across harnesses, plus the tables seed_hooks.py maps with.
+"""One reader for hook input across harnesses, plus the tables sync-hooks.sh maps with.
 
 A hook reads its event through `read_event()` and gets the same shape whatever
 harness ran it: which harness, which event, the tool's class (shell, file-write,

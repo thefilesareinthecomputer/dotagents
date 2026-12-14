@@ -1,0 +1,73 @@
+#!/bin/sh
+# Purpose: git's global hook for every repo on the machine. It runs the content check
+# (`sanitize.py gate`) before every push, so nothing that fails it leaves the machine, and it
+# passes every other git event through to the repo's own hook.
+# Radius: every git command in every repo whose config does not set its own core.hooksPath;
+# it can stop a push, and a repo's own hook can stop its own event.
+#
+# install-git-hooks.sh copies this file into git's global hooks folder (~/.config/git/hooks),
+# links every githooks(5) name to it, writes the gate's path into `sanitize-gate` beside it and
+# points the global core.hooksPath there. Two names are left unlinked on purpose: git changes
+# its own behavior when push-to-checkout or proc-receive merely exists (updateInstead stops
+# updating the work tree; the receive protocol expects a speaker).
+#
+# Each event chains to the repo's own hook at $(git rev-parse --git-common-dir)/hooks/<name>
+# when it exists, passing arguments, stdin and exit status through. The common dir also finds a
+# linked worktree's hooks; `git rev-parse --git-path hooks` is never used, because it honors
+# core.hooksPath and would chain into this file.
+#
+# pre-push runs the gate after the repo's hook, over the pushed range. A missing python3 or
+# gate refuses the push with the reason and the fix: nothing leaves unchecked.
+
+name=$(basename "$0")
+here=$(cd "$(dirname "$0")" && pwd -P)
+
+# Run only from the installed folder. A link to this file from anywhere else (a repo's
+# .git/hooks, a husky folder) would chain into itself.
+if [ ! -f "$here/dispatch" ] || [ -L "$here/dispatch" ]; then
+  echo "station git hook: linked from outside its folder, so it did nothing here" >&2
+  exit 0
+fi
+
+repo_hook=""
+common=$(git rev-parse --git-common-dir 2>/dev/null)
+if [ -n "$common" ] && [ -f "$common/hooks/$name" ] && [ -x "$common/hooks/$name" ]; then
+  hook_dir=$(cd "$common/hooks" && pwd -P)
+  [ "$hook_dir" != "$here" ] && repo_hook="$common/hooks/$name"
+fi
+
+run_gate() {
+  gate=""
+  [ -f "$here/sanitize-gate" ] && gate=$(head -n 1 "$here/sanitize-gate")
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "station git hook: python3 not found, so the content check could not run and the push is refused; install python3, then push again" >&2
+    return 1
+  fi
+  if [ -z "$gate" ] || [ ! -f "$gate" ]; then
+    echo "station git hook: sanitize gate not found (${gate:-no sanitize-gate file}), so the content check could not run and the push is refused; run the sanitize skill's git-hooks/install-git-hooks.sh, then push again" >&2
+    return 1
+  fi
+  python3 "$gate" gate "$@"
+}
+
+case "$name" in
+  pre-push)
+    buf=$(mktemp "${TMPDIR:-/tmp}/station-pre-push.XXXXXX") || {
+      echo "station git hook: could not make a temp file for the push list, so the content check could not run and the push is refused; free space in ${TMPDIR:-/tmp}, then push again" >&2
+      exit 1
+    }
+    trap 'rm -f "$buf"' EXIT INT TERM HUP
+    cat > "$buf"
+    if [ -n "$repo_hook" ]; then "$repo_hook" "$@" < "$buf" || exit $?; fi
+    run_gate --refs --remote "$1" < "$buf"
+    exit $?
+    ;;
+  dispatch)
+    echo "station git hook: run through a hook name link, not directly" >&2
+    exit 2
+    ;;
+  *)
+    if [ -n "$repo_hook" ]; then exec "$repo_hook" "$@"; fi
+    exit 0
+    ;;
+esac

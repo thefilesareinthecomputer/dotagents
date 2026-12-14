@@ -67,22 +67,6 @@ hook_decision() {
   fi
 }
 
-# hook_patterns FILE [tasks]: sets HOOK_PATTERNS to the patterns of a pattern file (one ERE per line; blank
-# lines and # comment lines dropped). With "tasks", the pattern line right after a
-# "# @tasks-ok" marker line is dropped too: those patterns stay silent for files under a
-# tasks/ folder, where honest status words belong. Fails the hook when the file cannot be
-# read or holds no patterns, so a missing list is never read as "nothing to match". Call it
-# directly, never inside $( ): hook_fail exits, and inside a substitution that ends only the
-# substitution.
-hook_patterns() {
-  HOOK_PATTERNS=$(awk -v tasks="${2:-}" '
-    /^# @tasks-ok[[:space:]]*$/ { if (tasks != "") skip = 1; next }
-    /^#/ || /^[[:space:]]*$/ { next }
-    skip { skip = 0; next }
-    { print }' "$1" 2>/dev/null) || hook_fail "the pattern file cannot be read"
-  [ -n "$HOOK_PATTERNS" ] || hook_fail "the pattern file holds no patterns"
-}
-
 # require_deps NAME... fails the hook (hook_fail) when any named program is
 # missing from PATH. Names come from the hook's own argument list, never from
 # tool input, and a name with any character outside [A-Za-z0-9_.-] is skipped.

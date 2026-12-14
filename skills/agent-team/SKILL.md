@@ -29,7 +29,7 @@ Where `docs/`, `tasks/` and `kb/` each fit is in the `repo` skill's `references/
 
 **Start.**
 1. `ListAgents` names this session. Tell the user: "Lead is up as `<name>`. In each seat, type `/agent-team join <name>`."
-2. Read the "Team" block in this repo's `tasks/todo.md`; create it if missing. It holds the roster (session, repo, board), each assigned story with its assignment commit, each verdict you sent, the stall time (default 30 minutes) and any run budget. Carry it forward verbatim on every rewrite of `todo.md`.
+2. Read the "Team" block in this repo's `tasks/handoff.md`; create it if missing. It holds the roster (session, repo, board), each assigned story with its assignment commit, each verdict you sent, the stall time (default 30 minutes) and any run budget. Carry it forward verbatim on every rewrite of `handoff.md`.
 3. For each listed seat: if `ListAgents` shows it, send `question` asking it to confirm; otherwise mark its open stories unowned.
 
 **On each event.**

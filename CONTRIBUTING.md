@@ -19,7 +19,15 @@ The sync script is idempotent and never overwrites a real local entry in
 
 ## Branches and commits
 
-Branch from `develop` and target it; `main` is fast-forwarded from `develop`.
+Branch from `develop` and target it. `main` changes only by a release pull request from `develop`, merged with a merge commit.
+
+A release, on the maintainer's word, cut in the upstream repo (a published copy carries `VERSION` and the scripts, not the release workflow):
+
+1. `python3 .github/scripts/version.py release patch` (or `minor`, or `major`): sets `VERSION` and names the changelog's `## Unreleased` section after it.
+2. `python3 .github/scripts/measure.py --suite > tasks/reviews/<version>/numbers.md`: the release's numbers, cited in the pull request.
+3. A pull request from `develop` into `main`; CI's `version` check must pass. After the merge, CI tags `v<version>` and publishes the release.
+4. On `develop`, after it fast-forwards to `main`: `python3 .github/scripts/version.py next`, committed, opens the next patch as a dev version.
+
 Commits follow [Conventional Commits](https://www.conventionalcommits.org),
 scoped to what you touched: `feat(docker):`, `fix(sync):`, `docs(readme):`. One
 logical change per pull request. Never force-push a shared branch or rebase
@@ -50,7 +58,7 @@ remove an entry.
 Say how you checked it. Per-skill suites live in `skills/<name>/tests/`, station
 hooks in `tests/station-hooks/`. `python3 tests/run_all.py` runs every suite and
 must exit 0; `--only <name>` runs the ones your change touches. A new or reworded `description` needs a trigger
-eval run through skill-authoring's `scripts/trigger_eval.py` (or `trigger_ab.py`
+eval run through skill-design's `scripts/trigger_eval.py` (or `trigger_ab.py`
 for a changed one); report recall and precision. Edits to `sync-skills.sh` need a `--dry-run` transcript.
 
 ## Style

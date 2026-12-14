@@ -17,7 +17,7 @@ The checks behind it are the `layout.*` and `gitignore.baseline` rules of `../sc
 | Folder | Holds | Written by | Tracked in git |
 |---|---|---|---|
 | `docs/` | Lasting, verified knowledge: `SPEC.md`, `ARCHITECTURE.md`, `adr/`, `designs/`, `guides/`, `research/` | the agent, once the content is real | yes |
-| `tasks/` | The agent's working notes: `plan.md`, `todo.md`, in-progress `SPEC-<NAME>.md`, `backlog/`, `completed/`, and records such as `boards/`, `reviews/` and `supervisor/` | the agent | not in a public repo |
+| `tasks/` | The agent's working notes: `plan.md`, `handoff.md`, in-progress `SPEC-<NAME>.md`, `backlog/`, `completed/`, and records such as `reviews/` | the agent | not in a public repo |
 | `kb/` | The project's knowledge vault: the user's run sheet, `notes-*` logs, `user-stories*` notes, learnings, questions | the user, and agents through the vault skills or when the user asks | not by default; yes in a private team repo |
 
 - `README.md`, `AGENTS.md`, `CLAUDE.md` (one line, `@AGENTS.md`) and `CHANGELOG.md` stay at the repo root, where tools and hosts look for them.
@@ -32,8 +32,8 @@ The checks behind it are the `layout.*` and `gitignore.baseline` rules of `../sc
 |---|---|
 | A feature spec being built | `tasks/SPEC-<NAME>.md` |
 | A written spec nobody is building yet | `tasks/backlog/` |
-| The current workstream and the session handoff | `plan.md` and `todo.md` in `tasks/` |
-| The plan of record for a large initiative the agent runs | `tasks/boards/<initiative>.md`, in `sprint-board`'s format |
+| The current workstream and the session handoff | `plan.md` and `handoff.md` in `tasks/` |
+| The plan of record for a large initiative | `kb/user-stories-<initiative>.md`, in `sprint-board`'s format: the one home for stories |
 | Shipped records and retired specs | `tasks/completed/` |
 | What the system is: invariants, boundaries, constraining decisions | `docs/SPEC.md` (a repo that has not moved keeps it at the root) |
 | How the parts fit together, when `SPEC.md` outgrows it | `docs/ARCHITECTURE.md` |
@@ -84,13 +84,12 @@ Links point toward `docs/`, never away from it.
 - Naming a folder is fine: "agent working state lives in `tasks/`". A code span that names a folder is never checked.
 - A `kb/` note cites a file outside the vault by its repo-relative path in backticks, such as `docs/adr/0003-cache.md`,
   as the vault contract says. Wikilinks stay for notes inside the vault.
-- markdown-kg checks links and backticked file paths; its `references/graphs.md` has the statuses and the commit check.
+- `kg links --check` reports every markdown link, wikilink and anchor that does not resolve.
   A bare path in plain prose cannot be checked, so that part of the rule is the agent's to keep.
 - When `docs/` needs something that lives in `kb/` or `tasks/`, graduate it first, then cite the new `docs/` file.
 
 ## Older layouts
 
-- **A vault at `docs/kb/`** moves to `kb/`, with `git mv` when it is tracked, then `kb/` is ingested.
-  `markdown-kg graphs` lists such a graph as `legacy` and prints that instruction.
+- **A vault at `docs/kb/`** moves to `kb/`, with `git mv` when it is tracked.
 - **A root `SPEC.md`** still works: skills look for `docs/SPEC.md` first, then the root.
   Move it when the repo is next worked on. `repo.py audit` warns on both (`layout.retired_names`).

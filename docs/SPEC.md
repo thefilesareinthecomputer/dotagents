@@ -12,19 +12,19 @@ available to Claude Code (and other skill-aware agents) on every device.
 Third-party/upstream skills are **not** published here - they are consumed from
 installed plugins (e.g. `agent-skills@addy-agent-skills`), which auto-update and
 expose namespaced `plugin:skill` entries. This repo carries only what the user
-authors or forks (**45 skills** `agent-conference`, `agent-cc-configs-sync`,
+authors or forks (**39 skills** `agent-conference`, `claude-code-configs-sync`,
 `agent-mail`, `agent-review`, `agent-team`, `ai-engineering`, `ai-slop-magic-eraser`,
-`cli-design`, `cmon`, `code-kg`, `compact-notes`, `compress-media`,
-`deep-research`, `fast`, `focus`, `frontend-aesthetics`, `gather-learnings`, `get-ready`,
-`goldfish`, `hi`, `hook-design`, `kg`, `lessons`, `local-model-task`, `markdown-kg`, `meta-loop`,
-`my-security-review-checklist`, `notes`, `nuke`, `obsidian`, `pr-review`,
+`build`, `cli-design`, `cmon`, `compact-notes`, `compress-media`,
+`deep-research`, `fast`, `frontend-aesthetics`, `gather-learnings`, `get-ready`,
+`goldfish`, `hi`, `hook-design`, `kg`,
+`my-security-review-checklist`, `notes`, `nuke`, `pr-review`,
 `project-knowledge-vault`, `reflect`, `repo`, `repo-device-sync`,
-`sanitize`, `scan`, `skill-authoring`, `sprint-board`, `support-local`, `system-resources`, `task`,
-`teach-me`, `update`, `wrap-up`, plus the `obsidian-kg` pointer that forwards to `markdown-kg` for one
-release and loads no description;
-**9 subagents** `my-security-reviewer`, `supervisor`, `ai-engineer`, `advisor`,
-`researcher`, `reader`, `worker`, `curator`, `support-local`;
-**8 commands** `advisor`, and the agent-skills aliases `spec`, `plan`, `build`, `test`,
+`sanitize`, `scan`, `skill-design`, `sprint-board`, `system-resources`,
+`teach-me`, `update`, `wrap-up`;
+**7 subagents** `my-security-reviewer`, `advisor`,
+`researcher`, `reader`, `worker`, `build-reviewer`,
+`build-reviewer-final`;
+**7 commands** `advisor`, and the agent-skills aliases `spec`, `plan`, `test`,
 `review`, `code-simplify`, `ship` (a skill is its own slash command, so none shadows one) - the aliases carry
 `disable-model-invocation: true`, so they exist for the user's slash invocation
 and fallback on stations without the plugin, without double-listing beside the
@@ -32,9 +32,12 @@ plugin's own entries in the model's context).
 
 `skills-archive/` holds retired-but-kept skills (`data-engineering`,
 `dimensional-data-modeling`, `django`, `docker`, `machine-learning`,
-`statistics`, `o-o-d-a-loop`, `plugin-update`), moved out of `skills/` so their descriptions
+`statistics`, `o-o-d-a-loop`, `plugin-update`, `obsidian-kg`, `obsidian`, `support-local`, `task`, `local-model-task` with its `support-local` agent, `lessons`), moved out of `skills/` so their descriptions
 stop charging every session; restoring one is a `git mv` back plus
-`sync-skills.sh`.
+`sync-skills.sh`. `hooks-archive/` does the same for hooks: each retired hook's last script and
+test, and `RETIRED.md`, one entry per retirement with its evidence and its lesson, read before a
+new hook is built. Nothing there is seeded, run by git or run by the test suite. Both archives
+stay in the upstream repo: the public copy leaves them out.
 
 > The `frontend-aesthetics` skill (and the archived `docker` and `django`
 > skills) share one design: a method plus a **deterministic gate that runs outside the
@@ -51,8 +54,7 @@ stop charging every session; restoring one is a `git mv` back plus
 > experience), and the **build mode** in `references/project-scaffold.md`
 > (intake that exits with a named component per stack slot). A fourth,
 > **cross-pollinate mode** (`references/cross-pollinate.md`), exchanges what a
-> working repo and the corpus each know. The `ai-engineer` subagent serves the
-> first three. Anything learned in one mode reaches the others
+> working repo and the corpus each know. Anything learned in one mode reaches the others
 > through a single store and a single write command
 > rather than a policy asking three skills to remember each other.
 > `ledger.py` holds the catalog, field notes, stack decisions, a
@@ -101,7 +103,7 @@ assembly step, so:
   seed spec for the full Claude Code station around this repo: required plugins,
   CLI deps, and the global `CLAUDE.md` pointer, `settings.json` and that harness's
   own hooks. Hooks every harness shares live once in `hooks/` with a manifest, and
-  the seeder in `agent-cc-configs-sync` writes each harness's wiring from both.
+  the seeder in `claude-code-configs-sync` writes each harness's wiring from both.
   Keep it in sync with the live station; it contains no personal constants by
   rule (`my-security-review-checklist` §8).
 
@@ -195,58 +197,14 @@ foothold. This is not a preference to weigh against convenience.
 2. Commit + push (`develop`), then a pull request `develop` to `main` (the repo-device-sync route).
 3. On each machine: `git pull && bash ~/.agents/sync-skills.sh`.
 
-## `markdown-kg` scope
+## `kg` skill
 
-One engine for every markdown corpus: `skills/markdown-kg/`, a stdlib-only
-script sharing `lib/kg_core.py` with code-kg, SQLite+FTS5, no network and no
-embeddings. The skill was named
-`obsidian-kg` until the engine's reach outgrew the editor's name; `skills/obsidian-kg/`
-is a pointer whose `scripts/obsidian_kg.py` forwards to the engine, kept until no
-live caller in a sibling repo names the old path, then removed. Retrieval addresses sections
-rather than files, a profile in `<vault>/.kg/markdown-kg-config.json` declares
-what one section is, and a declared unit is never fragmented. Aggregates over
-time (`themes` and `trends` over log-dated notes, `timeline` and `during` over
-detected dates) are the layer no search provides.
-
-Anything specific to a vault is config, never code, and never a default. A vault
-with no config still gets sections, search, the link graph and backlinks.
-
-The `okf-kg` twin (built for OKF, Google's public Open Knowledge Format) retired to `__archive/` after measuring zero edges against
-this engine's on the same corpus; its temporality columns and its reserved
-`extractions`/`conflicts` tables folded in. Those tables now carry the inferred
-side of edge provenance: `relate` records evidence-verified inferred relations,
-traversal joins them only behind an explicit flag, and everything ingest
-extracts from link syntax is the extracted side. Wikilinks and standard markdown
-links are edges on the same footing, resolved down to the heading or block they
-name; a markdown link follows Obsidian's resolution rules inside an Obsidian vault
-and plain relative paths anywhere else. `communities` clusters the note graph and
-`related` ranks it from one note. Contradiction detection over entities remains
-phase 2. A Postgres/Docker/MCP design
-stays rejected as over-scaled,
-and an MCP wrapper waits until the CLI surface settles. The full design and the
-dropped-with-reasons list are in the archived vault-kg spec in the repo's working notes.
-
-## `code-kg` scope
-
-`skills/code-kg/` is one stdlib script that keeps, in one SQLite file per repo, file-to-file edges (imports and the other link kinds), symbol edges in `symbol_edges` (call, ref, import, decorated-by, extends, depends-on) and data edges in `data_edges` (reads and writes of globals, tables, files, environment variables and config keys).
-A symbol-edge row has the status resolved, weak, ambiguous, external or unresolved, and only a resolved row names a target; weak and ambiguous rows list candidates instead of guessing one.
-Provenance labels: rows read from the source are `extracted`, rows that `flow` chains through calls or that `--include-inferred` joins from recorded relations are `inferred`, and what a traced run saw is held in separate run-keyed tables and reported as `observed`.
-Python is read with `ast`; bash, SQL, JavaScript, TypeScript, HTML, CSS, Dockerfile, compose, CI workflow, package.json, Makefile and Terraform go through stdlib scanners, with no tree-sitter or other parser dependency.
-Observed edges are opt-in: `coverage <repo> run --yes --calls` runs the repo's own tests with a stdlib tracer on `PYTHONPATH`, and refuses to run without `--yes`.
-`observed <symbol>` marks each static edge observed, `caller_never_ran`, `line_never_ran` or `line_ran_not_called`, and only the last counts against an edge, and only for that run's inputs.
-An observed run can therefore add evidence of use and never remove it, and a run that executed little code proves little.
-Static reading cannot see `getattr`, registries or dispatch through overrides, so a symbol with no resolved use is reported as having none, never as dead.
-
-## `kg` engines: local config and cross-graph joins
-
-Each engine keeps its config in `.kg/` at the root it indexes, beside its database: `code-kg-config.json` for a repo and `markdown-kg-config.json` for a notes folder, with a legacy folder read in place until `migrate` moves it.
-The folder's `.gitignore` keeps `*.db*` and `kg.local.json` out of git and lets the configs in.
-A workspace config in the workspace root's `.kg/` (`kg.json` committed, `kg.local.json` ignored and winning key by key) names extra lanes, excluded lanes and test-file patterns.
-Config is untrusted input because it sits in the tree being indexed: path patterns go through a linear-time glob matcher, and a config string that reaches a terminal must be one printable line.
-The engines read each other through the other's CLI, never its database: `run_sibling` in `lib/kg_core.py` runs `<command> <subcommand> --json [flags] -- <args>` with no shell and a 120 second timeout, and the other engine refreshes its own database first when its tree changed.
-Finding the other graph tests that its database file exists and skips a symlinked store; the few direct reads are all read-only: `kg`'s check of whether the code graph indexed a file, `kg graphs` reading each lane's stored ingest time (`stored_ingested_at`), and `Store.recorded_manifest`.
-A missing sibling is reported in one line and the command still answers from its own graph.
-The `kg` skill is the front door over both: it finds the lanes, searches them together into one lane-labeled list, outlines a file, reads a hit by id and follows links and backlinks, and it reads without writing.
+`skills/kg/scripts/kg.py` is one stdlib script with six commands: `init`, `find`, `search`, `outline`, `open` and `links`.
+It works the same in a codebase with no vault and in a markdown vault, and a person runs it from a shell as an agent does.
+One `.kg/` lives at the repo root; `init` writes `kg.local.json` there, naming where the repo keeps its code, tests, docs and vault and what to exclude, and `.kg/` keeps itself out of git.
+Every other command reads and writes nothing: `search` builds its full-text index in memory for each call.
+Nothing is cut silently: `find` prints every hit with the true total, and a file it could not read is named.
+It starts as a small baseline and grows only where a measured lookup fails; the earlier engines are in `skills-archive/kg-archived-2026-12-14/` (ADRs 0002 and 0003 describe them).
 
 ## `nuke` (emergency stop)
 
@@ -265,8 +223,8 @@ The install is described in ADR 0004.
 A folder suite runs under `unittest discover`, two named script suites run their own command, and the table of suites that need a project's own `.venv` is empty.
 Suites run in parallel by default, `--serial` times them one at a time and marks any over 60 seconds, `--only` takes an exact suite name or else a substring and exits 2 on no match, and `--failures-only` prints only what failed and writes the full log to a file.
 Nothing skips silently: a folder that finds no tests fails, a suite whose runtime is missing fails unless `--skip-missing` reports it as SKIP, and each suite runs under `procguard` so a timeout kills its whole process tree.
-`seed.py plan --check` and `seed_hooks.py plan --check` print the plan and exit 1 when the station needs action, 0 when it needs none and 3 on an error, so a traceback never reads as drift.
-The hook `hooks/claude-code/seed_drift_check.py` runs at session start, advisory and at most once a day, and runs `seed.py plan --harness claude-code --check` with a 7 second deadline from the local checkout; it never applies anything.
+`seed.py plan --check` and `sync-hooks.sh --check` print the plan and exit 1 when the station needs action, 0 when it needs none and 3 on an error, so a traceback never reads as drift.
+The hook `hooks/seed_drift_check.py` runs at session start, advisory and at most once a day, and runs `seed.py plan --harness claude-code --check` with a 7 second deadline from the local checkout; it never applies anything.
 It relays only plan lines that match an allow-list of the exact shapes the seed scripts print, so diff bodies that quote station files never reach the session, and it adds the two apply commands unless every action is one to take by hand.
 A check that could not run is reported as such rather than as clean, the hook always exits 0, and `--report` runs the same check in the foreground without touching the once-a-day state.
 

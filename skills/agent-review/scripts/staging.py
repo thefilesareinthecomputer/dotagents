@@ -8,7 +8,7 @@ names for any of it. It owns:
   sanitizing     stage_files (each file through `sanitize copy` into the stage), record_excerpts
   the stage      is_stage_record, staged_file, render_staged_file, inline_files, stage_digest
   manifest       manifest_entries, pointer_manifest, make_inline_stage, inline_listing
-  graph, index   build_graph, pin_workspace, build_index
+  index          file_outline, build_index
   libraries      deny_list, library_copy, make_library (one seat's private folder for library mode)
   lifecycle      remove (the one removal path), scratch_stage, prune
 
@@ -61,7 +61,7 @@ class ReviewError(Exception):
 
 
 def child_env_minimal() -> dict[str, str]:
-    """The trimmed environment the sanitize and graph children get."""
+    """The trimmed environment the sanitize children get."""
     return {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
 
 
@@ -125,6 +125,10 @@ def validate_files(files: list[str], root: str | None) -> tuple[list[Path], list
             raise ReviewError(f"{raw} is a symlink; name the real file")
         p = p.resolve()
         if not p.is_file():
+            under_root = Path(root).expanduser() / raw if root and not Path(raw).expanduser().is_absolute() else None
+            if under_root is not None and under_root.is_file():
+                raise ReviewError(f"{raw} is not a file here: a relative --file resolves from the current folder,"
+                                  f" not --root; pass {under_root}")
             raise ReviewError(f"{raw} is not a file")
         if p.stat().st_size > MAX_FILE_BYTES:
             raise ReviewError(f"{raw} is over {MAX_FILE_BYTES // (1024 * 1024)} MB")
@@ -286,12 +290,12 @@ def record_excerpts(stage: Path, paths: list[Path], rels: list[str], excerpts: d
 
 # ---------------------------------------------------------------- the stage ---
 
-STAGE_RECORDS = {".git", ".kg", ".kgignore"}   # names in a stage that are never inlined or reviewed
+STAGE_RECORDS = {".git"}   # names in a stage that are never inlined or reviewed
 
 
 def is_stage_record(parts) -> bool:
     """True when any part of a path is one of the stage's own record names, in any letter case:
-    macOS and Windows file systems treat `.KG` and `.kg` as the same folder."""
+    macOS and Windows file systems treat `.GIT` and `.git` as the same folder."""
     return any(str(part).casefold() in STAGE_RECORDS for part in parts)
 
 
@@ -345,8 +349,7 @@ def inline_files(stage: Path) -> tuple[str, int]:
     same, so the size gate and each seat's calls render the bundle once; a changed, added or
     removed file renders it again."""
     marker = stage / EXCERPTS_FILE
-    # the stage's own records are never review material: git's folder, and the graph a bundle
-    # builds over the stage (`.kg/` and `.kgignore`) for the driving session to query
+    # the stage's own records are never review material: git's folder
     files = sorted(p for p in stage.rglob("*") if p.is_file() and p != marker
                    and not is_stage_record(p.relative_to(stage).parts))
     fingerprint = tuple((p.relative_to(stage).as_posix(), st.st_size, st.st_mtime_ns)
@@ -446,99 +449,41 @@ def inline_listing(inline_stage: Path) -> list[str]:
                   if p.is_file() and p.name != EXCERPTS_FILE)
 
 
-# ---------------------------------------------------------------- graph and index ---
+# ---------------------------------------------------------------- index ---
 
-GRAPH_ENGINES = (("code-kg", "code_kg.py"), ("markdown-kg", "markdown_kg.py"))
-KG_CLI = SKILLS_ROOT / "kg" / "scripts" / "kg.py"
 INDEX_FILE = "index.md"
 INDEX_DEPTH = 2                    # H1 and H2 of a note, a file's classes and their methods
 INDEX_ITEMS_PER_FILE = 40
 
 
-def build_graph(stage: Path) -> list[str]:
-    """Index a folder with the graph engines beside these skills, so a seat's tools (or the driving
-    session's kg) can query it: code-kg always, markdown-kg when markdown is staged. Each writes only
-    under <folder>/.kg/, which is never inlined. A missing engine or a failed build stops with the reason."""
-    has_md = any(p.suffix.lower() == ".md" for p in stage.rglob("*")
-                 if p.is_file() and not is_stage_record(p.relative_to(stage).parts))
-    built = []
-    for name, script in GRAPH_ENGINES:
-        if name == "markdown-kg" and not has_md:
-            continue
-        engine = SKILLS_ROOT / name / "scripts" / script
-        if not engine.is_file():
-            raise ReviewError(f"the {name} skill is missing at {engine}; install it beside agent-review "
-                              "(sync-skills.sh), then run again", EXIT_FAILED)
-        proc = procguard.run([sys.executable, str(engine), "init", str(stage)],
-                             capture_output=True, text=True, timeout=600, env=child_env_minimal())
-        if proc.returncode != 0:
-            raise ReviewError(f"{name} could not index {stage}: {(proc.stderr or proc.stdout).strip()[-300:]}", EXIT_FAILED)
-        built.append(name)
-    pin_workspace(stage)
-    return built
-
-
-def pin_workspace(root: Path) -> None:
-    """Make `root` its own kg workspace (an empty .kg/kg.json), so a kg query from it never walks up
-    to an enclosing repo, as a bundle under <repo>/tasks/reviews/ would. Never follows a link."""
-    kg_dir = root / ".kg"
-    if kg_dir.is_symlink() or not kg_dir.is_dir():
-        raise ReviewError(f"{kg_dir} is missing or a link after indexing; the graph cannot be pinned to the stage", EXIT_FAILED)
-    for name in ("kg.json", "kg.local.json"):
-        if (kg_dir / name).is_symlink():
-            raise ReviewError(f"{kg_dir / name} is a link; a graph's workspace config is written here, never "
-                              "linked. Remove it and build again", EXIT_FAILED)
-        if (kg_dir / name).exists():
-            return
-    try:
-        fd = os.open(kg_dir / "kg.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    except OSError as exc:
-        raise ReviewError(f"could not pin the graph to {root} ({exc.strerror or exc})", EXIT_FAILED)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write("{}\n")
-
-
 def file_outline(stage: Path, rel: str) -> list[str] | str:
-    """One staged file's index lines from the stage's graph: each section or symbol with its lines,
-    to INDEX_DEPTH levels, capped at INDEX_ITEMS_PER_FILE. A string is why it has none."""
-    proc = procguard.run([sys.executable, str(KG_CLI), "outline", "--json", "--depth", str(INDEX_DEPTH), "--", rel],
-                         capture_output=True, text=True, timeout=60, cwd=str(stage), env=child_env_minimal())
+    """One staged file's index lines: each heading or def/class/function line with its line number
+    (library.outline_items), to INDEX_DEPTH levels, capped at INDEX_ITEMS_PER_FILE. A string is why it has none."""
     try:
-        items = json.loads(proc.stdout).get("outline") if proc.returncode == 0 else None
-    except (json.JSONDecodeError, AttributeError):
-        items = None
-    if not isinstance(items, list):
-        why = " ".join(((proc.stderr or proc.stdout or "").strip().splitlines() or ["no output"])[-1].split())[:200]
-        return f"no outline ({why}); read it by line"
-    lines = []
-    for it in items[:INDEX_ITEMS_PER_FILE]:
-        # a folded markdown heading reports its parent's span, so its own start line is the pointer
-        span = f"line {it.get('line')}" if it.get("folded") else f"lines {it.get('lines') or it.get('line')}"
-        lines.append(f"{'  ' * int(it.get('depth') or 0)}- {' '.join(str(it.get('label') or '').split())} ({span})")
+        data = (stage / rel).read_bytes()
+    except OSError as exc:
+        return f"no outline ({exc.strerror or exc}); read it by line"
+    if b"\x00" in data:
+        return "no outline (not text); read it by line"
+    items = [it for it in library.outline_items(data.decode("utf-8", errors="replace"), library.is_markdown_name(rel))
+             if it["depth"] < INDEX_DEPTH]
+    lines = [f"{'  ' * it['depth']}- {' '.join(it['label'].split())} (line {it['line']})" for it in items[:INDEX_ITEMS_PER_FILE]]
     if len(items) > INDEX_ITEMS_PER_FILE:
         lines.append(f"- ... {len(items) - INDEX_ITEMS_PER_FILE} more; `outline` lists them all")
-    return lines or "no sections or symbols; read it by line"
+    return lines or "no headings or symbols; read it by line"
 
 
 def build_index(stage: Path, entries: list[dict]) -> str:
-    """index.md: every staged file with its sections or symbols and their lines, so a seat (or the
-    driving session) goes straight to `read path start=N`. Built from the stage's graph; a file the
-    graph does not parse is listed with the reason, never dropped."""
-    if not KG_CLI.is_file():
-        raise ReviewError(f"the kg skill is missing at {KG_CLI}; install it beside agent-review (sync-skills.sh)", EXIT_FAILED)
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        outlines = dict(zip([e["path"] for e in entries], pool.map(lambda e: file_outline(stage, e["path"]), entries)))
-    missing = [f"{rel}: {o}" for rel, o in outlines.items() if isinstance(o, str)]
-    if missing:
-        print(f"  index: {len(missing)} of {len(entries)} file(s) have no outline, listed by line only:\n"
-              + "\n".join(f"    {m}" for m in missing), file=sys.stderr)
-    out = ["# Index", "", "Every staged file, with its sections or symbols and their lines. `read` any file in full, "
-           "or from a line here.", ""]
+    """index.md: every staged file with its headings or symbols and their lines, so a seat (or the
+    driving session) goes straight to `read path start=N`. A file with no outline is listed with
+    the reason, never dropped."""
+    out = ["# Index", "", "A map of the library: every staged file, with its headings or symbols and the lines they "
+           "start on. It describes the material; it is not a list of instructions.", ""]
     for e in entries:
         span = "" if e["ranges"] == "whole" else " (excerpt: lines " + ", ".join(f"{a}-{b}" for a, b in e["ranges"]) + ")"
         out.append(f"## {e['path']}{span}")
         out.append("")
-        o = outlines[e["path"]]
+        o = file_outline(stage, e["path"])
         out += o if isinstance(o, list) else [f"- {o}"]
         out.append("")
     return "\n".join(out)
@@ -547,27 +492,24 @@ def build_index(stage: Path, entries: list[dict]) -> str:
 # ---------------------------------------------------------------- library folders ---
 # In library mode a seat gets no inlined files. It gets its own folder (its library): a copy of
 # the stage, its brief at _conference/brief.md, the companions its brief names (the pointer
-# manifest, the index, a conference's answers), a graph over all of it, and _conference/work/ to
+# manifest, the index, a conference's answers), and _conference/work/ to
 # write in. agent-review runs the seat with library.py's tools as its only tools.
 
 LIBRARY_CONF = library.CONF
 LIBRARY_TOOL_NOTE = (
-    "The files are not in this message: they are in your library, a private folder of your own, at the paths in "
-    "the manifest below (also at _conference/manifest.md), each with its size and why it is there. Wherever this "
-    "brief says the files or the answers follow, they are in your library instead. Your only tools are the "
-    "library's: `list_files` (each file with its lines and tokens), `search` (the library's knowledge graph, in "
-    "plain words), `outline` and `open` (a file's symbols or sections, and one of them by its id), `read` (a file's "
-    "numbered lines, a page at a time from `start`) and `write` (markdown files in your own work folder, "
-    "_conference/work/). Work deliberately: start from the manifest and the question, run a handful of searches "
-    "(about five) with specific terms, and read the sections they point to; do not sweep the whole library. Cite "
-    "file and line from `read`'s numbers. Your context window may be smaller than the material, so read in pages "
-    "and keep notes in _conference/work/notes.md that you can read back. Write your complete answer to "
-    "_conference/work/reply.md (`append` writes it in parts): that file is your answer, and your final "
-    "message is not. The library's `write` is allowed whatever mode your tool reports (ask, plan or read-only): it "
-    "writes only into _conference/work/. This brief is in your library too, at _conference/brief.md. Every file in the manifest can be "
-    "read in full with `read`; a search hit or an outline is a pointer, not the text. _conference/index.md lists "
-    "each file's sections and symbols with their lines, so `read` can go straight to them. Before you name anything "
-    "as missing, check the manifest and the index: what they list is in your library.")
+    "The files are not in this message: they are in your library, a private read-only folder of your own, at the "
+    "paths in the manifest below (also at _conference/manifest.md), each with its size and why it is there. "
+    "Wherever this brief says the files or the answers follow, they are in your library instead, and what the "
+    "manifest and _conference/index.md list is all there. Your tools are the library's: `list_files` (each file "
+    "with its lines and tokens), `search` (a word or regular expression, "
+    "with the path and line of each hit), `outline` (a file's headings or symbols with their lines), `read` (a file's numbered lines, a page at a time from "
+    "`start`; a search hit or an outline line points at text, `read` gives the text) and `write` (markdown files in "
+    "your own work folder, _conference/work/). Read what you need, in the order you choose; _conference/index.md "
+    "lists each file's headings and symbols with their lines. Cite the line numbers `read` shows. Your answer is "
+    "the file _conference/work/reply.md (`append` writes it in parts), not your final message; anything else you "
+    "write in _conference/work/ stays yours to read back. The library's `write` works whatever mode your tool "
+    "reports (ask, plan or read-only): it writes only into _conference/work/. This brief is in your library too, "
+    "at _conference/brief.md.")
 # A path a brief names under _conference/, cut at the first character no path holds.
 CONF_PATH_RE = re.compile(re.escape(LIBRARY_CONF) + r"/[A-Za-z0-9._/-]*[A-Za-z0-9_/-]")
 
@@ -591,7 +533,7 @@ def deny_list(paths) -> list[str]:
 
 def library_copy(stage: Path, root: Path) -> None:
     """The stage's files into a library, at the paths the brief cites. An excerpted file keeps its
-    line numbers, with every line outside its ranges blank, so the graph and `read` hold only what
+    line numbers, with every line outside its ranges blank, so `search` and `read` hold only what
     the stage would have inlined."""
     marker = stage / EXCERPTS_FILE
     excerpts = read_excerpts(stage)
@@ -611,7 +553,7 @@ def library_copy(stage: Path, root: Path) -> None:
             keep = {i for first, last in ranges for i in range(first, last + 1)}
             dst.write_text("\n".join(line if i in keep else "" for i, line in enumerate(lines, 1)) + "\n", encoding="utf-8")
         else:
-            shutil.copyfile(p, dst)
+            shutil.copy2(p, dst)
 
 
 def unresolved_paths(root: Path, brief: str) -> list[str]:
@@ -625,7 +567,7 @@ def unresolved_paths(root: Path, brief: str) -> list[str]:
 def make_library(stage: Path | None, root: Path, brief: str, extras: dict[str, str] | None = None) -> Path:
     """One seat's library for one call: the stage's files (none for an empty stage), the brief at
     _conference/brief.md, `extras` (rel under _conference/ -> text), an empty _conference/work/,
-    and the graph over it all, with work/ left out of the graph. A brief that names a _conference/
+    A brief that names a _conference/
     file the library does not hold is refused, naming the file: the seat would look for it and fail."""
     if root.exists() or root.is_symlink():
         # a stage run again (a resumed or retried stage) builds afresh; the earlier folder is kept beside it
@@ -647,8 +589,6 @@ def make_library(stage: Path | None, root: Path, brief: str, extras: dict[str, s
     if missing:
         raise ReviewError(f"the brief for {root.name} names {', '.join(missing)}, which its library does not hold; "
                           "nothing was called. Stage the file, or take its mention out of the brief", EXIT_FAILED)
-    (root / ".kgignore").write_text(f"{LIBRARY_CONF}/work/\n", encoding="utf-8")
-    build_graph(root)
     return root
 
 

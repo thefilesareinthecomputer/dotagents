@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for the agent-mail-check SessionStart hook (advisory: it never blocks).
-# Target: the repo's hooks/claude-code/agent-mail-check.sh, staged as a station holds it (tests/hook_stage.py), by default;
+# Target: the repo's hooks/agent-mail-check.sh, staged as a station holds it (tests/hook_stage.py), by default;
 # HOOK_UNDER_TEST points the run at a station copy. Run: bash tests/station-hooks/test-agent-mail-check.sh
 # Contract: no inbox or no mail is silent; mail gives one additionalContext notice listing up to three
 # untrusted subjects; HOW-TO-*.md files do not count; a missing jq, a missing preamble or a message file

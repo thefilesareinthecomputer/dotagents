@@ -1,0 +1,38 @@
+{
+ "name": "runner-fixture",
+ "corpus": "corpus",
+ "tool": {
+  "script": "tool.py"
+ },
+ "about": "A one-task battery for answer_run's own tests; its key was written by hand.",
+ "tasks": [
+  {
+   "id": "retry-delay",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Where is the wait before retrying a failed model call worked out?",
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "src/client.py"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "src/client.py",
+     "file": "src/client.py",
+     "line": 4,
+     "text": "def delay_for"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "delay_for"
+    ],
+    "grep": "def delay_for"
+   }
+  }
+ ]
+}

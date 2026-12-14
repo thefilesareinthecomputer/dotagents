@@ -521,9 +521,19 @@ WELL_KNOWN_ENDPOINTS = frozenset({"169.254.169.254", "fd00:ec2::254", "100.100.1
 # about the protocol, not about a network.
 WELL_KNOWN_BLOCKS = frozenset({"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
                                "127.0.0.0/8", "0.0.0.0/8", "224.0.0.0/4", "240.0.0.0/4", "fc00::/7",
-                               "fd7a:115c:a1e0::/48", "2000::/3", "fe80::/10"})
+                               "fd7a:115c:a1e0::/48", "2000::/3", "fe80::/10",
+                               # IPv6 blocks that carry an IPv4 address in their low 32 bits:
+                               # IPv4-compatible, IPv4-translated (RFC 2765), NAT64 (RFC 6052)
+                               "::/96", "::ffff:0:0:0/96", "64:ff9b::/96"})
 # Only `v` or the word `version` marks a version string; anything wider would let an address through.
 VERSION_BEFORE = re.compile(r"(?:\bv|\bversion\s?)$", re.I)
+# A requirements or constraints line pins a four-part version (a cuda wheel pinned with `==` and four
+# numbers): a package name (with extras) at the line's start, then a PEP 440 comparison with no space,
+# then the dotted quad, then the line's end, an environment marker (`;`) or a comment. A shell test
+# (`[[ $IP == <address> ]]`) or a comparison in code has no package name at the line's start, so it
+# stays an address.
+REQUIREMENT_PIN = re.compile(r"^\s*[A-Za-z0-9][\w.-]*(?:\[[^\]\n]*\])?\s*(?:===?|~=|>=|<=|!=)$")
+PIN_AFTER = re.compile(r"\s*(?:[;#,]|$)")
 GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
 CIDR_AFTER = re.compile(r"/(\d{1,3})(?!\d)")
 # RFC 7042's documentation block for MAC addresses.
@@ -590,6 +600,10 @@ def _address_allowed(value: str, text: str, start: int, end: int) -> bool:
     or a well-known block named as a network. A full link-local IPv6 address is kept: its
     interface id is often built from the MAC."""
     if VERSION_BEFORE.search(text[max(0, start - 9):start]):
+        return True
+    line_start = text.rfind("\n", 0, start) + 1
+    if ("." in value and ":" not in value and REQUIREMENT_PIN.match(text[line_start:start])
+            and PIN_AFTER.match(text, end)):
         return True
     addr = as_address(value)
     if addr is None:

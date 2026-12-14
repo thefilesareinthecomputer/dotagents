@@ -53,8 +53,8 @@ def run_one(hook: Path, row: dict, timeout: float, env: dict) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Replay real shell commands through a PreToolUse hook.",
-        epilog="example:\n  hook_replay.py /tmp/new/hooks/deny-bash-file-writes.sh ~/.local/state/agent-hooks/corpus/"
-               "shell-commands.jsonl --compare /tmp/old/hooks/deny-bash-file-writes.sh\n\n"
+        epilog="example:\n  hook_replay.py /tmp/new/hooks/shell_write_guard.py ~/.local/state/agent-hooks/corpus/"
+               "shell-commands.jsonl --compare /tmp/old/hooks/shell_write_guard.py\n\n"
                "exit codes: 0 every expected verdict matches, 1 one does not, 2 input error",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("hook", type=Path, help="the hook script, with its helpers beside it")

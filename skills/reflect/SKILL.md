@@ -44,7 +44,7 @@ required:
    whole value is sparing the user one "no" is not a memory. The user ruling
    on something sessions rarely touch (a dead repo, a one-off cleanup, a
    station's leftovers) fails here even when tests 1, 3 and 4 pass.
-3. **Is it durable?** True next month. Work in flight belongs in `todo.md`.
+3. **Is it durable?** True next month. Work in flight belongs in `handoff.md`.
 4. **Is it non-derivable?** Not recoverable from code, tests, git history,
    `AGENTS.md`, `README.md`, a skill body or the session record - those already
    load, or are one grep away when the subject comes up.

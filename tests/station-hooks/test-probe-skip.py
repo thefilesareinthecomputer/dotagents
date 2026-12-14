@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A test probe session (CLAUDE_HOOKS_PROBE=1, set by skill-authoring's trigger_eval.py) has no person
+"""A test probe session (CLAUDE_HOOKS_PROBE=1, set by skill-design's trigger_eval.py) has no person
 reading it: the session-start and prompt notice hooks print nothing and touch no state, so a probe can
 neither skew the measurement with injected text nor use up a notice meant for the user's real session.
 Guards are not in this list: they run in every session, probes included.

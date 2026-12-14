@@ -1,6 +1,6 @@
 ---
 name: advisories
-description: Security record per catalogued tool. GENERATED from advisories.tsv by scripts/ledger.py render-advisories - do not hand-edit.
+description: Security record per cataloged tool. GENERATED from advisories.tsv by scripts/ledger.py render-advisories - do not hand-edit.
 updated: 2026-12-09
 ---
 

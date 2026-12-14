@@ -38,7 +38,7 @@ the watchdog lead the pipeline's group, so its stop would reach `tee` too.
 
 Exit status: the child's own status; 124 when the time limit stopped it; 143
 when the parent went away or a signal stopped it. Each copy of this file in the
-repo is byte-identical to skills/skill-authoring/scripts/procguard.py, and a
+repo is byte-identical to skills/skill-design/scripts/procguard.py, and a
 test enforces that.
 """
 from __future__ import annotations

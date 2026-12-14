@@ -2,7 +2,7 @@
 
 The rules every piece of agent tooling in this repo follows, whatever its kind: a skill's scripts, a command-line program, a hook. Each kind's own standard adds what is particular to it and links here for the rest:
 
-- skills: `skills/skill-authoring/SKILL.md`
+- skills: `skills/skill-design/SKILL.md`
 - command-line programs and scripts with flags: `skills/cli-design/references/standard.md`
 - hooks: `skills/hook-design/references/standard.md`
 
@@ -20,6 +20,8 @@ A rule is cited by its id, such as `T3.2`. Where a kind's standard says more on 
 8. Processes and time
 9. Tests
 10. Untrusted input
+11. Purpose and radius
+12. A person can run it
 
 ## T1. Never fail open, never fail silently
 
@@ -69,9 +71,9 @@ Tooling never steers a model, or a person, into a loop with no defined end. Agen
 
 ## T6. Lay of the land first
 
-1. Before changing a piece of tooling, query the code graph (`code-kg` for code, `kg` across code and docs) for what imports it, what it imports, and its neighbors: the other tools that read the same input, sit on the same path, or share its helpers. Helpers loaded dynamically may be missing from the graph; check the loader too.
+1. Before changing a piece of tooling, find what imports it, what it imports, and its neighbors: the other tools that read the same input, sit on the same path, or share its helpers. A search for its name over the repo finds them (`grep -rn`); a code graph such as `kg`, where one is installed, answers the same questions faster. Helpers loaded dynamically are found by their loader, so check it too.
 2. Read the neighbors' contracts and messages before writing new ones, so a new rule neither duplicates nor contradicts an existing one (T4.4).
-3. A subagent briefed to change or review tooling gets the graph results in its brief when it cannot query the graph itself.
+3. A subagent briefed to change or review tooling gets those results in its brief when it cannot search the repo itself.
 
 ## T7. Every machine
 
@@ -79,17 +81,17 @@ Tooling never steers a model, or a person, into a loop with no defined end. Agen
 2. Python is the standard library and runs on 3.9 (stock macOS) through current; bash scripts run on bash 3.2. `from __future__ import annotations` for `X | None` annotations.
 3. A missing or broken dependency is found at run time and named, with what to install.
 4. Personal and station facts live in gitignored manifests or are asked live; nothing committed names a person, account, host or address. A version number is not a secret and may be stated.
-5. Cross-OS rules: `skills/skill-authoring/references/cross-os.md`.
+5. Cross-OS rules: `skills/skill-design/references/cross-os.md`.
 
 ## T8. Processes and time
 
 1. Every child process and network call has a time limit.
-2. Anything that starts a process follows `skills/skill-authoring/references/process-lifecycle.md`: it spawns through `procguard.py`, and the whole process group stops on every exit path.
+2. Anything that starts a process follows `skills/skill-design/references/process-lifecycle.md`: it spawns through `procguard.py`, and the whole process group stops on every exit path.
 3. A tool that runs on every call of an agent (a hook, a wrapper) states its time budget and is measured against it.
 
 ## T9. Tests
 
-1. Suites are designed, not accumulated: seconds, under a minute when large; shared fixtures; logic in-process before subprocess runs; no sleeps. The full rules: the user-level `tests.md` rule, seeded from `specs/claude-code/rules/tests.md`. The known causes of a slow suite, each with its fix: `skills/skill-authoring/references/test-speed.md`.
+1. Suites are designed, not accumulated: seconds, under a minute when large; shared fixtures; logic in-process before subprocess runs; no sleeps. The full rules: the user-level `tests.md` rule, seeded from `specs/claude-code/rules/tests.md`. The known causes of a slow suite, each with its fix: `skills/skill-design/references/test-speed.md`.
 2. Every check has a test that shows it failing on bad input, and every refusal has a test that shows its remedy passing (T3.2).
 3. A suite leaves the machine as it found it: no temp folders, processes or state left behind.
 4. Tests run on both Python 3.9 and current.
@@ -100,3 +102,13 @@ Tooling never steers a model, or a person, into a loop with no defined end. Agen
 2. Payload text never passes through a shell string operation (`${var//...}`), which is quadratic in its size.
 3. A refusal message that echoes input strips control and format characters first.
 4. Text the system reports about other programs (process names, executable paths, window titles, launch labels) is untrusted input too, since any program can choose its own: it is printed only with control and format characters replaced, and it never goes inside a quoted command template unless it matches a strict character allowlist.
+
+## T11. Purpose and radius
+
+1. Every hook, script and skill states, at the top of its file, its purpose (what it is for, in one line) and its radius (what it acts on, where it runs, and what it can stop or change), as a `Purpose:` line and a `Radius:` line. A reader knows what a tool may do before reading its code.
+2. The radius names the trigger (the event and tools for a hook, the command for a script, the situations for a skill), the files or state it reads and writes, and whether it can refuse, ask, advise or only report.
+3. A change that widens or narrows what a tool acts on updates its radius line in the same change. The hooks' lines are checked by `tests/station-hooks/test-purpose-radius.py`; scripts and skills take the lines as each is next changed.
+
+## T12. A person can run it
+
+1. Every skill script has a command line a person can run against the same folders and files the agent does, with the same flags and the same output: `--help` says how, and the skill's text shows the command. Nothing a script does is reachable only through an agent.

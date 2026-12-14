@@ -25,7 +25,7 @@ SKILL = SKILL_DIR / "SKILL.md"
 REFERENCES = SKILL_DIR / "references"
 TRIGGERS = SKILL_DIR / "evals" / "triggers.json"
 EVALS = SKILL_DIR / "evals" / "evals.json"
-CHECKER = REPO / "skills" / "skill-authoring" / "scripts" / "check_descriptions.py"
+CHECKER = REPO / "skills" / "skill-design" / "scripts" / "check_descriptions.py"
 
 DESCRIPTION_MAX = 800
 BODY_MAX = 200
@@ -141,7 +141,7 @@ class DescriptionAndBody(unittest.TestCase):
         self.assertGreater(len(text), 0)
         self.assertLessEqual(len(text), DESCRIPTION_MAX, f"description is {len(text)} characters")
 
-    @unittest.skipUnless(CHECKER.is_file(), "skill-authoring's check_descriptions.py is not in this checkout")
+    @unittest.skipUnless(CHECKER.is_file(), "skill-design's check_descriptions.py is not in this checkout")
     def test_check_descriptions_passes(self) -> None:
         result = subprocess.run(
             [sys.executable, "-B", str(CHECKER), str(SKILL)],

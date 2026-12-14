@@ -33,6 +33,9 @@ Keep agent conclusions out of the verbatim record.
 ## Driving agent's interpretation
 
 Label every item as an agent-authored interpretation. They are not user statements.
+A constraint, non-goal or out-of-scope line limits what every seat may propose, so
+it quotes the user's words from the verbatim section above in double quotes, or
+says `none`; `run` and `bundle` refuse one that does not.
 
 - **Intended outcome:** <What the agent understands the user wants to achieve.>
 - **Reason this work matters:** <Why the user cares and what is at stake.>

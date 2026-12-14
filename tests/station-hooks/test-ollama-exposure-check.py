@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the ollama_exposure_check.py SessionStart hook and its --report mode.
-Target: the repo's hooks/claude-code/ollama_exposure_check.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the
+Target: the repo's hooks/ollama_exposure_check.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the
 run at a station copy such as ~/.claude/hooks/ollama_exposure_check.py.
 Run: python3 tests/station-hooks/test-ollama-exposure-check.py
 

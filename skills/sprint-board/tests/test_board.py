@@ -69,12 +69,12 @@ Confirm scheduled reports are produced and delivered on time.
 **KEY ACTIVITIES**:
 - [ ] Inventory scheduled reports
 - [ ] Review delivery failures
-- [ ] Define retry behaviour
+- [ ] Define retry behavior
 
 **ACCEPTANCE CRITERIA**:
 - [ ] Every scheduled report is inventoried (STORY-NNNN03)
-- [ ] Delivery failures are categorised (STORY-NNNN03, STORY-NNNN04)
-- [ ] Retry behaviour is documented (STORY-NNNN04)
+- [ ] Delivery failures are categorized (STORY-NNNN03, STORY-NNNN04)
+- [ ] Retry behavior is documented (STORY-NNNN04)
 - [ ] Owner is recorded (STORY-NNNN03)
 
 **PRIMARY OWNER**: Platform Engineer
@@ -443,23 +443,23 @@ class TestTraceability(unittest.TestCase):
 
     def test_criterion_without_a_story_reference_is_an_error(self):
         text = CLEAN_BOARD.replace(
-            "- [ ] Retry behaviour is documented (STORY-NNNN04)",
-            "- [ ] Retry behaviour is documented")
+            "- [ ] Retry behavior is documented (STORY-NNNN04)",
+            "- [ ] Retry behavior is documented")
         self.assertIn("criterion-untraced", lint_errors(text))
 
     def test_criterion_pointing_outside_the_feature_is_an_error(self):
         text = CLEAN_BOARD.replace(
-            "- [ ] Retry behaviour is documented (STORY-NNNN04)",
-            "- [ ] Retry behaviour is documented (STORY-999999)")
+            "- [ ] Retry behavior is documented (STORY-NNNN04)",
+            "- [ ] Retry behavior is documented (STORY-999999)")
         self.assertIn("criterion-misrouted", lint_errors(text))
 
     def test_story_no_criterion_names_is_flagged(self):
         text = CLEAN_BOARD.replace(
-            "- [ ] Retry behaviour is documented (STORY-NNNN04)",
-            "- [ ] Retry behaviour is documented (STORY-NNNN03)")
+            "- [ ] Retry behavior is documented (STORY-NNNN04)",
+            "- [ ] Retry behavior is documented (STORY-NNNN03)")
         text = text.replace(
-            "- [ ] Delivery failures are categorised (STORY-NNNN03, STORY-NNNN04)",
-            "- [ ] Delivery failures are categorised (STORY-NNNN03)")
+            "- [ ] Delivery failures are categorized (STORY-NNNN03, STORY-NNNN04)",
+            "- [ ] Delivery failures are categorized (STORY-NNNN03)")
         self.assertIn("story-uncovered", lint_text(text))
 
     def test_multiple_references_on_one_criterion_resolve(self):
@@ -469,7 +469,7 @@ class TestTraceability(unittest.TestCase):
     def test_reference_does_not_count_against_the_line_budget(self):
         long_condition = "x" * 118
         text = CLEAN_BOARD.replace(
-            "- [ ] Retry behaviour is documented (STORY-NNNN04)",
+            "- [ ] Retry behavior is documented (STORY-NNNN04)",
             f"- [ ] {long_condition} (STORY-NNNN04)")
         self.assertNotIn("long-checkbox", lint_text(text))
 
@@ -580,17 +580,17 @@ class TestCrypticWriting(unittest.TestCase):
 
     def test_original_request_is_left_alone(self):
         # The requester's own words are preserved verbatim, so they are not the
-        # board's prose to correct. Asserted against the same sentence unlabelled,
+        # board's prose to correct. Asserted against the same sentence unlabeled,
         # which must fire - otherwise this passes because nothing was inserted.
         sentence = ("Give us the numbers, so a difference is a finding rather "
                     "than an assumption")
-        unlabelled = CLEAN_BOARD.replace(
+        unlabeled = CLEAN_BOARD.replace(
             "**DESCRIPTION**\n````\n", f"**DESCRIPTION**\n````\n{sentence}\n\n", 1)
-        self.assertIn("trailing-rationale", lint_text(unlabelled))
-        labelled = CLEAN_BOARD.replace(
+        self.assertIn("trailing-rationale", lint_text(unlabeled))
+        labeled = CLEAN_BOARD.replace(
             "**DESCRIPTION**\n````\n",
             f"**DESCRIPTION**\n````\n**ORIGINAL REQUEST**: \n{sentence}\n\n", 1)
-        self.assertNotIn("trailing-rationale", lint_text(labelled))
+        self.assertNotIn("trailing-rationale", lint_text(labeled))
 
 
 class TestNamedPeople(unittest.TestCase):
@@ -733,7 +733,7 @@ class TestCloseoutShape(unittest.TestCase):
     def test_two_criteria_lists_in_different_forms_are_flagged(self):
         text = CLEAN_BOARD.replace(
             "**PURPOSE**:\n",
-            "**Acceptance criteria**:\n- Reports are inventoried\n- Failures are categorised\n\n"
+            "**Acceptance criteria**:\n- Reports are inventoried\n- Failures are categorized\n\n"
             "**PURPOSE**:\n", 1)
         self.assertIn("criteria-dual-form", lint_text(text))
 
@@ -747,8 +747,8 @@ class TestCloseoutShape(unittest.TestCase):
         text = CLEAN_BOARD.replace(
             "**ACCEPTANCE CRITERIA**:\n"
             "- [ ] Every scheduled report is inventoried (STORY-NNNN03)\n"
-            "- [ ] Delivery failures are categorised (STORY-NNNN03, STORY-NNNN04)\n"
-            "- [ ] Retry behaviour is documented (STORY-NNNN04)\n"
+            "- [ ] Delivery failures are categorized (STORY-NNNN03, STORY-NNNN04)\n"
+            "- [ ] Retry behavior is documented (STORY-NNNN04)\n"
             "- [ ] Owner is recorded (STORY-NNNN03)\n\n", "")
         self.assertIn("feature-no-criteria", lint_text(text))
 
@@ -982,7 +982,7 @@ class TestBoardState(unittest.TestCase):
             with self.assertRaises(board_state.StateError, msg=repr((state, by))):
                 board_state.set_state(WORKED, "STORY-NNNN03", state, by, T1)
 
-    # Built at runtime: every separator str.splitlines() honours besides LF and CR.
+    # Built at runtime: every separator str.splitlines() honors besides LF and CR.
     # Literal invisible characters never appear in this file.
     SEPARATORS = [chr(c) for c in (0x2028, 0x2029, 0x85, 0x0B, 0x0C, 0x1C, 0x1D, 0x1E)]
 

@@ -124,8 +124,11 @@ when the list is missing.
 sanitize.py gate --staged | --refs [--remote R] | --range A..B | --message FILE | [--tier publish] --files PATH... [--json]
 ```
 
-`gate` is the commit and push check behind the station's git hooks (files in `hooks/`,
-installed with `sh hooks/install-git-hooks.sh`). It reports on added lines only: every detector
+`gate` is the push check behind the station's git hooks: `git-hooks/` in this skill, copied
+into git's global folder (`~/.config/git/hooks`) by `sh git-hooks/install-git-hooks.sh`, which
+points the global `core.hooksPath` there; `--check` names any difference. `pre-push` runs the
+gate over the pushed range and refuses the push when it cannot run; every other git event passes
+through to the repo's own hook. It reports on added lines only: every detector
 runs over each touched file's full post-image, and a finding counts when it touches an
 added line. A range (and a pre-push ref list) is scanned commit by commit, reading each
 commit's diff and message, so a secret added and then removed still counts.

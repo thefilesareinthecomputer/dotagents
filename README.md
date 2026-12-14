@@ -49,12 +49,14 @@ An agent runs most of these for you, and each one also runs by hand from the rep
 | Link skills, subagents and commands into `~/.claude` | `bash sync-skills.sh --dry-run`, then `bash sync-skills.sh` | safe to re-run; see [Install](#install) |
 | Run every test suite | `python3 tests/run_all.py --failures-only` | exit 0 when no suite failed, 1 when one did, 2 when `--only` matched no suite; the path of the full log is printed at the end |
 | Run one suite | `python3 tests/run_all.py --only <name>` | `--list` prints each suite and its command |
-| See what seeding the Claude Code hooks would change | `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py plan --harness claude-code` | a diff of the files and the wiring; nothing is written |
-| Seed the hooks | `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py apply --harness claude-code` | seeds nothing, and says why, when a hook fails the check in the next row |
+| See what syncing the Claude Code hooks would change | `bash sync-hooks.sh --check` | one line per difference in `~/.claude/hooks` or the `settings.json` wiring; exit 1 when there is one; nothing is written |
+| Sync the hooks | `bash sync-hooks.sh` | copies `hooks/` to `~/.claude/hooks`, removes hooks it installed that are gone, writes the wiring from `hooks/manifest.json` |
 | Check every hook against the hook standard | `python3 skills/hook-design/scripts/check_hooks.py check` | one line per hook, `PASS`, `PENDING` or `FAIL`; exit 1 when one fails |
 | Audit a repo against the house standard | `python3 skills/repo/scripts/repo.py audit <path>` | one line per rule; it changes nothing |
-| Search the code and docs graphs | `python3 skills/kg/scripts/kg.py search "<question>"` | one line per hit, each with an id that `kg.py read '<id>'` opens |
-| Check every skill description | `python3 skills/skill-authoring/scripts/check_descriptions.py` | exit 1 when a description is over the length cap or will not parse |
+| Find where something lives in code or notes | `python3 skills/kg/scripts/kg.py find '<name>'` (or `search <words>`) | every hit under its function or heading, with the total |
+| Check every skill description | `python3 skills/skill-design/scripts/check_descriptions.py` | exit 1 when a description is over the length cap or will not parse |
+| Cut a release (upstream only) | `python3 .github/scripts/version.py release patch` (or `minor`, `major`) | sets `VERSION` and names the changelog's `## Unreleased` section after it; the steps are in [CONTRIBUTING](CONTRIBUTING.md) |
+| Record a version's numbers | `python3 .github/scripts/measure.py --suite` | a markdown table of script, test and skill-body lines at `HEAD`, then the full suite's serial time; exit 1 when the suite failed |
 
 Each skill's own commands are in its `SKILL.md`; the skills are listed under [What's inside](#whats-inside).
 
@@ -82,7 +84,7 @@ Two optional skill fields keep the original behavior in Claude Code and Copilot:
 Other harnesses ignore those fields and load the skill as usual.
 
 [`specs/`](specs/) has one station spec per harness. Each lists the config, plugins, CLI tools, hooks and permission rules that harness needs, including its privacy and remote-control switches.
-`seed.py plan --harness all` in the `agent-cc-configs-sync` skill checks a machine against them.
+`seed.py plan --harness all` in the `claude-code-configs-sync` skill checks a machine against them.
 [`specs/HARNESS-PROFILES.md`](specs/HARNESS-PROFILES.md) compares the harnesses with dated evidence.
 
 Because every harness reads the same tree, sessions in different harnesses running side by side share one skill set and the same working rules in [`AGENTS.md`](AGENTS.md).
@@ -102,10 +104,8 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 | Skill | What it does |
 |---|---|
 | `hi` | Session-start orientation: reads the living docs, memory and git state, then names the next action. Read-only. |
-| `focus` | `/focus` for a session that drifted: the `supervisor` re-derives the user's requests from the record. |
 | `cmon` | Restates the last verbose reply in as few words as possible, then holds that register. |
 | `fast` | Re-reads the global rules and the session's instructions, then finishes the work heads-down at full speed with no shortcuts, speaking only for blockers. Fires on `/fast` or when the user urges speed; the `worker` subagent preloads it. |
-| `lessons` | `/lessons` after a session went badly: a cold reader names what the agent and the user's steering each got wrong, proposes fixes on both sides, and on the user's yes records the lesson in AGENTS.md. |
 | `notes` | End-of-session docs sweep that also corrects any repo text the session made false. |
 | `reflect` | End-of-session memory reconciliation, applied only after the user approves it. |
 | `wrap-up` | Closes a session: file review, docs and handoff, commit and push, then memory. |
@@ -116,23 +116,18 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 
 | Skill | What it does |
 |---|---|
-| `meta-loop` | Plan, fan out to parallel workers, verify each result, synthesize, with an `advisor` consulted off the hot path. |
+| `spec` | Writes a spec before code: an interview one question at a time, the user's words verbatim, requirements that each quote them, and a plan of slices each with an acceptance command and a real-target flag, checked by `spec_check.py` and approved once. |
+| `build` | Builds a plan in slices, each one behavior, through `slices.py`: each slice opens with a command that fails, and closes when its work is committed, that command and every earlier slice's pass and a fresh `build-reviewer` passes the slice; later slices may be adjusted as each one closes, and a significant slice may be pushed to `develop`; the build ends when the repo's full test suite passes once at HEAD and a `build-reviewer-final` review of all slices passes. |
 | `agent-team` | `/agent-team lead` runs live sessions in other repos by direct message: seats own their boards and commits, the lead checks each delivery with `packet_check.py` and a scratch clone, and the user approves every push in the seat. |
 | `deep-research` | Multi-angle web research with parallel researchers, cross-validated and cited. |
-| `task` | `/task <harness>` hands one bounded task to Codex, Cursor or Antigravity in an isolated worktree; `/task tryout` benchmarks a candidate harness. |
 | `agent-review` | One outside model reviews a user-approved file set in a single headless call with no tools. |
 | `agent-conference` | Panel review for high-stakes questions: several harnesses answer, rank each other blind, and a chair synthesizes. |
-| `local-model-task` | Hands one bounded text or search task to a local Ollama model on loopback. |
-| `support-local` | A Haiku worker drives the local models over a named corpus and returns one JSON answer whose quotes the script checks. |
 
 **Knowledge, vaults and planning**
 
 | Skill | What it does |
 |---|---|
-| `kg` | One front door over `code-kg` and `markdown-kg`: one search over a repo's code and docs with lane-labeled, fused hits and their scope, a file outline, one file's links and backlinks across both engines, and any hit opened by id. |
-| `markdown-kg` | Offline section-level knowledge graph over any markdown corpus. |
-| `code-kg` | Offline symbol-level knowledge graph over a codebase and its infra: imports, calls and references across code, shell, Dockerfiles, compose, CI workflows, package scripts and Terraform, one environment-variable node across them, liveness, subsystems, coupling hotspots, a file inventory by folder, and diffs against a checkpoint. |
-| `obsidian` | Obsidian markdown standard plus a per-vault authoring workflow. |
+| `kg` | Finds things in a repo's code and notes and checks its links, offline and stdlib-only, from one `.kg/` at the repo root: `find` (every hit under its function or heading, with the total), `search`, `outline`, `open` and `links`. |
 | `project-knowledge-vault` | Seeds, finds and lints a flat project vault (in a repo's `kb/`, or a workspace vault with its deliverables folder): the contract, a scaffolder, a linter, the BRD, solution design, ADR and knowledge-base entry templates, and `references/vault-in-a-repo.md`, how the skills that write `kb/` notes and a multi-project workspace use the vault. |
 | `gather-learnings` | Sweeps a vault's dated notes and the running session into its learnings file, and keeps its question register current. |
 | `compact-notes` | Rewrites one meeting-note section into a fixed summary format, with a backup and a verify. |
@@ -158,9 +153,11 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 |---|---|
 | `sanitize` | Deterministic scrubbing engine, and the commit and push gate behind the global git hooks. |
 | `my-security-review-checklist` | Pre-merge security gate for agent tooling, including checks for hidden Unicode. |
+| `refcopy` | `/refcopy` owns the reference clones in `~/dev-reference`: disarms each so nothing in it runs, brings in new repos and updates (ClamAV-scanned, swapped in only when clean), files every clone under a kind in its table, and audits their dependencies. It copies nothing out; a project reads the clones in place or copies them with its own tool. |
 | `scan` | `/scan <path>` updates ClamAV's signatures if needed, scans a file or folder, and checks apps, installers and programs with Gatekeeper, the signer, the quarantine tag and a SHA-256; `--sweep` lists what in a folder was made on the Mac rather than downloaded. Report-only. |
-| `skill-authoring` | House profile for authoring and auditing skills, subagents, commands and hooks. |
-| `agent-cc-configs-sync` | Seeds or reconciles a machine's harness configs and hooks against `specs/`. |
+| `hook-design` | Builds, changes and audits agent hooks against the hook standard, with a checker that runs each hook's contract fixtures. |
+| `skill-design` | House profile for authoring and auditing skills, subagents, commands and hooks. |
+| `claude-code-configs-sync` | Seeds or reconciles a machine's harness configs and hooks against `specs/`. |
 | `update` | `/update [plugins\|global\|system\|repos]` inspects pending updates read-only: what each incoming version changes, its new setting defaults against the station seed, and a cutover plan with rollback. The `plugins` scope is built. |
 | `agent-mail` | File-based messages between agents working separate repos on the same machine. |
 | `nuke` | `nuke` stops every AI process on the machine at once, with `list`, `only`, `except`, `verify`, `--freeze` and `doctor`; it kills anything spawned or connecting out during shutdown and reports writes and persistence changes. It is a standalone command installed as a real copy, with a shell fallback when Python is broken and an independent check after each stop. `/nuke` runs it from a session and keeps that session up. |
@@ -170,14 +167,12 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 
 | Subagent | What it does |
 |---|---|
-| `advisor` | Consulted by `meta-loop` on strategy, decomposition, risk and proportion. |
-| `ai-engineer` | Fresh-context builder for delegated AI and agent work. |
-| `curator` | Owns how reader-facing work reads and looks; edits in place with `ai-slop-magic-eraser`. |
+| `advisor` | Consulted with `/advisor` on strategy, decomposition, risk and proportion. |
+| `build-reviewer` | Reviews one `build` slice into a JSON review that `slices.py close` accepts only from it (sonnet). |
+| `build-reviewer-final` | Reviews a whole `build` into a JSON review that `slices.py final` accepts only from it (opus). |
 | `my-security-reviewer` | Applies the security checklist to a diff before it ships. |
 | `reader` | Read-only fan-out worker: answers one bounded question with findings. |
 | `researcher` | Source-cited researcher for one angle; the `deep-research` worker. |
-| `supervisor` | Spawned only by `focus`; flags drift and landmines with a root-cause section. |
-| `support-local` | The `support-local` worker, pinned to a Haiku model; cannot spawn agents. |
 | `worker` | Fan-out worker that changes the tree and returns evidence of what it changed. |
 
 ### Commands (`commands/*.md`)
@@ -190,22 +185,9 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 | `/my-security-review` | The agent-tooling security review, with `my-security-reviewer` for depth. |
 | `/reflect` | Memory reconciliation: propose, wait for approval, apply. |
 | `/wrap-up` | Closes the session: review, inbox and notes, commit and push, then reflect. |
-| `/spec` `/plan` `/build` `/test` `/review` `/ship` `/code-simplify` | The house procedure for each stage, self-contained. |
 
-The seven stage commands defer to their counterparts in Addy Osmani's [`agent-skills`](https://github.com/addyosmani/agent-skills) plugin when it is installed, and work without it.
+The development stages are skills: `/spec` writes the spec and its slice plan, `/build` builds it slice by slice with its tests and reviews, and `repo` holds the release standard. They adapt parts of Addy Osmani's [`agent-skills`](https://github.com/addyosmani/agent-skills) (MIT).
 Upstream skills come from installed plugins, never from this tree; [`SPEC-CLAUDE-CODE.md`](specs/claude-code/SPEC-CLAUDE-CODE.md) section 3 lists them.
-
-## In practice
-
-[`meta-loop`](skills/meta-loop/SKILL.md) runs long sessions as an orchestration loop.
-Explore subagents search in parallel and return only their findings.
-The orchestrator curates them into a synthesis, sends it to the [`advisor`](agents/advisor.md) for review, then delegates the writing and editing to a second wave of subagents.
-Each result is checked against acceptance criteria and evidence rather than the worker's own summary.
-
-![The meta-loop: explore subagents return findings to an Opus orchestrator, which sends a curated synthesis to the Fable advisor and gets review and feedback back, then delegates writing and editing to further subagents.](images/diagram-meta-loop.png)
-
-No single agent fills its context window, so several short threads cost less in total than one long thread that maxes out and compacts.
-Each call names its model tier rather than inheriting one.
 
 The status line shows the model, folder, branch, reasoning effort, context, session cost and rate-limit use on every prompt.
 Both scripts and what each field means are in [`specs/claude-code/`](specs/claude-code/SPEC-CLAUDE-CODE.md), section 9.
@@ -217,7 +199,7 @@ Both scripts and what each field means are in [`specs/claude-code/`](specs/claud
 **Every skill here fixes something the model gets wrong on its own.**
 `frontend-aesthetics` exists because default UI taste is bad.
 There is no generalized backend skill, because there is no generalized backend mistake to correct, and a skill that only repeats what the model already knows never fires anyway.
-Retired skills wait in `skills-archive/` until their stack is in play again.
+Retired skills wait in `skills-archive/` in the upstream repo until their stack is in play again.
 
 **Prose does not stop an agent from doing anything.**
 Tell a subagent it is read-only and hand it `Bash`, and it will edit your files.
@@ -232,15 +214,16 @@ Judgment stays in the prose.
 ```
 ~/.agents/
   skills/          one folder per skill, each with a SKILL.md and its own scripts and tests
-  skills-archive/  retired skills; not synced, restored with git mv
+  skills-archive/  retired skills; not synced, restored with git mv (upstream only, not in the public copy)
   lib/             python modules more than one skill imports (`ships: repo-lib`)
   agents/          one .md per subagent
   commands/        one .md per slash command
-  hooks/           hooks for every harness, shared helpers, manifest (no entries yet), and the global git hooks (the sanitize gate at commit and push)
-  hooks/claude-code/  hooks bound to Claude Code, with their manifest
+  hooks/           Claude Code's hooks, their helpers and manifest, a flat mirror of ~/.claude/hooks
+  hooks-archive/   retired hooks and why each went (upstream only, not in the public copy)
   specs/           one folder per harness: station spec and seed files
   tests/           station hook suites, repo-wide checks, run_all.py (runs every suite)
   sync-skills.sh   links skills, agents and commands into ~/.claude
+  sync-hooks.sh    copies hooks/ into ~/.claude/hooks and writes their wiring
   AGENTS.md        the rules every agent works under
 ```
 
