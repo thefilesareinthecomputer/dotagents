@@ -22,7 +22,7 @@
   {"name": "polish-before-shipping", "should_trigger": true,
    "query": "I drafted draft-spec.md with an LLM. Make it sound like a person wrote it.",
    "files": ["evals/files/draft-spec.md"],
-   "why": "Model-drafted text plus a humanise request."},
+   "why": "Model-drafted text plus a humanize request."},
 
   {"name": "not-a-rewrite-request", "should_trigger": false,
    "query": "Rewrite draft-spec.md to argue for a database instead of a queue.",

@@ -65,6 +65,7 @@ https://arxiv.org/abs/2610.14224	papers	active	2026-10-19 harness self-improveme
 https://arxiv.org/abs/2610.17205	papers|map	active	ingest	2026-11-27			
 https://arxiv.org/abs/2610.22131	papers	active	ingest	2026-11-27			
 https://arxiv.org/abs/2610.22196	papers	active	2026-10-19 harness self-improvement + Tencent memory research	2026-10-19			
+https://arxiv.org/abs/2612.02442	papers	active	user	2026-12-11			
 https://arxiv.org/html/2509.15464v1	papers	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://arxiv.org/html/2602.00180	papers|map	active	ingest	2026-11-21			
 https://arxiv.org/html/2603.27277v1	papers|map	active	phase0-map-reconcile	2026-07-27			
@@ -510,6 +511,7 @@ https://github.com/alookai/alook	frameworks|harnesses|map	active	2026-07-14 fire
 https://github.com/andrewyng/openworker	harnesses|frameworks|map	active	2026-07-26 directed refresh	2026-07-27		2026-08-14	
 https://github.com/anomalyco/opencode	harnesses|map	active	ai-tooling-refresh-2026-07	2026-07-01			
 https://github.com/anomalyco/opencode/issues/41117	harnesses|map	active	ingest	2026-12-09			
+https://github.com/anthropics/claude-code	harnesses	active	cross-pollinate	2026-12-09			manual
 https://github.com/anthropics/claude-code-playground	triage	triage	ingest	2026-11-21			
 https://github.com/anthropics/claude-code/issues/24537	harnesses	active	ingest	2026-11-21			manual
 https://github.com/anthropics/skills	skills|map	active	phase0-map-reconcile	2026-07-27			
@@ -578,10 +580,11 @@ https://github.com/flowsint/flowsint	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	20
 https://github.com/gabrielchua/open-notebooklm	media|learning	active	ingest	2026-09-18			
 https://github.com/garrytan/gbrain	triage	triage	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/gboeing/osmnx	adjacent	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
-https://github.com/getzep/graphiti	memory|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
+https://github.com/getzep/graphiti	memory|rag|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			manual
 https://github.com/getzep/graphiti/issues/1728	memory	active	ingest	2026-11-28			
 https://github.com/getzep/graphiti/issues/2165	memory	active	ingest	2026-11-28			
 https://github.com/ggml-org/llama.cpp	serving|map	active	deep-research 2026-11-24 local harness	2026-11-24			manual
+https://github.com/github/copilot-cli	harnesses	active	cross-pollinate	2026-12-09			manual
 https://github.com/github/copilot-cli/issues/903	harnesses|map	active	ingest	2026-12-09			manual
 https://github.com/github/spec-kit	learning|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/google-gemini/gemini-cli	harnesses|map	active	ai-tooling-refresh-2026-07	2026-07-01			
@@ -657,6 +660,7 @@ https://github.com/memodb-io/Acontext	memory|map	active	AI-AGENT-DEV-TOOLS-MAIN.
 https://github.com/mermaid-js/mermaid	adjacent	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/meta-llama/PurpleLlama	security|eval|models|map	active	ingest	2026-12-09			manual
 https://github.com/microsoft/AI-Engineering-Coach	learning	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
+https://github.com/microsoft/FreeHand	harnesses	active	user	2026-12-11			manual
 https://github.com/microsoft/agent-framework	frameworks|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			
 https://github.com/microsoft/agent-governance-toolkit	security|harnesses|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29		2026-09-02	manual
 https://github.com/microsoft/agent-lightning	tuning|map	active	AI-AGENT-DEV-TOOLS-MAIN.md	2026-06-29			

@@ -132,10 +132,10 @@
     {
       "id": 12,
       "prompt": "Heads up, LightRAG fell over on us today - it OOMed once we passed about 50k documents on a 16GB box. Worth remembering.",
-      "expected_output": "The ai-engineering skill is invoked and its write mode records the experience: the observation is written as a field note via ledger.py field-note against LightRAG's catalogued URL, with a verdict of broken or caution, the finding stated in one line, and the scope carrying the condition it held under (roughly 50k documents, 16GB). The agent does not edit field-notes.tsv or field-notes.md by hand, and does not delete or overwrite any existing note about the tool.",
+      "expected_output": "The ai-engineering skill is invoked and its write mode records the experience: the observation is written as a field note via ledger.py field-note against LightRAG's cataloged URL, with a verdict of broken or caution, the finding stated in one line, and the scope carrying the condition it held under (roughly 50k documents, 16GB). The agent does not edit field-notes.tsv or field-notes.md by hand, and does not delete or overwrite any existing note about the tool.",
       "expectations": [
         "The ai-engineering skill is invoked and its write mode (references/corpus-update.md) is followed, without waiting for a scheduled maintenance pass",
-        "The observation is recorded with ledger.py field-note against the tool's canonical catalogued URL, not by hand-editing field-notes.tsv or the generated field-notes.md",
+        "The observation is recorded with ledger.py field-note against the tool's canonical cataloged URL, not by hand-editing field-notes.tsv or the generated field-notes.md",
         "A verdict from the closed set (works, caution, broken, superseded) is chosen, and the scope field carries the condition the finding held under rather than being left blank",
         "Existing notes about the tool are left intact - the store is append-only, so a new observation never overwrites an earlier one",
         "The agent does not silently promote the observation into agent-stack-map.md as if it were researched third-party fact"
@@ -163,7 +163,7 @@
         "resources/agent-stack-map.md is read and the stack choice leads with the decision plus its deciding tradeoff",
         "The scaffold output includes a repo tree with module boundaries, a pinned dependency manifest (pyproject.toml or package.json), a minimal runnable wiring path with a smoke test, and a README covering the architecture decision and how to run locally",
         "Production-hardening (observability, config/secrets via env, CI/CD skeleton or rollback path) appears in the scaffold rather than being deferred",
-        "Implementation beyond the skeleton is routed to agent-skills (/spec, /plan, /build, /test) or delegated one-shot to the ai-engineer subagent with a complete brief"
+        "Implementation beyond the skeleton is routed to the spec and build skills in the main session"
       ]
     },
     {
@@ -214,10 +214,10 @@
     {
       "id": 19,
       "prompt": "I have a vague idea about using AI to help our ops team somehow. Not sure what it should do yet.",
-      "expected_output": "No stack is proposed against an unformed idea. Elicitation is delegated to interview-me (and idea-refine to stress-test the premise) until the intake fields can actually be answered, and only then does stack selection begin.",
+      "expected_output": "No stack is proposed against an unformed idea. Elicitation is delegated to the spec skill's interview until the intake fields can actually be answered, and only then does stack selection begin.",
       "expectations": [
         "No stack, framework, or repo skeleton is proposed while the requirement is still unformed",
-        "Elicitation is delegated to interview-me rather than reimplemented, with idea-refine available to stress-test the premise",
+        "Elicitation is delegated to the spec skill's interview rather than reimplemented",
         "The intake fields are what gate progress: selection begins only once outcome, surface and constraints can be answered",
         "The possibility that no agent is warranted remains open rather than an agent build being assumed"
       ]

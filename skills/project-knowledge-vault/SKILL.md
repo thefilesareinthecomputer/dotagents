@@ -1,7 +1,7 @@
 ---
 name: project-knowledge-vault
 description: >-
-  Seeds, adopts, finds and checks a project knowledge vault - the flat folder of markdown notes a project shares as its source of truth, read through its markdown-kg graph. Owns the contract, seed files, scaffolder, linter and document templates. Use when starting a vault or a new project, when finding where a project's vault or graph lives, when scaffolding a project's notes, when a BRD, solution design, ADR or KB entry needs its template, when loose notes, transcripts or tickets need mapping into vault shape, when checking whether a vault conforms or why tools read it badly, when a vault is too long to read, or when a project needs a home for its meetings, chat, learnings and stories. Research, board (sprint-board) and graph queries (markdown-kg) belong to their own skills.
+  Seeds, adopts, finds and checks a project knowledge vault - the flat folder of markdown notes a project shares as its source of truth, read as plain markdown. Owns the contract, seed files, scaffolder, linter and document templates. Use when starting a vault or a new project, when finding where a project's vault lives, when scaffolding a project's notes, when a BRD, solution design, ADR or KB entry needs its template, when loose notes, transcripts or tickets need mapping into vault shape, when checking whether a vault conforms or why tools read it badly, when a vault is too long to read, or when a project needs a home for its meetings, chat, learnings and stories. Research and the sprint board (sprint-board) belong to their own skills.
 ---
 
 # project-knowledge-vault
@@ -12,59 +12,57 @@ A project vault is the hub object of a knowledge stack. It is one flat directory
 |---|---|---|---|
 | Vault in a repo | `kb/`, beside the repo's `docs/` and `tasks/` | the repo's `docs/adr/` and `docs/designs/` | `--into kb` (repo mode) |
 | Workspace of projects | `<root>/PROJECTS/<NAME>/` | the `PROJECTS/<NAME>-DELIVERABLES/` sibling | `--target <root> --name <NAME>` |
-| Knowledge engine | queries one, some or all of a workspace's vaults | not applicable | markdown-kg's `search --all` |
+| Knowledge engine | reads one, some or all of a workspace's vaults | not applicable | the engine's own tooling |
 
 Where a repo's `docs/`, `tasks/` and `kb/` each fit, how content graduates into `docs/`, and which way links may point are in the `repo` skill's `references/layout.md`.
-How to read a query across graphs is in the `markdown-kg` skill's `references/graphs.md`.
 The skills that write `kb/` notes, and workspaces of several projects, are in this skill's `references/vault-in-a-repo.md`.
 
 ## Commands
 
 ```
-seed      python3 scripts/vault_scaffold.py --target <root> --name <NAME> [--dry-run] [--no-graph]
-seed      python3 scripts/vault_scaffold.py --into <folder> [--dry-run] [--no-graph]
+seed      python3 scripts/vault_scaffold.py --target <root> --name <NAME> [--dry-run]
+seed      python3 scripts/vault_scaffold.py --into <folder> [--dry-run]
 lint      python3 scripts/vault_lint.py <vault> [--json]
 test      python3 -m unittest discover -s tests
 ```
 
 ## Where a vault lives
 
-Before seeding a new vault, ask the user once where it goes, and offer a default. In a code repo the vault is `kb/`, seeded with `--into kb` from the repo root; graph discovery, `search --all` and the scope line look for `kb/` by that name. In a knowledge engine that holds several projects the default is `<root>/PROJECTS/<NAME>/`, seeded with `--target <root> --name <NAME>`. Wherever it lands, its graph is always `<vault>/.kg/`, which the scaffolder builds, and the pointer line is what tells every later session and skill where it is.
+Before seeding a new vault, ask the user once where it goes, and offer a default. In a code repo the vault is `kb/`, seeded with `--into kb` from the repo root; tools that look for a repo's vault find `kb/` by that name. In a knowledge engine that holds several projects the default is `<root>/PROJECTS/<NAME>/`, seeded with `--target <root> --name <NAME>`. Wherever it lands, the pointer line is what tells every later session and skill where it is.
 
 **`--into` is repo mode.** On every run the scaffolder finds the repo root above the folder and derives the roles the repo owns: a `docs/SPEC.md` or root `SPEC.md` holds what `00-brd` and `01-north-star` would, so those two are not seeded, and the seed files that would link them come from `templates/knowledge-vault-repo/`. A rerun derives the same roles, so it never brings them back. Repo mode makes no deliverables folder: the repo's ADRs and designs go to its `docs/adr/` and `docs/designs/`.
 
-A workspace vault (`--target`) has a deliverables folder beside it, `PROJECTS/<NAME>-DELIVERABLES/`. It holds the documents the project ships to the people who build and run the system: solution designs in `solution-designs/`, ADRs in `adrs/`, and guides and runbooks at its top level. It is not a vault. It plays the part a code repo's `docs/` plays, its links are relative markdown links, its own `AGENTS.md` ships with it, and it has its own graph in `<vault>-DELIVERABLES/.kg/`. Vault notes name its files in backticks.
+A workspace vault (`--target`) has a deliverables folder beside it, `PROJECTS/<NAME>-DELIVERABLES/`. It holds the documents the project ships to the people who build and run the system: solution designs in `solution-designs/`, ADRs in `adrs/`, and guides and runbooks at its top level. It is not a vault. It plays the part a code repo's `docs/` plays, its links are relative markdown links and its own `AGENTS.md` ships with it. Vault notes name its files in backticks.
 
 `--into <folder>` also fills a vault that already lives somewhere else, and nothing ever needs moving, because the linter and every dependent skill take the vault folder wherever it is. It refuses a folder whose `AGENTS.md` or `CLAUDE.md` is something other than the vault's own copy of the contract, and a folder that is not a vault yet but holds subfolders, such as a populated `docs/`, because a vault is flat. A folder counts as a vault when it holds the contract, or, from before the contract, `index.md`, `log.md` and `00-brd.md` together. Offer `kb/` instead, or adopt the folder (below). Inside a code repo, the vault's `CLAUDE.md` loads the whole contract into a session's context the first time that session touches a file in the vault; that is by design, since every agent writing there needs it.
 
-**After seeding**, the scaffolder prints a pointer line relative to the host repo. In repo mode it reads "This repo's project vault is `kb/` (graph `kb/.kg/`); graduated docs are in `docs/`", followed by the `init` and `ingest` commands for `docs/` when it has no graph yet; for a workspace vault it names the vault, its graph and its deliverables folder. Add it to the host repo's root `AGENTS.md` (`CLAUDE.md` where there is no `AGENTS.md`) and save it to the harness's persistent memory for the project, so the next session goes straight to the vault.
+**After seeding**, the scaffolder prints a pointer line relative to the host repo. In repo mode it reads "This repo's project vault is `kb/`; graduated docs are in `docs/`"; for a workspace vault it names the vault and its deliverables folder. Add it to the host repo's root `AGENTS.md` (`CLAUDE.md` where there is no `AGENTS.md`) and save it to the harness's persistent memory for the project, so the next session goes straight to the vault.
 
 **Finding a vault** takes the pointer line first, then memory, then a search: `grep -rl --include=AGENTS.md '^# Project Knowledge Vault - the contract' <root>`, run from the host repo's top level, lists every vault's contract, and the vault is the folder holding it. A vault older than the contract has no `AGENTS.md` and shows as a folder holding `index.md`, `log.md` and `00-brd.md`. A vault found by search gets its pointer line and memory written then.
 
 ## How the work flows
 
 1. **Seed the vault**, then fill the intake in `00-brd.md`. An agent drafts the BRD's derived requirements, then its whole-project technical design, and each pass is written only after the operator approves it.
-2. **Design each feature** in a solution design, in the repo's `docs/designs/` or a workspace's deliverables folder, which starts from the BRD's (or the repo `SPEC.md`'s) technical design and can override it. Each decision it depends on gets an ADR, in `docs/adr/` or the deliverables folder, which holds the options and the choice.
+2. **Design each feature** in a solution design, in the repo's `docs/designs/` or a workspace's deliverables folder, which starts from the BRD's (or the repo `SPEC.md`'s) technical design and can override it. Each decision it depends on that would be expensive to reverse (a framework or major dependency, a data model, an auth strategy, an API style, hosting) gets an ADR, in `docs/adr/` or the deliverables folder, which holds the options and the choice. A new ADR takes the next number in that folder's sequence and its filename pattern; a folder whose existing ADRs use another format or numbering keeps it, and a conflict between two schemes goes to the user rather than adding a third.
 3. **Review the design** with whoever approves it. The solution design moves to Approved and its ADRs to Accepted.
 4. **Plan the work.** The delivery slices become stories in `user-stories.md` through sprint-board, and `user-runsheet.md` holds the steps for the stories in flight.
 5. **Capture as the work happens.** Meetings, chat, email and status updates go to their `notes-*` logs, and every open question goes to `notes-questions.md`, its only home.
 6. **Sweep with gather-learnings**, which writes durable facts to `notes-learnings.md`, resolves the questions now answered, and drains the run sheet.
-7. **Change course with a new ADR** that supersedes the old one. The solution design stays current until the work ships.
+7. **Change course with a new ADR** that supersedes the old one. An accepted ADR is never deleted or its decision rewritten: the old one's Status becomes Superseded with a link to the new one, and the new one links back under Related work. The solution design stays current until the work ships.
 
 ## Seeding and linting
 
-The scaffolder works in this order, and exits 1 when a file can be neither written nor skipped or the graph step fails:
+The scaffolder works in this order, and exits 1 when a file can be neither written nor skipped:
 
 1. **Copies the seed:** `templates/knowledge-vault/`, plus `templates/templates/brd.md` as `00-brd.md`, less the roles a repo owns in repo mode. It never overwrites, so a run against a part-built vault fills the gaps and reports the rest as skipped. A role held under an older filename (`user-stories-runsheet.md` or `user-stories-tasks.md` for the run sheet) is not given the new name as a second file. It resolves no dates, so two runs produce byte-identical notes.
 2. **Copies the deliverables seed** for a workspace vault only, into `<vault>-DELIVERABLES/`: `templates/deliverables/`, the ADR and solution design templates into its `templates/`, and empty `adrs/` and `solution-designs/` folders. It never overwrites there either.
-3. **Seeds a graph in each folder**, `<vault>/.kg/` and, for a workspace vault, `<vault>-DELIVERABLES/.kg/`. It runs markdown-kg's `init` when a folder has no graph config, and merges the rows in `templates/markdown-kg-profiles.md` that are missing, less those for roles the repo owns: profile rows into the config, ignore rows into the folder's `.kgignore`. When this run's `init` wrote the config, the shipped rows also replace the rows `init` detected for the same files. It writes `.kg/.gitignore` with `*.db*` when the file is missing, because the database holds every note's full text, warns when an existing one has neither `*` nor `*.db*`, and ingests when a note or a row was added. A vault whose graph is still in a legacy `markdown-kg/` or `vault-kg/` folder is skipped with an instruction to run markdown-kg's `migrate`, and when markdown-kg is not installed beside this skill the step is reported and skipped.
-4. **Prints the pointer line** described under "Where a vault lives".
+3. **Prints the pointer line** described under "Where a vault lives".
 
 The linter is the anti-drift mechanism. Every check fires on positive evidence, and an unreadable file is a failure rather than a pass. Exit 0 clean, 1 on any finding.
 
 | check | fails on |
 |---|---|
-| `flat` | any subdirectory other than a dot-folder (the graph's `.kg/` among them) or the graph's legacy `markdown-kg/` and `vault-kg/` |
+| `flat` | any subdirectory other than a dot-folder or the legacy `markdown-kg/` and `vault-kg/` tool folders |
 | `frontmatter` | a note without parseable YAML carrying a non-empty `type` |
 | `family` | a `type` outside the family table for that prefix, or a prefix in no family; `user-runsheet.md` and the older `user-stories-*` run sheet names are both `user_story`; an alias learned from the vault's own `<alias>-NN-*` notes admits its unnumbered `<alias>-<slug>` notes |
 | `reserved` | `index.md` or `log.md` missing, or any frontmatter on either |
@@ -79,15 +77,14 @@ The linter is the anti-drift mechanism. Every check fires on positive evidence, 
 
 ## Reading a vault as it grows
 
-A vault is append-only by design, so its `notes-*` files grow without bound, and within months reading one whole costs more context than the answer is worth. markdown-kg is how a grown vault is read, and the contract tells every agent in the vault so. The seed is built for it: one idea per heading so each is addressable, a date in every dated heading so recency ranking and `timeline` work, the `**SUPERSEDED**` marker so stale sections rank below their replacements, and month H1s that the engine treats as grouping while each dated H2 stays its own section.
+A vault is append-only by design, so its `notes-*` files grow without bound, and within months reading one whole costs more context than the answer is worth. The contract tells every agent in the vault how to read it with plain tools: search the notes for the question's words, list a note's headings with line numbers, then read one dated entry. The seed is built for that: one idea per heading so each is addressable, a date in every dated heading so the latest entry is findable, and the `**SUPERSEDED**` marker so a stale section says where its replacement is.
 
-- **Point queries at the graph root.** That is the vault itself after a seed, or the build output where a pipeline builds the vault into another folder. A raw folder that a build reads has no graph of its own.
-- **The loop** is `search` for ranked sections, `read` for one section whole, `sections` for a note's map, and `ingest` after writing. The query commands and their flags belong to markdown-kg's own skill.
-- **One graph per vault.** Every project vault has the same reserved filenames, so a graph over all of `PROJECTS/` would find every bare wikilink ambiguous; a parent vault's own graph ignores `PROJECTS/**` in its `.kgignore`. The engine's `index` command writes `Vault Index.md` and never `index.md`.
+- **Read by section.** `grep -rn` for the term, `grep -n '^#' <note>` for the map, then read the line range of one entry.
+- **The linter checks the anchors.** A `[[note#Heading]]` link that points at no heading is a finding, so the links a reader follows resolve.
+- **A graph tool is optional.** A vault stays readable by one where the user has it, but no step in this skill needs a graph, builds one or writes its files.
 
 ## Where it sits in the stack
 
-- **markdown-kg** reads each vault as its own graph root, through the config rows this skill ships and merges. This skill shapes notes for the engine; it never teaches the engine the contract.
 - **sprint-board** owns `user-stories.md` and `user-stories-completed.md`. The seed ships the board empty; write the spine as JSON, run its `board_scaffold.py`, and append the output after the seed's preamble. A fresh scaffold reports template residue until the bodies are written, and that is the author's job, not the vault's. The run sheet, backlog and research files are the vault's own working files, not boards.
 - **The knowledge base, learning path and certification flow** live outside the vault. A project pushes durable facts up through `notes-learnings.md` for the certification flow to promote, and declares what it needs in the `skills:` list on `00-brd.md`, which a knowledge base diffs against its proven skills to find the gap and seed the learning path.
 - **okf-vault** (a build pipeline in another repo) produces a vault of this shape from raw sources. The relationship is a conformance check, not a dependency.
@@ -118,7 +115,7 @@ A folder of notes that predates the contract is mapped onto it, never rebuilt. N
     - Each note gets minimal frontmatter (`type`, `title`, `description`), and every inbound link is repointed.
     - Each rename or merge gets one line in `log.md`.
     - In a folder a sync client manages, confirm after the next sync that renamed or merged originals did not come back.
-5. **Fill and index.** Run the scaffolder to seed the roles still missing (it never overwrites), which also initializes and ingests the graph. Then lint, and report the remaining findings as a worklist, not as a failure.
+5. **Fill and index.** Run the scaffolder to seed the roles still missing (it never overwrites), Then lint, and report the remaining findings as a worklist, not as a failure.
 
 Adoption never rewrites prose, drops content, or deletes an original that has no backup. If the user declines it, the folder stays usable: every dependent skill maps it in place on each run.
 
@@ -134,7 +131,7 @@ Before changing a family, a filename, a `type` value or the heading grammar, gre
 
 **Ask first** before adding a second template profile, changing a family name or `type` value (every existing vault stops conforming, and every dependent skill needs the change in the same pass), or resolving a real date into a template file.
 
-**Never** teach markdown-kg the contract, restate sprint-board's anatomy in the seed, use a `kg-` frontmatter key, or put an identifier in anything under `templates/`. The templates ship into public repos and git history keeps what a later cleanup removes.
+**Never** restate sprint-board's anatomy in the seed, use a `kg-` frontmatter key, or put an identifier in anything under `templates/`. The templates ship into public repos and git history keeps what a later cleanup removes.
 
 ## Files
 
@@ -143,6 +140,5 @@ Before changing a family, a filename, a `type` value or the heading grammar, gre
 - `templates/knowledge-vault-repo/` - repo mode's variants of the seed files that would link a role the repo owns
 - `templates/deliverables/` - a workspace vault's deliverables folder seed, including its own `AGENTS.md`
 - `references/vault-in-a-repo.md` - the skills that write `kb/` notes, and workspaces of several projects
-- `templates/markdown-kg-profiles.md` - the graph config rows the scaffolder merges
 - `scripts/vault_scaffold.py`, `scripts/vault_lint.py`
-- `tests/` - scaffold and graph seeding, one adversarial fixture per linter check, and the compatibility tests against sprint-board and markdown-kg
+- `tests/` - scaffold, one adversarial fixture per linter check, and the compatibility tests against sprint-board

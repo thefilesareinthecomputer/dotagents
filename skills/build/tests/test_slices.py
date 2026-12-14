@@ -1,0 +1,564 @@
+"""slices.py: a slice closes only when its work is committed and its acceptance command passes;
+the build finishes only when every slice passes again at HEAD and a review of all of them says
+pass. Each case runs in a throwaway git repo."""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import slices  # noqa: E402
+
+
+def sh(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, timeout=30)
+
+
+class Slices(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.template_dir = tempfile.mkdtemp(prefix="slices-template-")
+        t = Path(cls.template_dir) / "repo"
+        (t / "tasks").mkdir(parents=True)
+        (t / "tasks/todo.md").write_text("# TODO\n\n- write the parser\n")
+        (t / "app.txt").write_text("v1\n")
+        sh(t, "init", "-q")
+        sh(t, "config", "user.email", "t@example.org")
+        sh(t, "config", "user.name", "t")
+        sh(t, "config", "core.hooksPath", "/dev/null")   # the station's own commit gates are not under test
+        sh(t, "add", "-A")
+        sh(t, "commit", "-qm", "base")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.template_dir, ignore_errors=True)
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix="slices-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        self.repo = Path(tmp) / "repo"
+        shutil.copytree(Path(self.template_dir) / "repo", self.repo)
+        (Path(tmp) / "build-reviewer.log").write_text("")   # the seeded hook's log, empty so far
+        log = mock.patch.object(slices, "REVIEW_LOG", Path(tmp) / "build-reviewer.log")
+        log.start()
+        self.addCleanup(log.stop)
+        # the harness config the Bash guards are read from: empty unless a test writes one
+        self.config = Path(tmp) / "config"
+        self.config.mkdir()
+        env = mock.patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": str(self.config)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def call(self, *argv: str) -> tuple[int, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = slices.main(["--repo", str(self.repo), *argv])
+        return rc, out.getvalue() + err.getvalue()
+
+    def commit(self, rel: str, text: str) -> None:
+        (self.repo / rel).write_text(text)
+        sh(self.repo, "add", rel)
+        sh(self.repo, "commit", "-qm", f"edit {rel}")
+
+    def head(self) -> str:
+        return subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True,
+                              text=True, check=True).stdout.strip()[:12]
+
+    def close(self, n: int, verdict: str = "pass", recorded: bool = True, **over) -> tuple[int, str]:
+        """close with a per-slice review of S<n> at HEAD, as the build-reviewer writes it."""
+        body = {"slice": f"S{n}", "at": self.head(), "verdict": verdict, "reason": "r", **over}
+        return self.call("close", "b", "--review", str(self.review(body, recorded)))
+
+    def test_a_slice_closes_only_when_committed_and_its_command_passes(self):
+        self.assertEqual(self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")[0], 0)
+        rc, out = self.call("start", "b", "another", "--accept", "true")
+        self.assertEqual(rc, 1)
+        self.assertIn("S1 (v2) is still open", out)
+        (self.repo / "app.txt").write_text("v2\n")
+        rc, out = self.call("close", "b")
+        self.assertEqual(rc, 1)
+        self.assertIn("S1's work is not committed", out)
+        self.commit("app.txt", "v3\n")
+        rc, out = self.call("close", "b")
+        self.assertEqual(rc, 1)
+        self.assertIn("S1's acceptance command exited 1", out)
+        self.assertIn("exit: 1", (self.repo / "tasks/build/b/S1.txt").read_text())
+        self.commit("app.txt", "v2\n")
+        rc, out = self.close(1)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("S1 closed", out)
+
+    def test_a_command_that_passes_without_the_slices_code_change_is_refused(self):
+        # C3: with the slice's non-test files put back as they were at its start, CMD must fail
+        (self.repo / "tests").mkdir()
+        self.call("start", "b", "v2", "--accept", "grep -q ok tests/check.txt")
+        (self.repo / "app.txt").write_text("v2\n")
+        (self.repo / "tests/check.txt").write_text("ok\n")
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-qm", "v2 and its check")
+        rc, out = self.call("close", "b")
+        self.assertEqual(rc, 1)
+        self.assertIn("passes without S1's non-test changes (app.txt)", out)
+        self.assertIn("exit: 0", (self.repo / "tasks/build/b/S1-without.txt").read_text())
+        worktrees = subprocess.run(["git", "-C", str(self.repo), "worktree", "list"], capture_output=True,
+                                   text=True, check=True).stdout.splitlines()
+        self.assertEqual(len(worktrees), 1, worktrees)
+
+    def test_requirements_need_a_closed_real_slice_and_a_verdict_each(self):
+        # C4: every requirement a slice names has a closed slice run on the real target
+        rc, out = self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt", "--req", "R1,R2", "--real")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("bad", self.call("start", "b", "x", "--accept", "test -f x", "--req", "Q1")[1])
+        self.commit("app.txt", "v2\n")
+        self.assertEqual(self.close(1)[0], 0)
+        self.call("start", "b", "more", "--accept", "grep -q more app.txt", "--req", "R3")
+        self.commit("app.txt", "v2\nmore\n")
+        self.assertEqual(self.call("close", "b", "--last")[0], 0)
+        rc, out = self.call("final", "b", "--suite", "test -f app.txt")
+        self.assertEqual(rc, 1)
+        self.assertIn("R3 has no closed slice on the real target", out)
+        # a slice on the real target for R3 settles it
+        self.call("start", "b", "r3 real", "--accept", "grep -q real app.txt", "--req", "R3", "--real")
+        self.commit("app.txt", "v2\nmore\nreal\n")
+        self.assertEqual(self.call("close", "b", "--last")[0], 0)
+        self.call("final", "b", "--suite", "test -f app.txt")
+        head = self.head()
+        verdicts = {f"S{n}": {"verdict": "pass", "reason": "r"} for n in (1, 2, 3)}
+        rc, out = self.call("final", "b", "--review", str(self.final_review(
+            {"verdict": "pass", "at": head, "slices": verdicts,
+             "requirements": {"R1": {"verdict": "pass"}, "R2": {"verdict": "pass"}}})))
+        self.assertIn("no verdict for R3", out)
+        rc, out = self.call("final", "b", "--review", str(self.final_review(
+            {"verdict": "pass", "at": head, "slices": verdicts,
+             "requirements": {r: {"verdict": "pass"} for r in ("R1", "R2", "R3")}})))
+        self.assertEqual(rc, 0, out)
+
+    def test_a_saved_run_writes_the_home_folder_as_tilde(self):
+        home = str(Path.home())
+        self.call("start", "b", "v2", "--accept", f"grep -q v2 app.txt || {{ echo {home}/x; exit 1; }}")
+        text = (self.repo / "tasks/build/b/S1-start.txt").read_text()
+        self.assertIn("~/x", text)
+        self.assertNotIn(home + "/x", text)
+
+    def test_a_saved_run_writes_the_temp_folder_as_tmpdir(self):
+        tmp = os.path.realpath(tempfile.gettempdir())
+        self.call("start", "b", "v2", "--accept", f"grep -q v2 app.txt || {{ echo {tmp}/wt; exit 1; }}")
+        text = (self.repo / "tasks/build/b/S1-start.txt").read_text()
+        self.assertIn("$TMPDIR/wt", text)
+        self.assertNotIn(tmp, text)
+
+    def test_a_slice_that_changed_only_tests_is_refused(self):
+        (self.repo / "tests").mkdir()
+        self.call("start", "b", "check", "--accept", "grep -q ok tests/check.txt")
+        self.commit("tests/check.txt", "ok\n")
+        rc, out = self.call("close", "b")
+        self.assertEqual(rc, 1)
+        self.assertIn("S1 changed only test files", out)
+
+    def test_a_command_that_fails_without_the_slices_code_change_is_saved(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        rc, out = self.call("close", "b")
+        self.assertIn("pass; now spawn the build-reviewer for S1 alone", out)
+        self.assertIn("exit: 1", (self.repo / "tasks/build/b/S1-without.txt").read_text())
+
+    def test_a_slice_that_moves_a_file_is_checked_with_the_file_back_at_its_old_path(self):
+        """A rename is a delete and an add: without the slice, the old path is back."""
+        self.call("start", "b", "move", "--accept", "test ! -e app.txt")
+        sh(self.repo, "mv", "app.txt", "moved.txt")
+        sh(self.repo, "commit", "-qm", "move")
+        rc, out = self.call("close", "b")
+        self.assertIn("pass; now spawn the build-reviewer for S1 alone", out)
+        self.assertIn("exit: 1", (self.repo / "tasks/build/b/S1-without.txt").read_text())
+
+    def test_a_green_slice_closes_only_with_a_recorded_passing_review_of_it_at_head(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        rc, out = self.call("close", "b")
+        self.assertEqual(rc, 1)
+        self.assertIn("pass; now spawn the build-reviewer for S1 alone", out)
+        self.assertIn("no record of the build-reviewer subagent writing it", self.close(1, recorded=False)[1])
+        self.assertIn("is about S2, not S1", self.close(2)[1])
+        self.assertIn("about another commit", self.close(1, at="000000000000")[1])
+        self.assertIn("no `verdict` of pass or fail", self.close(1, verdict="maybe")[1])
+        self.assertIn("names no slice; spawn the build-reviewer for S1", self.close(1, slice=None)[1])
+        ledger = self.repo / "tasks/build/b.json"
+        fail = self.review({"slice": "S1", "at": self.head(), "verdict": "fail", "reason": "the test greps a comment"})
+        rc, out = self.call("close", "b", "--review", str(fail))
+        self.assertEqual(rc, 1)
+        self.assertIn("the review fails S1: the test greps a comment", out)
+        self.assertIn("one new build-reviewer", out)
+        self.assertTrue((self.repo / "tasks/build/b/S1-review-fail-1.json").is_file())
+        # the same failing file again is not a second review
+        self.assertIn("already counted", self.call("close", "b", "--review", str(fail))[1])
+        # a pass on the commit a review just failed is not a fix
+        self.assertIn("the review failed this commit", self.close(1)[1])
+        self.commit("tasks/todo.md", "# TODO\n\n- a plan edit is not a fix\n")
+        self.assertIn("the review failed this commit", self.close(1)[1])
+        self.commit("app.txt", "v2\nfixed\n")
+        rc, out = self.close(1, verdict="fail", reason="still greps a comment")
+        self.assertIn("a third fail goes to the user", out)          # two fails still leave room to fix
+        self.commit("app.txt", "v2\nfixed twice\n")
+        rc, out = self.close(1, verdict="fail", reason="greps a comment yet again")
+        self.assertIn("S1 failed review three times", out)
+        self.assertIn("take the three reviews (tasks/build/b/S1-review-fail-1.json,"
+                      " tasks/build/b/S1-review-fail-2.json, tasks/build/b/S1-review-fail-3.json) to the user", out)
+        self.assertEqual(len(json.loads(ledger.read_text())["slices"][0]["review_failed"]), 3)
+        # stopped: even a passing review on a new commit needs the user's word, recorded
+        self.commit("app.txt", "v2\nfixed again\n")
+        rc, out = self.close(1)
+        self.assertEqual(rc, 1)
+        self.assertIn("stopped for the user", out)
+        body = {"slice": "S1", "at": self.head(), "verdict": "pass", "reason": "r"}
+        rc, out = self.call("close", "b", "--review", str(self.review(body)), "--user-ok")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("closed on the user's word after 3 failing reviews", out)
+        s1 = json.loads(ledger.read_text())["slices"][0]
+        self.assertEqual((s1["state"], s1["review"], s1["user_ok"]), ("closed", "tasks/build/b/S1-review.json", True))
+        self.assertTrue((self.repo / "tasks/build/b/S1-review.json").is_file())
+
+    def test_a_slice_whose_review_failed_its_command_can_be_replanned_with_a_wider_one(self):
+        # 2026-12-13: two reviews failed a slice only because its command missed a case; the command
+        # is fixed at start, so no review could ever pass it. --replan swaps it, recorded.
+        rc, out = self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt", "--replan")
+        self.assertEqual(rc, 1)
+        self.assertIn("no build 'b'", out)
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        self.assertIn("pass; now spawn", self.call("close", "b")[1])
+        self.close(1, verdict="fail", reason="the command misses v3")
+        rc, out = self.call("start", "b", "v2 wide", "--accept", "grep -q parser tasks/todo.md", "--replan")
+        self.assertEqual(rc, 1)
+        self.assertIn("already passes at S1's start", out)
+        rc, out = self.call("start", "b", "v2 wide", "--accept", "grep -q v2 app.txt && ! grep -q v1 app.txt",
+                            "--replan", "--req", "R2")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("S1 re-planned", out)
+        s1 = json.loads((self.repo / "tasks/build/b.json").read_text())["slices"][0]
+        self.assertEqual((s1["title"], s1["accept"]), ("v2 wide", "grep -q v2 app.txt && ! grep -q v1 app.txt"))
+        self.assertEqual(s1["replanned"][0]["accept"], "grep -q v2 app.txt")
+        self.assertEqual(s1["reqs"], ["R2"])                    # the new plan's requirement replaces the old
+        self.assertNotIn("green_at", s1)
+        self.assertEqual(len(s1["review_failed"]), 1)          # the failure still counts toward three
+        rc, out = self.close(1)                                 # a pass at the same commit, of the new command
+        self.assertEqual(rc, 0, out)
+        self.assertIn("S1 closed", out)
+
+    def test_a_slice_review_survives_a_tasks_only_commit(self):
+        # 2026-12-14: a plan-text commit between the review and close made the review "about another commit".
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        self.call("close", "b")
+        reviewed = self.head()
+        self.commit("tasks/todo.md", "# TODO\n\n- plan edited after the review\n")
+        body = {"slice": "S1", "at": reviewed, "verdict": "pass", "reason": "r"}
+        rc, out = self.call("close", "b", "--review", str(self.review(body)))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("S1 closed", out)
+
+    def test_user_ok_is_refused_before_three_failing_reviews(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        body = {"slice": "S1", "at": self.head(), "verdict": "pass", "reason": "r"}
+        rc, out = self.call("close", "b", "--review", str(self.review(body)), "--user-ok")
+        self.assertEqual(rc, 1)
+        self.assertIn("--user-ok is only for a slice stopped after three failing reviews", out)
+
+    def test_a_missing_review_log_says_the_hook_is_not_seeded(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        slices.REVIEW_LOG.unlink()
+        path = self.repo.parent / "unlogged.json"
+        path.write_text(json.dumps({"slice": "S1", "at": self.head(), "verdict": "pass"}))
+        rc, out = self.call("close", "b", "--review", str(path))
+        self.assertEqual(rc, 1)
+        self.assertIn("auditor_verdict_record.py hook is not seeded here", out)
+
+    def test_a_status_line_in_the_notes_never_holds_a_slice_open(self):
+        # the slice is proven by its own command; notes are not audited (the claims audit is retired)
+        self.assertEqual(self.call("start", "b", "parser", "--accept", "test -f parser.txt")[0], 0)
+        self.commit("parser.txt", "p\n")
+        self.commit("tasks/todo.md", "# TODO\n\n- The parser is done.\n")
+        rc, out = self.close(1)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("S1 closed", out)
+        with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stderr(io.StringIO()):
+            slices.main(["--repo", str(self.repo), "close", "b", "--tasks-checked"])   # the retired flag
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_a_command_that_already_passes_proves_nothing_and_is_refused(self):
+        rc, out = self.call("start", "b", "x", "--accept", "grep -q v1 app.txt")
+        self.assertEqual(rc, 1)
+        self.assertIn("already passes, so it cannot show this slice did anything", out)
+        self.assertIn("proves nothing", self.call("start", "b", "x", "--accept", "true")[1])
+        self.assertFalse((self.repo / "tasks/build/b.json").exists())
+        self.assertIn("proves nothing", self.call("start", "b", "x", "--accept", "true", "--keeps")[1])
+        # a command that cannot run is not a failing test
+        rc, out = self.call("start", "b", "x", "--accept", "no-such-tool --check")
+        self.assertIn("exited 127 (its command was not found)", out)
+        # a behavior-keeping slice says so, and then its command must pass now
+        self.assertEqual(self.call("start", "b", "refactor", "--accept", "grep -q v1 app.txt", "--keeps")[0], 0)
+        self.commit("tasks/build/b-note.md", "only the ledger folder\n")
+        rc, out = self.call("close", "b")
+        self.assertEqual(rc, 1)
+        self.assertIn("has no committed change since it started", out)
+        rc, out = self.call("start", "c", "y", "--accept", "grep -q v9 app.txt", "--keeps")
+        self.assertIn("--keeps: `grep -q v9 app.txt` must pass before the slice starts", out)
+
+    def test_status_lists_builds_in_progress(self):
+        self.assertEqual(self.call("status")[0], 1)
+        self.call("start", "b", "x", "--accept", "test -f x.txt")
+        rc, out = self.call("status")
+        self.assertEqual((rc, out.strip()), (0, "b"))
+        self.assertIn("S1  open", self.call("status", "b")[1])
+
+    def test_start_refuses_uncommitted_work(self):
+        (self.repo / "app.txt").write_text("dirty\n")
+        rc, out = self.call("start", "b", "x", "--accept", "true")
+        self.assertEqual(rc, 1)
+        self.assertIn("uncommitted work outside the ledger", out)
+
+    def build_two_slices(self) -> None:
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        self.assertEqual(self.close(1)[0], 0)
+        self.call("start", "b", "notes", "--accept", "test -f notes.txt")
+        self.commit("notes.txt", "n\n")
+        self.assertEqual(self.close(2)[0], 0)
+
+    def test_close_reruns_every_earlier_slice_and_names_the_one_it_broke(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        self.assertEqual(self.close(1)[0], 0)
+        self.call("start", "b", "rewrite", "--accept", "grep -q v3 app.txt")
+        self.commit("app.txt", "v3\n")
+        rc, out = self.call("close", "b")
+        self.assertEqual(rc, 1)
+        self.assertIn("S1 (v2)", out)
+        self.assertIn("this slice broke", out)
+        self.assertIn("exit: 1", (self.repo / "tasks/build/b/S2-with-S1.txt").read_text())
+
+    def test_close_runs_each_command_once_per_commit(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        self.assertEqual(self.call("close", "b")[0], 1)          # green; asks for the review
+        with mock.patch.object(slices, "run_accept", side_effect=AssertionError("ran again")):
+            rc, out = self.close(1)                             # same commit: nothing reruns
+        self.assertEqual(rc, 0, out)
+        # a command two slices share runs once at close, not once per slice
+        self.call("start", "b", "x", "--accept", "test -f x.txt")
+        self.commit("x.txt", "x\n")
+        self.assertEqual(self.close(2)[0], 0)
+        ledger = self.repo / "tasks/build/b.json"
+        data = json.loads(ledger.read_text())
+        data["slices"][0].update(accept="test -f x.txt", accept_sha=slices.digest("test -f x.txt"))
+        ledger.write_text(json.dumps(data))
+        self.call("start", "b", "y", "--accept", "test -f y.txt")
+        self.commit("y.txt", "y\n")
+        with mock.patch.object(slices, "run_accept", wraps=slices.run_accept) as run:
+            self.call("close", "b")
+        # x once for S1 and S2 together; y at HEAD, then once more without S3's change (C3)
+        self.assertEqual(sorted(c.args[1] for c in run.call_args_list),
+                         ["test -f x.txt", "test -f y.txt", "test -f y.txt"])
+
+    def test_final_reruns_only_when_head_moved_past_the_last_close(self):
+        self.build_two_slices()
+        with mock.patch.object(slices, "run_accept", wraps=slices.run_accept) as run:
+            self.call("final", "b", "--suite", "test -f app.txt")
+        self.assertEqual([c.args[1] for c in run.call_args_list], ["test -f app.txt"])   # the suite only
+        self.commit("app.txt", "broken\n")                     # a commit after the last close
+        rc, out = self.call("final", "b", "--suite", "test -f app.txt")
+        self.assertEqual(rc, 1)
+        self.assertIn("S1 (v2)", out)
+        self.assertIn("a later commit broke", out)
+
+    def test_final_runs_the_full_suite_once_before_any_review_is_asked_for(self):
+        self.build_two_slices()
+        rc, out = self.call("final", "b", "--review", str(self.final_review({})))
+        self.assertEqual(rc, 1)
+        self.assertIn("final b --suite", out)                    # no review before the suite passed
+        self.assertIn("proves nothing", self.call("final", "b", "--suite", "true")[1])
+        rc, out = self.call("final", "b", "--suite", "grep -q nothing app.txt")
+        self.assertEqual(rc, 1)
+        self.assertIn("the full suite failed at", out)
+        rc, out = self.call("final", "b", "--suite", "test -f app.txt")
+        self.assertEqual(rc, 1)
+        self.assertIn("the full suite passes at", out)
+        self.assertIn("build-reviewer-final", out)
+        suite = json.loads((self.repo / "tasks/build/b.json").read_text())["suite"]
+        self.assertEqual((suite["cmd"], suite["exit"], suite["at"][:12]), ("test -f app.txt", 0, self.head()))
+        # a commit after the suite ran needs the suite again
+        self.commit("other.txt", "o\n")
+        self.assertIn("final b --suite", self.call("final", "b", "--review", str(self.final_review({})))[1])
+
+    def test_the_last_slice_hands_its_review_to_the_final_review(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        rc, out = self.call("close", "b", "--last")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("its review is the final review's", out)
+        # a failing suite at final is fixed in a new slice, so one can start after the last
+        rc, out = self.call("start", "b", "more", "--accept", "grep -q more app.txt")
+        self.assertEqual(rc, 0, out)
+        self.commit("app.txt", "v2\nmore\n")
+        self.assertEqual(self.call("close", "b", "--last")[0], 0)
+        self.call("final", "b", "--suite", "test -f app.txt")
+        head = self.head()
+        rc, out = self.call("final", "b", "--review", str(self.final_review(
+            {"verdict": "pass", "at": head, "slices": {"S1": {"verdict": "pass", "reason": "r"}}})))
+        self.assertIn("no verdict for S2", out)
+        good = {"verdict": "pass", "at": head, "slices": {"S1": {"verdict": "pass", "reason": "sets v2"},
+                                                          "S2": {"verdict": "pass", "reason": "adds more"}}}
+        rc, out = self.call("final", "b", "--review", str(self.final_review(good)))
+        self.assertEqual(rc, 0, out)
+        s1 = json.loads(next((self.repo / "tasks/reviews").glob("*-build-b/ledger.json")).read_text())["slices"][0]
+        self.assertEqual(s1["review"], "final")
+
+    def test_last_is_refused_with_a_review_or_after_a_failing_one(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        body = {"slice": "S1", "at": self.head(), "verdict": "pass", "reason": "r"}
+        rc, out = self.call("close", "b", "--last", "--review", str(self.review(body)))
+        self.assertEqual(rc, 2)
+        self.assertIn("--last hands this slice's review to the final review", out)
+        self.close(1, verdict="fail")
+        rc, out = self.call("close", "b", "--last")
+        self.assertEqual(rc, 1)
+        self.assertIn("failed its own review", out)
+
+    def test_each_review_is_accepted_only_from_its_own_reviewer(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        body = {"slice": "S1", "at": self.head(), "verdict": "pass", "reason": "r"}
+        rc, out = self.call("close", "b", "--review", str(self.final_review(body)))
+        self.assertEqual(rc, 1)
+        self.assertIn("no record of the build-reviewer subagent writing it", out)
+        self.assertEqual(self.close(1)[0], 0)
+        self.call("final", "b", "--suite", "test -f app.txt")
+        good = {"verdict": "pass", "at": self.head(), "slices": {"S1": {"verdict": "pass", "reason": "r"}}}
+        rc, out = self.call("final", "b", "--review", str(self.review(good)))
+        self.assertEqual(rc, 1)
+        self.assertIn("no record of the build-reviewer-final subagent writing it", out)
+
+    def review(self, body: dict, recorded: bool = True, agent: str = "build-reviewer") -> Path:
+        """A review file as a reviewer writes it, recorded in a test copy of the hook's log the way
+        auditor_verdict_record.py records it at SubagentStop, with the agent that wrote it."""
+        path = self.repo.parent / f"review-{len(list(self.repo.parent.glob('review-*')))}.json"
+        path.write_bytes(json.dumps(body).encode())
+        if recorded:
+            with slices.REVIEW_LOG.open("a") as fh:
+                fh.write(json.dumps({"agent": agent, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}) + "\n")
+        return path
+
+    def final_review(self, body: dict, recorded: bool = True, agent: str = "build-reviewer-final") -> Path:
+        return self.review(body, recorded, agent)
+
+    def test_a_plan_only_commit_needs_no_new_suite_run_or_review(self):
+        """Commits that touch only tasks/ (plan text, notes) after the suite or the review leave
+        them current; a commit outside tasks/ does not."""
+        self.build_two_slices()
+        self.call("final", "b", "--suite", "test -f app.txt")
+        reviewed_at = self.head()
+        good = {"verdict": "pass", "at": reviewed_at,
+                "slices": {"S1": {"verdict": "pass", "reason": "sets v2"},
+                           "S2": {"verdict": "pass", "reason": "adds notes"}}}
+        self.commit("tasks/todo.md", "# TODO\n\n- the plan, reworded\n")
+        with mock.patch.object(slices, "run_accept", wraps=slices.run_accept) as run:
+            rc, out = self.call("final", "b", "--review", str(self.final_review(good)))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(run.call_args_list, [])                 # nothing reran
+        self.assertEqual(len(list((self.repo / "tasks/reviews").glob("*-build-b"))), 1)
+
+    def test_a_code_file_moved_into_tasks_is_not_a_plan_only_commit(self):
+        self.build_two_slices()
+        self.call("final", "b", "--suite", "test -f app.txt")
+        good = {"verdict": "pass", "at": self.head(),
+                "slices": {"S1": {"verdict": "pass", "reason": "sets v2"},
+                           "S2": {"verdict": "pass", "reason": "adds notes"}}}
+        sh(self.repo, "mv", "app.txt", "tasks/app.txt")
+        sh(self.repo, "commit", "-qm", "move")
+        rc, out = self.call("final", "b", "--review", str(self.final_review(good)))
+        self.assertEqual(rc, 1)
+        self.assertIn("final b --suite", out)
+
+    def test_a_code_commit_after_the_suite_still_needs_it_again(self):
+        self.build_two_slices()
+        self.call("final", "b", "--suite", "test -f app.txt")
+        good = {"verdict": "pass", "at": self.head(),
+                "slices": {"S1": {"verdict": "pass", "reason": "sets v2"},
+                           "S2": {"verdict": "pass", "reason": "adds notes"}}}
+        self.commit("tasks/todo.md", "# TODO\n\n- reworded\n")
+        self.commit("other.txt", "o\n")
+        rc, out = self.call("final", "b", "--review", str(self.final_review(good)))
+        self.assertEqual(rc, 1)
+        self.assertIn("final b --suite", out)
+
+    def test_final_needs_a_recorded_passing_review_of_head_then_archives(self):
+        self.build_two_slices()
+        head = self.head()
+        good = {"verdict": "pass", "at": head, "slices": {"S1": {"verdict": "pass", "reason": "sets v2"},
+                                                            "S2": {"verdict": "pass", "reason": "adds notes"}}}
+
+        self.call("final", "b", "--suite", "test -f app.txt")
+
+        def final(body, recorded=True):
+            return self.call("final", "b", "--review", str(self.final_review(body, recorded)))
+        # the session writing a perfect review itself is not enough: the harness never recorded it
+        rc, out = final(good, recorded=False)
+        self.assertEqual(rc, 1)
+        self.assertIn("no record of the build-reviewer-final subagent writing it", out)
+        self.assertIn("no verdict for S2", final({**good, "slices": {"S1": good["slices"]["S1"]}})[1])
+        self.assertIn("about another commit", final({**good, "at": "000000000000"})[1])
+        self.assertIn("about another commit", final({**good, "at": head[:1]})[1])
+        failing = {**good, "slices": {**good["slices"], "S2": {"verdict": "fail", "reason": "contradicts S1"}}}
+        self.assertIn("the review fails S2", final(failing)[1])
+        self.assertIn("the review fails;", final({**good, "verdict": "fail"})[1])
+        rc, out = final(good)
+        self.assertEqual(rc, 0, out)
+        archived = list((self.repo / "tasks/reviews").glob("*-build-b"))
+        self.assertEqual(len(archived), 1)
+        self.assertTrue((archived[0] / "ledger.json").is_file())
+        self.assertTrue((archived[0] / "runs/final-suite.txt").is_file())
+        self.assertEqual(json.loads((archived[0] / "ledger.json").read_text())["suite"]["exit"], 0)
+        self.assertFalse((self.repo / "tasks/build/b.json").exists())
+
+    def test_the_bash_guards_judge_each_command_and_an_edited_command_is_refused(self):
+        """The ledger is executed, so its commands pass the same guards as an agent's Bash call,
+        and a command changed after `start` does not run (security review, 2026-12-12)."""
+        deny = self.config / "deny.py"
+        deny.write_text("import json, sys\n"
+                        "if 'rm -rf' in json.load(sys.stdin)['tool_input']['command']:\n"
+                        "    print('blocked: rm -rf', file=sys.stderr)\n"
+                        "    sys.exit(2)\n")
+        (self.config / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": f"{sys.executable} {deny}"}]}]}}))
+        rc, out = self.call("start", "b", "x", "--accept", "rm -rf build; test -f x.txt")
+        self.assertEqual(rc, 1)
+        self.assertIn("a Bash guard refused the acceptance command", out)
+        self.assertEqual(self.call("start", "b", "x", "--accept", "test -f x.txt")[0], 0)
+        ledger = self.repo / "tasks/build/b.json"
+        data = json.loads(ledger.read_text())
+        data["slices"][0]["accept"] = "git push --force; test -f x.txt"
+        ledger.write_text(json.dumps(data))
+        self.commit("x.txt", "x\n")
+        rc, out = self.call("close", "b")
+        self.assertEqual(rc, 1)
+        self.assertIn("is not the one it started with", out)
+
+    def test_usage_errors_exit_2(self):
+        self.assertEqual(self.call("start", "Bad Slug", "x", "--accept", "true")[0], 2)
+        self.assertEqual(self.call("status", "none")[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Table-driven tests for the ask-clipboard-reads PreToolUse hook.
-# Target: the repo's hooks/claude-code/ask-clipboard-reads.sh, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the
+# Target: the repo's hooks/ask-clipboard-reads.sh, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the
 # run at a station copy such as ~/.claude/hooks/ask-clipboard-reads.sh.
 # Run: bash tests/station-hooks/test-ask-clipboard-reads.sh
 # Exit 0 = all green; nonzero = failures listed.

@@ -39,7 +39,7 @@ Newest first, one section per meeting, in enough detail that someone who missed 
 ---
 # UPCOMING
 
-Prep for things that have not happened yet. Not a record. Each block is a `## PREP: <event>` section, which the knowledge graph keeps current and undated, and it moves down into the dated history once the meeting happens.
+Prep for things that have not happened yet. Not a record. Each block is a `## PREP: <event>` section, which stays current and undated, and it moves down into the dated history once the meeting happens.
 
 ---
 # YYYY-MONTH

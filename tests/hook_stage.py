@@ -2,13 +2,11 @@
 """Stage the hooks the way a station holds them, so a test runs a hook exactly as the
 station does.
 
-A station holds every hook of one harness in one flat folder (the root of hooks/ plus
-hooks/<harness>/, copied by seed_hooks.py) with the skills folder beside it
-(~/.claude/hooks/ and ~/.claude/skills/). The hooks rely on that: a script sources
-_require.sh or imports _input.py from its own folder, and finds the sanitize engine at
-../skills/. In the repository the two halves live in different folders, so a test that
-ran a hook in place would test a layout no station has. The stage is built from the
-seeder's own file list (load_seeds), so it cannot drift from what a station receives.
+A station holds every hook in one flat folder (~/.claude/hooks/, copied there by
+sync-hooks.sh) with the skills folder beside it (~/.claude/skills/). The hooks rely on that: a
+script sources _require.sh or imports _input.py from its own folder, and finds the sanitize
+engine at ../skills/. The stage copies exactly the files `sync-hooks.sh --list` names, so it
+cannot drift from what a station receives.
 
   from hook_stage import hook          # Python tests: hook("sanitize_guard.py")
   python3 tests/hook_stage.py --into DIR NAME   # shell tests: stage under DIR, print the hook's path
@@ -21,34 +19,28 @@ from __future__ import annotations
 
 import argparse
 import atexit
-import importlib.util
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SEEDER = REPO / "skills" / "agent-cc-configs-sync" / "scripts" / "seed_hooks.py"
+SYNC = REPO / "sync-hooks.sh"
 _STAGED: dict[str, Path] = {}
 
 
-def _seeder():
-    spec = importlib.util.spec_from_file_location("seed_hooks_for_stage", SEEDER)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def stage(into: Path, harness: str = "claude-code") -> Path:
-    """Copy the harness's hook files flat into <into>/hooks and link <into>/skills to the
-    repository's skills. Returns the hooks folder."""
-    _entries, files = _seeder().load_seeds(REPO, harness)
-    if not files:
-        raise SystemExit(f"hook_stage: the seeder lists no hook files for {harness}; nothing to stage")
+    """Copy the hook files flat into <into>/hooks and link <into>/skills to the repository's
+    skills. Returns the hooks folder."""
+    r = subprocess.run(["bash", str(SYNC), "--list"], capture_output=True, text=True, timeout=60)
+    names = r.stdout.split()
+    if r.returncode != 0 or not names:
+        raise SystemExit(f"hook_stage: sync-hooks.sh --list named no hook files ({r.stderr.strip()}); nothing to stage")
     hooks = into / "hooks"
     hooks.mkdir(parents=True)
-    for f in files:
-        shutil.copy2(f, hooks / f.name)
+    for name in names:
+        shutil.copy2(REPO / "hooks" / name, hooks / name)
     (into / "skills").symlink_to(REPO / "skills")
     return hooks
 

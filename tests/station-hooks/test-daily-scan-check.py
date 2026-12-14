@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the daily_scan_check.py SessionStart hook.
-Target: the repo's hooks/claude-code/daily_scan_check.py, staged as a station holds it (tests/hook_stage.py), by
+Target: the repo's hooks/daily_scan_check.py, staged as a station holds it (tests/hook_stage.py), by
 default; HOOK_UNDER_TEST points the run at a station copy such as ~/.claude/hooks/daily_scan_check.py.
 Run: python3 tests/station-hooks/test-daily-scan-check.py   (or via unittest discover)
 
@@ -89,6 +89,15 @@ class TestDailyScanCheck(unittest.TestCase):
                                   'echo "signatures scan: ran today, finished 08:00"; exit 0')
         r = self.run_hook(binary)
         self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+
+    def test_the_started_scan_is_named_as_started_by_a_session_hook(self):
+        # local-security 0.1.4 records who started each run; without the name it says `terminal`.
+        starter = self.tmp / "starter.txt"
+        binary = self.fake("named", f'if [ "$*" = "signatures scan --check" ]; then {NOT_YET}; fi\n'
+                                    f'echo "$LOCAL_SECURITY_STARTED_BY" >> "{starter}"')
+        r = self.run_hook(binary, state="state-named")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.wait_for(starter), "session-hook\n")
 
     def test_starts_the_scan_and_says_nothing_when_it_has_not_run(self):
         binary, starts = self.scanner("first")

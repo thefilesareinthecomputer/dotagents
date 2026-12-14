@@ -74,7 +74,7 @@ def profile_path(project: str | Path | None, root: str | Path = '.') -> Path | N
 
     `project` is untrusted input. Everything resolves inside PROJECTS/ or not at all:
     a profile is not inert data -- `authority()` merges it over the built-in ranks and
-    its free text reaches the generated KG config -- so an absolute path or a `..` walk
+    its free text reaches what the skills write -- so an absolute path or a `..` walk
     outside the tree returns None rather than loading."""
     if not project:
         return None

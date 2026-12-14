@@ -110,6 +110,7 @@ seq	date	url	kind	resolution	state
 107	2026-11-01	https://github.com/agntcy/oasf	manual-override	'triage' -> 'frameworks'	hot
 105	2026-11-01	https://github.com/agntcy/slim	manual-override	'triage' -> 'frameworks'	hot
 89	2026-10-29	https://github.com/anomalyco/opencode	merge	merged https://github.com/sst/opencode (moved repo) into https://github.com/anomalyco/opencode	hot
+277	2026-12-09	https://github.com/anthropics/claude-code	manual-override	'triage' -> 'harnesses'	hot
 146	2026-11-21	https://github.com/anthropics/claude-code/issues/24537	manual-override	'triage' -> 'harnesses'	hot
 253	2026-12-09	https://github.com/apache/airflow	manual-override	'triage' -> 'adjacent'	hot
 132	2026-11-21	https://github.com/asheshgoplani/agent-deck	manual-override	'triage' -> 'harnesses'	hot
@@ -128,9 +129,11 @@ seq	date	url	kind	resolution	state
 236	2026-11-28	https://github.com/dograh-hq/dograh	manual-override	'media' -> 'media|avoid'	hot
 136	2026-11-21	https://github.com/eyaltoledano/claude-task-master	manual-override	'triage' -> 'skills|harnesses'	hot
 137	2026-11-21	https://github.com/finos/cucumber-testing-steps	manual-override	'triage' -> 'eval'	hot
+279	2026-12-09	https://github.com/getzep/graphiti	manual-override	'memory|map' -> 'memory|rag|map'	hot
 205	2026-11-28	https://github.com/getzep/graphiti/issues/1728	tag-union	'memory' + 'memory|map' -> 'memory|map'	hot
 206	2026-11-28	https://github.com/getzep/graphiti/issues/2165	tag-union	'memory' + 'memory|map' -> 'memory|map'	hot
 165	2026-11-24	https://github.com/ggml-org/llama.cpp	manual-override	'triage' -> 'serving|map'	hot
+278	2026-12-09	https://github.com/github/copilot-cli	manual-override	'triage' -> 'harnesses'	hot
 258	2026-12-09	https://github.com/github/copilot-cli/issues/903	manual-override	'triage|map' -> 'harnesses|map'	hot
 21	2026-08-14	https://github.com/google/adk-samples	manual-override	'triage' -> 'frameworks|memory|rag'	hot
 34	2026-09-02	https://github.com/google/sam	manual-override	'triage' -> 'adjacent'	hot
@@ -158,6 +161,7 @@ seq	date	url	kind	resolution	state
 40	2026-09-02	https://github.com/magnitudedev/magnitude	manual-override	'triage' -> 'serving|models'	hot
 151	2026-11-21	https://github.com/mattpocock/skills	manual-override	'triage' -> 'skills'	hot
 264	2026-12-09	https://github.com/meta-llama/PurpleLlama	manual-override	'triage' -> 'security|eval|models'	hot
+280	2026-12-11	https://github.com/microsoft/FreeHand	manual-override	'triage' -> 'harnesses'	hot
 41	2026-09-02	https://github.com/microsoft/agent-governance-toolkit	manual-override	'learning' -> 'security|harnesses'	hot
 138	2026-11-21	https://github.com/microsoft/azure-devops-mcp	manual-override	'triage' -> 'adjacent'	hot
 83	2026-10-09	https://github.com/microsoft/tgrep	manual-override	'triage' -> 'adjacent'	hot

@@ -5,7 +5,7 @@ AI Foundation. Used here for text operations and for running `teach-me` over
 existing research artifacts.
 
 **Verified on the laptop 2026-10-14:** `goose 1.54.0`, installed by Homebrew
-(`block-goose-cli`), probed with `harness_probe.py` in the `agent-cc-configs-sync`
+(`block-goose-cli`), probed with `harness_probe.py` in the `claude-code-configs-sync`
 skill; `goose skills list` names this repo's skills with no sign-in, and that
 command is the probe's discovery canary for this harness.
 

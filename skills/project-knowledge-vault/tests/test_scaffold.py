@@ -1,8 +1,7 @@
-"""Scaffolder: seeds 18 files, never overwrites, is byte-identical across runs, and seeds the graph."""
+"""Scaffolder: seeds 18 files, never overwrites, is byte-identical across runs, and writes no graph files."""
 from __future__ import annotations
 
 import filecmp
-import json
 import re
 import shutil
 import subprocess
@@ -17,8 +16,6 @@ TEMPLATE = SKILL / "templates" / "knowledge-vault"
 BRD = SKILL / "templates" / "templates" / "brd.md"
 # The vault filename of every seed file, mapped to its one source copy.
 SEEDS = {**{p.name: p for p in TEMPLATE.iterdir() if not p.name.startswith(".")}, "00-brd.md": BRD}
-PROFILES = SKILL / "templates" / "markdown-kg-profiles.md"
-KG = SKILL.parent / "markdown-kg" / "scripts" / "markdown_kg.py"
 SEED_COUNT = 18
 DELIVERABLES = SKILL / "templates" / "deliverables"
 # The deliverables folder's path for every seed file, mapped to its source, and the folders it makes.
@@ -26,16 +23,10 @@ DELIVERABLE_SEEDS = {**{p.name: p for p in DELIVERABLES.iterdir() if not p.name.
                      **{f"templates/{n}": SKILL / "templates" / "templates" / n for n in ("adr.md", "solution-design.md")}}
 DELIVERABLE_FOLDERS = ("adrs", "solution-designs")
 DELIVERABLE_COUNT = len(DELIVERABLE_SEEDS) + len(DELIVERABLE_FOLDERS)
-needs_kg = unittest.skipUnless(KG.exists(), "markdown-kg not installed beside this skill")
 
 
-def run(*args: str, graph: bool = False) -> subprocess.CompletedProcess:
-    extra = [] if graph else ["--no-graph"]
-    return subprocess.run([sys.executable, str(SCAFFOLD), *args, *extra], capture_output=True, text=True)
-
-
-def config_rows(vault: Path) -> dict:
-    return json.loads((vault / ".kg" / "markdown-kg-config.json").read_text())
+def run(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(SCAFFOLD), *args], capture_output=True, text=True)
 
 
 class Base(unittest.TestCase):
@@ -118,11 +109,12 @@ class TestSeed(Base):
         (repo / ".git").mkdir(parents=True)
         result = run("--target", str(repo), "--name", "TEST")
         self.assertIn("Project knowledge vault: `PROJECTS/TEST/`", result.stdout)
-        self.assertIn("`PROJECTS/TEST/.kg/`", result.stdout)
+        self.assertNotIn("graph", result.stdout)
+        self.assertNotIn(".kg", result.stdout)
         self.assertIn("persistent memory", result.stdout)
         self.assertNotIn(str(self.tmp), result.stdout.split("next:", 1)[1])
         into = run("--into", str(repo / "kb"))
-        self.assertIn("This repo's project vault is `kb/` (graph `kb/.kg/`); graduated docs are in `docs/`.",
+        self.assertIn("This repo's project vault is `kb/`; graduated docs are in `docs/`.",
                       into.stdout)
         self.assertNotIn("DELIVERABLES", into.stdout)
         self.assertNotIn("next:", run("--target", str(repo), "--name", "DRY", "--dry-run").stdout)
@@ -207,7 +199,7 @@ class TestInto(Base):
         self.assertIn("docs/kb/", result.stdout)
         self.assertEqual(sorted(p.name for p in dest.iterdir()), ["guide.md", "images"])
         self.assertFalse((self.tmp / "docs-DELIVERABLES").exists())
-        here = subprocess.run([sys.executable, str(SCAFFOLD), "--into", ".", "--no-graph"],
+        here = subprocess.run([sys.executable, str(SCAFFOLD), "--into", "."],
                               capture_output=True, text=True, cwd=dest)
         self.assertEqual(here.returncode, 1)
         self.assertIn("such as kb/", here.stdout)
@@ -260,13 +252,6 @@ class TestInto(Base):
             with self.subTest(args=args):
                 self.assertEqual(run(*args).returncode, 2)
 
-    @needs_kg
-    def test_into_seeds_the_graph_in_the_folder(self) -> None:
-        dest = self.tmp / "docs"
-        result = run("--into", str(dest), graph=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue((dest / ".kg" / "markdown-kg-config.json").is_file())
-        self.assertIn("*.db*", (dest / ".kg" / ".gitignore").read_text().split())
 
 
 REPO_VARIANTS = SKILL / "templates" / "knowledge-vault-repo"
@@ -325,20 +310,6 @@ class TestRepoMode(Base):
         self.assertEqual({p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in (repo / "kb").iterdir()},
                          before)
 
-    def test_the_pointer_offers_a_graph_for_docs(self) -> None:
-        repo = self.repo()
-        result = run("--into", str(repo / "kb"))
-        self.assertIn("init", result.stdout.split("next:", 1)[1])
-        self.assertIn(str(repo / "docs"), result.stdout)
-
-    @needs_kg
-    def test_the_graph_drops_the_rows_for_skipped_roles(self) -> None:
-        repo = self.repo()
-        result = run("--into", str(repo / "kb"), graph=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        paths = {r["path"] for r in config_rows(repo / "kb")["profiles"]}
-        self.assertNotIn("[0-9][0-9]-*.md", paths)
-        self.assertIn("notes-*.md", paths)
 
 
 class TestDeliverables(Base):
@@ -379,7 +350,7 @@ class TestDeliverables(Base):
         """A vault in a repo ships its ADRs and designs from the repo's docs/."""
         vault = self.tmp / "v"
         vault.mkdir()
-        result = subprocess.run([sys.executable, str(SCAFFOLD), "--into", ".", "--no-graph"],
+        result = subprocess.run([sys.executable, str(SCAFFOLD), "--into", "."],
                                 capture_output=True, text=True, cwd=vault)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.tmp / "v-DELIVERABLES").exists())
@@ -395,17 +366,6 @@ class TestDeliverables(Base):
         self.assertIn("symlink", result.stdout)
         self.assertFalse(any(elsewhere.iterdir()))
 
-    @needs_kg
-    def test_deliverables_graph_leaves_out_the_templates(self) -> None:
-        result = run("--target", str(self.tmp), "--name", "TEST", graph=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        out = self.tmp / "PROJECTS" / "TEST-DELIVERABLES"
-        self.assertTrue((out / ".kg" / "markdown-kg-config.json").is_file())
-        found = subprocess.run([sys.executable, str(KG), "search", str(out), "decision options", "--json"],
-                               capture_output=True, text=True)
-        self.assertEqual(found.returncode, 0, found.stderr)
-        ids = [h["section_id"] for h in json.loads(found.stdout)["results"]]
-        self.assertFalse(any(i.startswith(("templates/", "AGENTS", "CLAUDE")) for i in ids), ids)
 
 
 class TestSymlinks(Base):
@@ -430,168 +390,29 @@ class TestSymlinks(Base):
         self.assertEqual(result.returncode, 1)
         self.assertFalse(any(elsewhere.iterdir()))
 
-    @needs_kg
-    def test_symlinked_graph_dir_is_refused(self) -> None:
-        elsewhere = self.tmp / "elsewhere"
-        elsewhere.mkdir()
-        vault = self.tmp / "v" / "PROJECTS" / "T"
-        vault.mkdir(parents=True)
-        (vault / ".kg").symlink_to(elsewhere)
-        result = run("--target", str(self.tmp / "v"), "--name", "T", graph=True)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("symlink", result.stdout)
-        self.assertFalse(any(elsewhere.iterdir()))
 
-    @needs_kg
-    def test_symlinked_file_in_graph_dir_is_refused(self) -> None:
-        self.assertEqual(run("--target", str(self.tmp / "a"), "--name", "A", graph=True).returncode, 0)
-        other_db = self.tmp / "a" / "PROJECTS" / "A" / ".kg" / "markdown-kg.db"
-        before = other_db.read_bytes()
-        kg_dir = self.tmp / "b" / "PROJECTS" / "B" / ".kg"
-        kg_dir.mkdir(parents=True)
-        (kg_dir / "markdown-kg.db").symlink_to(other_db)
-        result = run("--target", str(self.tmp / "b"), "--name", "B", graph=True)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("symlink", result.stdout)
-        self.assertEqual(other_db.read_bytes(), before)
+class TestNoGraph(Base):
+    """The scaffolder writes notes only: no graph folder, config, ignore file or database."""
 
-
-@needs_kg
-class TestDryRunGraph(Base):
-    def test_dry_run_on_a_new_vault_says_it_would_initialize(self) -> None:
-        result = run("--into", str(self.tmp / "docs"), "--dry-run", graph=True)
-        self.assertIn("graph: would initialize .kg/", result.stdout)
-
-    def test_dry_run_on_a_vault_with_a_graph_says_it_is_present(self) -> None:
-        dest = self.tmp / "docs"
-        (dest / ".kg").mkdir(parents=True)
-        (dest / ".kg" / "markdown-kg-config.json").write_text("{}\n")
-        result = run("--into", str(dest), "--dry-run", graph=True)
-        self.assertNotIn("docs: graph: would initialize", result.stdout)
-        self.assertIn("docs: graph: .kg/ present", result.stdout)
-
-    def test_dry_run_reports_the_refusals_the_real_run_makes(self) -> None:
-        dest = self.tmp / "docs"
-        dest.mkdir()
-        (dest / ".kg").write_text("not a folder\n")
-        dry = run("--into", str(dest), "--dry-run", graph=True)
-        self.assertNotIn("docs: graph: would initialize", dry.stdout)
-        self.assertIn("not a directory", dry.stdout)
-        real = run("--into", str(dest), graph=True)
-        self.assertEqual(real.returncode, 1)
-
-    def test_dry_run_on_a_legacy_graph_says_it_would_skip(self) -> None:
-        for legacy in ("markdown-kg", "vault-kg"):
-            with self.subTest(legacy=legacy):
-                dest = self.tmp / legacy / "docs"
-                (dest / legacy).mkdir(parents=True)
-                result = run("--into", str(dest), "--dry-run", graph=True)
-                self.assertIn(f"legacy {legacy}/", result.stdout)
-                self.assertIn("`migrate`", result.stdout)
-
-
-class TestGraph(Base):
-    def test_seed_initializes_configures_and_ingests_the_graph(self) -> None:
-        result = run("--target", str(self.tmp), "--name", "T", graph=True)
+    def test_a_seed_writes_no_graph_files_in_either_folder(self) -> None:
+        result = run("--target", str(self.tmp), "--name", "T")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        vault = self.tmp / "PROJECTS" / "T"
-        shipped = json.loads(re.search(r"```json\n(.*?)```", PROFILES.read_text(), re.S).group(1))
-        rows = config_rows(vault)
-        self.assertLessEqual({r["path"] for r in shipped["profiles"]}, {r["path"] for r in rows["profiles"]})
-        self.assertNotIn("ignore", rows)
-        kgignore = (vault / ".kgignore").read_text().splitlines()
-        self.assertLessEqual({r["path"] for r in shipped["ignore"]}, set(kgignore))
-        found = subprocess.run([sys.executable, str(KG), "search", str(vault), "learning sweep", "--json"],
-                               capture_output=True, text=True)
-        self.assertEqual(found.returncode, 0, found.stderr)
-        ids = [h["section_id"] for h in json.loads(found.stdout)["results"]]
-        self.assertTrue(ids and not any(i.startswith(("AGENTS", "CLAUDE")) for i in ids), ids)
-        self.assertIn("*.db*", (vault / ".kg" / ".gitignore").read_text().split())
+        for root in (self.tmp / "PROJECTS" / "T", self.tmp / "PROJECTS" / "T-DELIVERABLES"):
+            names = {p.name for p in root.rglob("*")}
+            self.assertFalse({n for n in names if n.startswith((".kg", ".kgignore")) or n.endswith(".db")}, names)
+        self.assertNotIn("graph", result.stdout.lower())
 
-    def test_shipped_slots_survive_init_on_a_folder_with_dated_notes(self) -> None:
-        # init writes an exact-path row for each dated log it finds, which would outrank notes-*.md
-        vault = self.tmp / "PROJECTS" / "T"
-        vault.mkdir(parents=True)
-        entries = "".join(f"## 2026-10-{d:02d}-WEEKLY\n\nshipped the thing\n\n### ACTIONS\n- [ ] ship\n\n" for d in (21, 14))
-        (vault / "notes-updates.md").write_text(f"---\ntype: reference\n---\n\n# UPDATES\n\n{entries}")
-        result = run("--target", str(self.tmp), "--name", "T", graph=True)
+    def test_repo_mode_writes_no_graph_files_and_no_docs_step(self) -> None:
+        repo = self.tmp / "repo"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "docs").mkdir()
+        result = run("--into", str(repo / "kb"))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        paths = [r["path"] for r in config_rows(vault)["profiles"]]
-        self.assertNotIn("notes-updates.md", paths)
-        self.assertEqual(paths.count("notes-*.md"), 1)
-        found = subprocess.run([sys.executable, str(KG), "sections", str(vault), "notes-updates"],
-                               capture_output=True, text=True)
-        self.assertEqual(found.stdout.count("> ACTIONS"), 2, found.stdout)  # a routine slot, not rolled into the entry
+        self.assertFalse((repo / "kb" / ".kg").exists())
+        self.assertFalse((repo / "docs" / ".kg").exists())
+        self.assertNotIn("3.", result.stdout.split("next:", 1)[1])
 
-    def test_legacy_graph_folder_is_reported_not_written(self) -> None:
-        elsewhere = self.tmp / "elsewhere"
-        elsewhere.mkdir()
-        vault = self.tmp / "v" / "PROJECTS" / "T"
-        vault.mkdir(parents=True)
-        (vault / "vault-kg").symlink_to(elsewhere)
-        result = run("--target", str(self.tmp / "v"), "--name", "T", graph=True)
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("legacy vault-kg/", result.stdout)
-        self.assertFalse(any(elsewhere.iterdir()) or (vault / ".kg").exists())
-        (vault / ".kg").write_text("")  # a file where the folder belongs
-        result = run("--target", str(self.tmp / "v"), "--name", "T", graph=True)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("not a directory", result.stdout)
-        self.assertFalse(any(elsewhere.iterdir()))
-
-    def test_existing_gitignore_without_db_line_is_warned_not_rewritten(self) -> None:
-        vault = self.tmp / "PROJECTS" / "T"
-        (vault / ".kg").mkdir(parents=True)
-        (vault / ".kg" / ".gitignore").write_text("*.log\n")
-        result = run("--target", str(self.tmp), "--name", "T", graph=True)
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("WARNING", result.stdout)
-        self.assertEqual((vault / ".kg" / ".gitignore").read_text(), "*.log\n")
-
-    def test_leftover_temp_file_fails_with_a_fix(self) -> None:
-        run("--target", str(self.tmp), "--name", "T", graph=True)
-        kg_dir = self.tmp / "PROJECTS" / "T" / ".kg"
-        config = kg_dir / "markdown-kg-config.json"
-        text = config.read_text().replace('"path": "index.md"', '"path": "index-gone.md"')
-        config.write_text(text)
-        (kg_dir / ".markdown-kg-config.json.tmp").write_text("stale\n")
-        result = run("--target", str(self.tmp), "--name", "T", graph=True)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("delete it and re-run", result.stdout)
-        self.assertEqual(config.read_text(), text)
-
-    def test_malformed_config_fails_cleanly_and_is_left_intact(self) -> None:
-        run("--target", str(self.tmp), "--name", "T", graph=True)
-        config = self.tmp / "PROJECTS" / "T" / ".kg" / "markdown-kg-config.json"
-        for bad in ('["not", "an", "object"]', '{"profiles": ["not-a-row"]}', '{"profiles": {"path": "x"}}',
-                    "```json\n{}\n```\n"):
-            with self.subTest(config=bad):
-                text = bad
-                config.write_text(text)
-                result = run("--target", str(self.tmp), "--name", "T", graph=True)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertNotIn("Traceback", result.stderr)
-                self.assertIn("could not configure", result.stdout)
-                self.assertEqual(config.read_text(), text)
-
-    def test_rerun_restores_only_missing_rows_and_keeps_the_operators(self) -> None:
-        run("--target", str(self.tmp), "--name", "T", graph=True)
-        vault = self.tmp / "PROJECTS" / "T"
-        config = vault / ".kg" / "markdown-kg-config.json"
-        rows = config_rows(vault)
-        rows["profiles"] = [r for r in rows["profiles"] if r["path"] != "index.md"]
-        rows["profiles"].append({"path": "notes-learnings.md", "profile": "reference"})
-        config.write_text(json.dumps(rows, indent=2) + "\n")
-        result = run("--target", str(self.tmp), "--name", "T", graph=True)
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("1 profile row(s) merged", result.stdout)
-        paths = [r["path"] for r in config_rows(vault)["profiles"]]
-        self.assertEqual(paths.count("index.md"), 1)
-        self.assertIn("notes-learnings.md", paths)
-        again = run("--target", str(self.tmp), "--name", "T", graph=True)
-        self.assertEqual(again.returncode, 0, again.stdout)
-        self.assertIn("nothing to ingest", again.stdout)
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_the_removed_graph_flag_is_a_usage_error(self) -> None:
+        result = run("--target", str(self.tmp), "--name", "T", "--no-graph")
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse((self.tmp / "PROJECTS").exists())

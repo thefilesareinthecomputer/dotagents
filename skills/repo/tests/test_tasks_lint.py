@@ -34,7 +34,7 @@ class Lint(unittest.TestCase):
         git(cls.template, "config", "user.email", "t@example.org")
         git(cls.template, "config", "user.name", "t")
         (cls.template / "tasks" / "plan.md").write_text("x\n" * 200)
-        (cls.template / "tasks" / "todo.md").write_text("x\n" * 60)
+        (cls.template / "tasks" / "handoff.md").write_text("x\n" * 60)
         (cls.template / "tasks" / "SPEC-A.md").write_text(FRESH)
         git(cls.template, "add", "-A")
         git(cls.template, "commit", "-q", "-m", "base")
@@ -84,12 +84,12 @@ class Lint(unittest.TestCase):
         self.assertTrue(any(f.startswith("tasks/backlog/SPEC-OK.md: not named in") for f in tl.findings(self.root, 7)))
 
     def test_over_budget_hot_files(self):
-        (self.root / "tasks" / "todo.md").write_text("x\n" * 61)
+        (self.root / "tasks" / "handoff.md").write_text("x\n" * 61)
         (self.root / "tasks" / "plan.md").write_text("x\n" * 201)
         found = tl.findings(self.root, 7)
         self.assertEqual(len(found), 2)
         self.assertTrue(found[0].startswith("tasks/plan.md: 201 lines, over its budget of 200."))
-        self.assertTrue(found[1].startswith("tasks/todo.md: 61 lines, over its budget of 60."))
+        self.assertTrue(found[1].startswith("tasks/handoff.md: 61 lines, over its budget of 60."))
 
     def test_status_line_missing_or_undated(self):
         self.commit("tasks/SPEC-B.md", "# B\n\nStation: all\n")
@@ -139,6 +139,9 @@ class Lint(unittest.TestCase):
         empty.mkdir()
         p = run(str(empty))
         self.assertEqual((p.returncode, p.stdout.strip()), (0, f"tasks_lint: {empty.resolve()} has no tasks/ folder; nothing to check."))
+        p = run(str(self.root / "tasks"))                 # the tasks/ folder itself: its repo is checked
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("checking its repo", p.stderr)
         (empty / "tasks").mkdir()
         p = run(str(empty))
         self.assertEqual(p.returncode, 2)

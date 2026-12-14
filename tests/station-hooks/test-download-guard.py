@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the download_guard.py PreToolUse hook on the shell.
-Target: the repo's hooks/claude-code/download_guard.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
+Target: the repo's hooks/download_guard.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
 station copy such as ~/.claude/hooks/download_guard.py.
 Run: python3 tests/station-hooks/test-download-guard.py   (or via unittest discover)
 

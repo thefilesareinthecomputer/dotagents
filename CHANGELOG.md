@@ -1,6 +1,251 @@
 # Changelog
 
-What each push changes, newest first, for machines pulling this repo.
+What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
+
+## 1.0.1 (2026-12-14)
+
+### Fixed
+
+- The daily seed-drift notice keeps the end of a long line, so a command after a long clone path is no longer cut off.
+
+### Changed
+
+- Reviewers are bounded: `build-reviewer` keeps at most three notes, `build-reviewer-final` fails only on the build's own range and requirements with at most five notes, and `my-security-reviewer` reports what blocks first with at most three suggestions; `build` treats a review's notes as information, not tasks.
+
+## 1.0.0 (2026-12-14)
+
+### Action needed
+
+- Run `bash ~/.agents/sync-hooks.sh`: a shell write to `~/.claude` (rules, agents, `CLAUDE.md`) or to a repo's `.claude/settings*.json`, by redirect, `tee`, `cp`, `sed -i`, `perl -i`, `dd`, `truncate` or `shutil`, now asks first, as an Edit-tool write already did (`protected_paths.py`).
+- **Breaking:** `kg` is rebuilt as a small baseline, one script with `init`, `find`, `search`, `outline`, `open` and `links`; the earlier engines are archived in `skills-archive/kg-archived-2026-12-14/`. Run `bash ~/.agents/sync-skills.sh`, then `python3 ~/.agents/skills/kg/scripts/kg.py init` in a repo to write its `.kg/kg.local.json`. Old `.kg/` databases (`code-kg.db`, `markdown-kg.db`) and engine configs are unused: delete them.
+- `skill-authoring` is renamed `skill-design`: run `bash ~/.agents/sync-skills.sh` (links the new name, prunes the old) and `bash ~/.agents/sync-hooks.sh` (`skill_description_lint.py` looks for the checker under the new name), then `mv ~/.local/state/skill-authoring ~/.local/state/skill-design` to keep earlier eval results.
+- `refcopy` reads its kinds table from `~/dev-reference/kinds.json`, which `~/dev-reference`'s own git tracks; the copy in `skills/refcopy/resources/` is gone. On a station without that file, copy it from one that has it; until then a run disarms every clone and exits 2 saying so.
+- Run `bash ~/.agents/sync-skills.sh` to prune the archived `meta-loop` and `focus` skills and the `curator`, `supervisor` and `ai-engineer` subagents.
+- Run `bash ~/.agents/sync-skills.sh`: `agent-cc-configs-sync` is renamed `claude-code-configs-sync`, so its old link is pruned and the new one made. Remove the ask rule `Bash(*lesson_entry.py*--write*)` from `~/.claude/settings.json` by hand (the `lessons` skill is archived).
+- Run `bash ~/.agents/sync-hooks.sh` once: it replaces `seed_hooks.py`, takes over the old ledger and removes `~/.claude/hooks/.seed-hooks.json`. Delete `~/.claude/hooks/tests/` by hand if present.
+- Run `sh ~/.agents/skills/sanitize/git-hooks/install-git-hooks.sh` once: the git hooks moved from `hooks/` to the `sanitize` skill and install into `~/.config/git/hooks`. Until then a station on the old path runs no git hooks.
+- Run `bash sync-skills.sh` to prune the archived `local-model-task` and `lessons` skills and the `support-local` agent.
+- Copy `specs/claude-code/rules/tests.md` to `~/.claude/rules/tests.md` (integration-first test rule).
+- A project that copied references with `refcopy` now copies them with its own tool; `refcopy` keeps `~/dev-reference` only.
+- Re-seed hooks (`seed_hooks.py apply --harness claude-code`), then delete `~/.claude/hooks/peer_turn_no_dialog.py` and `~/.claude/hooks/test_output_guard.py`.
+- Run `bash sync-skills.sh` to link the new `spec` and `refcopy` skills and prune the retired `commands/spec.md` and `commands/plan.md` links; `/spec` now resolves to the skill, and `/plan` work is its plan step.
+- Run `bash sync-skills.sh` so the new `build` skill and `build-reviewer` subagent are linked and the retired `commands/build.md` link is pruned.
+- Remove the agent-skills plugin: `claude plugin uninstall agent-skills@addy-agent-skills`, then `claude plugin marketplace remove addy-agent-skills`, then delete `~/.claude/plugins/cache/addy-agent-skills`. Its `build` now lives in this repo as the `build` skill.
+- Re-seed hooks: `python3 skills/agent-cc-configs-sync/scripts/seed_hooks.py apply --harness claude-code` (`auditor_verdict_record.py` now records the build-reviewer only).
+- Run `bash sync-skills.sh` again to prune the removed `claims-auditor` subagent link and the archived `obsidian`, `support-local` and `task` skills.
+- After the re-seed, delete `~/.claude/hooks/done_claim_gate.py` (the seeder retires it but leaves the file).
+- Restart open sessions.
+- Re-seed hooks again (`seed_hooks.py apply --harness claude-code`) and run `bash sync-skills.sh` again, for `build-reviewer-final`. Spawn the reviewer again for any review recorded before the re-seed.
+
+### Changed
+
+- `build`: `close` accepts a slice review across commits that touch only `tasks/`, as `final` already did; a pass of a commit a review failed is still refused.
+- `build`: `slices.py start SLUG TITLE --accept CMD --replan` swaps an open slice's command (and, with `--req`, its requirements) when a review or a run shows it tests the wrong thing; the new command must fail at the slice's start, and the swap is recorded in the ledger.
+- **Breaking:** `agent-review` and `agent-conference` stage and serve their library with file tools, no graph: `search` is a regex scan, `outline` lists headings and definitions, `read` replaces `open`; `index.md` is built from outlines, and the manifest has no `graph` key.
+- The vault skills run with no kg: `project-knowledge-vault`'s scaffolder seeds no graph (`--no-graph` is gone), `gather-learnings`' `prior_state.py` reads the vault's markdown directly (`--graph` is gone), and `get-ready` and `compact-notes` search the vault's notes.
+- kg is an option, never a required step: the shared standard's T6, the `worker`, `reader` and `my-security-reviewer` subagents, `spec`, `fast` and `hook-design` find dependents by a search over the repo, with a code graph where one is installed; `check_hooks.py neighbors` prints a `grep` per helper.
+- Archived: the `meta-loop` and `focus` skills, and the `curator`, `supervisor` and `ai-engineer` subagents. `ai-slop-magic-eraser` and `ai-engineering` run in the main session.
+- `build`: the final reviewer records a finding in only `tasks/` text as a note and never fails a build on it; a slice opened after a failing final review gets its own review.
+- `build`: a slice or a build goes to the user after its third failing review, not its second, so there is room to fix the work first.
+- `build`: the check that a slice's command fails without the slice puts a moved file back at its old path (`--no-renames`), so a slice made of moves can be proven.
+- **Breaking:** `tasks/handoff.md` is the one session handoff: `notes`, the `repo` layout, standard, template and `tasks_lint.py` (60-line budget) name it, and `repo` creates it where `todo.md` was.
+- `pr-review`: the draft goes in the chat and in the comments area of the story the branch delivers, found by the story id in the branch name; a vault in another shape is asked about once, not searched.
+- `kb/` is tracked in this private repo and held back from the public copy; the boards moved from `tasks/boards/` to `kb/user-stories-<initiative>.md`, the one home for stories. `sprint-board` writes stories free of identifiers. The `repo` layout says so.
+- Hooks: the installed git hooks in `~/.config/git/hooks` are guarded: a shell write there is refused (`shell_write_guard.py`) and a file-tool edit denied (`protected_paths.py`); `install-git-hooks.sh` changes them.
+- `lib/standards/tooling.md` T11: every hook, script and skill states its purpose and radius at the top of its file; every wired hook and station check now does, checked by `tests/station-hooks/test-purpose-radius.py`.
+- **Breaking:** the `agent-cc-configs-sync` skill is renamed `claude-code-configs-sync`; its scripts are at `skills/claude-code-configs-sync/scripts/`.
+- Hooks: `station_check.py` is the one SessionStart notice: it runs the nine station checks (inbox, orphans, daemon restart storm, claude-mem health, Ollama exposure, harness and plugin updates, seed drift, daily scan) in parallel and prints one merged message, silent when none has anything to say. `reaper.py` and `daemon_restart_storm.py` no longer run on every prompt, so a restart storm is reported at session start and no longer blocks prompts.
+- Hooks: `read-size-advisory.sh` is retired (claude-mem's Read hook gives the same nudge). `background_guard.py` scans an over-long command for a lone `&` instead of refusing it, and its refusal names `run_in_background` only.
+- Hooks: `tone_guard.py` replaces `reject_words.py`, `no-meta-commentary.sh` and `no-meta-commentary-check.sh`: a listed word is refused with what to write instead, a chat-register phrase gets one line of advice, and nothing re-checks after the write.
+- Hooks: `content_guard.py` replaces `reject_identifiers.py`, `reject_invisibles.py` and `reject_bad_commit_message.py`, with the message rules taken from `sanitize`'s `find_message`. A commit's heredoc counts as its message only with `-F -`, so a script chained before a commit is no longer read as the message. `check_hooks.py` sends a fixture that names its tool only on that tool's binding.
+- Hooks: `shell_write_guard.py` replaces `deny-bash-file-writes.sh` and refuses only shell writes into `~/.claude/settings.json`, `settings.local.json`, `~/.claude/hooks` and a repo's `.git/config` and `.git/hooks`; every other shell write passes. `warn_cross_repo_git.py` is retired. Path parsing is shared in `hooks/_paths.py`.
+- Hooks: `protected_paths.py` (rules in `protected-paths.json`) replaces `block-env-files.sh`, `guard-private.sh` and `ask-before-claude-folder-edits.sh`. It matches the paths a call operates on, not words in its text, so a commit message or a string that only mentions a protected file passes.
+- **Breaking:** `hooks/` is one flat folder with one `manifest.json`, mirroring `~/.claude/hooks`; `hooks/claude-code/` is gone. `sync-hooks.sh` at the repo root replaces `seed_hooks.py`: it copies the folder, removes hooks it installed that are gone, writes the `settings.json` wiring from the manifest and keeps entries it does not manage; `--check` names each difference. The repo seed `specs/claude-code/settings.json` no longer carries a `hooks` key. Codex gets no hooks until they are ported.
+- **Breaking:** the station git hooks live in `skills/sanitize/git-hooks/` and install into git's global `~/.config/git/hooks`. Only `pre-push` runs the content check, and it refuses a push when the check cannot run; commits are no longer checked by git, and every event still chains to the repo's own hook.
+- `build`: `final` treats the suite run, the slices' reruns and the final review as current when the commits since touch only `tasks/`, so a plan-text commit reruns nothing.
+- `wrap-up`'s `affected_tests.py` counts a build's suite pass when the build's final review came after commits touching only `tasks/`.
+- `spec`: a plan may carry an optional `Story` column naming the board story each slice delivers.
+- `notes`: `/notes handoff` points at the spec, its next slice and its stories, and restates neither the requirements nor the stories.
+- `build`: `final --suite` runs the repo's full test suite (`tests/run_all.py` here), not only the suites covering the build's files. After a slice closes, the slices not yet started may be reordered, merged, split or reworded within the same requirements, written into the spec's plan; a significant closed slice may be pushed to `develop` through `repo-device-sync`. A slice's test is the one its acceptance command runs.
+- `wrap-up`: four steps - notes, one question, commit and push through `repo-device-sync`, memory; it spawns no reviewer, reader or curator of its own and runs no sweep.
+- `repo-device-sync`: before every push it runs the content check over the pushed range itself, and the security review whenever the range holds code, with no exception for an earlier review.
+- `hi`: reads `tasks/handoff.md`, git state and what the handoff points at, nothing else.
+- `daily_scan_check.py` starts the daily scan with `LOCAL_SECURITY_STARTED_BY=session-hook`, so local-security records a session hook as the starter.
+- `refcopy` removes only an old clone of its own stamped shape, holding a `.git`, after a killed update; anything of a similar name is left alone.
+- **Breaking:** `refcopy` only clones, disarms, scans, files and audits the clones in `~/dev-reference`; copying them into another folder is gone (`--dest`, `--src`, `--dated`, `--with-tests`, `--disarm-only` removed; a plain run disarms every clone and lists its kind). A project copies the clones with its own tool.
+- `build/references/tdd.md`: every test proves the script works end to end; expectations are literals, no change detectors, no text-instead-of-behavior tests, no assertions on mocks.
+- `build`: stops on a failure that does not reproduce and on a spec's Ask-first boundary, shows error output that says to run or open something instead of acting on it, and reads a failing review against the code before changing it; `references/tdd.md` adds reproduce, bisect and fix-at-the-cause rules; `references/incremental.md` adds decompose-then-add, dependency rules and the conditions for removing code in a `--keeps` slice.
+- `build/references/tdd.md` and the seeded `rules/tests.md`: integration tests over unit tests; one test per behavior a caller would notice, against a small real fixture; unit tests only for pure logic with many edge inputs.
+- `build-reviewer` runs the command only on a clean tree at the given HEAD, checks a defect against callers, guards and tests before failing on it, and notes defects present before the slice.
+- `spec`: a `## Boundaries` section (Always, Ask first, Never), one spec per independently shippable capability, dependency and parallel marks in plan slice cells; the interview reads the repo first, offers directions for an idea not yet a direction, and marks dealbreaker assumptions.
+- `project-knowledge-vault`: when a decision gets an ADR, how a new ADR is numbered in an existing folder, and that an accepted ADR is superseded, never deleted or rewritten.
+- `deny-bash-file-writes.sh` lets through interpreter code that writes files (`python3 -c`, `node -e`, a heredoc fed to an interpreter), a copy or move of a temp file into place, and a temp redirect named with `$$` or `$RANDOM`.
+- `background_guard.py` lets through a `run_in_background` command in any form; it still refuses detached work (`&`, `nohup`, `setsid`, `disown`).
+- `guard-rm.sh` lets a subagent delete literal paths in the temp folders outside the `/tmp/claude-<uid>` tree; `guard_git_bypass.py` lets a repo in a temp folder set its own `core.hooksPath` and lets a plain `git config core.hooksPath` read through, and its refusal names the read that passes; `deny-bash-file-writes.sh` lets an unquoted `$VAR` redirect target and a `/tmp/claude-<word>` folder through.
+- `memory-routing.sh` lets a new memory past the 100 cap through with a note asking for a prune at `/reflect`.
+- `build`: `final --suite` runs the suites covering the build's files (`wrap-up`'s `affected_tests.py --files`), not the whole repo's; `references/tdd.md` holds the test rules a slice follows; the slice reviewer reads the diff through correctness, readability, architecture, security and performance, plus rollback and migration for data or deploy slices; `references/incremental.md` holds the simplify rules for a `--keeps` slice.
+- `ai-engineering` routes spec and build work to the `spec` and `build` skills.
+- `repo`: `github.release_tag_creation` does not apply to a repo a personal account owns, where GitHub refuses the Actions app as a ruleset bypass; `github.release_tags` still keeps `v*` tags from moving.
+- `build`: `start --req R1,R2 [--real]` records the spec requirements a slice proves; `final` refuses a requirement with no closed `--real` slice and a final review without a verdict for each requirement.
+- `wrap-up`: `affected_tests.py` names each build with a slice still open under `tasks/build/` and exits 1.
+- `build`: saved runs write the home folder as `~`; a slice can start after a `--last` slice, so a failing final suite is fixed in a new slice.
+- **Breaking:** `build`: `close` also runs the slice's command in a throwaway worktree with the slice's non-test files put back as they were at its start, and refuses the slice when it still passes there, or when the slice changed only test files (`S<n>-without.txt`). `--keeps` slices skip this.
+- **Breaking:** `build` gates. `close` reruns every earlier slice's command with the current one (each command once per commit, so `close --review` at the same commit reruns nothing). `final` now runs in two steps: `final SLUG --suite CMD` runs the repo's full suite once at HEAD and records the commit, then `final SLUG --review FILE`. `close SLUG --last` closes the build's last slice with no review of its own; the final review covers it. Slice reviews come from `build-reviewer` (sonnet), the final review from the new `build-reviewer-final` (opus). Slices are sized as one behavior a caller would notice, one to three for small to medium work.
+- `slices.py` runs its git queries without the procguard watchdog (a Python start per call); acceptance commands, guards and the suite keep it.
+- `wrap-up`'s `affected_tests.py` tests the files committed since the upstream as well as uncommitted ones, and runs nothing when a `build`'s full suite passed at a commit HEAD holds and only `tasks/` changed since; it prints that commit instead. Step 6's question quotes each decision in full with what was and was not checked, and names no internal step.
+- `repo-device-sync`: a security review `wrap-up` already closed is the push's review (no second one); `main`'s pull-request requirement is read from rulesets as well as classic protection; `v*` tags come only from the release workflow; after a uv tool's release `develop` moves to the next patch's `.dev`; a public copy takes rebase merges through the publish tooling.
+- `repo` standard, `uv.dev_version`: a patch release from a `.dev` version is `uv version --bump stable`, since `--bump patch` skips a patch.
+
+### Added
+
+- `repo`: a version flow for every working repo that is not a uv tool: a root `VERSION`, a `.dev` version on `develop`, `version.py release patch|minor|major` in each release PR, and a workflow that tags `v<version>` after the merge. `baseline --rule version.file` lays it out from `template/release/`; the audit's `version.*` rules check it.
+- `refcopy` skill, moved here to serve every project: disarms, brings in, updates and copies the reference clones; every clone is filed under a kind in `resources/kinds.json`, `--kind KIND` files the named clones (or the `--add` clone), and a clone with no kind is refused rather than filed under `misc`.
+- `spec` skill: interviews until the intent is clear, writes `tasks/SPEC-<NAME>.md` with the user's words verbatim, requirements `R<n>` that each quote them and a plan table of slices (requirements, real target, acceptance command), and checks it with `scripts/spec_check.py`, which refuses an unquoted requirement, a slice with no defined requirement, a requirement with no real-target slice and a trivial acceptance command.
+- `build` skill: builds a plan in slices through `scripts/slices.py`. A slice opens only with an acceptance command that fails now, closes only with a committed change, that command passing and a recorded `build-reviewer` pass for that slice at HEAD (`close --review FILE`; a pass of a commit a review failed is refused, and after two failing reviews the slice closes only with `--user-ok`, which the ledger records and `final` names), and the build ends only when every slice passes again at HEAD and a fresh review of all slices passes.
+- Git pre-commit (this repo only): a commit staging `skills/kg/scripts/` needs saved answer-key battery results for HEAD and for the staged code (`hooks/kg_oracle_gate.py run`), with no task newly failing, past its key's size limit, or crashing.
+- `answer_eval.py oracle` rows report the files an answer returned and whether it stayed within the key's `max`.
+- `repo audit`: `uv.*` rules for a uv tool - `uv.lock` and `constraints.txt` committed and in step (checked with `uv export --frozen`), one version source, `[tool.uv] required-version`, CI pinning uv and checking the pins, a release workflow with no `paths-ignore`, a `.dev` version on `develop` once the release is tagged, and README install lanes per `readme-rules` R5.
+- `hooks-archive/` in the upstream repo: retired hooks with their last script and test, and `RETIRED.md`, one entry per retirement. Nothing there is seeded, run by git or run by `tests/run_all.py`; the hook-design skill reads it, where it exists, before a new hook is built.
+- `publish-mirror.sh` leaves `skills-archive/` and `hooks-archive/` out of the public copy, and the `.gitignore` it seeds in a new target holds both back.
+- `repo audit` rule `layout.folder_claude_md`: a folder with its own `AGENTS.md` has a `CLAUDE.md` beside it that is only `@AGENTS.md` (or links to it); fixture and template folders are left out. `repo baseline` writes a missing pointer and never overwrites one that says more.
+- `build-reviewer` subagent: cross-validates a finished build into one JSON review; `auditor_verdict_record.py` records its file in its own log, and `slices.py final` accepts only a recorded review.
+
+### Removed
+
+- `wrap-up`'s `review_gate.py`, `tmp_sweep.py` and `gitignore_audit.py`, with their tests.
+- `local-model-task` with its `support-local` agent, and `lessons`: moved to `skills-archive/`.
+- `hooks/kg_oracle_gate.py` and the docs link check in `hooks/dispatch`: pre-commit runs the repo's own hook and the content gate only, and no git hook calls kg.
+- `kg`: its test suite (`skills/kg/tests/`), ahead of a rebuild from the skill's needs.
+- `commands/build.md`: `/build` is the `build` skill now.
+- `commands/spec.md` and `commands/plan.md`: folded into the `spec` skill.
+- `commands/test.md`, `commands/review.md`, `commands/code-simplify.md` and `commands/ship.md`: folded into `build`; release is `repo`'s.
+- The agent-skills plugin from the Claude Code settings seed (`enabledPlugins`, `extraKnownMarketplaces`).
+- `test_output_guard.py`: a test run piped into a filter is no longer refused.
+- `peer_turn_no_dialog.py`: the question dialog is no longer refused on a turn a subagent or background task started.
+- **Breaking:** the claims audit: `wrap-up`'s `claims.py`, its `claims-auditor` subagent, the git pre-push claims check, the commit-time figures check (`claims.py staged|message`), the claims step in `wrap-up` and `slices.py`'s per-slice claims check with its `--tasks-checked` flag. A slice is proven by its own acceptance command and the build by `build-reviewer`. A leftover `tasks/reviews/claims-latest.md` does nothing.
+- Skills `obsidian`, `support-local` and `task`, moved to `skills-archive/`.
+- **Breaking:** `done_claim_gate.py`, the Stop and SubagentStop hook that blocked a reply using a completion word while a session job failed or ran; it is in `hooks-archive/done-claim-gate/`.
+
+### Changed
+
+- `curator` subagent runs on sonnet.
+- `kg`: SKILL.md opens on what kg gives over grep, its workflow starts with `explore` then `impact`, and it explains how to read their output; `kg.py --help` says the same and lists `explore` and `impact` first.
+- `kg.py explore`: a clipped file seed names `kg.py outline` for the rest; the radius line names `kg.py impact`.
+- `kg.py init` suggests `explore` and `impact` next; a file no graph holds names `kg.py init`.
+- `readme-rules` R5: both uv install lanes pass the lock as a committed `constraints.txt` with `-c`.
+
+### Fixed
+
+- `code_kg.py ingest`: a cold ingest no longer scans every file id per unresolved import or walks every Python file for `sys.path` changes.
+- `code_kg.py ingest`: a Python file nested too deep to read its symbol edges or `sys.path` changes is named on stderr.
+- `kg.py explore`: a target shaped like a path that names no file, or a line past a file's end, exits 1 with the reason instead of running a word search.
+- `kg`: the trust key is written with LF line endings on every OS.
+- `sanitize`: a four-part version pinned on a requirements or constraints line (a package name at the line's start, a PEP 440 comparison, no space) is a version, not an address; a dotted quad anywhere else still blocks. The IPv4-carrying IPv6 blocks `::/96`, `::ffff:0:0:0/96` and `64:ff9b::/96` named as networks pass.
+
+## 2026-12-11
+
+### Action needed
+
+- Run `bash sync-skills.sh` so the retired `code-kg` and `markdown-kg` skill links are pruned, then restart open sessions.
+
+### Added
+
+- `kg.py explore <file|file:line|symbol|words>`: the seed, its blast radius (files and tests), the notes that link to or name it, and every code piece one hop away, within `--budget` bytes (default 8000), the rest listed as omitted.
+- `code_kg.py impact` and `code_kg.py explore`; `kg.py impact` is one call to the first.
+- `conference.py run --purpose spec|validate|troubleshoot|research` (also on `ask`): one sentence of every brief's goal.
+- `conference.py run --refs <clone|section>,... [--refs-dir] [--refs-allow]`: research mode over reference clones, staged read-only from tracked files, unsanitized, with a cached graph; a clone not known to be public needs `--refs-allow`.
+- `conference.py resume --run <dir> --retry-seat <seat>[,...] [--effort]`: reruns only the seats a stopped run names.
+- Seats file: `brief: open | guided` per seat, shown in `models --table`.
+- `ledger.py repos --section <name> [--json]` (ai-engineering).
+
+### Changed
+
+- **Breaking:** `code-kg` and `markdown-kg` are no longer skills. `kg` owns both engines and their shared core in `skills/kg/scripts/` (`kg.py`, `code_kg.py`, `markdown_kg.py`, `kg_core.py`), with one SKILL.md and three modes: both, code and text. `lib/kg_core.py` moved into the skill, so kg ships with no `lib/` dependency. Existing graphs open unchanged.
+- `conference.py models --table` writes `seats.md` beside the seats file: each seat with the effort levels its model offers and what a run sends (`--dry-run` prints it). `models` says "on or off only" for an Ollama tag that lists no think levels, instead of "not listed (off)".
+- agent-review no longer reports `--effort off` sent as `false` as an unlisted level; only a real substitution is reported.
+- agent-review records any Ollama stream message field it does not read (`unread_fields` in the usage record) and names them in the error. A reply that used its whole output cap with no answer is called thinking only when thinking text arrived; otherwise the error says nothing streamed.
+- An ollama seat may set `max_output_tokens` in the seats file, its cap on one reply's thinking plus answer (default 65,536); the seats table shows each seat's cap. `conference.py ask --members <seat>` takes a single seat.
+- `conference.py ask` refuses the whole ask before the ready check or any call when its files and question would not fit a named seat's window, naming each seat's limit; before, that seat failed at its call while the others ran.
+- `--root` help in agent-review and agent-conference says it keeps staged paths relative and does not resolve a relative `--file`; a relative `--file` found only under `--root` is refused with the full path to pass.
+- `tests/run_all.py` runs kg's engine test folders (`skills/kg/tests/code`, `skills/kg/tests/markdown`) as their own suites, in parallel with the front-door suite.
+
+- kg `impact` lists the notes that name the file or its symbols in a code span, the tests that reach it through pytest fixtures, and a `LOWER BOUND` line for callers it could not pin, a fixture over 50 test files, or its 1000-file cap; markdown links, path strings and copies no longer count as dependents.
+- kg `search` tries every quoted phrase and word before the phrase alone (`phrase-only`, marked weak); a first word that only names a folder stays a question word, with an `--in` hint.
+- kg reads a current graph in-process with one walk per lane, and the walk takes one lstat per file; `kg init` prints each graph's health; a damaged graph or a timed-out engine call names the command that fixes it.
+- kg code engine: nested `*/src` package roots resolve when the top-level roots find nothing (monorepos).
+- agent-conference briefs describe the goal, purpose and reader and keep only what a later stage parses; the intent record renders under `# Reference`; `run` and `bundle` refuse a constraint, non-goal or out-of-scope line that quotes nothing from the record's verbatim section; `--intent-mode` defaults to the record's own.
+- agent-conference: a seat with no answer stops the run before the next stage (exit 5, `status: stopped`), after one retry of a transient failure; every failure is classed with its remedy; every run prints its call count before the first call; `tally` shows a session chair the P-label copy until the synthesis.
+- agent-review library seats: every tool result ends with a meter of context and time used; a cap that trips after `reply.md` was begun keeps it as `partial-<seat>.md`; `ask` reads through a library per seat.
+- A bundle's `run.json` is no longer kept in git; `manifest.json` names its root relative to the bundle folder.
+
+### Removed
+
+- agent-conference: the automatic inline retry of a failed library call, and `ask`'s size gate.
+- agent-review: the Ollama loop's "write now" notes.
+
+### Fixed
+
+- kg `code_kg.py docs --mentions` reads only the workspace's declared lanes, not every markdown database in the tree.
+- kg and markdown ingest skip, and name, a file deleted or unreadable mid-walk instead of failing.
+- kg: a folder under the home folder with no `.git`, `PROJECTS/` or `.kg/kg.json` above it is its own workspace root; it no longer widens to the home folder, where `kg init` would index everything under it.
+- `kg.py search --in PATH` inside a nested repo (a submodule, or one clone in a folder of clones) with no graph of its own searches the graph in the nearest folder above it, kept inside PATH, and says so on stderr.
+- kg code engine: a Python string literal holding a lone surrogate (`"\ud800"`) no longer fails the whole ingest; the graph stores it as its escape text.
+
+## 2026-12-10
+
+### Action needed
+
+- Every kg graph rebuilds in full once on its first read, since its seals change. The old salt file `~/.local/state/kg/cache-salt` is no longer read and can be deleted.
+### Added
+
+- `notes` handoff mode (`/notes handoff`): writes `tasks/handoff.md`, a next-session note built from commands run at the close, with every loose end in order and the user's rulings verbatim, and ends with a starter message to paste into the next session.
+- `kg.py init [path]` builds every missing graph around a path (the code graph and each docs lane) in one command.
+- `kg.py key` reports whether the optional trust key is on; `kg.py key --create` writes one.
+- `conference.py models` reports whether each seat's effort is a level its model lists; an Ollama tag sent a level it does not list says so once on stderr.
+
+### Changed
+
+- **Breaking:** kg's trust key is optional and off by default: `KG_KEY` (64 hex characters) from the environment, else from `~/.kg/.env` (`$KG_HOME` moves it). With it on, a graph built elsewhere or planted in a synced folder is rebuilt; with it off, such a graph is trusted like the files beside it. A malformed key stops the run. The per-machine salt, its cache-off mode and its fallbacks are gone.
+- kg reads in a folder that cannot be written answer from the stored graph with a `kg: STALE` line on stderr instead of failing; with the key on, a graph not built under it is refused. A refresh walks the tree once unless it waited on another process's rebuild.
+- `.kg/` is seeded with `.gitignore` only (no README.md, AGENTS.md or CLAUDE.md), and a `.gitignore` that cannot be written stops the database from being created.
+- markdown-kg `init` keeps an existing config and ingests (`--force` still rewrites the scaffold); both engines' `init --json` print JSON; markdown-kg's hints never use `~/` paths and its widen hint is one `init` command; markdown-kg runs on Python 3.9.
+- kg, code-kg and markdown-kg SKILL.md files are slimmed, with depth moved into `references/`; the engines' descriptions route plain lookups to kg.
+- kg reads never write: every read command opens its graph read-only, and only ingest and the recording commands (relations, coverage, session reads) write. The schema is part of each graph's manifest, so an older graph gains new tables at its next ingest.
+- Every lane `kg search` and markdown-kg `search --all/--graphs` searches refreshes itself first; a lane that cannot be refreshed says `STALE: <why>` in the scope. kg passes an engine's stderr notices on.
+- code-kg `file` takes several paths and returns one entry each; markdown-kg `code` asks it once for all of a note's linked files instead of once per file.
+- goldfish holds the target to its standard but never edits the standard, a helper skill or its checks; what a cold read finds there is listed in the report as a proposal for the user.
+- wrap-up `claims.py extract --split` also writes the whole list as `claims.json` beside the batches and prints each batch's verdict file path; `check` refuses a verdict file outside `/tmp` with that reason, and removes the verdict files after a pass.
+- `tests/run_all.py --failures-only` keeps one log per repo in the temp folder, replaced by each run.
+- A kg graph still in a legacy folder (`.code-kg/`, `markdown-kg/`, `vault-kg/`) moves into `.kg/` on its first write, with a `kg: moved ...` line on stderr; `migrate` still does it on demand.
+- The engines' shared ingest prologue, config head, scan confinement and incremental basis live in `lib/kg_core.py`; the kg test suites run engine command lines in-process, with the process boundary kept in its own cases.
+- **Breaking:** agent-conference seat names lead with the harness for reseller harnesses (`ollama-glm-5-3-flash`, `cursor-grok-4-7`); the earlier names are refused with the name to use.
+- agent-review's code-review brief adds a standards question and requires `file:line` and example code for every finding.
+
+### Removed
+
+- `obsidian-kg`, the pointer skill that forwarded to markdown-kg, is retired to `skills-archive/obsidian-kg/`. Action on each station: `bash sync-skills.sh`, or remove the `~/.claude/skills/obsidian-kg` link.
+
+### Fixed
+
+- `tests/run_all.py` skips folders git ignores, so a conference bundle's copy of the repo is never run as a suite.
+
+## 2026-12-09 (16)
+
+### Changed
+
+- Skills use American spelling throughout. Quoted source text (advisory titles, quotations), wire-protocol values (ACP and MCP `cancelled`) and the Obsidian Tasks status name keep their original spelling.
+- **Breaking:** `focus`: the transcript script is `scripts/distill_transcript.py` (was `distil_transcript.py`) and its byte ceiling reads `DISTILL_TRANSCRIPT_BYTES` (was `DISTIL_TRANSCRIPT_BYTES`).
+- **Breaking:** `ai-engineering` `ledger.py repo-scan --json`: the keys are `uncataloged` and `uncataloged_other` (were `uncatalogued` and `uncatalogued_other`).
+
+### Fixed
+
+- `ai-engineering` corpus: `seed-sections.tsv` and the reference catalog name mlx-audio by its current owner, `Neywa-Labs/mlx-audio`.
+
+## 2026-12-09 (15)
+
+### Changed
+
+- `ai-engineering` corpus: the map's layer index gains a frameworks-and-orchestration row (Section A), points code graphs at I.1 and M.7 and safety at Section O, and covers B.7 and B.8 for the harness; Graphiti is tagged `rag` beside `memory`; the public `anthropics/claude-code` and `github/copilot-cli` repos are cataloged as harnesses.
 
 ## 2026-12-09 (14)
 

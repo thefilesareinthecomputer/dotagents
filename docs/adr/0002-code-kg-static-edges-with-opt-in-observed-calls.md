@@ -1,6 +1,6 @@
 # ADR 0002: code-kg keeps static symbol edges always and observed calls only on request
 
-Status: Accepted
+Status: Superseded on 2026-12-14 by the small `kg` baseline (docs/SPEC.md, "`kg` skill"); the engines this record describes are in `skills-archive/kg-archived-2026-12-14/`. Was: Accepted
 
 Decision owner: user
 

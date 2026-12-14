@@ -1,6 +1,6 @@
 # ADR 0001: Standard `docs/`, `tasks/` and `kb/` layout for repos
 
-Status: Accepted (2026-11-26; amended the same day: the vault moves from `docs/kb/` to `kb/`)
+Status: Accepted (2026-11-26; amended the same day: the vault moves from `docs/kb/` to `kb/`; amended 2026-12-14: the "Graphs and federation" section is superseded by the `kg` baseline, one `.kg/` at the repo root with no graph per lane, docs/SPEC.md "`kg` skill")
 
 Decision owner: user
 
@@ -93,7 +93,7 @@ The model is written once for every skill in `skills/repo/references/layout.md` 
 - Global `AGENTS.md` says that durable design lives in `docs/` and in-progress feature specs in `tasks/`.
 - Every skill that names a `tasks/` path is checked against that line; feature-spec discovery
   (`tasks/SPEC-*.md`) keeps working, and graduation into `docs/` becomes a step in `notes` and `wrap-up`.
-  Skills that read or write `tasks/` files: `goldfish`, `notes`, `meta-loop`, `sanitize`, `skill-authoring`,
+  Skills that read or write `tasks/` files: `goldfish`, `notes`, `meta-loop`, `sanitize`, `skill-design`,
   the `spec` command, `hi`, `wrap-up`, `focus`, `agent-team`, `agent-review`, `agent-conference`,
   `sprint-board` and `support-local`.
 - `project-knowledge-vault` gains a repo mode for shape A: it seeds `kb/`, the repo's own files win,

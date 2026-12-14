@@ -6,7 +6,7 @@ both. This is the station that surfaced the skill-portability problem recorded
 below, and the only one so far to reject any of this repo's skills.
 
 **Verified on the laptop 2026-10-14:** `GitHub Copilot CLI 1.0.81` (npm), probed
-with `harness_probe.py` in the `agent-cc-configs-sync` skill; `copilot skill
+with `harness_probe.py` in the `claude-code-configs-sync` skill; `copilot skill
 list` names this repo's skills with no sign-in, and that command is the probe's
 discovery canary for this harness.
 
@@ -26,7 +26,7 @@ What this harness is for on this station. Each claim is marked **observed**
   2026-08-08 that every other harness accepted, and `copilot skill list` names
   the file and reason for each rejection without authentication. It is the
   portability check this repo runs before claiming a skill loads everywhere
-  (`skill-authoring`).
+  (`skill-design`).
 - **One configuration for the editor and the CLI - doc-derived.** Both read
   `~/.copilot/`, and VS Code reads `~/.claude/CLAUDE.md` when
   `chat.useClaudeMdFile` is on, so the global rules reach it with one setting.
@@ -91,7 +91,7 @@ ours rather than Copilot's:
 
 | Cause | Skills |
 |---|---|
-| `description` over the 1024-character limit | `ai-agent-project-scaffold`, `ai-slop-magic-eraser`, `my-security-review-checklist`, `obsidian-kg` |
+| `description` over the 1024-character limit | `ai-agent-project-scaffold`, `ai-slop-magic-eraser`, `my-security-review-checklist` |
 | Frontmatter fails to parse, a bare `: ` in the plain description scalar | `cover-me`, `dimensional-data-modeling`, `meta-loop`, `reflect` |
 
 Both are real violations of the Agent Skills specification, which caps
@@ -100,7 +100,7 @@ Both are real violations of the Agent Skills specification, which caps
 
 Fixed the same day. Every description was rewritten into a 600-800 character
 house band, the colons became spaced hyphens, and both `copilot skill list` and
-`opencode debug skill` now return all 24 with no failures. `skill-authoring`
+`opencode debug skill` now return all 24 with no failures. `skill-design`
 carries both checks and names these two commands as the way to run them, since
 neither needs authentication and both report the file and the reason.
 

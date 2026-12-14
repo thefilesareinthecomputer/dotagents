@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for the memory-routing.sh PreToolUse hook.
-# Target: the repo's hooks/claude-code/memory-routing.sh, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST
+# Target: the repo's hooks/memory-routing.sh, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST
 # points the run at a station copy such as ~/.claude/hooks/memory-routing.sh (seeded per SPEC-CLAUDE-CODE.md §8).
 # Run: bash tests/station-hooks/test-memory-routing.sh
 #
@@ -76,8 +76,8 @@ fill 49; has "hygiene check" "$memdir/new.md" "50 after -> hygiene tier"
 fill 73; lacks "important and unique" "$memdir/new.md" "74 after -> still hygiene tier"
 fill 74; has "important and unique" "$memdir/new.md" "75 after -> louder tier"
 fill 99; check nudge "$memdir/new.md" "100 after -> allowed at the cap"
-fill 100; check "BLOCK(deny)" "$memdir/new.md" "101 after -> denied"
-          has "approval before deleting" "$memdir/new.md" "deny reason gates deletion on approval"
+fill 100; check nudge "$memdir/new.md" "101 after -> allowed, with a note"
+          has "over the 100" "$memdir/new.md" "past the cap the note asks for a prune at /reflect"
           check silent "$existing" "at the cap, editing an existing memory stays allowed"
 
 # ---- error paths: the guard blocks (exit 2 plus the stderr line) and logs ---------

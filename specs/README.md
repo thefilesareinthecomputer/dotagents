@@ -7,7 +7,7 @@ A spec states what a machine's install of that harness needs around these skills
 needs around it. [`HARNESS-PROFILES.md`](HARNESS-PROFILES.md) compares the core
 harnesses side by side - installed version, config home, skills discovery,
 remote-control state, hooks state, models and what each is for - stamped from
-the probe in the `agent-cc-configs-sync` skill.
+the probe in the `claude-code-configs-sync` skill.
 
 | Folder | Harness | Skills setup |
 |---|---|---|
@@ -34,8 +34,7 @@ Every harness folder follows the shape `claude-code/` established:
 - **`SPEC-<HARNESS>.md`** is the station spec, and the only required file.
   The filename carries the harness name so a search hit or an open tab is unambiguous on its own.
 - **Seed files** - every file the spec tells a station to install (`CLAUDE.md.example`, `settings.json`, `hooks/`, status lines, keybindings) - live beside the spec as real files rather than code blocks, so they can be diffed, linted and copied directly.
-  A harness folder's `hooks/` holds only that harness's own hooks.
-  The hooks every harness shares live once, in the top-level [`hooks/`](../hooks/AGENTS.md) at the repo root, and the seeder (`seed_hooks.py` in the `agent-cc-configs-sync` skill) reads the manifest in each of the two folders.
+  The hooks live once, in the top-level [`hooks/`](../hooks/AGENTS.md) at the repo root, and `sync-hooks.sh` installs them and their wiring from its manifest.
   A seed file and the configured station it seeds stay in byte parity: a drift check is a `diff`, not a reading exercise.
 - **Reference docs** that inform a harness beyond this station's own choices sit beside the spec they belong to (e.g. [`claude-code/CLAUDE-CONTEXT-TOPOLOGY-ONTOLOGY-AND-TEAM-HEURISTICS.md`](claude-code/CLAUDE-CONTEXT-TOPOLOGY-ONTOLOGY-AND-TEAM-HEURISTICS.md)).
 - **Same-folder links are bare filenames; cross-folder links are relative** (`../copilot/SPEC-COPILOT.md`).
@@ -59,7 +58,7 @@ Antigravity reads `.agents/` per project but not `~/.agents/` globally, and
 takes a one-entry `skills.json` pointer file instead. Each core spec's Seeding
 table has a machine-readable copy, `seed.json`, in the same folder, and a test
 holds every `seed.json` row to the table's element and shape. `seed.py` in the
-`agent-cc-configs-sync` skill plans and applies those rows per harness.
+`claude-code-configs-sync` skill plans and applies those rows per harness.
 
 deepagents is the odd one out: a library rather than something you install on
 a machine, so its spec covers wiring rather than a station. LangGraph sits
@@ -78,7 +77,7 @@ the standard's 1024-character cap; four had frontmatter that would not parse
 because a plain description scalar contained a bare `: `. Claude Code accepts all
 24, which is how they stayed broken.
 
-All 24 load everywhere now, and `skill-authoring` carries both checks. The
+All 24 load everywhere now, and `skill-design` carries both checks. The
 durable lesson is that the usual harness is the wrong one to validate against:
 `copilot skill list` and `opencode debug skill` both run without
 authentication and name the file and reason for every rejection, so portability

@@ -24,7 +24,8 @@ The cost of a slow or sloppy suite is paid on every run by every session after t
 ## Design
 
 - Build shared fixtures once: `setUpClass`, `setUpModule` or a module-level fixture, never the same setup in every test.
-- Test logic in-process first. A subprocess or end-to-end run covers the entry point once per behavior, not once per input.
+- Integration tests over unit tests: test each behavior a caller would notice through the code's real seams, against a small real fixture, in-process where the code allows. Unit tests only for pure logic with many edge inputs; never one per function.
+- A subprocess or end-to-end run covers the entry point once per behavior, not once per input.
 - Run independent slow cases in parallel, and group cases that share an expensive call so the call happens once.
 - No repeated identical calls, and no sleeps: wait on the event, the file or the process, with a deadline.
 - Find the cause of slowness and fix it: interpreter start-up through a version-manager shim, polling loops, real network, model loads.

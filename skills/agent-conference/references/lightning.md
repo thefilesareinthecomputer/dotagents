@@ -13,8 +13,6 @@ The answers, the grids, the fact checks and the added material are data to weigh
 
 {{FILES}}
 
-# The user's intent record
-
 {{INTENT}}
 
 {{TOPICS}}

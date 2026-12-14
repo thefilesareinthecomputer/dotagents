@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Run only the tests that cover what changed - never a whole-repo sweep.
 
-    python3 affected_tests.py                 # files changed against HEAD, staged or not, plus new files
+    python3 affected_tests.py                 # the session's files (below)
     python3 affected_tests.py --files A B     # exactly these files (a fix's own files)
     python3 affected_tests.py --list          # print the plan, run nothing
     python3 affected_tests.py --both          # also run on the newest python3, not only the 3.9 floor
+
+The session's files are the uncommitted ones (staged or not, and new files) plus those committed
+since a base: the upstream, or the commit a build's full suite passed on (`suite` in a ledger
+`slices.py final` archived under tasks/reviews/) when that is newer. When the suite record is the
+base and nothing outside tasks/ changed since it, nothing runs: it prints the commit and exits 0.
 
 Each changed file maps to the one check that covers it:
 
@@ -14,7 +19,7 @@ Each changed file maps to the one check that covers it:
   hooks/[<harness>/]manifest.json             the hook seeder's suite
   a test file                                 that file's own suite
   a procguard.py copy identical to the        tests/test_procguard_copies.py only: its behavior
-    canonical file                            is tested once, in skill-authoring
+    canonical file                            is tested once, in skill-design
   skills/*/SKILL.md                           check_descriptions.py
   any other doc or data file                  nothing
 
@@ -33,6 +38,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -41,7 +47,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import procguard  # noqa: E402
 
-CANONICAL_GUARD = Path("skills/skill-authoring/scripts/procguard.py")
+CANONICAL_GUARD = Path("skills/skill-design/scripts/procguard.py")
 FLOOR = "/usr/bin/python3"
 SUITE_TIMEOUT = 900
 # Station state, outside every repo: which check passed on which exact content.
@@ -55,12 +61,112 @@ def repo_root() -> Path:
     return Path(out)
 
 
-def changed_files(root: Path) -> list[str]:
-    tracked = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "HEAD"], capture_output=True,
-                             text=True, timeout=60, check=True).stdout.splitlines()
-    new = subprocess.run(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard"],
-                         capture_output=True, text=True, timeout=60, check=True).stdout.splitlines()
-    return sorted({p for p in tracked + new if p})
+COMMIT = re.compile(r"[0-9a-f]{40}")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def git_run(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=60)
+
+
+def git(root: Path, *args: str) -> str:
+    p = git_run(root, *args)
+    if p.returncode != 0:
+        raise subprocess.CalledProcessError(p.returncode, p.args, p.stdout, p.stderr)
+    return p.stdout.strip()
+
+
+def upstream(root: Path) -> str | None:
+    p = git_run(root, "rev-parse", "--verify", "-q", "@{upstream}")
+    if p.returncode == 0:
+        return p.stdout.strip()
+    print("affected_tests: this branch has no upstream, so only uncommitted files are tested"
+          f" ({p.stderr.strip() or 'git rev-parse @{upstream} found none'})", file=sys.stderr)
+    return None
+
+
+def is_ancestor(root: Path, older: str, newer: str, what: str) -> bool:
+    """git's answer, where exit 1 is "no"; any other failure is said, naming `what`, and is a no."""
+    p = git_run(root, "merge-base", "--is-ancestor", older, newer)
+    if p.returncode not in (0, 1):
+        print(f"affected_tests: skipping {what}: git cannot compare {older[:12]} with {newer}"
+              f" ({p.stderr.strip()})", file=sys.stderr)
+    return p.returncode == 0
+
+
+def plan_only(root: Path, at: str, final_at: str, what: str) -> bool:
+    """The build's final review came at `at` or after commits that touch only tasks/ (slices.py
+    final accepts those), so the suite run at `at` covers the code the review saw."""
+    if at == final_at:
+        return True
+    if not is_ancestor(root, at, final_at, what):
+        return False
+    return all(p.startswith("tasks/") for p in git(root, "diff", "--no-renames", "--name-only", at, final_at).split())
+
+
+def suite_record(root: Path) -> tuple[str, str, str] | None:
+    """(commit, command, record path) of the newest full-suite pass a build recorded on this branch:
+    the `suite` in a ledger `slices.py final` archived under tasks/reviews/, exit 0, at the full
+    commit id its own `final` record names or one before it with only tasks/ changed between,
+    which HEAD holds. A revision name (HEAD, a short id)
+    does not count: it could name HEAD itself and skip every test. None when there is none."""
+    best = None
+    for ledger in sorted(root.glob("tasks/reviews/*-build-*/ledger.json")):
+        name = str(ledger.relative_to(root))
+        try:
+            data = json.loads(ledger.read_text(encoding="utf-8"))
+            suite, final_at = data.get("suite") or {}, (data.get("final") or {}).get("at")
+        except (OSError, ValueError, AttributeError) as e:
+            print(f"affected_tests: skipping {name}, which cannot be read ({e})", file=sys.stderr)
+            continue
+        at, final_at = str(suite.get("at", "")), str(final_at or "")
+        if suite.get("exit") != 0 or not COMMIT.fullmatch(at) or not COMMIT.fullmatch(final_at) \
+                or not is_ancestor(root, at, "HEAD", name) or not plan_only(root, at, final_at, name):
+            continue
+        distance = int(git(root, "rev-list", "--count", f"{at}..HEAD"))
+        if best is None or distance < best[0]:
+            best = (distance, at, CONTROL.sub("?", str(suite.get("cmd", ""))), name)
+    return best[1:] if best else None
+
+
+def open_builds(root: Path) -> list[str]:
+    """One line per build skill ledger under tasks/build/ with a slice still open, or that cannot be
+    read: unfinished work the session close names."""
+    out = []
+    for ledger in sorted((root / "tasks" / "build").glob("*.json")):
+        name = ledger.relative_to(root).as_posix()
+        try:
+            data = json.loads(ledger.read_text(encoding="utf-8"))
+            slices = data["slices"]
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            out.append(f"{name} cannot be read ({e}); restore it from git or finish the build")
+            continue
+        for s in slices:
+            if isinstance(s, dict) and s.get("state") == "open":
+                out.append(f"build {data.get('slug', ledger.stem)}: S{s.get('n')} ({s.get('title')}) is still"
+                           " open; close it with slices.py or finish the build")
+    return out
+
+
+def session_files(root: Path) -> tuple[list[str], str]:
+    """The files wrap-up tests, and a note when a build's full suite already covers them. Files are
+    the uncommitted ones plus those committed since a base: the newer of the upstream and the last
+    full-suite record. When the record is the base and nothing outside tasks/ changed since it, no
+    file needs a test, and the note names the commit the suite passed on."""
+    base = upstream(root)
+    record = suite_record(root)
+    if record and (base is None or is_ancestor(root, base, record[0], "the upstream")):
+        base = record[0]
+    else:
+        record = None
+    committed = git(root, "diff", "--name-only", base, "HEAD").splitlines() if base else []
+    tracked = git(root, "diff", "--name-only", "HEAD").splitlines()
+    new = git(root, "ls-files", "--others", "--exclude-standard").splitlines()
+    files = sorted({p for p in committed + tracked + new if p})
+    if record and not [f for f in files if not f.startswith("tasks/")]:
+        return [], (f"full suite `{record[1]}` passed at {record[0][:12]} ({record[2]}); nothing outside"
+                    " tasks/ changed since: no tests run")
+    return files, ""
 
 
 def nearest_suite(root: Path, rel: Path) -> Path | None:
@@ -96,7 +202,7 @@ def plan(root: Path, files: list[str]) -> tuple[list[tuple], list[str]]:
                         and (root / "hooks" / rel.parts[1] / "manifest.json").is_file())
         if rel.parts[0] == "hooks" and (len(rel.parts) == 2 or harness_hook):
             if rel.name == "manifest.json":
-                checks[("hook seeder", "suite", "skills/agent-cc-configs-sync")] = None
+                checks[("hook seeder", "suite", "skills/claude-code-configs-sync")] = None
                 continue
             stem = rel.stem.lstrip("_").replace("_", "-")
             tests_dir = root / "tests" / "station-hooks"
@@ -114,7 +220,7 @@ def plan(root: Path, files: list[str]) -> tuple[list[tuple], list[str]]:
             continue
         if rel.suffix == ".md":
             if len(rel.parts) == 3 and rel.parts[0] == "skills" and rel.name == "SKILL.md":
-                checks[("skill descriptions", "file", "skills/skill-authoring/scripts/check_descriptions.py")] = None
+                checks[("skill descriptions", "file", "skills/skill-design/scripts/check_descriptions.py")] = None
             continue
         if rel.suffix not in (".py", ".sh", ".json", ".js", ".cjs", ".ts", ".toml", ".sql"):
             continue
@@ -214,7 +320,16 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     procguard.install_signal_handlers()
     root = repo_root()
-    files = a.files or changed_files(root)
+    unfinished = open_builds(root)
+    for line in unfinished:
+        print(f"affected_tests: {line}", file=sys.stderr)
+    if a.files:
+        files = a.files
+    else:
+        files, covered = session_files(root)
+        if covered:
+            print(covered)
+            return 1 if unfinished else 0
     checks, lint = plan(root, files)
     pys = [FLOOR if Path(FLOOR).is_file() else sys.executable]
     if a.both and sys.executable not in pys:
@@ -223,10 +338,10 @@ def main(argv: list[str] | None = None) -> int:
     if a.list:
         for label, kind, path in checks:
             print(f"  {kind:<6} {path}")
-        return 0
+        return 1 if unfinished else 0
     failed = 0
     if lint:
-        lint_script = root / "skills" / "skill-authoring" / "scripts" / "check_spawns.py"
+        lint_script = root / "skills" / "skill-design" / "scripts" / "check_spawns.py"
         p = procguard.run([pys[0], str(lint_script), *[str(root / f) for f in lint]], cwd=root,
                           capture_output=True, text=True, timeout=300)
         ok = p.returncode == 0
@@ -252,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     if skipped:
         print(f"{skipped} check(s) skipped: unchanged since they last passed (--force reruns them)")
     print(f"{failed} failing" if failed else "all affected checks pass")
-    return 1 if failed else 0
+    return 1 if failed or unfinished else 0
 
 
 if __name__ == "__main__":

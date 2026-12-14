@@ -8,7 +8,7 @@ def main():
     print("About to deploy to %s." % env)
     answer = input("Continue? [y/N] ")
     if answer.strip().lower() != "y":
-        print("Cancelled.")
+        print("Canceled.")
         return 0
     print("Deploying to %s..." % env)
     print("Deployed.")

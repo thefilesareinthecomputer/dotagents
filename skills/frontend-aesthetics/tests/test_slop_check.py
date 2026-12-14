@@ -142,7 +142,7 @@ class TestHostileInput(unittest.TestCase):
 
 
 class TestSkillStructure(unittest.TestCase):
-    """House invariants from the skill-authoring profile."""
+    """House invariants from the skill-design profile."""
 
     def test_skill_md_exists_and_is_bounded(self) -> None:
         skill = ROOT / "SKILL.md"

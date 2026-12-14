@@ -3,7 +3,7 @@
 The core harnesses on this station side by side: what is installed, where it reads its config, whether it sees this repo's skills, what state its hooks are in, how it takes a model and an effort level, and what it is for.
 One read here replaces opening the per-harness specs; each spec's Strengths section holds the detail and the provenance of every claim.
 
-**Stamped 2026-10-14 on the laptop** from `python3 skills/agent-cc-configs-sync/scripts/harness_probe.py`.
+**Stamped 2026-10-14 on the laptop** from `python3 skills/claude-code-configs-sync/scripts/harness_probe.py`.
 A version bump is a re-probe trigger: rerun the probe, restate the date, and treat an unstamped row as unknown rather than current.
 
 ## The probe's output
@@ -31,7 +31,7 @@ Any other value names the switch that is on, and each harness spec's config tabl
 
 | Harness | Version | Install route | Config home | Sees `~/.agents/skills/` | Hooks | Model and effort | Lane |
 |---|---|---|---|---|---|---|---|
-| Claude Code | 2.1.280 | official installer | `~/.claude/` | yes, by `sync-skills.sh` symlinks (observed) | 26 bindings seeded by `seed_hooks.py` | Anthropic models; `--effort low..max` | the station; work that matters |
+| Claude Code | 2.1.280 | official installer | `~/.claude/` | yes, by `sync-skills.sh` symlinks (observed) | bindings written by `sync-hooks.sh` | Anthropic models; `--effort low..max` | the station; work that matters |
 | Codex | 0.162.1 | Homebrew cask | `~/.codex/` | yes (headless probe 2026-08-29) | captured, nothing wired until FEATURE-000039 | `-m <model>`; effort per model to `ultra` | medium stakes; second opinion; bounded delegation |
 | Cursor | 2026.10.01 | Cursor's installer, self-updates | `~/.cursor/` | yes (print-mode probe 2026-08-29) | six events doc-derived; CLI sends shell events only; capture is FEATURE-000053 | 260 model ids on 2026-10-14; effort in the model name | medium stakes; editor; bounded delegation |
 | Copilot | 1.0.81 | npm `@github/copilot` | `~/.copilot/` | yes, `copilot skill list` (observed) | `~/.copilot/hooks/` doc-derived, none here | GitHub-hosted picker; `--effort none..max` | medium stakes; GitHub artifacts |

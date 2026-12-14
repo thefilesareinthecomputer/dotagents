@@ -107,20 +107,34 @@ the outcome, not the accounting.
 0. **Changelog.** When the repo keeps a root `CHANGELOG.md`, add what this push
    changes to its newest dated section and commit it with the push, following any
    path-scoped rule the repo has for that file.
-0b. **Security review.** When the range to push touches hooks, scripts,
-   settings or skill code (`git diff --name-only origin/<branch>..HEAD`),
-   run the `my-security-reviewer` subagent over that range first, on every
-   push, including the third quick fix in a row. Fix what it finds before
-   pushing. Prose-only ranges skip this.
+0b. **Nothing is pushed that fails the content check** (the user's first
+   principle, every push, `develop` included). Run it over the range yourself, so
+   it holds whatever git hooks a station has:
+   `python3 <skill-dir>/../sanitize/scripts/sanitize.py gate --range origin/<branch>..HEAD`.
+   A block is fixed before the push, never worked around.
+0c. **Security review before every push that holds code.** When any path in the
+   range (`git diff --name-only origin/<branch>..HEAD`) is outside `tasks/` and not
+   a `.md` file, run the `my-security-reviewer` subagent over it first, every time,
+   with no exception for a review run earlier in the session; where the subagent is
+   not available, apply `my-security-review-checklist` inline. Fix what it finds,
+   then push; the fix itself is not sent back for another review. A range of only
+   `tasks/` and `.md` files skips it. Commits never wait for it: it runs at push time
+   only. A branch with no upstream yet takes its range from
+   `git merge-base HEAD origin/develop`.
 1. **Re-fetch immediately before pushing.** Phase 1's fetch is stale. If origin
    moved, loop back to Phase 2 or 3.
 2. Push, then verify: `git fetch origin && git status -sb` shows in-sync.
 3. **Branch parity.** New commits go to `develop`; `main` moves only from it. Which route
-   depends on whether `main` requires a pull request; check before choosing:
+   depends on whether `main` requires a pull request, set by classic protection or by a
+   ruleset; check both before choosing:
 
    ```bash
    gh api repos/{owner}/{repo}/branches/main/protection --jq '.required_pull_request_reviews != null'
+   gh api repos/{owner}/{repo}/rules/branches/main --jq 'any(.[]; .type == "pull_request")'
    ```
+
+   A pull request is required when either prints `true`. A 404 from the first means no classic
+   protection, not an error; any other failure leaves the answer unknown, so stop and say so.
 
    **`true` (the house default; protected `main`):** `main` advances by a pull request from
    `develop`, merged with a merge commit, and `develop` then fast-forwards to it.
@@ -133,9 +147,10 @@ the outcome, not the accounting.
    git fetch origin main:main
    ```
 
-   - The title says what changed. It carries a version number only when the repo has a
-     release rule of its own (a version file or tag scheme it documents) **and** the user
-     asked for a release; an ordinary push is never a new version.
+   - The title says what changed. In a repo with a version flow (a root `VERSION`, or a uv
+     tool), every pull request into `main` is a release: the user picks patch, minor or major,
+     the PR carries that version, and the title names it. Without a version flow, the title
+     carries no version number.
    - The title becomes line 3 of the merge commit's message, and `develop`'s fast-forward
      pushes that commit through the repo's message gate. Where the repo has one, check the
      title before `gh pr create` (in the station's repos, write it to a file and run
@@ -144,6 +159,13 @@ the outcome, not the accounting.
    - The merge is part of the push the user directed; a merge the checks block is reported,
      never forced, and `--admin` is never used.
    - Never delete `develop` on merge; protection blocks it, and the repo setting stays off.
+   - Never create or push a `v*` tag by hand; the repo's release workflow creates it.
+   - After a release merge in a uv tool, `develop` moves to the next patch's `.dev` version
+     (`uv version --bump patch --bump dev`: 0.4.1 to 0.4.2.dev1), committed on `develop`. A repo with a root
+     `VERSION` runs `python3 .github/scripts/version.py next` instead (1.0.0 to 1.0.1.dev0, with a new
+     `## Unreleased` changelog section). A minor
+     or major version is the user's call, set in the release PR that needs it.
+   - A public copy of a repo takes rebase merges, through the publish tooling, never this route.
 
    **`false` or no protection (`develop == main` by fast-forward):** advance `main`
    **by refspec, never by checkout**:
@@ -187,4 +209,4 @@ and final state, with one line for uncommitted work.
 
 General git questions, and in-repo branch work that never touches origin. Phase
 3.5 still applies in a single-device repo; the origin-facing phases do not.
-Checking a station against `specs/claude-code/` is `agent-cc-configs-sync`.
+Checking a station against `specs/claude-code/` is `claude-code-configs-sync`.

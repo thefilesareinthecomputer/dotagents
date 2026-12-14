@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for skills/agent-review/scripts/staging.py, the module agent-review and agent-conference
-share for the files a call reads. In-process; no model, no network, no graph build.
+share for the files a call reads. In-process; no model, no network.
 Run: python3 -m unittest discover -s skills/agent-review/tests -v
 """
 
@@ -71,26 +71,44 @@ class TestExcerpts(unittest.TestCase):
         self.assertIn("| b.md | 1 |", manifest)
         self.assertIn("the readme / why |", manifest)                 # a pipe in a reason cannot break the table
 
-    def test_a_graph_store_in_the_stage_is_never_inlined(self):
+    def test_git_state_in_the_stage_is_never_inlined(self):
         stage, _ = self.stage([str(self.src / "a.py")])
-        (stage / ".kg").mkdir()
-        (stage / ".kg" / "code.sqlite").write_text("GRAPH-BYTES\n")
-        (stage / ".kgignore").write_text("IGNORE-RULES\n")
+        (stage / ".git").mkdir()
+        (stage / ".git" / "config").write_text("GIT-BYTES\n")
         text, n = st.inline_files(stage)
         self.assertEqual(n, 1)
-        self.assertNotIn("GRAPH-BYTES", text)
-        self.assertNotIn("IGNORE-RULES", text)
+        self.assertNotIn("GIT-BYTES", text)
         self.assertEqual(st.staged_rels(stage), ["a.py"])
         # a file under review in such a folder would vanish from the bundle, so staging refuses it
-        (self.src / ".kg").mkdir()
-        (self.src / ".kg" / "notes.md").write_text("# x\n")
+        (self.src / ".git").mkdir()
+        (self.src / ".git" / "notes.md").write_text("# x\n")
         with self.assertRaises(st.ReviewError) as cm:
-            self.stage([str(self.src / ".kg" / "notes.md")])
+            self.stage([str(self.src / ".git" / "notes.md")])
         self.assertIn("never sent to a model", str(cm.exception))
-        # in any letter case: macOS and Windows treat .KG and .kg as one folder
-        self.assertTrue(st.is_stage_record(("pkg", ".KG", "x.md")))
-        self.assertTrue(st.is_stage_record((".KgIgnore",)))
-        self.assertFalse(st.is_stage_record(("pkg", "kg", "x.md")))
+        # in any letter case: macOS and Windows treat .GIT and .git as one folder
+        self.assertTrue(st.is_stage_record(("pkg", ".GIT", "x.md")))
+        self.assertFalse(st.is_stage_record(("pkg", "git", "x.md")))
+        self.assertFalse(st.is_stage_record((".kg",)))     # no graph store is kept in a stage any more
+
+    def test_the_index_lists_headings_and_symbols_with_lines_and_says_why_a_file_has_none(self):
+        stage = self.tmp / "idx"
+        stage.mkdir()
+        (stage / "a.py").write_text("class A:\n    def m(self):\n        def deep(): pass\n")
+        (stage / "n.md").write_text("# Title\n\n## Part\n\n### Too deep\n")
+        (stage / "plain.txt").write_text("nothing here\n")
+        (stage / "b.bin").write_bytes(b"\x00\x01")
+        entries = [{"path": "a.py", "ranges": "whole"}, {"path": "n.md", "ranges": [[1, 3]]},
+                   {"path": "plain.txt", "ranges": "whole"}, {"path": "b.bin", "ranges": "whole"},
+                   {"path": "gone.py", "ranges": "whole"}]
+        index = st.build_index(stage, entries)
+        self.assertIn("## a.py\n\n- class A (line 1)\n  - def m (line 2)\n", index)
+        self.assertNotIn("deep", index)                              # past INDEX_DEPTH
+        self.assertIn("## n.md (excerpt: lines 1-3)\n\n- Title (line 1)\n  - Part (line 3)\n", index)
+        self.assertNotIn("Too deep", index)
+        self.assertIn("- no headings or symbols; read it by line", index)
+        self.assertIn("- no outline (not text); read it by line", index)
+        self.assertIn("- no outline (No such file or directory); read it by line", index)
+        self.assertNotIn(".kg", index)
 
     def test_the_inlined_text_is_built_once_until_a_file_changes(self):
         stage, _ = self.stage([str(self.src / "a.py"), str(self.src / "b.md")])
@@ -132,6 +150,20 @@ class TestExcerpts(unittest.TestCase):
         self.assertEqual(json.loads((added / st.EXCERPTS_FILE).read_text()), {"a.py": [[9, 9]], "b.md": [[1, 1]]})
         st.record_excerpts(added, paths, rels, {"a.py": [[1, 1]]}, merge=False)
         self.assertEqual(json.loads((added / st.EXCERPTS_FILE).read_text()), {"a.py": [[1, 1]]})
+
+    def test_a_relative_file_found_only_under_root_names_the_fix(self):
+        # --root keeps staged paths relative; it does not resolve a relative --file. A random
+        # name stands in for a.py so no file in the folder the test runs from can match it.
+        name = f"rel-{os.getpid()}-{time.time_ns()}.py"
+        (self.src / name).write_text("x\n")
+        self.assertFalse(Path(name).exists())
+        with self.assertRaises(st.ReviewError) as cm:
+            st.validate_files([name], str(self.src))
+        self.assertIn("resolves from the current folder, not --root; pass", str(cm.exception))
+        self.assertIn(str(self.src / name), str(cm.exception))
+        with self.assertRaises(st.ReviewError) as cm:
+            st.validate_files(["missing.py"], str(self.src))
+        self.assertEqual(str(cm.exception), "missing.py is not a file")
 
     def test_a_staged_copy_with_another_line_count_is_refused(self):
         paths, rels = st.validate_files([str(self.src / "a.py")], str(self.src))
@@ -181,7 +213,7 @@ class TestLibraryFolders(unittest.TestCase):
 
     def test_a_library_built_again_keeps_the_earlier_one(self):
         root = self.tmp / "lib" / "claude"
-        with mock.patch.object(st, "build_graph"), contextlib.redirect_stderr(io.StringIO()) as err:
+        with contextlib.redirect_stderr(io.StringIO()) as err:
             st.make_library(None, root, "# first\n")
             st.make_library(None, root, "# second\n")
         kept = [p for p in root.parent.iterdir() if p.name.startswith("claude.superseded-")]
@@ -190,17 +222,16 @@ class TestLibraryFolders(unittest.TestCase):
         self.assertEqual((kept[0] / "_conference" / "brief.md").read_text(), "# first\n")
         self.assertEqual((root / "_conference" / "brief.md").read_text(), "# second\n")
 
-    def test_a_brief_naming_a_companion_the_library_lacks_is_refused_before_any_graph(self):
+    def test_a_brief_naming_a_companion_the_library_lacks_is_refused_before_any_call(self):
         brief = ("Read _conference/manifest.md and _conference/index.md, then write "
                  "_conference/work/reply.md and _conference/work/notes.md.")
-        with mock.patch.object(st, "build_graph") as graph, contextlib.redirect_stderr(io.StringIO()):
+        with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(st.ReviewError) as cm:
                 st.make_library(None, self.tmp / "seat", brief, {"manifest.md": "| file |\n"})
-            graph.assert_not_called()
             self.assertEqual(str(cm.exception).split(", which")[0],
                              "the brief for seat names _conference/index.md")   # work/ paths are the seat's to write
             st.make_library(None, self.tmp / "seat2", brief, {"manifest.md": "x\n", "index.md": "y\n"})
-            graph.assert_called_once()
+        self.assertEqual(sorted(p.name for p in (self.tmp / "seat2").iterdir()), ["_conference"])   # no graph, no records
         self.assertEqual(st.unresolved_paths(self.tmp / "seat2", brief + " See _conference/brief.md."), [])
 
     def test_a_staged_file_under_a_reserved_name_is_refused(self):

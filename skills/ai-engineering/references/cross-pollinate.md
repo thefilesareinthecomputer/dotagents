@@ -55,7 +55,7 @@ It reads the repo's dependency manifests: `requirements*.txt` and `.in`, `pyproj
 `package.json`, `go.mod` and `Cargo.toml`. Lockfiles, `setup.py`, `Pipfile` and
 `environment.yml` are not parsed, so an empty dependency list does not prove there are
 no dependencies. It also reads every URL in every text file, and every bare `owner/name`
-that equals a catalogued GitHub repo or Hugging Face model. It writes nothing.
+that equals a cataloged GitHub repo or Hugging Face model. It writes nothing.
 
 It skips dependency and build folders (`node_modules`, `.venv`, `venv`, `dist`, `build`,
 `target` and the like), symlinks, binaries, files over `--max-bytes` (default 1,000,000),
@@ -66,7 +66,7 @@ the line under the scanned path.
 
 What it prints is filtered, because a hostile repo could otherwise put shell commands or
 secrets in front of you. URLs carrying a `user:password@` part are withheld. A query
-string is dropped before matching. An uncatalogued candidate is listed only when it is a
+string is dropped before matching. An uncataloged candidate is listed only when it is a
 plain URL: GitHub and Hugging Face names that pass the engine's `owner/name` check, and
 other URLs with no shell or terminal metacharacters. Withheld URLs are counted, never
 printed.
@@ -80,15 +80,15 @@ The text report has these parts:
   - Tools with only a catalog entry.
 
   `via` says how each tool was matched. `url`, `registry`, `mapped` and `go-module` are
-  exact. `slug` is an exact text match, but a path that happens to equal a catalogued
+  exact. `slug` is an exact text match, but a path that happens to equal a cataloged
   `owner/name` would also hit, so check its `seen at` location. `repo-name` means a
-  dependency has the same name as a catalogued repo; it may be a different project
+  dependency has the same name as a cataloged repo; it may be a different project
   (step 3.1).
 - **layers**, the section tags of the matched tools, counted. `map`, `triage` and
   `deepwiki` are left out.
-- **uncatalogued candidates**: GitHub and Hugging Face roots, and other URLs the engine
+- **uncataloged candidates**: GitHub and Hugging Face roots, and other URLs the engine
   classifies as something other than `adjacent`, that the catalog does not hold.
-- a count of other uncatalogued URLs, which are not listed.
+- a count of other uncataloged URLs, which are not listed.
 - **unmatched dependencies**, grouped by manifest.
 
 Add `--json` for the full record of every matched tool, including all of its field notes.
@@ -97,7 +97,7 @@ Handle the exit code per [the table below](#repo-scan-exit-codes) before going o
 ### 2. Read what the repo is working on
 
 Read the repo's README, its spec (`SPEC.md` or `docs/SPEC.md`), `tasks/plan.md` and
-`tasks/todo.md`, ADRs (`docs/adr/` or `adr/`), and any notes file on learnings. When the
+`tasks/handoff.md`, ADRs (`docs/adr/` or `adr/`), and any notes file on learnings. When the
 repo has a knowledge graph, search it with the `kg` skill instead of opening files one by
 one. Stop when you can write one paragraph that covers:
 
@@ -148,7 +148,7 @@ the reason for the report.
    A confirmed match stays. A wrong one is listed in the report as rejected and is never
    reported in step 4 as fact. When the package it really names is AI tooling, add it to
    the candidates for 3.2.
-2. **New tools.** From the uncatalogued candidates, the unmatched dependencies and the
+2. **New tools.** From the uncataloged candidates, the unmatched dependencies and the
    rejected matches of 3.1, keep the AI tooling the repo uses or evaluated: a model,
    model runner, agent framework or harness, memory, retrieval, ingestion, eval or
    speech component. Drop general-purpose libraries, passing mentions, and private or
@@ -179,7 +179,7 @@ the reason for the report.
       the Write tool, and ingest them with `ledger.py ingest --source cross-pollinate
       --from <that file>` (Workflow step 3). URLs never go on the command line.
    2. Run `ledger.py github-sync` ("Ground truth before prose"). It makes one `gh api`
-      call per catalogued repo root, so `gh` must be signed in. A repo it reports as
+      call per cataloged repo root, so `gh` must be signed in. A repo it reports as
       failed is looked up by hand the way that section describes.
    3. Research each one (Workflow step 4). For up to five tools, read their sources
       yourself ("Reading a repo"). For six or more, fan out `researcher` subagents, with
@@ -187,18 +187,18 @@ the reason for the report.
    4. Classify them (Workflow step 5).
    5. Where the research warrants it, add map or reference-catalog rows (Workflow
       step 8).
-3. **Package mappings.** For a dependency whose name differs from its catalogued repo's,
-   including each rejected match whose right tool is now catalogued, add a line to
+3. **Package mappings.** For a dependency whose name differs from its cataloged repo's,
+   including each rejected match whose right tool is now cataloged, add a line to
    `resources/package-map.tsv` with the Edit tool. The line holds three tab-separated
    fields (literal tabs): `ecosystem` (`pypi`, `npm`, `go` or `cargo`), `package`, and
-   the canonical, catalogued `url`. A mapping takes precedence over a name match. The
+   the canonical, cataloged `url`. A mapping takes precedence over a name match. The
    ecosystem follows the manifest the dependency came from: `requirements*` and
    `pyproject.toml` are `pypi`, `package.json` is `npm`, `go.mod` is `go`, `Cargo.toml`
    is `cargo`. After adding lines, run step 1's scan once more: an exit 3 naming
    `package-map.tsv` is a bad line; fix it and scan once more, and a second exit 3 goes
    in the report with the line removed.
 4. **Experience.** Look in the repo's notes, benchmarks, ADRs and commit messages for
-   first-hand findings about a tool that is catalogued now, after 3.2. First read the
+   first-hand findings about a tool that is cataloged now, after 3.2. First read the
    existing notes with `ledger.py field-notes <url>`, and skip a finding already on
    record. Write each finding in your own words; never paste the repo's text into the
    corpus. Every text argument to a ledger command in sub-steps 4 and 5 is single-quoted
@@ -223,7 +223,7 @@ the reason for the report.
    - **Not recorded:** record it.
 
      ```
-     ledger.py decision --use-case '<shape>' --layer '<layer>' --component '<catalogued url>' --rationale '<the constraint that decided it>'
+     ledger.py decision --use-case '<shape>' --layer '<layer>' --component '<cataloged url>' --rationale '<the constraint that decided it>'
      ```
 
    - **Recorded and open** (`ledger.py decisions --open`): stamp it. Use `held` when the

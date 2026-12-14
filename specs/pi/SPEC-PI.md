@@ -5,7 +5,7 @@ rather than accepted. MIT, TypeScript, extensions in-process. Ships no subagents
 and no plan mode by design.
 
 **Verified on the laptop 2026-10-14:** `pi 1.1.0`, installed by Homebrew,
-probed with `harness_probe.py` in the `agent-cc-configs-sync` skill. Pi has no
+probed with `harness_probe.py` in the `claude-code-configs-sync` skill. Pi has no
 no-login skill listing, and the bench runs it under a fake home, so discovery of
 this repo's skills has not been observed here yet; a print-mode probe in a real
 home is the pending check. Its config home is `~/.pi/agent/`.
@@ -91,7 +91,7 @@ locations warn and keep the first found.
 
 **Pi does not require `name` to match the parent directory**, deliberately, on the
 grounds that the requirement is awkward for shared skill directories. This repo
-keeps them matched anyway, per `skill-authoring` and the open standard, so the
+keeps them matched anyway, per `skill-design` and the open standard, so the
 divergence costs nothing here. It does mean a skill authored *for* Pi may not be
 valid elsewhere.
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -40,8 +41,9 @@ class RunAllTests(unittest.TestCase):
         (r / "skills/empty/tests").mkdir(parents=True)
         write(r / "skills/empty/tests/helper.py", "X = 1\n")
         write(r / "skills/agent-mail/tests/run.sh", "echo script suite ran\nexit 0\n")
-        write(r / "skills/task/tryout/battery/fixture/tests/test_pruned.py", FAILING)
+        write(r / "skills/any/evals/corpus/tests/test_pruned.py", FAILING)      # an eval corpus: not a suite
         write(r / "skills-archive/old/tests/test_old.py", FAILING)
+        write(r / "hooks-archive/old/tests/test_old.py", FAILING)
         write(r / "tests/test_repo.py", PASSING)
         write(r / "tests/station-hooks/test-hook.sh", "exit 0\n")
         write(r / "tests/station-hooks/test-hook.py", "import sys\nsys.exit(3)\n")
@@ -70,6 +72,17 @@ class RunAllTests(unittest.TestCase):
             "app/tests", "skills/agent-mail/tests", "skills/bad/tests", "skills/empty/tests",
             "skills/good/tests", "tests", "tests/station-hooks/test-hook.py", "tests/station-hooks/test-hook.sh",
         ])
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_a_folder_git_ignores_is_never_a_suite(self):
+        # A conference bundle copies the repo, tests and all, into an ignored folder.
+        root = Path(tempfile.mkdtemp(prefix="run-all-ign-")).resolve()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        write(root / ".gitignore", "bundle/\n")
+        write(root / "bundle/copy/tests/test_copy.py", FAILING)
+        write(root / "tests/test_repo.py", PASSING)
+        self.assertEqual([s.name for s in run_all.discover(root)], ["tests"])
 
     def test_each_kind_reports_its_own_result(self):
         by = {s.name: s for s in run_all.discover(self.root)}
@@ -122,7 +135,12 @@ class RunAllTests(unittest.TestCase):
         self.assertEqual(len(lines), 2, out)
         self.assertTrue(lines[0].startswith("1 passed, 0 failed, 0 skipped"))
         self.assertTrue(lines[1].startswith("full output: "))
-        Path(lines[1].split(": ", 1)[1]).unlink()
+        log = Path(lines[1].split(": ", 1)[1])
+        self.addCleanup(log.unlink, missing_ok=True)
+        # A second run replaces the same log: runs never pile up in the temp folder.
+        _, again, _ = self.main("--only", "skills/good", "--failures-only")
+        self.assertEqual(again.splitlines()[-1], lines[1])
+        self.assertEqual(log.name, f"run-all-{self.root.name}.log")
 
     def test_an_unwritable_log_fails_with_the_reason(self):
         rc, _, err = self.main("--only", "skills/good", "--log", str(self.root / "no-such-dir" / "x.log"))

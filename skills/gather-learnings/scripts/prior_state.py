@@ -1,62 +1,45 @@
 #!/usr/bin/env python3
-"""The last known state of what today's notes and today's learnings entry name, from the
-knowledge graph.
+"""The last known state of what today's notes and today's learnings entry name, read from
+the vault's markdown.
 
-Two reads, both through `markdown-kg`'s own CLI and its JSON output:
+Two reads, both plain scans of the vault's top-level `*.md` files, split into sections at
+their headings (fenced code is not scanned for headings):
 
-  work items  Every work-item id named in today's `notes-*` sections is a registered graph
-              entity, so `timeline` returns every section that mentions it, in any note, by
-              date. The latest mention before today in each note is the state today's claim
-              is checked against, whichever file it sits in.
+  work items  Every work-item id named in today's `notes-*` sections is searched for across
+              every note, by section text. The latest mention before today in each note is
+              the state today's claim is checked against, whichever file it sits in.
 
   learnings   Each `###` subsection of today's learnings entry is matched against the older
-              learnings subsections that share its identifiers: work items through `timeline`,
-              backticked identifiers and `ABC-123` codes through an exact-phrase FTS `query`.
-              Each hit is a supersession candidate to read, never a verdict. The authored
-              notes that name the same identifiers are listed too, as correction targets.
+              learnings subsections that share its identifiers: work items, backticked
+              identifiers and `ABC-123` codes, as exact text matches. Each hit is a
+              supersession candidate to read, never a verdict. The authored notes that name
+              the same identifiers are listed too, as correction targets.
 
 Exact identifiers only. A claim phrased two ways with no shared identifier is not found
-here, and the walk still has to catch it. The graph must already hold the older entries.
-Today's notes and today's entry are read from the vault folder itself, so the graph can
-be the vault's own or one ingested from a copy of it elsewhere (`--graph`).
+here, and the walk still has to catch it. No graph, index or database is needed or read.
 
-    python3 prior_state.py <vault> [--graph <folder>] [--today YYYY-MM-DD]
+    python3 prior_state.py <vault> [--today YYYY-MM-DD] [--top N]
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
-import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 import vault_patterns as vp      # the skill's own copy, beside this script
 
 LEARNINGS = 'notes-learnings'
-# The markdown-kg engine, found as the sibling skill of that name. Resolving the symlink
-# first means a station view of this skill still finds the engine beside the source.
-KG = Path(__file__).resolve().parents[2] / 'markdown-kg' / 'scripts' / 'markdown_kg.py'
-NO_LIMIT = '100000'
 DATE = re.compile(r'(\d{4}-\d{2}-\d{2})')
 CODE = re.compile(r'\b[A-Z]{2,}-\d+\b')
 TICKED = re.compile(r'`([^`\n]+)`')
+FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
+HEADING = re.compile(r'^(#{1,6})\s+(.*?)\s*$')
+# The vault's contract files are not notes.
+CONTRACT = ('AGENTS.md', 'CLAUDE.md')
 NOT_AUTHORED = ('notes-', 'code-', 'docs-', 'user-stories', 'user-runsheet', 'index', 'log')
-
-
-def kg(*args: str) -> list | dict | None:
-    """One markdown-kg call, parsed. None when the call fails, e.g. an unregistered entity."""
-    # A read may re-ingest the vault first, which takes minutes on a large one.
-    try:
-        r = subprocess.run([sys.executable, str(KG), *args, '--json'],
-                           capture_output=True, text=True, timeout=900)
-    except subprocess.TimeoutExpired:
-        return None
-    if r.returncode != 0:
-        return None
-    return json.loads(r.stdout)
 
 
 def identifier_like(term: str) -> bool:
@@ -89,44 +72,65 @@ def is_subsection(hit: dict) -> bool:
     return hit.get('heading_path', '').count(' > ') == 2
 
 
-def work_item_state(vault: Path, wid: str, today: str) -> list | None:
-    """The latest mention before today in each note, newest first. None when the id is not
-    a registered entity."""
-    tl = kg('timeline', str(vault), wid, '--limit', NO_LIMIT)
-    if tl is None:
-        return None
+def sections_of(path: Path) -> list[dict]:
+    """A note's sections, one per heading outside fences: note_id, heading_path (the
+    headings above it joined with ' > '), lines ('start-end', the section and its children),
+    and its own text up to its first child heading. A frontmatter block is skipped."""
+    lines = path.read_text(encoding='utf-8').splitlines()
+    start = 0
+    if lines[:1] == ['---'] and '---' in lines[1:]:
+        start = lines.index('---', 1) + 1
+    heads, fence = [], None
+    for i in range(start, len(lines)):
+        f = FENCE.match(lines[i])
+        if f:
+            if fence is None:
+                fence = f.group(1)[0]
+            elif f.group(1)[0] == fence:
+                fence = None
+            continue
+        m = None if fence else HEADING.match(lines[i])
+        if m:
+            heads.append((i + 1, len(m.group(1)), m.group(2)))
+    out, stack = [], []
+    for n, (line, level, title) in enumerate(heads):
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+        stack.append((level, title))
+        end = next((h[0] - 1 for h in heads[n + 1:] if h[1] <= level), len(lines))
+        own_end = heads[n + 1][0] - 1 if n + 1 < len(heads) else len(lines)
+        out.append({'note_id': path.stem, 'heading_path': ' > '.join(t for _, t in stack),
+                    'lines': f'{line}-{end}', 'section_id': f'{path.stem}:{line}',
+                    'text': '\n'.join(lines[line - 1:min(own_end, end)])})
+    return out
+
+
+def load_sections(vault: Path) -> list[dict]:
+    """Every section of every note in the vault folder, in file order."""
+    return [s for p in sorted(vault.glob('*.md'))
+            if p.name not in CONTRACT and p.is_file() and not p.is_symlink()
+            for s in sections_of(p)]
+
+
+def mentions(sections: list[dict], term: str, word: bool = False) -> list[dict]:
+    """Sections whose own text holds the term, case-insensitively. A work-item id matches
+    as a whole token, so STORY-12 does not match STORY-123. A section's own text stops at
+    its first child heading, so a term in an H2 title does not match every subsection."""
+    pat = re.compile((r'(?<![\w-])' + re.escape(term) + r'(?![\w-])') if word else re.escape(term),
+                     re.IGNORECASE)
+    return [h for h in sections if pat.search(h['text'])]
+
+
+def work_item_state(sections: list[dict], wid: str, today: str) -> list:
+    """The latest mention before today in each note, newest first."""
     latest: dict = {}
-    for m in tl['mentions']:
+    for m in mentions(sections, wid, word=True):
         d = section_date(m)
         if d and d >= today:
             continue
         if m['note_id'] not in latest or d > section_date(latest[m['note_id']]):
             latest[m['note_id']] = m
     return sorted(latest.values(), key=section_date, reverse=True)
-
-
-def own_text(vault: Path, hit: dict) -> str:
-    """A hit's own lines in the folder the graph was ingested from, stopping at its first
-    child heading."""
-    path = vault / f'{hit["note_id"]}.md'
-    # The note id comes from the graph, so it is confined to the vault before it is read.
-    if not path.is_file() or not path.resolve().is_relative_to(vault.resolve()):
-        return ''
-    start, end = (int(n) for n in hit['lines'].split('-'))
-    lines = path.read_text(encoding='utf-8').splitlines()[start - 1:end]
-    own = lines[:1]
-    for line in lines[1:]:
-        if line.startswith('#'):
-            break
-        own.append(line)
-    return '\n'.join(own)
-
-
-def phrase_hits(vault: Path, term: str) -> list:
-    """FTS hits whose own text holds the term. The index covers the heading path too, so
-    without the check a term in an H2 title matches every subsection under it."""
-    rows = kg('query', str(vault), '"' + term.replace('"', '""') + '"', '--limit', NO_LIMIT)
-    return [h for h in rows or [] if term.lower() in own_text(vault, h).lower()]
 
 
 def deepest(pairs: list) -> list:
@@ -137,17 +141,16 @@ def deepest(pairs: list) -> list:
                        for n, p in paths)]
 
 
-def learnings_candidates(vault: Path, text: str, today: str) -> tuple[list, list]:
+def learnings_candidates(sections: list[dict], text: str, today: str) -> tuple[list, list]:
     """(older learnings subsections, authored-note sections) sharing an identifier with
     one subsection of today's entry, each as (hit, shared terms), most shared first."""
     items, other = terms_of(text)
     found: dict = {}
     for wid in items:
-        tl = kg('timeline', str(vault), wid, '--limit', NO_LIMIT)
-        for m in (tl or {}).get('mentions', []):
+        for m in mentions(sections, wid, word=True):
             found.setdefault(m['section_id'], (m, set()))[1].add(wid)
     for term in other:
-        for h in phrase_hits(vault, term):
+        for h in mentions(sections, term):
             found.setdefault(h['section_id'], (h, set()))[1].add(f'`{term}`')
 
     older, authored = [], []
@@ -189,33 +192,6 @@ def subsections(body: str) -> list[tuple[str, str]]:
     return out
 
 
-def graph_db(vault: Path) -> Path:
-    """The vault's graph database, as the engine names it; the engine owns that folder name."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location('markdown_kg', KG)
-    engine = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(engine)
-    return Path(engine.db_path(vault))
-
-
-def fresh(graph: Path, written_today: bool) -> str | None:
-    """Why the graph cannot be used, or None. A missing engine, a missing graph and a graph
-    older than the learnings file all stop the run. Once today's entry is written that file
-    is newer by design, so the age check is skipped."""
-    if not KG.is_file():
-        return f'no markdown-kg engine at {KG}'
-    try:
-        db = graph_db(graph)
-    except (ImportError, AttributeError, OSError, SyntaxError) as e:
-        return f'the markdown-kg engine at {KG} could not name the graph ({e})'
-    note = graph / f'{LEARNINGS}.md'
-    if not db.is_file():
-        return f'no graph at {db}; run markdown-kg ingest first'
-    if not written_today and note.is_file() and note.stat().st_mtime > db.stat().st_mtime:
-        return f'the graph is older than {LEARNINGS}.md; run markdown-kg ingest first'
-    return None
-
-
 def where(hit: dict) -> str:
     return f'{hit["note_id"]} L{hit["lines"]}  {hit["heading_path"]}'
 
@@ -223,22 +199,20 @@ def where(hit: dict) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('vault', help='the target vault folder')
-    ap.add_argument('--graph', default=None,
-                    help='the folder the graph was ingested from, when it is not the vault itself')
     ap.add_argument('--today', help='YYYY-MM-DD; pin today for a repeatable run')
     ap.add_argument('--top', type=int, default=5, help='candidates listed per subsection')
     args = ap.parse_args(argv)
 
     vault = Path(args.vault).expanduser()
-    graph = Path(args.graph).expanduser() if args.graph else vault
+    if not vault.is_dir():
+        print(f'ERROR: {vault} is not a folder; pass the vault folder that holds the notes-*.md files',
+              file=sys.stderr)
+        return 2
     today = args.today or dt.date.today().isoformat()
     learnings = vault / f'{LEARNINGS}.md'
     entries = [s for s in vp.date_sections(learnings, loose=True)
                if s['date'] == today] if learnings.is_file() else []
-    problem = fresh(graph, bool(entries))
-    if problem:
-        print(f'ERROR: {problem}', file=sys.stderr)
-        return 2
+    sections = load_sections(vault)
 
     ids: dict = {}
     for path in vp.corpus(vault, 'notes'):
@@ -249,21 +223,13 @@ def main(argv=None) -> int:
 
     print(f'work items named in notes-* sections dated {today} ({len(ids)}): '
           f'latest mention before today, per note')
-    unregistered = []
     for wid in sorted(ids):
-        state = work_item_state(graph, wid, today)
-        if state is None:
-            unregistered.append(wid)
-            continue
+        state = work_item_state(sections, wid, today)
         print(f'  {wid}  (named today in {", ".join(sorted(ids[wid]))})')
-        for m in state[:args.top] or []:
+        for m in state[:args.top]:
             print(f'      {section_date(m) or "current":<10}  {where(m)}')
         if not state:
             print('      no earlier mention')
-    if unregistered:
-        print(f'  not in the graph registry: {", ".join(unregistered)} -- register them as '
-              f'entities in the graph config and re-ingest')
-
     if not entries:
         print(f'\nno learnings entry dated {today} yet; rerun after it is written')
         return 0
@@ -271,7 +237,7 @@ def main(argv=None) -> int:
           f'(read each; mark only what today changes):')
     for entry in entries:
         for head, text in subsections(entry['body']):
-            older, authored = learnings_candidates(graph, f'{head}\n{text}', today)
+            older, authored = learnings_candidates(sections, f'{head}\n{text}', today)
             print(f'  ### {head}')
             for hit, shared in older[:args.top]:
                 print(f'      {section_date(hit)}  L{hit["lines"]}  '

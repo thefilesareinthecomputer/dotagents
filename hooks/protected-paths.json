@@ -1,0 +1,91 @@
+{
+ "about": "Read by protected_paths.py. Each rule matches a path a call operates on: `basename` (glob patterns, with `except`), `under` (a folder, ~ resolved at runtime) or `suffix`. `tools` limits it to some tools (default all); `bash_writes`, a regex, limits a shell command to ones that write; `decision` is deny or ask; `{path}` in a reason is replaced by the path as written.",
+ "rules": [
+  {
+   "name": "env-file",
+   "basename": [
+    ".env",
+    ".env.*"
+   ],
+   "except": [
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+    ".env.dist",
+    ".env.defaults",
+    ".env.example.*"
+   ],
+   "decision": "deny",
+   "reason": "Blocked: {path} is an env file, which may hold secrets (keys, credentials, tokens). Do not retry another way. Stop and ask the user: for one value, ask them to paste it; for the variable names, use a committed .env.example; to read or change the file, they approve it themselves."
+  },
+  {
+   "name": "claude-private",
+   "under": "~/.claude/private",
+   "decision": "deny",
+   "reason": "Blocked: {path} is in ~/.claude/private, which holds the station's private term list. Its contents are not the model's to read or write; the content guard reads it on its own."
+  },
+  {
+   "name": "claude-state",
+   "under": "~/.claude/state",
+   "decision": "deny",
+   "reason": "Blocked: {path} is in ~/.claude/state, which holds the gate acknowledgement files. Easing a gate is the user's decision, from their own shell."
+  },
+  {
+   "name": "claude-mem-bin",
+   "under": "~/.claude-mem/bin",
+   "tools": [
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit",
+    "Bash"
+   ],
+   "bash_writes": "(^|[|&;\\s])(cp|mv|install|ln|chmod|chown|touch|rsync|tar|unzip|curl|wget|tee)(\\s|$)|>(?!>?\\s*(/dev/null\\b|&\\d|&-))|\\.write_(text|bytes)\\(|(writeFile|appendFile)(Sync)?\\s*\\(|open\\([^)]*,\\s*(mode\\s*=\\s*)?\\\\?['\"][rbt]*[wax+]|(^|[|&;\\s])(sed|perl)\\s([^|;&]*\\s)?-[a-zA-Z]*i|\\bdd\\b[^|;&]*\\bof=|(^|[|&;\\s])truncate(\\s|$)|shutil\\.(copy|move)",
+   "decision": "deny",
+   "reason": "Blocked: this places or changes a file in ~/.claude-mem/bin ({path}), which claude-mem puts first on PATH for its worker and every claude it spawns. Nothing belongs there; reading or removing it is fine."
+  },
+  {
+   "name": "git-hooks",
+   "under": "~/.config/git/hooks",
+   "tools": [
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit"
+   ],
+   "decision": "deny",
+   "reason": "Blocked: {path} is an installed git hook, which runs the push check in every repo. Change the git hooks in the sanitize skill's git-hooks/ folder and run its install-git-hooks.sh."
+  },
+  {
+   "name": "claude-config",
+   "under": "~/.claude",
+   "tools": [
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit",
+    "Bash"
+   ],
+   "decision": "ask",
+   "reason": "This write targets {path}, inside the global ~/.claude config folder, which changes how every Claude Code session behaves. Approve only if the agent has stated the exact change and what else reads this file.",
+   "bash_writes": "(^|[|&;\\s])(cp|mv|install|ln|chmod|chown|touch|rsync|tar|unzip|curl|wget|tee)(\\s|$)|>(?!>?\\s*(/dev/null\\b|&\\d|&-))|\\.write_(text|bytes)\\(|(writeFile|appendFile)(Sync)?\\s*\\(|open\\([^)]*,\\s*(mode\\s*=\\s*)?\\\\?['\"][rbt]*[wax+]|(^|[|&;\\s])(sed|perl)\\s([^|;&]*\\s)?-[a-zA-Z]*i|\\bdd\\b[^|;&]*\\bof=|(^|[|&;\\s])truncate(\\s|$)|shutil\\.(copy|move)"
+  },
+  {
+   "name": "repo-permissions",
+   "suffix": [
+    "/.claude/settings.json",
+    "/.claude/settings.local.json"
+   ],
+   "tools": [
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit",
+    "Bash"
+   ],
+   "decision": "ask",
+   "reason": "This write targets {path}, a repository permission file: it widens or narrows what every session in that repo may do without asking. Approve only if the agent has stated the exact rule and why it is as narrow as the work allows.",
+   "bash_writes": "(^|[|&;\\s])(cp|mv|install|ln|chmod|chown|touch|rsync|tar|unzip|curl|wget|tee)(\\s|$)|>(?!>?\\s*(/dev/null\\b|&\\d|&-))|\\.write_(text|bytes)\\(|(writeFile|appendFile)(Sync)?\\s*\\(|open\\([^)]*,\\s*(mode\\s*=\\s*)?\\\\?['\"][rbt]*[wax+]|(^|[|&;\\s])(sed|perl)\\s([^|;&]*\\s)?-[a-zA-Z]*i|\\bdd\\b[^|;&]*\\bof=|(^|[|&;\\s])truncate(\\s|$)|shutil\\.(copy|move)"
+  }
+ ]
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the session web state (_web_guard.py), the fetch-tool hook (web_fetch_guard.py)
 and the session-end hook (web_session_end.py).
-Target: the repo's hooks/claude-code/ (web_fetch_guard.py, web_session_end.py) beside hooks/_web_guard.py, staged as a station holds them (tests/hook_stage.py), by default; HOOKS_UNDER_TEST points the run at a station copy such
+Target: the repo's hooks/ (web_fetch_guard.py, web_session_end.py) beside hooks/_web_guard.py, staged as a station holds them (tests/hook_stage.py), by default; HOOKS_UNDER_TEST points the run at a station copy such
 as ~/.claude/hooks.
 Run: python3 tests/station-hooks/test-web-fetch-guard.py   (or via unittest discover)
 

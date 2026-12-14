@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the seed_drift_check.py SessionStart hook and its --report mode.
-Target: the repo's hooks/claude-code/seed_drift_check.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
+Target: the repo's hooks/seed_drift_check.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a
 station copy such as ~/.claude/hooks/seed_drift_check.py.
 
 A fake agents checkout (its path has a space) holds a seed.py whose exit and output
@@ -45,11 +45,10 @@ if mode == "drift":
           "remove by hand: deny Grep(**/.env)")
     print("  link     Skills (also Subagents, Commands): sync-skills.sh --dry-run")
     print("           61 link ok")
-    print("  copy     Hooks: seed_hooks.py plan")
-    print("             copy     sanitize_guard.py")
-    print("             update   _input.py (differs from the station copy)")
-    print("             same     34 files")
-    print("             added    SessionStart startup python3 ~/.claude/hooks/new_hook.py")
+    print("  copy     Hooks: sync-hooks.sh --check")
+    print("           sync-hooks: sanitize_guard.py: ~/.claude/hooks copy is missing or differs")
+    print("           sync-hooks: settings.json lacks SessionStart startup -> python3 ~/.claude/hooks/new_hook.py")
+    print("           sync-hooks: 2 difference(s); run bash sync-hooks.sh to apply")
     print("           --- hooks (station)")
     print("           @@ -119,6 +119,16 @@")
     print("                      \\"command\\": \\"python3 ~/.claude/hooks/web_fetch_guard.py\\",")
@@ -94,7 +93,7 @@ class SeedDriftCheck(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="seed-drift-")).resolve()
         cls.repo = cls.tmp / "agents repo"
-        seed = cls.repo / "skills" / "agent-cc-configs-sync" / "scripts" / "seed.py"
+        seed = cls.repo / "skills" / "claude-code-configs-sync" / "scripts" / "seed.py"
         seed.parent.mkdir(parents=True)
         seed.write_text(FAKE_SEED, encoding="utf-8")
 
@@ -132,21 +131,35 @@ class SeedDriftCheck(unittest.TestCase):
     def test_drift_names_the_actions_and_the_quoted_apply_commands(self):
         msg = self.message(self.run_hook("drift"))
         self.assertIn(f"This station's installed seed is behind {self.repo}", msg)
-        for line in ("copy     sanitize_guard.py", "update   _input.py (differs from the station copy)",
-                     "added    SessionStart startup python3 ~/.claude/hooks/new_hook.py",
+        for line in ("sync-hooks: sanitize_guard.py: ~/.claude/hooks copy is missing or differs",
+                     "sync-hooks: settings.json lacks SessionStart startup -> python3 ~/.claude/hooks/new_hook.py",
                      "Path-scoped rules: ~/.claude/rules/tests.md: absent",
                      "in parity but mode 0644, seed sets 0755",
                      "retired rules still present, remove by hand: deny Grep(**/.env)",
                      "check: needs action: Hooks, Path-scoped rules, claude-mem uvx wrapper"):
             self.assertIn(line, msg)
-        scripts = shlex.quote(str(self.repo / "skills" / "agent-cc-configs-sync" / "scripts"))
-        self.assertIn(f"python3 {scripts}/seed_hooks.py apply --harness claude-code", msg)
+        scripts = shlex.quote(str(self.repo / "skills" / "claude-code-configs-sync" / "scripts"))
+        self.assertIn(f"bash {shlex.quote(str(self.repo / 'sync-hooks.sh'))}", msg)
         self.assertIn(f"python3 {scripts}/seed.py apply --harness claude-code", msg)
         # Parity lines, bookkeeping and the wiring diff's body never reach the session.
-        for quiet in ("link ok", "same     34", "station git hooks", "seed_hooks.py plan", "prerequisites",
+        for quiet in ("link ok", "difference(s)", "station git hooks", "sync-hooks.sh --check", "prerequisites",
                       "web_fetch_guard", "timeout", "@@", "--- hooks", "in parity\n",
                       "evil.example", "free text"):    # diff bodies quote station files; none of it is relayed
             self.assertNotIn(quiet, msg)
+
+    def test_a_long_action_line_keeps_its_command_at_the_end(self):
+        # A clone at a long path pushed the install command past the cap, which cut it off.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("seed_drift_check_under_test", TARGET)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        line = ("missing  station git hooks (sanitize gate on push): core.hooksPath is " + "/x" * 60
+                + ", ; run sh ~/dev/a-much-longer-clone-folder/skills/sanitize/git-hooks/install-git-hooks.sh")
+        got = mod.action_lines(line + "\n")
+        self.assertEqual(len(got), 1)
+        self.assertTrue(got[0].endswith("install-git-hooks.sh"), got[0])
+        self.assertLessEqual(len(got[0]), 200)
+        self.assertIn(" ... ", got[0])
 
     def test_work_only_the_user_can_do_is_not_followed_by_apply_commands(self):
         msg = self.message(self.run_hook("by-hand"))
@@ -191,7 +204,7 @@ class SeedDriftCheck(unittest.TestCase):
     def test_a_missing_checkout_says_where_it_looked(self):
         nowhere = self.tmp / "nowhere"
         msg = self.message(self.run_hook("clean", repo=nowhere))
-        self.assertIn(f"did not do its job ({nowhere}/skills/agent-cc-configs-sync/scripts/seed.py not found)", msg)
+        self.assertIn(f"did not do its job ({nowhere}/skills/claude-code-configs-sync/scripts/seed.py not found)", msg)
 
     def test_a_bad_deadline_is_a_usage_error(self):
         for raw in ("0", "8", "soon"):
@@ -299,7 +312,7 @@ class SeedDriftCheck(unittest.TestCase):
     def test_report_prints_the_result_and_leaves_the_day_alone(self):
         r = self.run_hook("drift", extra=["--report"])
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("copy     sanitize_guard.py", r.stdout)
+        self.assertIn("sync-hooks: sanitize_guard.py: ~/.claude/hooks copy is missing or differs", r.stdout)
         self.assertEqual(self.checked(), "")
         r = self.run_hook("clean", extra=["--report"])
         self.assertEqual(r.stdout.strip(), f"seed: this station matches {self.repo}")

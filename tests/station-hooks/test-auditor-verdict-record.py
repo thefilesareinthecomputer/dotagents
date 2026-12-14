@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the auditor_verdict_record.py SubagentStop hook.
-Target: the repo's hooks/claude-code/auditor_verdict_record.py, staged as a station holds it
+Target: the repo's hooks/auditor_verdict_record.py, staged as a station holds it
 (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at a station copy.
 Run: python3 tests/station-hooks/test-auditor-verdict-record.py   (also under /usr/bin/python3)
 
-Contract: when a `claims-auditor` subagent stops, every file its report names that is a regular file
-directly under /tmp has its sha256 appended to agent-hooks/claims-auditor.log under the state folder.
+Contract: when a `build-reviewer` subagent stops, every file its report names that is a regular file
+directly under /tmp has its sha256 appended to agent-hooks/build-reviewer.log under the state folder.
 The report is the closing reply, or, when the auditor ended on a hand-back tool call and the payload
 carries none, the last assistant row of its own transcript. Any other subagent ends in silence. A
 report that names no recordable file writes no record and tells the user. The hook never blocks.
@@ -37,7 +37,7 @@ class Record(unittest.TestCase):
         state = self.state = tempfile.TemporaryDirectory()
         self.addCleanup(state.cleanup)
         self.env = dict(os.environ, XDG_STATE_HOME=state.name)
-        self.log = Path(state.name) / "agent-hooks" / "claims-auditor.log"
+        self.log = Path(state.name) / "agent-hooks" / "build-reviewer.log"
         # The hook reads only a file directly under /tmp, so the fixture lives there.
         fd, name = tempfile.mkstemp(prefix="claims-audit-test-", suffix=".json", dir="/tmp")
         os.write(fd, VERDICTS)
@@ -45,7 +45,7 @@ class Record(unittest.TestCase):
         self.file = Path(name)
         self.addCleanup(lambda: self.file.unlink() if self.file.exists() else None)
 
-    def run_hook(self, reply: object, *, agent: str = "claims-auditor", raw: str | None = None,
+    def run_hook(self, reply: object, *, agent: str = "build-reviewer", raw: str | None = None,
                  **extra) -> subprocess.CompletedProcess:
         payload = {"hook_event_name": "SubagentStop", "agent_type": agent, "agent_id": "a0123",
                    "stop_hook_active": False, "last_assistant_message": reply, **extra}
@@ -67,16 +67,34 @@ class Record(unittest.TestCase):
         p = self.run_hook(f"{self.file}: 1 confirmed, 0 partial, 0 false.")
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
         (row,) = self.rows()
-        self.assertEqual((row["sha256"], row["bytes"], row["file"], row["agent_id"]),
+        self.assertEqual((row["sha256"], row["bytes"], row["file"], row["agent_id"], row["agent"]),
                          (hashlib.sha256(VERDICTS).hexdigest(), len(VERDICTS),
-                          os.path.join(os.path.realpath("/tmp"), self.file.name), "a0123"))
+                          os.path.join(os.path.realpath("/tmp"), self.file.name), "a0123", "build-reviewer"))
         self.assertNotIn("confirmed", self.log.read_text(encoding="utf-8"))     # the reply is not logged
+
+    def test_the_final_reviewer_is_recorded_under_its_own_name(self) -> None:
+        # slices.py takes a slice review only from build-reviewer and a final review only from
+        # build-reviewer-final, so the row says which one wrote the file.
+        p = self.run_hook(f"{self.file}: pass.", agent="build-reviewer-final")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+        (row,) = self.rows()
+        self.assertEqual((row["agent"], row["sha256"]), ("build-reviewer-final", hashlib.sha256(VERDICTS).hexdigest()))
 
     @unittest.skipUnless(os.path.realpath("/tmp") == "/private/tmp", "only where /tmp is a link to /private/tmp")
     def test_one_file_named_through_both_temp_paths_is_one_file(self) -> None:
         p = self.run_hook(f"Wrote {self.file} (that is /private{self.file}): 1 confirmed.")
         self.assertEqual((p.returncode, p.stdout), (0, ""))
         self.assertEqual(len(self.rows()), 1)
+
+    def test_the_retired_claims_auditor_is_not_recorded(self) -> None:
+        p = self.run_hook(f"{self.file}: 1 confirmed.", agent="claims-auditor")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+        self.assertEqual(self.rows(), [])
+        self.assertFalse((Path(self.state.name) / "agent-hooks" / "claims-auditor.log").exists())
+        # a reviewer that names no file is told, with its next step
+        p = self.run_hook("No file written.")
+        self.assertIn("slices.py close and final refuse a review with no record; spawn the same reviewer again",
+                      json.loads(p.stdout)["systemMessage"])
 
     def test_any_other_subagent_ends_in_silence(self) -> None:
         p = self.run_hook(f"Wrote {self.file}.", agent="reader")

@@ -39,7 +39,7 @@ run from any working directory and `<skills>/../lib` reaches the repo's `lib/`.
 1. **Read the argument.** Left to right: an optional model word (`fable`,
    `opus`, `sonnet`, `haiku`), then an optional mode word (`spec`, `doc`,
    `skill`, `cli`, `code`), then the target: a path, a command, or a few words
-   naming it ("the agent team spec", "the code-kg README", "the deck-builder
+   naming it ("the agent team spec", "the kg README", "the deck-builder
    CLI"). A model word becomes the Agent call's `model` in step 5; with none,
    the `reader` definition sets Sonnet.
 2. **Find the target and its mode.** Match the target's words against the spec
@@ -71,7 +71,7 @@ run from any working directory and `<skills>/../lib` reaches the repo's `lib/`.
    checks and saves their output with the Write tool into the session's
    scratch folder (the harness's scratchpad, else `$TMPDIR`). The captures are
    independent and can run in parallel. A check this session already ran on
-   the target as it stands now (as `skill-authoring`'s gate and `cli-design`'s
+   the target as it stands now (as `skill-design`'s gate and `cli-design`'s
    probe step do just before calling goldfish) is saved from that output, not
    run again.
    - **CLI mode.** `<command>` is the program as a user runs it: its name when
@@ -100,12 +100,12 @@ run from any working directory and `<skills>/../lib` reaches the repo's `lib/`.
        failures, which the reader needs. Exit 2 means the call was wrong or the
        program was not found: fix the call once, and if it still exits 2, save
        its error as `cli-probe.txt` and go on.
-   - **Skill mode.** Run `skill-authoring`'s checks on the target and save
+   - **Skill mode.** Run `skill-design`'s checks on the target and save
      their output as `skill-checks.txt`, each under a heading with its command
      and exit code:
-     `python3 <skills>/skill-authoring/scripts/check_descriptions.py <SKILL.md>`,
-     `python3 <skills>/skill-authoring/scripts/check_spawns.py <skill-dir>`,
-     `python3 <skills>/skill-authoring/scripts/check_portable.py <skill-dir>/scripts`
+     `python3 <skills>/skill-design/scripts/check_descriptions.py <SKILL.md>`,
+     `python3 <skills>/skill-design/scripts/check_spawns.py <skill-dir>`,
+     `python3 <skills>/skill-design/scripts/check_portable.py <skill-dir>/scripts`
      when that folder exists, and
      `python3 <skills>/ai-slop-magic-eraser/scripts/slop_check.py <SKILL.md> <references files>`.
      Exit 1 means findings, which the reader needs. A checker that is not
@@ -131,7 +131,7 @@ run from any working directory and `<skills>/../lib` reaches the repo's `lib/`.
      result). Where `repo.py` is not installed, write that down as not run.
 4. **Pick the files.** Beside the target, add as absolute paths:
    - spec mode: the plan files that drive its implementation (the handoff or
-     plan sections that name this spec or its phases, such as `tasks/todo.md`),
+     plan sections that name this spec or its phases, such as `tasks/handoff.md`),
      and every code, config or test file the spec and those plans name;
    - doc mode: every code, config or script file the doc names by path, command,
      flag or function, resolved to a path. For a README, add the entry point of
@@ -171,29 +171,30 @@ run from any working directory and `<skills>/../lib` reaches the repo's `lib/`.
      is what the code does. A behavior that is wrong is listed for the user in
      the report, and the run carries on.
    - A finding that points at a helper skill's standard (step 7) is noted for
-     step 7, and the helper skill is not touched now. When the same finding is
-     also wrong in the target, the target is still fixed here.
+     step 7's proposals, and the helper skill is never touched. When the same
+     finding is also wrong in the target, the target is still fixed here.
    - Then rerun once, with the same model, brief and file list on the edited
      files (in cli and skill modes, and doc mode for a README, first redo the
      step 3 captures whose inputs the fixes changed). With no
      findings in the first pass, there is no rerun. That second pass is the
      last: fix what it finds that would make a reader do the wrong thing, and
      carry anything left to the report.
-7. **Last, and one way only: feed the helper skill.** The helper skill holds
-   the standard the target follows: `cli-design` for cli mode, `skill-authoring`
-   for skill mode, and `lib/standards/readme-rules.md` (which sets what a README
-   holds and its order) when a doc-mode target is a README. Spec
-   mode, code mode and other documents have none and go to the report.
-   Make one pass over the findings step 6 set aside: those the helper skill's
-   rules should have prevented, those its checks passed, skipped or flagged
-   needlessly (the brief's checks item), and those that following the skill
-   caused. Sharpen or add the rule, or add the check with a test, in the same
-   patch. A question the cold reads kept needing that this skill's own brief
-   does not ask goes into `references/briefs.md` in the same pass. This pass
-   does not reopen the target and starts no other goldfish run; step 6's rerun
-   was the last one.
+7. **Last: hold the target to its standard, and propose, never edit, the
+   standard.** The helper skill holds the standard the target follows:
+   `cli-design` for cli mode, `skill-design` for skill mode, and
+   `lib/standards/readme-rules.md` (which sets what a README holds and its
+   order) when a doc-mode target is a README. Spec mode, code mode and other
+   documents have none. The standard is enforced on the target in step 6; a
+   run never edits the standard, the helper skill, its checks or this skill,
+   whatever repo it runs in. Make one pass over the findings step 6 set aside
+   (those the standard should have prevented, those its checks passed,
+   skipped or flagged needlessly, and those that following it caused) and
+   write each as a proposal in the report: the rule id or check, the finding,
+   and the wording or check suggested. The user decides whether any of it is
+   taken to the standard. This pass does not reopen the target and starts no
+   other goldfish run; step 6's rerun was the last one.
 
 **Report**, in a few lines: what changed in the target, each dismissal with its
-reason, behavior for the user to decide on, and which model read; where step 7
-ran, also what changed in the helper skill and whether the target had followed
-its standard at all.
+reason, behavior for the user to decide on, which model read, and whether the
+target follows its standard; then any step 7 proposals, each with its rule id,
+finding and suggested wording. Nothing outside the target was edited.

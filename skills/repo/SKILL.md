@@ -27,7 +27,7 @@ python3 scripts/tasks_lint.py [PATH] [--days N] [--parked-days N]
 ```
 
 - **`tasks_lint.py`** holds `tasks/` to the layout's rules: `plan.md` at most 200 lines,
-  `todo.md` at most 60, and every `tasks/SPEC-*.md` with a dated `Status:` line and touched
+  `handoff.md` at most 60, and every `tasks/SPEC-*.md` with a dated `Status:` line and touched
   within N days (default 7), since a spec there claims it is being built this week. Parking
   is not an exit: every `tasks/backlog/SPEC-*.md` needs a dated `Status:` line, a Status date
   within `--parked-days` (default 30, after which it goes to the user for a ruling) and a
@@ -53,6 +53,9 @@ fixes it. An `unchecked` rule is reported as not checked, never as passing. A dr
 `baseline` cannot fix (a CodeQL merge gate, the OSV lane being off) is set by hand;
 `references/standard.md` says how. The warnings `layout.readme_cli_section` and `layout.retired_names` are also ones `baseline` cannot fix: the README section is written by hand, and `references/standard.md` says what goes in it. A `content.sanitize` warning needs judgment: test
 fixtures hold secret shapes on purpose, so read the findings before calling one a leak.
+The `uv.*` rules apply only to a uv tool (a root `pyproject.toml` with `[project.scripts]`, and
+`uv.lock` or `[tool.uv]`). `baseline` fixes none of them: the lock, the pins, the version and the
+CI are the repo's own, and `references/standard.md` ("uv tools") says what each needs.
 
 ## Changing the standard
 

@@ -46,7 +46,7 @@ Edit these:
 | `seed-sections.tsv` | owner/repo to sections, since a repo URL cannot reveal its category |
 | `field-notes.tsv` | dated observations of what happened when a tool was used |
 | `stack-decisions.tsv` | what was committed for a use-case shape, and whether it held |
-| `package-map.tsv` | package name (per ecosystem: `pypi`, `npm`, `go`, `cargo`) to a catalogued URL, for packages whose name differs from their repo's; `repo-scan` reports a row whose URL is not catalogued as an error |
+| `package-map.tsv` | package name (per ecosystem: `pypi`, `npm`, `go`, `cargo`) to a cataloged URL, for packages whose name differs from their repo's; `repo-scan` reports a row whose URL is not cataloged as an error |
 | `agent-stack-map.md` | the opinion layer: comparisons, cautions, recommended architectures |
 | `reference-catalog.md` | per-tool descriptions sorted by category |
 
@@ -79,7 +79,7 @@ Never hand-edit these, because a regeneration will discard the edit:
 | `link-ledger.md` | `catalog.tsv`, by `ledger.py render` |
 | `field-notes.md` | `field-notes.tsv`, by `ledger.py render-notes` |
 | `_conflicts.tsv` | written by the engine when a classification is superseded or two rows merge |
-| `github.tsv` | the GitHub API, by `ledger.py github-sync`, which writes stars, license, last push and archived state per catalogued repo root with the check date; no other store holds those figures |
+| `github.tsv` | the GitHub API, by `ledger.py github-sync`, which writes stars, license, last push and archived state per cataloged repo root with the check date; no other store holds those figures |
 | `advisories.md` | `advisories.tsv`, by `ledger.py render-advisories` |
 
 Classification is data, not code. Teaching the engine a new domain or repo is a

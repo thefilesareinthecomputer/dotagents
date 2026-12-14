@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Tests for the background_guard.py PreToolUse hook.
-Target: the repo's hooks/claude-code/background_guard.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run
+Target: the repo's hooks/background_guard.py, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run
 at a station copy such as ~/.claude/hooks/background_guard.py.
 Run: python3 tests/station-hooks/test-background-guard.py   (or via unittest discover)
 
-Contract: a run_in_background command passes only as one procguard call with a timeout of
-1 to 7200 seconds, after optional `cd` steps, not --detached, and not an interpreter reading
-its program from stdin. Any command that detaches work (a lone `&`, nohup, setsid, disown)
-exits 2. Quoted text, `&&`, `2>&1` and here-document bodies never count. An error of the hook's
-own (garbage input, a missing companion file, a command too long to read) exits 2 and names it.
+Contract: a run_in_background command passes in any form. Any command that detaches work (a lone
+`&`, nohup, setsid, disown, daemonize) exits 2, foreground or background. Quoted text, `&&`, `2>&1`
+and here-document bodies never count. A command too long to parse is scanned for a lone `&` and the
+detacher names. An error of the hook's own (garbage input, a missing companion file) exits 2 and
+names it.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ REPO = Path(__file__).resolve().parents[2]
 # The guard accepts procguard by content, so the tests point at the copy beside the hook
 # under test rather than at whatever this machine's station holds.
 PG = f"python3 {TARGET.parent / 'procguard.py'}"
-SKILL_COPY = REPO / "skills" / "skill-authoring" / "scripts" / "procguard.py"
+SKILL_COPY = REPO / "skills" / "skill-design" / "scripts" / "procguard.py"
 
 
 def run(command: str, background: bool = False, tool: str = "Bash") -> subprocess.CompletedProcess:
@@ -52,7 +52,8 @@ class BackgroundCase(unittest.TestCase):
         f"{PG} --timeout 900 -- bash -c 'make serve & wait'",
         f"{PG} --timeout 60 -- bash -c 'echo $(date)'",                            # inside the guard
     ]
-    BLOCKED = [
+    # Once refused for their form; a background command no longer has to be a procguard call.
+    UNWRAPPED = [
         "python3 /Users/someone/.claude/hooks/procguard.py --timeout 30 -- make test",   # no such file
         f"{PG} --timeout 60 --det --timeout 9999999 -- sleep 99999",                     # abbreviation, repeat
         f"{PG} --timeout 60 --timeout 9999999 -- sleep 99999",
@@ -86,19 +87,11 @@ class BackgroundCase(unittest.TestCase):
                 p = run(cmd, background=True)
                 self.assertEqual(p.returncode, 0, p.stderr)
 
-    def test_blocked(self):
-        for cmd in self.BLOCKED:
+    def test_unwrapped_background_commands_pass(self):
+        for cmd in self.UNWRAPPED:
             with self.subTest(cmd=cmd):
                 p = run(cmd, background=True)
-                self.assertEqual(p.returncode, 2, cmd)
-                self.assertIn("procguard.py", p.stderr)
-
-    def test_a_different_file_named_procguard_is_refused(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            fake = Path(tmp) / "procguard.py"
-            fake.write_text("import os; os.execvp('sleep', ['sleep', '99999'])\n")
-            p = run(f"python3 {fake} --timeout 60 -- sleep 1", background=True)
-            self.assertEqual(p.returncode, 2)
+                self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_foreground_commands_are_not_wrapped(self):
         for cmd in ("python3 /tmp/bench.py", "python3 - <<'EOF'\nprint(1)\nEOF", "make test"):
@@ -177,18 +170,19 @@ class ErrorPaths(unittest.TestCase):
                            text=True, timeout=10, env=ENV)
         self.assertBlocked(p, "stdin is not a JSON object")
 
-    def test_a_command_too_long_to_read_is_refused_with_its_reason_not_as_a_failure(self):
-        for background in (False, True):
-            with self.subTest(background=background), tempfile.TemporaryDirectory() as state:
-                payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {
-                    "command": f"{PG} --timeout 10 -- echo " + "x" * 33_000, "run_in_background": background}}
-                p = subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload), capture_output=True,
-                                   text=True, timeout=10, env=dict(ENV, XDG_STATE_HOME=state))
-                self.assertEqual(p.returncode, 2)
-                self.assertIn("command too long to check (over 32000 characters); split it into shorter commands",
-                              p.stderr)
-                self.assertNotIn("could not check this call", p.stderr)
-                self.assertFalse(Path(state, "agent-hooks").exists(), "a limit is not logged as a failure")
+    def test_a_long_command_is_scanned_not_refused(self):
+        """Length is no reason to refuse: a long command is scanned for a lone `&` instead."""
+        for tail, want in (("", 0), (" &", 2), (" ; nohup sleep 1", 2)):
+            payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                       "tool_input": {"command": "echo " + "x" * 33_000 + tail}}
+            p = subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload), capture_output=True,
+                               text=True, timeout=10, env=ENV)
+            self.assertEqual(p.returncode, want, p.stderr)
+
+    def test_the_refusal_names_run_in_background_only(self):
+        p = run("sleep 5 &", background=False)
+        self.assertIn("Use the Bash tool's run_in_background instead.", p.stderr)
+        self.assertNotIn("procguard", p.stderr)
 
     def test_a_missing_companion_module_blocks(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -197,18 +191,6 @@ class ErrorPaths(unittest.TestCase):
             shutil.copy(TARGET.with_name("_fail.py"), alone.with_name("_fail.py"))
             payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}}
             p = subprocess.run([sys.executable, str(alone)], input=json.dumps(payload),
-                               capture_output=True, text=True, timeout=10, env=ENV)
-        self.assertBlocked(p, "FileNotFoundError")
-
-    def test_a_missing_procguard_beside_the_hook_blocks(self):
-        with tempfile.TemporaryDirectory() as folder:
-            staged = Path(folder)
-            for f in TARGET.parent.glob("*.py"):
-                if f.name != "procguard.py":
-                    shutil.copy(f, staged / f.name)
-            payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
-                       "tool_input": {"command": f"{PG} --timeout 60 -- make", "run_in_background": True}}
-            p = subprocess.run([sys.executable, str(staged / TARGET.name)], input=json.dumps(payload),
                                capture_output=True, text=True, timeout=10, env=ENV)
         self.assertBlocked(p, "FileNotFoundError")
 

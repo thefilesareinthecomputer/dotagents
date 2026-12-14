@@ -92,8 +92,9 @@ class TestLocalRules(TempRepo):
         self.write("app/uv.lock")
         self.track()
         rp.plan_fix("dependabot.config", rp.open_repo(self.root, "working", True), STD)[1]()
+        rp.plan_fix("version.file", rp.open_repo(self.root, "working", True), STD)[1]()
         got = self.results()
-        self.assertEqual({k: v.status for k, v in got.items() if v.status != rp.PASS}, {})
+        self.assertEqual({k: v.status for k, v in got.items() if v.status not in (rp.PASS, rp.SKIP)}, {})
 
     def test_drift_is_reported_per_rule(self):
         self.write("CLAUDE.md", "rules\nmore rules\neven more\nand more\n")
@@ -107,6 +108,37 @@ class TestLocalRules(TempRepo):
         self.assertEqual(got["layout.retired_names"].status, rp.WARN)
         self.assertEqual(got["gitignore.baseline"].status, rp.DRIFT)
         self.assertEqual(got["dependabot.config"].status, rp.DRIFT)
+
+    def test_folder_agents_md_needs_a_pointer_beside_it(self):
+        self.write("tasks/AGENTS.md", "# Tasks rules\n")
+        self.write("hooks/AGENTS.md", "# Hooks rules\n")
+        self.write("hooks/CLAUDE.md", "@AGENTS.md\nand a rule that belongs in AGENTS.md\n")
+        self.write("skills/x/tests/fixtures/AGENTS.md", "fixture data\n")     # data, left out
+        self.write("skills/x/templates/AGENTS.md", "template\n")
+        self.track()
+        got = self.results()["layout.folder_claude_md"]
+        self.assertEqual(got.status, rp.DRIFT)
+        self.assertEqual(got.detail, "no CLAUDE.md beside AGENTS.md in tasks; "
+                                     "CLAUDE.md is more than `@AGENTS.md` in hooks")
+        say, go = rp.plan_fix("layout.folder_claude_md", rp.open_repo(self.root, "working", offline=True), STD)
+        ok, note = go()
+        self.assertFalse(ok)                                   # hooks/ is left for a hand edit
+        self.assertEqual((self.root / "tasks/CLAUDE.md").read_text(), "@AGENTS.md\n")
+        self.assertIn("hooks/CLAUDE.md holds more than the pointer", note)
+        self.write("hooks/CLAUDE.md", "@AGENTS.md\n")
+        self.track()
+        self.assertEqual(self.results()["layout.folder_claude_md"].status, rp.PASS)
+
+    def test_a_tests_folders_rules_count_and_a_link_to_agents_md_is_a_pointer(self):
+        self.write("tests/AGENTS.md", "# Test rules\n")                     # real folder rules, checked
+        self.write("lib/AGENTS.md", "# Lib rules\n")
+        (self.root / "lib/CLAUDE.md").symlink_to("AGENTS.md")
+        self.write("docs/AGENTS.md", "# Docs rules\n")
+        (self.root / "docs/CLAUDE.md").symlink_to("../lib/AGENTS.md")        # a link elsewhere is not
+        self.track()
+        got = self.results()["layout.folder_claude_md"]
+        self.assertEqual(got.detail, "no CLAUDE.md beside AGENTS.md in tests; "
+                                     "CLAUDE.md is more than `@AGENTS.md` in docs")
 
     def readme_rule(self, readme: str = None, **files: str):
         for rel, text in files.items():
@@ -214,6 +246,141 @@ class TestLocalRules(TempRepo):
         self.assertIn("no entry for npm", detail)
         self.assertIn("not weekly", detail)
         self.assertIn("cooldown", detail)
+
+
+PYPROJECT = ('[project]\nname = "tool"\nversion = "{version}"\n\n[project.scripts]\ntool = "tool.cli:main"\n'
+             '{uv}')
+GOOD_CI = ("on:\n  pull_request:\njobs:\n  check:\n    steps:\n      - uses: astral-sh/setup-uv@v6\n"
+           "        with:\n          version: \"0.13.13\"\n      - run: uv export --frozen | diff - constraints.txt\n")
+RELEASE = "on:\n  push:\n    branches: [main]\n{ignore}jobs:\n  release:\n    steps:\n      - run: gh release create v1\n"
+README = "# tool\n\n## Install\n\n    uv tool install git+https://example.org/o/tool@v1 -c constraints.txt\n"
+
+
+class TestUvRules(TempRepo):
+    """The repo half of the uv tools standard, on a uv tool and on a repo that is not one."""
+
+    def uv(self, exported: str | None = "pins\n"):
+        """The results with `uv export` replaced: None means uv is not installed."""
+        real = rp.run
+
+        def fake(argv, cwd=None, inp=None):
+            if argv[:2] == ["uv", "export"]:
+                self.assertIn("--frozen", argv)
+                self.assertNotIn("-o", argv)              # never over the committed file
+                return 0, exported, ""
+            return real(argv, cwd, inp)
+        with mock.patch.object(rp, "run", fake), \
+                mock.patch.object(rp.shutil, "which", lambda n: None if exported is None else "/bin/uv"):
+            return {k: v for k, v in self.results().items() if k.startswith("uv.")}
+
+    def tool(self, version="0.6.0.dev1", uv='\n[tool.uv]\nrequired-version = ">=0.13"\n'):
+        self.write("pyproject.toml", PYPROJECT.format(version=version, uv=uv))
+
+    def test_a_repo_that_is_not_a_uv_tool_gets_no_uv_rule(self):
+        self.write("pyproject.toml", '[project]\nname = "lib"\nversion = "1.0"\n')
+        self.write("uv.lock")
+        self.track()
+        self.assertEqual(self.uv(), {})
+
+    def test_a_bare_uv_tool_drifts_on_each_missing_piece(self):
+        self.tool(version="0.6.0", uv="")
+        self.write("uv.lock")
+        self.write("tool/__init__.py", '__version__ = "0.6.0"\n')
+        git(self.root, "add", "pyproject.toml", "tool/__init__.py")     # uv.lock left untracked
+        got = self.uv()
+        self.assertEqual({k: v.status for k, v in got.items()}, {
+            "uv.lock": rp.DRIFT, "uv.constraints": rp.DRIFT, "uv.version_source": rp.DRIFT,
+            "uv.required_version": rp.DRIFT, "uv.ci_pin": rp.WARN, "uv.ci_constraints": rp.WARN,
+            "uv.release_job": rp.WARN, "uv.dev_version": rp.PASS, "uv.readme_lanes": rp.WARN})
+        self.assertIn("uv export", got["uv.constraints"].detail)
+        self.assertIn("tool/__init__.py", got["uv.version_source"].detail)
+
+    def test_a_uv_tool_that_keeps_the_standard_passes(self):
+        self.tool()
+        for rel, text in (("uv.lock", "lock\n"), ("constraints.txt", "pins\n"), ("README.md", README),
+                          (".github/workflows/ci.yml", GOOD_CI),
+                          (".github/workflows/release.yml", RELEASE.format(ignore="")),
+                          ("tests/test_v.py", '__version__ = "fixture"\n')):
+            self.write(rel, text)
+        self.track()
+        self.assertEqual({k: v.status for k, v in self.uv().items() if v.status != rp.PASS}, {})
+
+    def test_stale_pins_drift_and_no_uv_is_unchecked_not_passed(self):
+        self.tool()
+        self.write("uv.lock")
+        self.write("constraints.txt", "old\n")
+        self.track()
+        self.assertEqual(self.uv("new\n")["uv.constraints"].status, rp.DRIFT)
+        self.assertEqual(self.uv(None)["uv.constraints"].status, rp.UNCHECKED)
+
+    def test_ci_and_release_warnings_name_the_cause(self):
+        self.tool()
+        self.write("uv.lock")
+        self.write(".github/workflows/ci.yml", GOOD_CI.replace('        with:\n          version: "0.13.13"\n', ""))
+        self.write(".github/workflows/release.yml", RELEASE.format(ignore="    paths-ignore: ['docs/**']\n"))
+        self.write("README.md", README + "\n    uv tool install -e .\n")
+        self.track()
+        got = self.uv()
+        self.assertIn("setup-uv without version: in .github/workflows/ci.yml", got["uv.ci_pin"].detail)
+        self.assertIn("behind paths-ignore", got["uv.release_job"].detail)
+        self.assertEqual(got["uv.readme_lanes"].status, rp.WARN)
+
+    def test_the_dev_version_is_checked_only_on_develop(self):
+        self.tool(version="0.6.0")
+        self.write("uv.lock")
+        self.track()
+        git(self.root, "-c", "user.email=t@example.org", "-c", "user.name=t", "commit", "-qm", "base")
+        # a final version with no tag yet is the release in progress, as the standard has it
+        self.assertEqual(self.uv()["uv.dev_version"].status, rp.PASS)
+        self.assertIn("release in progress", self.uv()["uv.dev_version"].detail)
+        git(self.root, "tag", "v0.6.0")           # released, and develop never moved on
+        got = self.uv()["uv.dev_version"]
+        self.assertEqual(got.status, rp.DRIFT)
+        # the neutral next .dev presumes no release size; the user picks it in the release PR
+        self.assertIn("`uv version --bump patch --bump dev`", got.detail)
+        self.assertNotIn("--bump minor", got.detail)
+        git(self.root, "checkout", "-q", "-b", "feature")
+        self.assertNotIn("uv.dev_version", self.uv())
+
+    def test_paths_ignore_in_a_comment_is_not_a_paths_ignore(self):
+        self.tool()
+        self.write("uv.lock")
+        self.write(".github/workflows/release.yml", RELEASE.format(ignore="    # no paths-ignore: every merge tags\n"))
+        self.track()
+        self.assertEqual(self.uv()["uv.release_job"].status, rp.PASS)
+
+
+class TestVersionRules(TempRepo):
+    """A working repo that is not a uv tool keeps a version flow: VERSION, a dev version on develop,
+    and a release job."""
+
+    def version(self, kind="working"):
+        return {k: v for k, v in self.results(kind).items() if k.startswith("version.")}
+
+    def test_a_repo_with_no_version_flow_is_told_what_to_copy(self):
+        got = self.version()
+        self.assertEqual({k: v.status for k, v in got.items()},
+                         {"version.file": rp.WARN, "version.dev_version": rp.SKIP, "version.release_job": rp.WARN})
+        self.assertIn("baseline --rule version.file", got["version.file"].detail)
+
+    def test_a_versioned_repo_passes_and_a_final_version_on_develop_drifts(self):
+        self.write("VERSION", "1.0.1.dev0\n")
+        self.write(".github/workflows/release.yml", "jobs:\n  r:\n    steps:\n      - run: gh release create v1\n")
+        got = self.version()
+        self.assertEqual({k: v.status for k, v in got.items()},
+                         {"version.file": rp.PASS, "version.dev_version": rp.PASS, "version.release_job": rp.PASS})
+        self.write("VERSION", "1.0.1\n")
+        got = self.version()
+        self.assertEqual(got["version.dev_version"].status, rp.DRIFT)
+        self.assertIn("version.py next", got["version.dev_version"].detail)
+        self.write("VERSION", "one\n")
+        self.assertEqual(self.version()["version.file"].status, rp.DRIFT)
+
+    def test_a_uv_tool_and_a_publish_copy_get_no_version_rule(self):
+        self.write("pyproject.toml", '[project]\nname = "t"\nversion = "0.1.0"\n[project.scripts]\nt = "t:main"\n[tool.uv]\n')
+        self.assertEqual(self.version(), {})
+        (self.root / "pyproject.toml").unlink()
+        self.assertEqual(self.version(kind="publish-copy"), {})
 
 
 class TestScaffoldAndApply(TempRepo):
@@ -351,6 +518,72 @@ class TestGitHubRules(TempRepo):
             "repos/o/r/automated-security-fixes": (200, {"enabled": True})})
         got = {x.rule: x.status for x in rp.check_github(r, STD)}
         self.assertEqual({k for k, v in got.items() if v not in (rp.PASS, rp.SKIP)}, set())
+
+    def test_release_tags_need_a_ruleset_that_blocks_moving_them(self):
+        """Installs trust v<version> tags, so the tags cannot be deleted or moved (2026-12-12)."""
+        r = self.repo("working", {"private": True}, {})
+        self.assertEqual(rp.check_release_tags(r, STD).status, rp.SKIP)          # no v* tag yet
+        self.write("a.txt")
+        self.track()
+        git(self.root, "-c", "user.email=t@example.org", "-c", "user.name=t", "commit", "-qm", "a")
+        git(self.root, "tag", "v1.0.0")
+        good = {"name": "release-tags", "bypass_actors": [], "rules": STD["github_release_tags"]["rules"],
+                "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}}}
+        summary = [{"id": 7, "name": "release-tags", "target": "tag", "enforcement": "active"}]
+        for detail, want in ((good, rp.PASS),
+                             (dict(good, bypass_actors=[{"actor_id": 5}]), rp.DRIFT),
+                             (dict(good, rules=[{"type": "deletion"}]), rp.DRIFT)):
+            r = self.repo("working", {"private": True}, {"repos/o/r/rulesets": (200, summary),
+                                                         "repos/o/r/rulesets/7": (200, detail)})
+            self.assertEqual(rp.check_release_tags(r, STD).status, want, detail)
+        r = self.repo("working", {"private": True}, {"repos/o/r/rulesets": (200, [])})
+        got = rp.check_release_tags(r, STD)
+        self.assertEqual(got.status, rp.DRIFT)
+        self.assertIn("baseline --rule github.release_tags", got.detail)
+        what, _ = rp.plan_fix("github.release_tags", r, STD)
+        self.assertIn("never deleted, updated or force-updated", what)
+        with mock.patch.object(rp, "gh_write", lambda m, e, b: (m, e, b)):
+            method, endpoint, body = rp.plan_fix("github.release_tags", r, STD)[1]()
+        self.assertEqual((method, endpoint, body["target"], body["bypass_actors"]),
+                         ("POST", "repos/o/r/rulesets", "tag", []))
+
+    def test_release_tags_can_be_created_only_by_github_actions(self):
+        """Only the Actions app may create v* tags; its id is read from GitHub, never written in
+        (user, 2026-12-12). 4242 is an invented id, so a hardcoded one would fail here."""
+        r = self.repo("working", {"private": True}, {})
+        self.assertEqual(rp.check_tag_creation(r, STD).status, rp.SKIP)            # no v* tag yet
+        self.write("a.txt")
+        self.track()
+        git(self.root, "-c", "user.email=t@example.org", "-c", "user.name=t", "commit", "-qm", "a")
+        git(self.root, "tag", "v1.0.0")
+        app = {"apps/github-actions": (200, {"id": 4242, "slug": "github-actions"})}
+        actions = {"actor_id": 4242, "actor_type": "Integration", "bypass_mode": "always"}
+        good = {"name": "release-tag-creation", "bypass_actors": [actions], "rules": [{"type": "creation"}],
+                "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}}}
+        summary = [{"id": 8, "name": "release-tag-creation", "target": "tag", "enforcement": "active"}]
+        for detail, want in ((good, rp.PASS),
+                             (dict(good, bypass_actors=[actions, {"actor_id": 9, "actor_type": "User"}]), rp.DRIFT),
+                             (dict(good, bypass_actors=[]), rp.DRIFT),
+                             (dict(good, rules=[{"type": "deletion"}]), rp.DRIFT)):
+            r = self.repo("working", {"private": True}, dict(app, **{"repos/o/r/rulesets": (200, summary),
+                                                                     "repos/o/r/rulesets/8": (200, detail)}))
+            self.assertEqual(rp.check_tag_creation(r, STD).status, want, detail)
+        r = self.repo("working", {"private": True}, {"apps/github-actions": (0, None)})
+        self.assertEqual(rp.check_tag_creation(r, STD).status, rp.UNCHECKED)
+        # a repo a personal account owns: GitHub refuses the Actions app as a bypass, so the rule
+        # does not apply there; github.release_tags still keeps the tags from moving
+        r = self.repo("working", {"private": True, "owner": {"type": "User"}}, app)
+        got = rp.check_tag_creation(r, STD)
+        self.assertEqual(got.status, rp.SKIP)
+        self.assertIn("personal account", got.detail)
+        r = self.repo("working", {"private": True}, dict(app, **{"repos/o/r/rulesets": (200, [])}))
+        got = rp.check_tag_creation(r, STD)
+        self.assertEqual(got.status, rp.DRIFT)
+        self.assertIn("baseline --rule github.release_tag_creation", got.detail)
+        with mock.patch.object(rp, "gh_write", lambda m, e, b: (m, e, b)):
+            method, endpoint, body = rp.plan_fix("github.release_tag_creation", r, STD)[1]()
+        self.assertEqual((method, endpoint, body["target"], body["rules"], body["bypass_actors"]),
+                         ("POST", "repos/o/r/rulesets", "tag", [{"type": "creation"}], [actions]))
 
     def test_an_unprotected_repo_on_main_drifts(self):
         meta = {"private": True, "default_branch": "main", "allow_merge_commit": False, "delete_branch_on_merge": True}

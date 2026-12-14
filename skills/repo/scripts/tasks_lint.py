@@ -5,7 +5,7 @@ Status line on every spec.
   tasks_lint.py [REPO] [--days N] [--parked-days N]
 
 Findings, one line each on stdout, exit 1 when there is any:
-  - tasks/plan.md over 200 lines, tasks/todo.md over 60 (the hot-file budgets)
+  - tasks/plan.md over 200 lines, tasks/handoff.md over 60 (the hot-file budgets)
   - a tasks/SPEC-*.md with no `Status:` line carrying a date (YYYY-MM-DD) in its first 15 lines
   - a tasks/SPEC-*.md untouched for N days (default 7): a spec directly in tasks/ claims it is being
     built this week, so a stale one belongs in tasks/backlog/ or tasks/completed/
@@ -16,7 +16,8 @@ Parking a spec is not an exit from the checks: a parked spec leaves them only by
 folded to tasks/completed/, or dropped, on the user's word.
 "Touched" is the file's last commit, or its modification time when it has uncommitted changes or no
 commit (untracked, or a gitignored tasks/).
-A repo with no tasks/ folder has nothing to check: it says so and exits 0.
+A repo with no tasks/ folder has nothing to check: it says so and exits 0. Given a tasks/ folder itself
+(it holds plan.md or handoff.md), it says so and checks that folder's repo.
 Exit 0 clean, 1 findings, 2 usage or a git error. Stdlib only, Python 3.9 or newer.
 """
 from __future__ import annotations
@@ -28,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-BUDGETS = {"plan.md": 200, "todo.md": 60}
+BUDGETS = {"plan.md": 200, "handoff.md": 60}
 STATUS = re.compile(r"^\W*status\b.*:", re.I)      # "Status: ..." or "**Status (2026-12-02):** ..."
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 DAY = 86400
@@ -125,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
     repo = Path(args.repo).resolve()
     if args.days < 1 or args.parked_days < 1:
         ap.error("--days and --parked-days must be 1 or more")
+    if repo.name == "tasks" and not (repo / "tasks").is_dir() and any((repo / f).is_file() for f in BUDGETS):
+        print(f"tasks_lint: {repo} is a tasks/ folder; checking its repo, {repo.parent}.", file=sys.stderr)
+        repo = repo.parent
     if not (repo / "tasks").is_dir():
         print(f"tasks_lint: {repo} has no tasks/ folder; nothing to check.")
         return 0

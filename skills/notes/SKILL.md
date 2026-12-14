@@ -1,6 +1,6 @@
 ---
 name: notes
-description: End-of-session documentation sweep. Use when the user types /notes, says "take notes", "update the docs", "write up the session", or at the end of ANY work session - including in a fresh repo with no docs yet - to capture everything completed, learned, decided, planned or discovered into the repo's living docs (SPEC.md, README.md, tasks/plan.md, tasks/todo.md, created if missing), enforce the hot-file size budgets, roll finished work into tasks/completed/, and correct anything in the repo the session made false - a renamed path or flag still cited in a skill, comment or config. Repo text only - it never commits or pushes; a whole-session closeout that also commits belongs to wrap-up, and permanent memory belongs to reflect. A dictated one-line edit to a README is a plain edit, not a sweep.
+description: End-of-session documentation sweep. Use when the user types /notes, says "take notes", "update the docs", "write up the session", or at the end of ANY work session - including in a fresh repo with no docs yet - to capture everything completed, learned, decided, planned or discovered into the repo's living docs (SPEC.md, README.md, tasks/plan.md, tasks/handoff.md, created if missing), enforce the hot-file size budgets, roll finished work into tasks/completed/, and correct anything in the repo the session made false - a renamed path or flag still cited in a skill, comment or config. `/notes handoff` also writes a detailed next-session note and a starter message to paste. Repo text only - it never commits or pushes; a whole-session closeout that also commits belongs to wrap-up, and permanent memory belongs to reflect. A dictated one-line edit to a README is a plain edit, not a sweep.
 ---
 
 # Notes - session documentation sweep
@@ -15,6 +15,10 @@ in step 4. Finish a step
 and do not reopen it - if step 6 surfaces something for `plan.md`, add the line
 and keep going. A late trim to a hot file is bounded and fine; reopening
 `README.md` or `SPEC.md` means re-running step 6's heading map.
+
+## Handoff mode
+
+`/notes handoff` writes `tasks/handoff.md`, a detailed note for the next session to finish every loose end this one left, and ends the reply with a starter message for the user to paste into that session. Run the sweep first unless it already ran this session, then follow `references/handoff.md`. Every state line in the note comes from a command run now, never from memory.
 
 ## Step 1 - Reconstruct
 
@@ -35,7 +39,7 @@ Seven paths, relative to the repo root, and no others (where `docs/`, `tasks/` a
 | File | Role |
 |------|------|
 | `tasks/plan.md` | Active workstream (hot) |
-| `tasks/todo.md` | Session handoff snapshot (hot) |
+| `tasks/handoff.md` | Session handoff snapshot (hot) |
 | `tasks/SPEC-FEATURE-NAME.md` | Per-feature spec, one per in-flight feature (hot, ephemeral) |
 | `tasks/backlog/` | Parked but real - `backlog.md` plus written-but-unstarted specs; created on first need |
 | `tasks/completed/` | Cold store - dated `plan-completed-YYYY-MM-DD.md`, immutable after its day, plus retired feature specs moved in whole |
@@ -52,7 +56,7 @@ moves into it. **Read the `tasks/` bundle now and leave `README.md` and `SPEC.md
 closed** - step 6 opens them by heading map.
 
 **Legacy layouts** (root `PLAN.md`/`HANDOFF.md`, or a single append log): sweep
-into the files that exist and record the conversion as a `todo.md` entry. Never
+into the files that exist and record the conversion as a `handoff.md` entry. Never
 convert a layout during a sweep.
 
 ```bash
@@ -64,7 +68,7 @@ Each `tasks_lint.py` finding names its next step, and the relocation pass below 
 
 | File | Budget | Over |
 |------|--------|------|
-| `tasks/todo.md` | ~60 | **Rewrite from scratch.** |
+| `tasks/handoff.md` | ~60 | **Rewrite from scratch.** |
 | `tasks/plan.md` | ~200 | Active work only; the backlog lives in `tasks/backlog/`. |
 | `SPEC.md` / `README.md` | skimmable | Rewrite stale sections; history never accumulates. |
 
@@ -85,7 +89,7 @@ unstarted `SPEC-*.md` beside it). Leaving a failing item in place because the fi
 is under budget is how these files rot: the size gate never fires, so the item never
 leaves. **The test is the mechanism; the budget is only a backstop.**
 
-**`todo.md` is rewritten, not edited.** Build from what the next session needs
+**`handoff.md` is rewritten, not edited.** Build from what the next session needs
 rather than pruning what is there - editing downward preserves whatever nobody
 argued against, which is how it triples.
 
@@ -101,13 +105,9 @@ not the procedure, and move the whole section if it qualifies.
 
 ## Step 3 - Update the bundle
 
-Merge findings into `plan.md`, `todo.md` and any in-flight feature spec. Edit
+Merge findings into `plan.md`, `handoff.md` and any in-flight feature spec. Edit
 surgically, preserve each file's voice. **Do not touch `README.md` or `SPEC.md`** -
 note anything they make false for step 6.
-
-If `tasks/supervisor/` holds reports dated today, read each once and move every
-durable fix it names into `todo.md` or `plan.md` as an item with an owner; the
-report itself is a record and is not edited.
 
 **A hot file is a working index, not a narrative.** One entry is a few lines:
 state, blocker, next action, pointer. Point rather than restate. Keep exact names,
@@ -181,7 +181,7 @@ but one relocation pass is the whole job: a file still over budget after it is
 reported with the decision it needs, never swept again.
 
 Then: files updated or created, what moved to cold storage, and anything left out.
-A restructure too large for this sweep becomes a `todo.md` entry naming the
+A restructure too large for this sweep becomes a `handoff.md` entry naming the
 decision it needs - the report is chat output and does not outlive the session.
 
 ## Guardrails
@@ -189,8 +189,9 @@ decision it needs - the report is chat output and does not outlive the session.
 - **Non-destructive, except downward.** Read before edit; merge, never gut.
   Relocation is the only sanctioned way hot files shrink, and it is not deletion.
 - **Appending is not maintaining.** A pass that only adds is incomplete.
-- **Writes into seven paths, plus `docs/` and the graduated `kb/` entry on an
-  approved graduation, corrects false claims anywhere in the repo, one pass.**
+- **Writes into seven paths (eight with `tasks/handoff.md` in handoff mode), plus
+  `docs/` and the graduated `kb/` entry on an approved graduation, corrects false
+  claims anywhere in the repo, one pass.**
   Memory belongs to reflect.
 - **Don't name the user**, and **no secrets** - these files are tracked, so treat
   them as public. Record that a value exists and where it lives, never the value.

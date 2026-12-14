@@ -515,7 +515,7 @@ class FieldNoteCliTests(LedgerCase):
         self.assertIn("breaks on reload", out)
         self.assertNotIn("clean install", out)
 
-    def test_cli_rejects_an_uncatalogued_url(self):
+    def test_cli_rejects_an_uncataloged_url(self):
         with self.assertRaises(ValueError):
             self.run_cli("field-note", "https://github.com/x/y", "--verdict", "works",
                          "--finding", "nope")
@@ -578,7 +578,7 @@ class ClaimsFreshnessTests(LedgerCase):
         self.assertNotIn("https://github.com/a/b", out)
         self.assertIn("https://github.com/c/d", out)
 
-    def test_verified_reports_an_uncatalogued_url_instead_of_adding_it(self):
+    def test_verified_reports_an_uncataloged_url_instead_of_adding_it(self):
         out = self.run_cli("verified", "https://github.com/x/y")
         self.assertIn("NOT IN CATALOG", out)
         self.assertNotIn("https://github.com/x/y", ledger.load_catalog())
@@ -678,7 +678,7 @@ class StackDecisionTests(LedgerCase):
         self.assertEqual(row["outcome"], "")
         self.assertEqual(row["use_case"], self.SHAPE)
 
-    def test_uncatalogued_component_is_rejected(self):
+    def test_uncataloged_component_is_rejected(self):
         with self.assertRaises(ValueError) as cm:
             ledger.add_decision(self.SHAPE, "memory", "https://github.com/x/y", "r")
         self.assertIn("not in the catalog", str(cm.exception))
@@ -814,7 +814,7 @@ class SecurityRecordTests(LedgerCase):
         self.assertIn("already recorded", out)
         self.assertEqual(len(ledger.load_advisories()), 1)
         with self.assertRaises(SystemExit):
-            self.adv("https://github.com/not/catalogued", "CVE-2")
+            self.adv("https://github.com/not/cataloged", "CVE-2")
 
     def test_advisories_url_with_no_matching_row_exits_nonzero_on_stderr(self):
         self.adv("https://github.com/acme/gateway", "CVE-1")
@@ -1024,7 +1024,7 @@ class GithubFactsTests(LedgerCase):
 
 
 class CaseVariantIngestTests(LedgerCase):
-    """GitHub names are case-insensitive, so a casing variant of a catalogued repo
+    """GitHub names are case-insensitive, so a casing variant of a cataloged repo
     folds into the existing row instead of adding a duplicate."""
 
     def test_casing_variant_folds_into_the_existing_row_and_logs_it(self):
@@ -1077,6 +1077,23 @@ class ManifestParserTests(unittest.TestCase):
         self.assertEqual(ledger.parse_cargo(text), ["candle-core", "tokio"])
 
 
+class ReposBySectionTests(LedgerCase):
+    def test_a_section_lists_its_github_repos_and_an_unknown_one_is_refused(self):
+        ledger.CATALOG.write_text(
+            "url\tsections\tstatus\tsource\tadded\tlast_checked\tclaims_checked\tnote\n"
+            "https://github.com/acme/graphy\tcodeintel|map\tactive\tx\t2026-01-01\t\t\t\n"
+            "https://deepwiki.com/acme/other\tcodeintel|deepwiki\tactive\tx\t2026-01-01\t\t\t\n"
+            "https://example.org/docs\tcodeintel\tactive\tx\t2026-01-01\t\t\t\n"
+            "https://github.com/acme/mem\tmemory\tactive\tx\t2026-01-01\t\t\t\n")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            ledger.main(["repos", "--section", "codeintel"])
+        self.assertEqual(out.getvalue().split(), ["acme/graphy", "acme/other"])
+        with self.assertRaises(SystemExit) as cm, redirect_stderr(io.StringIO()):
+            ledger.main(["repos", "--section", "graphs"])
+        self.assertIn("the catalog's sections are codeintel, deepwiki, map, memory", str(cm.exception.code))
+
+
 class RepoScanTests(LedgerCase):
     """Integration and end to end: a fixture repo scanned against a fixture corpus."""
 
@@ -1122,7 +1139,7 @@ class RepoScanTests(LedgerCase):
         self.assertEqual(by_url["https://huggingface.co/acme/tiny-model"]["how"], ["slug"])
         self.assertEqual(by_url["https://pypi.org/project/fast-embed"]["how"], ["registry"])
         self.assertEqual(by_url["https://github.com/acme/vector-db"]["how"], ["mapped"])
-        self.assertEqual(rep["uncatalogued"][0]["url"], "https://github.com/other/newthing")
+        self.assertEqual(rep["uncataloged"][0]["url"], "https://github.com/other/newthing")
         self.assertEqual(rep["unmatched_dependencies"],
                          [{"ecosystem": "pypi", "package": "leftpad", "manifest": "pyproject.toml"}])
         self.assertEqual(rep["skipped"]["binary"], 1)
@@ -1156,7 +1173,7 @@ class RepoScanTests(LedgerCase):
 
     def test_cli_text_report_and_exit_codes(self):
         out = self.run_cli("repo-scan", str(self.repo))
-        self.assertIn("matched 6 catalogued tool(s): 1 flagged", out)
+        self.assertIn("matched 6 cataloged tool(s): 1 flagged", out)
         self.assertIn("FLAGS: archived, latest-note-broken", out)
         self.assertIn("pyproject.toml (pypi): leftpad", out)
         err = io.StringIO()
@@ -1191,7 +1208,7 @@ class RepoScanTests(LedgerCase):
             self.assertNotIn(leaked, out)
         rep = self.scan()
         self.assertEqual(rep["withheld_urls"], {"login in URL": 1, "unsafe characters": 2})
-        self.assertIn("https://github.com/other/thing", [u["url"] for u in rep["uncatalogued"]])
+        self.assertIn("https://github.com/other/thing", [u["url"] for u in rep["uncataloged"]])
         by_url = {m["url"]: m for m in rep["matched"]}
         self.assertIn("url", by_url["https://github.com/acme/vector-db"]["how"])
         self.assertIn("url", by_url["https://github.com/acme/oldstore"]["how"])

@@ -42,7 +42,7 @@ for f in "$here"/fixtures/f*.md; do
     sed '1,/^---$/d' "$repo/skills/cmon/SKILL.md"
     echo
     echo "Produce the /cmon response now - only the restatement itself."
-  } | python3 "$repo/skills/skill-authoring/scripts/procguard.py" --timeout 300 -- claude -p --model "$model" > "$out/$name.txt" 2>/dev/null &
+  } | python3 "$repo/skills/skill-design/scripts/procguard.py" --timeout 300 -- claude -p --model "$model" > "$out/$name.txt" 2>/dev/null &
   guard=$!
   wait "$guard"
   guard=""

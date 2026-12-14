@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Table-driven tests for the guard-rm PreToolUse hook.
-# Target: the repo's hooks/claude-code/guard-rm.sh, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at
+# Target: the repo's hooks/guard-rm.sh, staged as a station holds it (tests/hook_stage.py), by default; HOOK_UNDER_TEST points the run at
 # a station copy such as ~/.claude/hooks/guard-rm.sh (per-machine, seeded from SPEC-CLAUDE-CODE.md
 # §8). Run: bash tests/station-hooks/test-guard-rm.sh
 # Exit 0 = all green; nonzero = failures listed.
@@ -101,7 +101,7 @@ check pass "find-no-delete"  'find . -name "*.tmp"'
 # A payload with agent_id is a subagent's call. Its recursive, glob, bulk and folder
 # deletes are refused outside /tmp/claude-<uid>/<slug>/<session-id>/scratchpad/;
 # inside that lane they pass. The session id and uid anchor the lane, as in
-# deny-bash-file-writes.sh, so another session's folder or the sibling tasks/ tree
+# the retired shell-write guard, so another session's folder or the sibling tasks/ tree
 # (links into ~/.claude/projects) is never in it.
 SID="test-session-0001"
 UIDN=$(id -u)
@@ -113,7 +113,10 @@ subcheck() {
   decision=$(printf '%s' "$payload" | hook_decision)
   if [ "$decision" = "$expected" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [sub-$label] expected=$expected got=$decision :: $cmd"; fi
 }
-subcheck deny "rf-tmp"          'rm -rf /tmp/arbase'
+subcheck pass "rf-tmp"          'rm -rf /tmp/arbase'
+subcheck pass "rf-tmp-two"      'rm -rf /tmp/arbase /tmp/arbase2/out'
+subcheck deny "rf-tmp-root"     'rm -rf /tmp/'
+subcheck deny "rf-claude-tree"  "rm -rf /tmp/claude-$UIDN/other"
 subcheck deny "rf-repo-dir"     'rm -r tasks/wip'
 subcheck deny "glob"            'rm *.log'
 subcheck deny "xargs"           'find . -name "*.pyc" | xargs rm -f'
@@ -128,7 +131,7 @@ subcheck deny "lane-dotdot"     "rm -rf $LANE/../tasks"
 subcheck deny "lane-other-sid"  "rm -rf $LANE/out" "another-session"
 subcheck deny "lane-quoted"     "rm -rf \"$LANE/out\""
 subcheck deny "lane-glob"       "rm -rf $LANE/*"
-subcheck deny "lane-mixed"      "rm -rf $LANE/out /tmp/arbase"
+subcheck deny "lane-mixed"      "rm -rf $LANE/out tasks/wip"
 subcheck deny "catastrophic"    'rm -rf ~'
 subcheck pass "lane-rf"         "rm -rf $LANE/out"
 subcheck pass "lane-tmp-alias"  "rm -rf /tmp/claude-$UIDN/-x-proj/$SID/scratchpad/build"
@@ -142,7 +145,7 @@ for row in "pass|$SID" "ask|"; do
   got=$(jq -cn --arg c "rm -rf $LANE/out" --arg s "$sid" '{tool_name:"Bash",tool_input:{command:$c},session_id:$s}' | hook_decision)
   if [ "$got" = "$want" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [main-lane sid=$sid] expected=$want got=$got"; fi
 done
-out=$(jq -cn --arg c 'rm -rf /tmp/arbase' '{tool_name:"Bash",tool_input:{command:$c},agent_id:"a1",session_id:"s"}' | bash "$HOOK" | jq -r '.hookSpecificOutput.permissionDecisionReason')
+out=$(jq -cn --arg c 'rm -rf tasks/wip' '{tool_name:"Bash",tool_input:{command:$c},agent_id:"a1",session_id:"s"}' | bash "$HOOK" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 case "$out" in *scratchpad*) pass=$((pass+1));; *) fail=$((fail+1)); echo "FAIL [sub-reason-names-lane] $out";; esac
 
 # ---- non-Bash tools pass through untouched ----------------------------------

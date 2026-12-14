@@ -1,6 +1,6 @@
 # The hook standard
 
-What is particular to hooks. The rules every kind of tooling shares are in `../../../lib/standards/tooling.md` (T1 to T10) and are not repeated here.
+What is particular to hooks. The rules every kind of tooling shares are in `../../../lib/standards/tooling.md` and are not repeated here.
 
 ## Contents
 
@@ -16,8 +16,8 @@ What is particular to hooks. The rules every kind of tooling shares are in `../.
 
 ## H1. Placement
 
-1. A hook lives in exactly one folder: `hooks/` when it is generalized and tested for every harness that has hooks, `hooks/<harness>/` when it reads one harness's input or output format or enforces rules about that harness. It moves to `hooks/` once it is generalized and tested for every harness that has hooks. A file name appears in one folder only (`seed_hooks.py` refuses a duplicate), since every folder lands flat in one station folder; a hook's own data file lives beside it.
-2. A script is seeded only when a `manifest.json` names it, with its bindings. Shared helpers that are never wired sit in `hooks/` and start with `_` (`_fail.py`, `_require.sh`, `_input.py`, `_shell_dirs.py`, `_copy_out.py`); a helper a tool calls by name keeps that name (`procguard.py`).
+1. A hook lives in `hooks/`, one flat folder that mirrors the station's `~/.claude/hooks`; a hook's own data file lives beside it. Hooks are wired for Claude Code today; making them portable to other harnesses comes later, through `_input.py`.
+2. A script is seeded only when a `manifest.json` names it, with its bindings. Shared helpers that are never wired sit in `hooks/` and start with `_` (`_fail.py`, `_require.sh`, `_input.py`, `_paths.py`); a helper a tool calls by name keeps that name (`procguard.py`).
 3. A hook is wired only into a harness it has a test for.
 
 ## H2. The contract
@@ -93,7 +93,7 @@ Each manifest entry carries a `contract` object, the one place the hook's behavi
 
 ## H9. Shipping and health
 
-1. Seeding is `seed_hooks.py plan`, read, then `apply`. `apply` runs `check_hooks.py` for the whole harness first and seeds nothing when any hook fails or the checker is missing; `plan` writes nothing and does not run it.
+1. Shipping is `check_hooks.py check`, then `bash sync-hooks.sh --check`, read, then `bash sync-hooks.sh`; `--check` writes nothing.
 2. After seeding, one case of each reason is reproduced live and its result read where the harness shows it.
 3. The day after a hook ships or changes, its decision log is read; a false block is fixed at its cause, with a test.
 4. Adding or changing a hook runs `check_hooks.py check` over every hook, not only the changed one, so a neighbor's remedies also run through the changed hook and a new rule that contradicts an old one fails before it is seeded.

@@ -1,7 +1,6 @@
 """Compatibility with the skills that read or write a project vault.
 
-sprint-board owns user-stories.md; markdown-kg reads the vault as a graph root. Each test
-is the whole coupling to that skill: a divergence fails here rather than months later.
+sprint-board owns user-stories.md. Each test is the whole coupling to that skill: a divergence fails here rather than months later.
 The reference-vault check runs only when PKV_REFERENCE_VAULTS lists the machine's working
 vaults, because naming them here would name a project.
 """
@@ -22,15 +21,12 @@ SCAFFOLD = SKILL / "scripts" / "vault_scaffold.py"
 LINT = SKILL / "scripts" / "vault_lint.py"
 BOARD_SCAFFOLD = SKILLS / "sprint-board" / "scripts" / "board_scaffold.py"
 BOARD_LINT = SKILLS / "sprint-board" / "scripts" / "board_lint.py"
-KG = SKILLS / "markdown-kg" / "scripts" / "markdown_kg.py"
-PROFILES = SKILL / "templates" / "markdown-kg-profiles.md"
 REFERENCE_VAULTS = [Path(p).expanduser() for p in os.environ.get("PKV_REFERENCE_VAULTS", "").split(os.pathsep) if p]
 STRUCTURAL = {"flat", "filename", "family", "unreadable"}  # what the template's grammar decides, not what a note says
 
 
-def seed(tmp_path: Path, graph: bool = False) -> Path:
-    extra = [] if graph else ["--no-graph"]
-    subprocess.run([sys.executable, str(SCAFFOLD), "--target", str(tmp_path), "--name", "T", *extra], check=True, capture_output=True)
+def seed(tmp_path: Path) -> Path:
+    subprocess.run([sys.executable, str(SCAFFOLD), "--target", str(tmp_path), "--name", "T"], check=True, capture_output=True)
     return tmp_path / "PROJECTS" / "T"
 
 
@@ -64,10 +60,8 @@ class CompatTest(unittest.TestCase):
         # the appended board must not trip the vault linter either
         self.assertEqual(run(LINT, v).returncode, 0)
 
-    @unittest.skipUnless(KG.exists(), "markdown-kg not installed beside this skill")
-    def test_markdown_kg_ingest_resolves_edges_dates_and_supersession(self) -> None:
-        # the scaffolder initializes the graph and merges the shipped profile rows
-        v = seed(self.tmp, graph=True)
+    def test_dated_entries_with_supersession_links_lint_clean(self) -> None:
+        v = seed(self.tmp)
         (v / "notes-meeting-notes.md").write_text(
             "---\ntype: meeting_note\ntitle: notes-meeting-notes\ncoverage_start: 2026-01-01\n---\n\n# MEETING-NOTES\n"
             "[2026-FEBRUARY](#2026-FEBRUARY)\n[2026-JANUARY](#2026-JANUARY)\n\n---\n# 2026-FEBRUARY\n\n"
@@ -85,31 +79,6 @@ class CompatTest(unittest.TestCase):
         log.write_text(log.read_text().replace("## YYYY-MM-DD", "## 2026-01-01", 1))
         lint = run(LINT, v)
         self.assertEqual(lint.returncode, 0, lint.stdout)
-
-        ingest = run(KG, "ingest", v)
-        self.assertEqual(ingest.returncode, 0, ingest.stderr + ingest.stdout)
-        m = re.search(r"edges: (\d+) resolved, (\d+) unresolved, (\d+) ambiguous", ingest.stdout)
-        self.assertTrue(m and int(m.group(1)) > 0 and m.group(2) == "0" and m.group(3) == "0", ingest.stdout)
-
-        unresolved = run(KG, "links", v, "--unresolved")
-        self.assertTrue("no outbound links" in unresolved.stdout or unresolved.stdout.strip() == "", unresolved.stdout)
-
-        # month H1s group the entries; each dated H2 stays its own unit with its own date
-        sections = run(KG, "sections", v, "notes-meeting-notes", "--json")
-        self.assertEqual(sections.returncode, 0, sections.stderr)
-        rows = json.loads(sections.stdout)
-        kickoff = next((r for r in rows if r["heading_path"].endswith("KICKOFF")), None)
-        standup = next((r for r in rows if r["heading_path"].endswith("STANDUP")), None)
-        self.assertTrue(kickoff and standup, sections.stdout)
-        self.assertTrue(kickoff["is_unit"] and standup["is_unit"], (kickoff, standup))
-        self.assertEqual(kickoff["slot"], "superseded", kickoff)
-        self.assertTrue(standup["doc_date"].startswith("2026-02-01"), standup)
-
-        search = run(KG, "search", v, "deploy target cluster", "--json")
-        self.assertEqual(search.returncode, 0, search.stderr)
-        ids = [h["section_id"] for h in json.loads(search.stdout)["results"]]
-        first_meeting = next((i for i in ids if i.startswith("notes-meeting-notes#")), "")
-        self.assertIn("STANDUP", first_meeting, ids)
 
     @unittest.skipUnless(REFERENCE_VAULTS, "PKV_REFERENCE_VAULTS not set")
     def test_reference_vaults_match_the_template_structurally(self) -> None:

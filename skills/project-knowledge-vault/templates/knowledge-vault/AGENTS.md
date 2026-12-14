@@ -10,17 +10,17 @@ Everything below is the contract. A skill or agent that reads a vault depends on
 
 One directory. No subfolders. The **filename prefix** is the category, and the **filename sort order** is the abstraction ladder.
 
-Link resolution, the knowledge-graph ingest and bulk upload all key on a single flat namespace, and a second folder reintroduces the path fragility that resolving by filename otherwise avoids. The one exception is tooling state: any dot-folder, the knowledge graph's `.kg/` among them, and the graph's legacy `markdown-kg/` and `vault-kg/` folders are not notes and are not part of the vault.
+Link resolution, any tool that indexes the notes and bulk upload all key on a single flat namespace, and a second folder reintroduces the path fragility that resolving by filename otherwise avoids. The one exception is tooling state: any dot-folder, and the legacy `markdown-kg/` and `vault-kg/` folders a graph tool may have left, are not notes and are not part of the vault.
 
-## Reading this vault: query the graph, then read the section
+## Reading this vault: map, then read the section
 
-A vault grows by appending. Within a few months a `notes-*` file runs to thousands of lines, and reading one whole spends a session's context on material that is mostly superseded. The vault is written to be read through the **markdown-kg** knowledge graph instead, which indexes every heading as its own addressable section with its date, its links and whether it has been superseded.
+A vault grows by appending. Within a few months a `notes-*` file runs to thousands of lines, and reading one whole spends a session's context on material that is mostly superseded. The notes are written so that one section can be found and read alone, with plain tools.
 
-- **Query first.** `markdown_kg.py search <vault> "<question>"` returns ranked sections, newest and unsuperseded first. `read <vault> <section_id>` returns one section whole. Open a file directly only while it is short enough to read in one pass, and never read a long `notes-*` file top to bottom.
-- **Map before reading.** `sections <vault> <note>` lists a note's headings with dates and line ranges, so a single dated entry can be read without the rest of the file.
-- **History has its own commands.** `timeline` follows a registered entity through the dated entries, `trajectory` shows when a term rose and faded, and `backlinks` shows every section that links to a note.
-- **Re-ingest after writing.** `markdown_kg.py ingest <vault>` after a session that changed notes, or the next query answers from the old text. `links <vault> --unresolved` is the broken-link worklist.
-- **The graph root is wherever the graph was built.** The seed initializes `.kg/` inside this folder. If this vault is built into another folder, the graph lives with the build and every query points there.
+- **Search first.** Search the notes for the question's own words and identifiers (`grep -rn`, or the harness's search tool), newest entry first. Open a file whole only while it is short enough to read in one pass, and never read a long `notes-*` file top to bottom.
+- **Map before reading.** List a note's headings with line numbers (`grep -n '^#' <note>`), then read just the range of the dated entry that matters.
+- **History is in the dates.** Every dated heading carries its date, so the latest entry on a topic is the one with the latest date, and an entry marked `**SUPERSEDED**` is read only for how the answer changed.
+- **Check links after writing.** Every `[[note#Heading]]` anchor must resolve to a real heading; the linter reports the ones that do not.
+- **A graph tool is optional.** Where the user has one, it can index this folder and answer the same questions faster. Nothing in the vault requires it, and nothing here is written for one tool.
 
 Everything in the header grammar below exists so that this works: one idea per heading, a date in every dated heading, and a marker on every superseded section.
 
@@ -99,11 +99,11 @@ updated: YYYY-MM-DD
 - `status` - optional: `draft`, `stable`, or `deprecated`.
 - `skills` - on `00-brd` only, a list of the skills the project requires. This is the demand signal: a knowledge base that tracks proven skills diffs against it to find what the project needs that nobody has yet.
 
-Additional keys are allowed and consumers tolerate ones they do not recognize. Do not invent a key where an existing one fits, and do not use the `kg-` prefix, which the knowledge-graph engine reserves.
+Additional keys are allowed and consumers tolerate ones they do not recognize. Do not invent a key where an existing one fits, and do not use the `kg-` prefix, which graph tools reserve.
 
 ## Header grammar
 
-One H1 per note opens it, in capitals. Below it, one idea per heading, because the graph addresses **sections**, not files. A heading that covers three things cannot be cited for one of them.
+One H1 per note opens it, in capitals. Below it, one idea per heading, because a reader addresses **sections**, not files. A heading that covers three things cannot be cited for one of them.
 
 **Dated capture** (`notes-*` other than the question register). Newest first. Each month opens with a `# YYYY-MONTH` H1, such as `# 2026-OCTOBER`, and the top of the file lists a jump link to every month, so a reader in an editor gets to a month without scrolling. Every file states its own entry format in a callout under the title.
 
@@ -125,9 +125,9 @@ The suffix names who was there or what the event was: participants' initials joi
 
 Four exceptions, each fixed by file:
 
-- **`notes-learnings.md`** heads each sweep `## YYYY-MM-DD - <one line saying what it found>`, and each fact under it is its own `###` heading, not a bullet. The graph addresses sections, and a fact that is a bullet can be neither cited nor superseded on its own without taking the whole sweep with it. The file opens with an `## About this file` section that says which notes a learning links to.
+- **`notes-learnings.md`** heads each sweep `## YYYY-MM-DD - <one line saying what it found>`, and each fact under it is its own `###` heading, not a bullet. A reader addresses sections, and a fact that is a bullet can be neither cited nor superseded on its own without taking the whole sweep with it. The file opens with an `## About this file` section that says which notes a learning links to.
 - **`notes-pr-reviews.md`** heads each review `## PR-STORY-<id>-<INITIALS>-YYYY-MM-DD`, keyed by the story so that every review of one story sorts together.
-- **`notes-meeting-notes.md`** has a `# UPCOMING` block above the months, holding `## PREP: <event>` sections for things that have not happened yet. The graph pins a PREP section as current and undated; it moves into the dated history once the meeting happens.
+- **`notes-meeting-notes.md`** has a `# UPCOMING` block above the months, holding `## PREP: <event>` sections for things that have not happened yet. A PREP section is current and undated; it moves into the dated history once the meeting happens.
 - Any dated file may close with `## Related`.
 
 **Backlog** (`user-stories.md`, `user-stories-completed.md`). The `sprint-board` skill owns the shape: its anatomy reference is the specification, its scaffolder writes the structure and its linter checks it. An item keeps that shape when it graduates to the completed file, so the same linter reads both. The completed file groups items under `# SWEEP-IN` as they arrive and `# SORTED` once filed.
@@ -136,7 +136,7 @@ Four exceptions, each fixed by file:
 
 **Reference** (`NN-*`, `agents-*`). One H2 per idea, closing with `## Related`.
 
-## Links and the graph
+## Links
 
 - Internal references are `[[wikilinks]]` to the bare note name. Markdown links are for external URLs and in-file jump links.
 - `index.md` is the exception: its listing uses markdown links, because OKF §8 defines it that way.
@@ -190,11 +190,11 @@ Everywhere else, a question is a **closed record of what was asked on a date**, 
 
 Both are reserved filenames under [Google's Open Knowledge Format v0.2](https://github.com/GoogleCloudPlatform/open-knowledge-format). Neither is a concept document and neither takes frontmatter, version fields included.
 
-`index.md` lists the bundle's contents with a description each, grouped for progressive disclosure, using markdown links. The graph engine's `index` command writes `Vault Index.md` and never touches this file.
+`index.md` lists the bundle's contents with a description each, grouped for progressive disclosure, using markdown links. A tool that writes its own index file never touches this one.
 
 `log.md` is a flat chronological history, **newest first**, grouped under ISO `YYYY-MM-DD` H2s. One line per note added, removed, renamed or materially changed.
 
-Because every other note already carries a non-empty `type`, this vault sits one step from full OKF bundle conformance. The remaining gap is link form: OKF specifies markdown links throughout, and this vault uses wikilinks so that Obsidian renders the graph. Convert the links at handoff if the receiving consumer requires conformance.
+Because every other note already carries a non-empty `type`, this vault sits one step from full OKF bundle conformance. The remaining gap is link form: OKF specifies markdown links throughout, and this vault uses wikilinks so that Obsidian renders the link graph. Convert the links at handoff if the receiving consumer requires conformance.
 
 ## Supersession, not deletion
 
@@ -204,7 +204,7 @@ A fact that stops being true is **superseded**, not erased. Write the new truth 
 - YYYY-MM-DD - <the new truth> - supersedes YYYY-MM-DD <ref>, <what changed>
 ```
 
-The old entry stays where it is and gains one marker line, so the knowledge graph ranks it below the entry that replaced it:
+The old entry stays where it is and gains one marker line, so a reader sees at a glance that a newer entry replaced it:
 
 ```markdown
 **SUPERSEDED**: YYYY-MM-DD <ref>
@@ -218,4 +218,4 @@ As a family grows past what is useful to read, compact the oldest entries: fold 
 
 ## Nothing secret
 
-A vault travels further than the people who wrote it, and its history keeps what a later cleanup removes. No credentials of any kind, no connection strings, no hostnames, workspace URLs, account or workspace ids, and no personal data. People are named by the aliases in `01-north-star.md`. Where a real value is needed to make a note usable, name the place it is stored rather than the value. The graph database in `.kg/` holds the full text of every note, so it stays out of git: `.kg/.gitignore` holds a `*` or `*.db*` line, which the scaffolder writes when the file is missing and warns about when an existing file lacks it.
+A vault travels further than the people who wrote it, and its history keeps what a later cleanup removes. No credentials of any kind, no connection strings, no hostnames, workspace URLs, account or workspace ids, and no personal data. People are named by the aliases in `01-north-star.md`. Where a real value is needed to make a note usable, name the place it is stored rather than the value. An index or database a tool builds from the notes holds their full text, so it stays out of git.

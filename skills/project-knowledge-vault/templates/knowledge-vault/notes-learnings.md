@@ -35,7 +35,7 @@ A learning earns a place here by being mechanical and checkable: how a system ac
 > [!note] Entry format
 > One H2 per sweep, `## YYYY-MM-DD - <one line saying what the sweep found>`, newest first. Under it, one H3 per fact, so each can be cited and superseded on its own, and an optional `### DECISIONS` closing the sweep. Each month opens with a `# YYYY-MONTH` H1 and gets a jump link at the top of the file.
 >
-> A fact that a later sweep supersedes stays put and gains one marker line under its heading, `**SUPERSEDED**: YYYY-MM-DD <ref>`, so the knowledge graph ranks it below its replacement. When a `notes-*` file grows past what is useful to read, fold its settled facts into a sweep here and leave the superseded chatter behind. Compact, never truncate.
+> A fact that a later sweep supersedes stays put and gains one marker line under its heading, `**SUPERSEDED**: YYYY-MM-DD <ref>`, so a reader sees where the replacement is. When a `notes-*` file grows past what is useful to read, fold its settled facts into a sweep here and leave the superseded chatter behind. Compact, never truncate.
 
 ```markdown
 ## YYYY-MM-DD - <what this sweep found, in one line>

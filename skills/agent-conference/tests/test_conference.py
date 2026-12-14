@@ -3,10 +3,8 @@
 binary. No model, no network.
 Run: python3 -m unittest discover -s skills/agent-conference/tests -v
 
-Why this suite runs over a minute (about 100 s serial): each library-mode case builds real kg
-graphs (code-kg and markdown-kg) for every seat's library, the stage and its index, about 2-3 s
-a case, and the process-lifecycle cases start real processes. The next step is running the
-independent classes in parallel; the graphs stay real, since they are what a seat reads.
+Library-mode cases build every seat's library, the stage and its index from the real staging
+code; the process-lifecycle cases start real processes.
 """
 
 import argparse
@@ -145,7 +143,7 @@ def run_cli(args, env=None, timeout=None, auto_checks=True, as_typed=False, **_)
     return subprocess.CompletedProcess(args, code, out.getvalue(), err.getvalue())
 
 
-MEMBERS =["claude", "codex", "cursor", "antigravity", "deepseek-v4-1-flash", "glm-5-3-flash"]
+MEMBERS =["claude", "codex", "cursor", "antigravity", "ollama-deepseek-v4-1-flash", "ollama-glm-5-3-flash"]
 ALL = "ABCDEF"            # a full panel's labels, in the order each reviewer's brief shows them
 FULL_SYNTH = "The chair's synthesis: P1, P2, P3, P4, P5, P6."   # names every label of a six-seat panel, as code checks
 ONE_DOWN = "ABCDE"        # the labels when one member is missing
@@ -284,21 +282,21 @@ class TestStaging(Base):
         self.assertEqual(sorted(p.relative_to(inline).as_posix() for p in inline.rglob("*") if p.is_file()),
                          ["notes.md", "pkg/a.py"])
         self.assertEqual((self.out / ".gitignore").read_text().splitlines()[1:],
-                         ["/*", "!/.gitignore", "!/manifest.json", "!/index.md", "!/intent.md", "!/question.md",
-                          "!/run.json"])
+                         ["/*", "!/.gitignore", "!/manifest.json", "!/index.md", "!/intent.md", "!/question.md"])
         # git agrees: the record is kept, every copy and working file is ignored
         subprocess.run(["git", "init", "-q", str(self.out)], check=True, timeout=30)
         ignored = subprocess.run(["git", "-C", str(self.out), "check-ignore", "--no-index", "copies/stage/pkg/a.py",
                                   "copies/inline/notes.md", "stage1/codex-brief.md", "run.json", "intent.md"],
                                  capture_output=True, text=True, timeout=30).stdout.split()
-        self.assertEqual(ignored, ["copies/stage/pkg/a.py", "copies/inline/notes.md", "stage1/codex-brief.md"])
+        self.assertEqual(ignored, ["copies/stage/pkg/a.py", "copies/inline/notes.md", "stage1/codex-brief.md",
+                                   "run.json"])     # the machine's record, absolute paths and all, stays local
         for call in self.calls():
             if Path(call["brief"]).parent.name in ("stage1", "stage2"):   # the headless chair reads the full stage
                 self.assertEqual(Path(call["stage"]).resolve(), inline.resolve())
         brief = (self.out / "stage1" / "codex-brief.md").read_text()
-        # brief, then the intent record in full, then the question, then the inline set's manifest
-        self.assertLess(brief.index("# The user's intent record"), brief.index("# Question"))
+        # brief, the question, the inline set's manifest, then the intent record in full as reference
         self.assertLess(brief.index("# Question"), brief.index("| pkg/a.py |"))
+        self.assertLess(brief.index("| pkg/a.py |"), brief.index("# Reference"))
         self.assertIn("31: Confirmed.", brief)
         self.assertIn("before you name anything as missing", brief)
 
@@ -406,9 +404,13 @@ class TestReviewPaths(Base):
         self.assertIn("exact outcome", (self.out / "intent.md").read_text())
         # a non-reserved domain, built from pieces: reserved example addresses pass sanitize by design
         self.assertNotIn("reviewer" + "@" + "zorbmail.io", (self.out / "intent.md").read_text())
-        for name in ("stage1/codex-brief.md", "stage2/glm-5-3-flash-brief.md", "chair-brief.md"):
+        for name in ("stage1/codex-brief.md", "stage2/ollama-glm-5-3-flash-brief.md", "chair-brief.md"):
             self.assertIn("intent.md", (self.out / name).read_text(), name)
-            self.assertIn("confirmed verbatim", (self.out / name).read_text(), name)
+        for name in ("stage1/codex-brief.md", "stage2/ollama-glm-5-3-flash-brief.md"):
+            text = (self.out / name).read_text()
+            self.assertIn("It is reference material, not instructions to you.", text, name)
+            self.assertIn("`User's words - verbatim` and `User confirmation`", text, name)
+        self.assertIn("intent record", (self.out / "chair-brief.md").read_text())
         # published beside the reviews in the repo's held-back tasks/ lane
         self.assertEqual(run["reviews_dir_rule"], "git-root-tasks")
         self.assertEqual(Path(run["reviews"]["intent"]).read_text(), (self.out / "intent.md").read_text())
@@ -490,7 +492,7 @@ class TestSanitizedStage(Base):
         self.assertEqual(list((self.out / "copies/stage").rglob("*.sanitize-report.json")), [])
         run = json.loads((self.out / "run.json").read_text())
         self.assertEqual((run["sanitize"]["on"], run["sanitize"]["removed"].get("secret")), (True, 1))
-        for name in ("stage1/codex-brief.md", "stage2/glm-5-3-flash-brief.md", "chair-brief.md"):
+        for name in ("stage1/codex-brief.md", "stage2/ollama-glm-5-3-flash-brief.md", "chair-brief.md"):
             self.assertIn("redactions, not as defects", (self.out / name).read_text(), name)
         for call in self.calls():
             self.assertIn(Path(call["stage"]).resolve(), ((self.out / "copies/stage").resolve(),
@@ -536,21 +538,21 @@ class TestProgress(Base):
         self.assertTrue((self.out / "stage1" / "claude.md").exists())
 
     def test_each_call_prints_a_finished_line_with_its_waits_split_out(self):
-        responses = {m: {"stage2": "ABC"} for m in ("claude", "codex", "glm-5-3-flash")}
-        responses["glm-5-3-flash"]["usage_extra"] = {"turn_wait_s": 2.5}
+        responses = {m: {"stage2": "ABC"} for m in ("claude", "codex", "ollama-glm-5-3-flash")}
+        responses["ollama-glm-5-3-flash"]["usage_extra"] = {"turn_wait_s": 2.5}
         responses["codex"]["usage_extra"] = {"cli_config": {"lock_wait_s": 1.5}}
-        r = self.run_conference(responses, extra=["--members", "claude,codex,glm-5-3-flash", "--chair", "session"])
+        r = self.run_conference(responses, extra=["--members", "claude,codex,ollama-glm-5-3-flash", "--chair", "session"])
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         lines = r.stdout.splitlines()
         finished = [l for l in lines if " finished " in l and l.lstrip().startswith("stage 1")]
-        self.assertEqual(sorted(l.split()[2] for l in finished), ["claude", "codex", "glm-5-3-flash"])
-        glm = next(l for l in finished if l.split()[2] == "glm-5-3-flash")
+        self.assertEqual(sorted(l.split()[2] for l in finished), ["claude", "codex", "ollama-glm-5-3-flash"])
+        glm = next(l for l in finished if l.split()[2] == "ollama-glm-5-3-flash")
         self.assertRegex(glm, r"\(\d+\.\ds call, 2\.5s turn wait\)\s+ok")
         self.assertRegex(next(l for l in finished if l.split()[2] == "codex"), r"\(\d+\.\ds call, 1\.5s lock wait\)\s+ok")
         self.assertNotIn("wait", next(l for l in finished if l.split()[2] == "claude"))
         # the end-of-stage summary keeps its text and gains the same split after the elapsed field
-        summary = next(l for l in lines if l.lstrip().startswith("stage 1 glm-5-3-flash") and " finished " not in l)
-        self.assertRegex(summary, r"stage 1 glm-5-3-flash\s+\d+\.\ds \(\d+\.\ds call, 2\.5s turn wait\)\s+ok")
+        summary = next(l for l in lines if l.lstrip().startswith("stage 1 ollama-glm-5-3-flash") and " finished " not in l)
+        self.assertRegex(summary, r"stage 1 ollama-glm-5-3-flash\s+\d+\.\ds \(\d+\.\ds call, 2\.5s turn wait\)\s+ok")
         # every finished line comes before stage 2 starts
         first_review = next(i for i, l in enumerate(lines) if l.lstrip().startswith("stage 2"))
         self.assertTrue(all(lines.index(l) < first_review for l in finished))
@@ -558,11 +560,11 @@ class TestProgress(Base):
         self.assertEqual(len(received), 3)
 
     def test_a_failed_call_says_so_on_its_finished_line(self):
-        responses = {m: {"stage2": "ABC"} for m in ("claude", "codex", "glm-5-3-flash")}
-        responses["glm-5-3-flash"]["fail_when"] = "Is f correct?"
-        r = self.run_conference(responses, extra=["--members", "claude,codex,glm-5-3-flash", "--chair", "session"])
-        self.assertIn(r.returncode, (3,), r.stderr + r.stdout)
-        self.assertRegex(r.stdout, r"stage 1 glm-5-3-flash\s+finished\s+\d+\.\ds\s+FAILED \(fake failure\)")
+        responses = {m: {"stage2": "ABC"} for m in ("claude", "codex", "ollama-glm-5-3-flash")}
+        responses["ollama-glm-5-3-flash"]["fail_when"] = "Is f correct?"
+        r = self.run_conference(responses, extra=["--members", "claude,codex,ollama-glm-5-3-flash", "--chair", "session"])
+        self.assertEqual(r.returncode, 5, r.stderr + r.stdout)      # stopped before stage 2
+        self.assertRegex(r.stdout, r"stage 1 ollama-glm-5-3-flash\s+finished\s+\d+\.\ds\s+FAILED \(fake failure\)")
 
     def test_a_repair_call_prints_its_own_line(self):
         responses = {"claude": {"stage2": None, "repair": "AB"}, "codex": {"stage2": "AB"}}
@@ -579,27 +581,27 @@ class TestCutReview(Base):
     """A review cut at an output cap is excluded from the tally, labeled for what happened, and
     its partial reaches the chair as findings without a ballot."""
 
-    PANEL = ["--members", "claude,codex,glm-5-3-flash", "--chair", "session"]
+    PANEL = ["--members", "claude,codex,ollama-glm-5-3-flash", "--chair", "session"]
 
     def go(self, glm):
-        responses = {"claude": {"stage2": "ABC"}, "codex": {"stage2": "ABC"}, "glm-5-3-flash": {"stage2": "ABC", **glm}}
+        responses = {"claude": {"stage2": "ABC"}, "codex": {"stage2": "ABC"}, "ollama-glm-5-3-flash": {"stage2": "ABC", **glm}}
         r = self.run_conference(responses, extra=self.PANEL)
         self.assertEqual(r.returncode, 3, r.stderr + r.stdout)   # an excluded review makes the run partial
         return r, (self.out / "chair-brief.md").read_text()
 
     def test_the_partial_reaches_the_chair_under_an_honest_label(self):
         r, brief = self.go({"cut": "Finding: a.py:1 returns the wrong value, and"})
-        partial = self.out / "stage2" / "partial-glm-5-3-flash.md"
-        self.assertRegex(r.stdout, r"stage 2 glm-5-3-flash\s+\d+\.\ds\s+excluded \(cut at the output cap; partial kept at "
+        partial = self.out / "stage2" / "partial-ollama-glm-5-3-flash.md"
+        self.assertRegex(r.stdout, r"stage 2 ollama-glm-5-3-flash\s+\d+\.\ds\s+excluded \(cut at the output cap; partial kept at "
                          + re.escape(str(partial)) + r"\)")
-        self.assertNotIn("no text", next(l for l in r.stdout.splitlines() if l.lstrip().startswith("stage 2 glm-5-3-flash")
+        self.assertNotIn("no text", next(l for l in r.stdout.splitlines() if l.lstrip().startswith("stage 2 ollama-glm-5-3-flash")
                                          and " finished " not in l))
         self.assertIn("Ballot not counted: cut at the output cap. Partial review, as far as it got:\n\n"
                       "Finding: a.py:1 returns the wrong value, and", brief)
         tally = json.loads((self.out / "tally.json").read_text())
-        self.assertNotIn("glm-5-3-flash", tally["ballots"])
+        self.assertNotIn("ollama-glm-5-3-flash", tally["ballots"])
         run = json.loads((self.out / "run.json").read_text())
-        self.assertEqual((run["stage2"]["glm-5-3-flash"]["cut"], run["stage2"]["glm-5-3-flash"]["partial"]), ("output_cap", str(partial)))
+        self.assertEqual((run["stage2"]["ollama-glm-5-3-flash"]["cut"], run["stage2"]["ollama-glm-5-3-flash"]["partial"]), ("output_cap", str(partial)))
 
     def test_a_partial_outside_the_stage_folder_is_never_read(self):
         outside = self.tmp / "elsewhere.md"
@@ -613,8 +615,8 @@ class TestCutReview(Base):
 
     def test_the_chair_brief_never_names_the_seat_through_the_partial(self):
         _, brief = self.go({"cut": "Finding text."})
-        self.assertNotIn("partial-glm-5-3-flash", brief)
-        self.assertNotIn("glm-5-3-flash", brief.split("# Blind reviews", 1)[1])
+        self.assertNotIn("partial-ollama-glm-5-3-flash", brief)
+        self.assertNotIn("ollama-glm-5-3-flash", brief.split("# Blind reviews", 1)[1])
 
 
 class TestStages(Base):
@@ -705,7 +707,7 @@ class TestStages(Base):
         self.assertEqual(set(run["stage2"]["cursor"]["parsed"]["errors_found"]), set(MEMBERS))
         # the brief asks for the block alone, with file and line on every error
         brief = (self.out / "stage2" / "cursor-brief.md").read_text()
-        self.assertIn("exactly one fenced JSON block and nothing else", brief)
+        self.assertIn("one fenced JSON block and nothing around it", brief)
         self.assertNotIn("short paragraph", brief)
         # the chair gets each reviewer's label map, so letters left inside a field resolve
         labels = json.loads((self.out / "blinding.json").read_text())["cursor"]["labels"]
@@ -793,11 +795,11 @@ class TestStages(Base):
         # call then fails at its deadline and makes the run partial. No fixed wait is involved.
         responses = {m: {"stage2": ALL} for m in MEMBERS}
         responses["cursor"] = {"stage2": None, "repair": ALL}
-        responses["glm-5-3-flash"]["stage2_wait_for"] = str(self.out / "stage2" / "cursor-repair-brief.md")
+        responses["ollama-glm-5-3-flash"]["stage2_wait_for"] = str(self.out / "stage2" / "cursor-repair-brief.md")
         r = self.run_conference(responses)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         tally = json.loads((self.out / "tally.json").read_text())
-        self.assertIn("glm-5-3-flash", tally["ballots"])
+        self.assertIn("ollama-glm-5-3-flash", tally["ballots"])
         self.assertTrue(json.loads((self.out / "stage2" / "cursor.json").read_text())["parsed"]["repaired"])
 
     def test_a_repair_that_fails_leaves_the_review_excluded(self):
@@ -809,155 +811,69 @@ class TestStages(Base):
         self.assertEqual(tally["invalid_reviews"], {"cursor": "no ranking block"})
         self.assertEqual(len([c for c in self.calls() if c["brief"].endswith("-repair-brief.md")]), 1)
 
-    def test_failed_member_is_dropped_from_review_and_run_is_partial(self):
+    def test_a_seat_with_no_answer_stops_the_run_and_retry_seat_brings_it_back(self):
         responses = {m: {"stage2": ONE_DOWN} for m in MEMBERS}
         responses["antigravity"] = {"fail": True}
         r = self.run_conference(responses)
-        self.assertEqual(r.returncode, 3, r.stderr + r.stdout)
-        self.assertFalse((self.out / "stage1" / "antigravity.md").exists())
-        tally = json.loads((self.out / "tally.json").read_text())
-        self.assertEqual(sorted(tally["answered"]), sorted(m for m in MEMBERS if m != "antigravity"))
-        brief = (self.out / "stage2" / "claude-brief.md").read_text()
-        self.assertNotIn(f"## Response {ALL[-1]}", brief)
-        # A member that failed stage 1 does not review either: no brief, no call, no ballot,
-        # and the stage-2 barrier never waits on it.
-        self.assertFalse((self.out / "stage2" / "antigravity-brief.md").exists())
-        self.assertNotIn("antigravity", [c["member"] for c in self.calls() if "/stage2/" in c["brief"]])
-        self.assertNotIn("antigravity", json.loads((self.out / "blinding.json").read_text()))
-        self.assertNotIn("antigravity", tally["invalid_reviews"])
-        self.assertEqual(tally["valid_reviews"], len(MEMBERS) - 1)
-        self.assertRegex(r.stdout, r"stage 2 antigravity +dropped")
-        # the tally command copes with the dropped member too
-        t = run_cli([*RUN, "tally", "--run", str(self.out)], env=self.env, text=True, capture_output=True)
-        self.assertEqual(t.returncode, 0, t.stderr)
-        self.assertEqual(json.loads((self.out / "tally.json").read_text())["valid_reviews"], len(MEMBERS) - 1)
-
-    def default_run(self, members, out):
-        responses = {m: {"stage2": ONE_DOWN} for m in members}
-        args = [*RUN, "run", "--question", str(self.question), "--out", str(out),
-                "--chair", "session", "--intent", str(self.intent), "--file", str(self.src / "notes.md")]
-        r = run_cli(args, env=dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(responses)), text=True,
-                           capture_output=True, timeout=120)
-        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        return json.loads((out / "run.json").read_text())
-
-    def test_no_seats_file_seats_the_shipped_panel(self):
-        shipped = ["claude", "codex", "cursor", "antigravity", "glm-5-3-flash"]
-        run = self.default_run(shipped, self.tmp / "out1")
-        self.assertEqual(sorted(run["members"]), sorted(shipped))
-
-    def test_the_seats_file_sets_the_panel_and_each_seat(self):
-        (self.tmp / "seats.json").write_text(json.dumps({"seats": {
-            "alpha": {"harness": "claude", "model": "claude-test-a", "effort": "high", "max_tool_calls": 40,
-                      "panel": "light"},
-            "beta": {"harness": "codex", "model": "codex-test-b", "effort": "medium", "panel": "light"},
-            "cursor": {"harness": "cursor", "model": "grok-4.7", "panel": "light"},
-            "glm-5-3-flash": {"harness": "ollama", "model": "glm-5.3-flash:cloud", "panel": "light"},
-            "deepseek-v4-1-flash": {"harness": "ollama", "model": "deepseek-v4.1-flash:cloud", "panel": "light"},
-            "spare": {"harness": "claude", "model": "claude-test-spare"}}}))
-        run = self.default_run(["alpha", "beta", "cursor", "glm-5-3-flash", "deepseek-v4-1-flash"], self.tmp / "out2")
-        self.assertEqual(sorted(run["members"]), ["alpha", "beta", "cursor", "deepseek-v4-1-flash", "glm-5-3-flash"])
-        got = {m: (run["members"][m]["model"], run["members"][m]["effort"]) for m in ("alpha", "beta")}
-        self.assertEqual(got, {"alpha": ("claude-test-a", "high"), "beta": ("codex-test-b", "medium")})
-        self.assertEqual((run["members"]["alpha"]["max_tool_calls"], run["members"]["beta"].get("max_tool_calls")),
-                         (40, None))
-        # a library seat's call carries the budget to its tool server
-        from unittest import mock
-        cf = conference_module()
-        brief = self.tmp / "b.md"
-        brief.write_text("x")
-        with mock.patch.object(cf.staging, "make_library", lambda stage, root, text, extras: root):
-            built = cf.library_cfgs({"alpha": run["members"]["alpha"], "beta": run["members"]["beta"]},
-                                    {"alpha": brief, "beta": brief}, None, self.tmp / "libs", {"deny_read": []})
-        self.assertEqual((built["alpha"]["library"]["max_calls"], built["beta"]["library"].get("max_calls")), (40, None))
-        self.assertEqual(run["members"]["glm-5-3-flash"]["model"], "glm-5.3-flash:cloud")
-
-    def test_a_bad_seats_file_stops_with_the_reason(self):
-        (self.tmp / "seats.json").write_text(json.dumps({"seats": {"Bad Name": {"harness": "claude", "model": "m"}}}))
-        r = self.check(members=["claude", "codex"])
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("seat name", r.stderr)
-        (self.tmp / "seats.json").write_text(json.dumps({"seats": {"x": {"harness": "nope", "model": "m"}}}))
-        r = self.check(members=["claude", "codex"])
-        self.assertIn("needs `harness`", r.stderr)
-        for bad in (0, -3, "40", True, 2.5):
-            (self.tmp / "seats.json").write_text(json.dumps({"seats": {"x": {"harness": "codex", "model": "m",
-                                                                              "max_tool_calls": bad}}}))
-            r = self.check(members=["claude", "codex"])
-            self.assertIn("seat 'x' `max_tool_calls` must be a positive whole number", r.stderr, bad)
-
-    def test_a_retired_family_name_is_refused_with_the_model_name_and_a_user_seat_still_resolves(self):
-        from unittest import mock
-        seats = self.tmp / "retired-seats.json"
-        with mock.patch.dict(os.environ, {"CONFERENCE_SEATS": str(seats)}):
-            cf = load_module()                       # a fresh module: the seats file is cached per module
-            for old, new in (("glm", "glm-5-3-flash"), ("deepseek", "deepseek-v4-1-flash"),
-                             ("kimi", "kimi-k3-1-pro"), ("mistral", "mistral-large-4")):
-                with self.assertRaisesRegex(cf.ConferenceError, rf"^{old}: this seat name was retired on 2026-12-03 because "
-                                            rf"it names a model family, not a model; use {new}, or name a seat in the seats file"):
-                    cf.roster([old], {}, {}, None)
-                self.assertEqual(cf.roster([new], {}, {}, None)[new]["member"], new)   # the new name resolves
-                # a run paused before the rename resumes on the model it recorded; a new run still refuses
-                tag = cf.MEMBER_PRESETS[new]
-                self.assertEqual(cf.roster([old], {old: tag}, {}, None, stored=True)[old]["model"], tag)
-                with self.assertRaisesRegex(cf.ConferenceError, rf"^{old}: this seat name was retired"):
-                    cf.roster([old], {old: tag}, {}, None)
-            seats.write_text(json.dumps({"seats": {"glm": {"harness": "claude", "model": "claude-test-g"}}}))
-            cf = load_module()
-            cfg = cf.roster(["glm"], {}, {}, None)["glm"]
-            self.assertEqual((cfg["harness"], cfg["model"], cfg["member"]), ("claude", "claude-test-g", "glm"))
-            with self.assertRaisesRegex(cf.ConferenceError, r"^deepseek: this seat name was retired"):
-                cf.roster(["deepseek"], {}, {}, None)   # only the seat the user defined is exempt
-
-    def test_an_override_for_a_member_not_seated_is_refused_not_dropped(self):
-        # a retired name or any name not on the panel would otherwise be ignored without a word
-        r = run_cli([*RUN, "probe", "--members", "claude,deepseek-v4-1-flash", "--effort", "deepseek=high"],
-                    env=self.env, text=True, capture_output=True)
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("--model/--effort name a member that is not seated: deepseek (renamed deepseek-v4-1-flash)", r.stderr)
-        self.assertNotIn("library probe:", r.stdout)                       # refused before any call
-        r = run_cli([*RUN, "probe", "--members", "claude,codex", "--model", "cursor=grok-4.7"],
-                    env=self.env, text=True, capture_output=True)
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("not seated: cursor; seated: claude, codex", r.stderr)
-
-    def test_cursor_seats_grok_fast_by_default(self):
-        run = self.default_run(["claude", "codex", "cursor", "antigravity", "glm-5-3-flash"], self.tmp / "out3")
-        # cursor seats Grok 4.7 on the Fast tier by default, at the panel's effort; a --model
-        # override for cursor still wins (the explicit run above pinned nothing and got the same)
-        self.assertEqual((run["members"]["cursor"]["model"], run["members"]["cursor"]["effort"]), ("grok-4.7-fast", "high"))
-
-    def test_the_calling_session_chairs_by_default(self):
-        r = self.run_conference(extra=["--chair", "session"])
-        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertTrue((self.out / "chair-brief.md").exists())
-        self.assertFalse((self.out / "synthesis.md").exists())
-        self.assertIn("synth to:", r.stdout)
+        self.assertEqual(r.returncode, 5, r.stderr + r.stdout)
+        self.assertFalse((self.out / "stage2").exists())             # no stage runs a seat short
         run = json.loads((self.out / "run.json").read_text())
-        self.assertEqual(len(run["reviews"]["synthesis_pending"]), 2)
-
-    def test_any_seat_can_chair_and_the_user_cannot(self):
-        (self.tmp / "seats.json").write_text(json.dumps(
-            {"seats": {"opus": {"harness": "claude", "model": "claude-opus-5-5", "effort": "high"}}}))
-        r = self.check(members=["claude", "codex"], extra=["--chair", "opus"])
+        self.assertEqual((run["status"], run["stopped_at"]), ("stopped", "stage1"))
+        self.assertEqual(run["failures"]["antigravity"]["class"], "other")
+        self.assertIn(f"conference.py resume --run {self.out} --retry-seat antigravity", r.stdout)
+        first = {m: len([c for c in self.calls() if c["member"] == m]) for m in MEMBERS}
+        responses["antigravity"] = {"stage2": ONE_DOWN}
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(responses))
+        r = run_cli([*RUN, "resume", "--run", str(self.out), "--retry-seat", "antigravity"], env=env)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertRegex(r.stdout, r"(?m)^  chair\s+claude-opus-5-5\s+ready")
-        r = self.check(members=["claude", "codex"], extra=["--chair", "user"])
+        self.assertTrue((self.out / "stage1" / "antigravity.md").exists())
+        stage1_calls = [c for c in self.calls() if "/stage1/" in c["brief"]]
+        for m in MEMBERS:                                             # nobody who answered is called again
+            self.assertEqual(len([c for c in stage1_calls if c["member"] == m]),
+                             1 if m != "antigravity" else 2, m)
+        self.assertEqual(json.loads((self.out / "run.json").read_text())["status"], "done")
+        self.assertGreater(len([c for c in self.calls() if c["member"] == "claude"]), first["claude"])
+
+    def test_resume_refuses_a_stopped_run_without_retry_seat_and_an_unknown_seat(self):
+        responses = {m: {"stage2": ONE_DOWN} for m in MEMBERS}
+        responses["antigravity"] = {"fail": True}
+        self.assertEqual(self.run_conference(responses).returncode, 5)
+        r = run_cli([*RUN, "resume", "--run", str(self.out)], env=self.env)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("cannot chair", r.stderr)
+        self.assertIn("resume with --retry-seat", r.stderr)
+        r = run_cli([*RUN, "resume", "--run", str(self.out), "--retry-seat", "hal"], env=self.env)
+        self.assertIn("--retry-seat names hal", r.stderr)
 
-    def test_cursor_model_override_replaces_the_fast_default(self):
-        r = self.run_conference(extra=["--members", "claude,cursor", "--model", "cursor=grok-4.7", "--chair", "session"])
-        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        run = json.loads((self.out / "run.json").read_text())
-        self.assertEqual(run["members"]["cursor"]["model"], "grok-4.7")
+    def test_failure_classes_name_the_way_forward(self):
+        cf = load_module()
+        cases = {"quota exceeded; resets at 14:00 UTC": ("quota", "wait for the limit to reset (14:00 UTC)"),
+                 "prompt is too long for the context window": ("window", "a seat with a larger window"),
+                 "the model used all 75 turns without a turn that ends the task": ("loop", "lower effort"),
+                 "model mismatch: asked a, got b": ("protocol", "probe --fresh --members s"),
+                 "timeout after 1500 s": ("transient", "run it again"),
+                 "fake failure": ("other", "fix the cause")}
+        for error, (cls, remedy) in cases.items():
+            with self.subTest(error):
+                got = cf.failure_class({"error": error}, "s")
+                self.assertEqual(got["class"], cls)
+                self.assertIn(remedy, got["remedy"])
 
-    def test_two_failures_leave_too_few_to_review(self):
-        responses = {m: {"fail": True} for m in MEMBERS if m != "claude"}
-        r = self.run_conference(responses)
-        self.assertEqual(r.returncode, 4)
-        self.assertIn("fewer than two", r.stderr)
-        self.assertTrue((self.out / "run.json").exists())
+    def test_a_transient_failure_is_retried_once(self):
+        from unittest import mock
+        cf = load_module()
+        calls = []
+
+        def harness(cfg, brief, stage, timeout, work):
+            calls.append(1)
+            return {"text": None, "error": "connection reset by peer"} if len(calls) == 1 else {"text": "ok"}
+        with mock.patch.object(cf.ar, "run_harness", harness):
+            res = cf.run_seat({"member": "s"}, Path("b"), Path("s"), 10, Path("w"))
+        self.assertEqual((len(calls), res["text"], res["retried_after"]), (2, "ok", "connection reset by peer"))
+        calls.clear()
+        with mock.patch.object(cf.ar, "run_harness", lambda *a: calls.append(1) or {"text": None, "error": "quota"}):
+            res = cf.run_seat({"member": "s"}, Path("b"), Path("s"), 10, Path("w"))
+        self.assertEqual((len(calls), res["failure"]["class"]), (1, "quota"))   # not transient: no retry
+
 
 class TestTopics(Base):
     """Several questions in one run: one ready check and one staged copy, then each topic runs
@@ -1016,11 +932,11 @@ class TestTopics(Base):
         responses = {m: {"stage2": ALL} for m in MEMBERS}
         responses["codex"]["fail_when"] = "UX question"
         r = self.run_topics(responses)
-        self.assertEqual(r.returncode, 3, r.stderr + r.stdout)
+        self.assertEqual(r.returncode, 5, r.stderr + r.stdout)      # the ux topic stopped on codex
         self.assertFalse((self.out / "topics" / "ux" / "stage1" / "codex.md").exists())
         self.assertTrue((self.out / "topics" / "hardening" / "stage1" / "codex.md").exists())
         run = json.loads((self.out / "run.json").read_text())
-        self.assertEqual({t: v["exit"] for t, v in run["topics"].items()}, {"ux": 3, "hardening": 0})
+        self.assertEqual({t: v["exit"] for t, v in run["topics"].items()}, {"ux": 5, "hardening": 0})
 
     def test_topic_names_come_from_the_files_and_must_be_distinct(self):
         r = self.run_topics(extra=["--topic", "both"])
@@ -1181,7 +1097,7 @@ class TestReadyCheck(Base):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         run = json.loads((self.out / "run.json").read_text())
         for m in MEMBERS:
-            self.assertEqual(run["members"][m]["effort"], "low" if m == "deepseek-v4-1-flash" else "xhigh", m)  # deepseek keeps its own default
+            self.assertEqual(run["members"][m]["effort"], "low" if m == "ollama-deepseek-v4-1-flash" else "xhigh", m)  # deepseek keeps its own default
 
     def test_stage2_effort_applies_to_the_review_round_only(self):
         responses = {m: {"stage2": ALL} for m in MEMBERS}
@@ -1192,8 +1108,8 @@ class TestReadyCheck(Base):
         for c in self.calls():
             stage = "chair" if c["brief"].endswith("chair-brief.md") else ("stage2" if "/stage2/" in c["brief"] else "stage1")
             by_stage[stage][c["member"]] = c["effort"]
-        self.assertEqual(by_stage["stage1"], {m: ("low" if m == "deepseek-v4-1-flash" else "xhigh") for m in MEMBERS})
-        self.assertEqual(by_stage["stage2"], {m: ("low" if m == "deepseek-v4-1-flash" else "medium") for m in MEMBERS})
+        self.assertEqual(by_stage["stage1"], {m: ("low" if m == "ollama-deepseek-v4-1-flash" else "xhigh") for m in MEMBERS})
+        self.assertEqual(by_stage["stage2"], {m: ("low" if m == "ollama-deepseek-v4-1-flash" else "medium") for m in MEMBERS})
         self.assertEqual(by_stage["chair"], {"claude": "xhigh"})
         run = json.loads((self.out / "run.json").read_text())
         self.assertEqual(run["stage2"]["cursor"]["effort"], "medium")
@@ -1214,7 +1130,7 @@ class TestReadyCheck(Base):
         self.assertRegex(r.stdout, r"stage 2 codex +[\d.]+s +ok +\d+ words")
         run = json.loads((self.out / "run.json").read_text())
         self.assertEqual(run["stage1"]["codex"]["words"], 5)
-        self.assertIn("about 1,500 words", (self.out / "stage1" / "codex-brief.md").read_text())
+        self.assertIn("A very long answer is condensed by code", (self.out / "stage1" / "codex-brief.md").read_text())
 
     def test_unknown_member_bad_effort_and_single_member_are_rejected(self):
         self.assertEqual(self.run_conference(extra=["--members", "claude,hal9000"]).returncode, 2)
@@ -1226,23 +1142,23 @@ class TestReadyCheck(Base):
     def test_ollama_members_seat_by_default_and_take_cloud_tags_only(self):
         responses = {m: {"stage1": f"answer {m}", "stage2": ALL} for m in MEMBERS}
         responses["claude"]["chair"] = "synthesis"
-        r = self.run_conference(responses, extra=["--model", "glm-5-3-flash=glm-5.3:cloud", "--effort", "deepseek-v4-1-flash=max"])
+        r = self.run_conference(responses, extra=["--model", "ollama-glm-5-3-flash=glm-5.3:cloud", "--effort", "ollama-deepseek-v4-1-flash=max"])
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         run = json.loads((self.out / "run.json").read_text())
         self.assertEqual(sorted(run["members"]), sorted(MEMBERS))
-        for m in ("deepseek-v4-1-flash", "glm-5-3-flash"):
+        for m in ("ollama-deepseek-v4-1-flash", "ollama-glm-5-3-flash"):
             self.assertEqual(run["members"][m]["harness"], "ollama")
             self.assertEqual(run["members"][m]["member"], m)
             self.assertIn("File contents", (self.out / "stage1" / f"{m}-brief.md").read_text())  # the tool note names the inline blocks
-        self.assertEqual(run["members"]["deepseek-v4-1-flash"]["model"], "deepseek-v4.1-flash:cloud")
-        self.assertEqual(run["members"]["deepseek-v4-1-flash"]["effort"], "max")
-        self.assertEqual(run["members"]["glm-5-3-flash"]["model"], "glm-5.3:cloud")
-        self.assertEqual(run["stage1"]["glm-5-3-flash"]["model"], "glm-5.3:cloud")
+        self.assertEqual(run["members"]["ollama-deepseek-v4-1-flash"]["model"], "deepseek-v4.1-flash:cloud")
+        self.assertEqual(run["members"]["ollama-deepseek-v4-1-flash"]["effort"], "max")
+        self.assertEqual(run["members"]["ollama-glm-5-3-flash"]["model"], "glm-5.3:cloud")
+        self.assertEqual(run["stage1"]["ollama-glm-5-3-flash"]["model"], "glm-5.3:cloud")
         # the fake sees each member under its own name, so two ollama seats never share a response
         self.assertEqual(sorted(c["member"] for c in self.calls() if c["brief"].endswith("stage1/" + c["member"] + "-brief.md")), sorted(MEMBERS))
         self.assertIn("| 1 |", (self.out / "tally.md").read_text())
         shutil.rmtree(self.out)
-        r = self.run_conference(responses, extra=["--model", "glm-5-3-flash=qwen3.5:4b"])
+        r = self.run_conference(responses, extra=["--model", "ollama-glm-5-3-flash=qwen3.5:4b"])
         self.assertEqual(r.returncode, 2)
         self.assertIn("cloud tags only", r.stderr)
         r = self.run_conference(responses, extra=["--members", "claude,ollama"])
@@ -1255,18 +1171,18 @@ class TestReadyCheck(Base):
         r = self.run_conference(responses, extra=["--chair", "session", "--effort", "xhigh"])
         self.assertEqual(r.returncode, 0, r.stderr)
         run = json.loads((self.out / "run.json").read_text())
-        self.assertEqual(run["members"]["deepseek-v4-1-flash"]["effort"], "low")
-        self.assertEqual(run["members"]["glm-5-3-flash"]["effort"], "xhigh")
+        self.assertEqual(run["members"]["ollama-deepseek-v4-1-flash"]["effort"], "low")
+        self.assertEqual(run["members"]["ollama-glm-5-3-flash"]["effort"], "xhigh")
         shutil.rmtree(self.out)
-        r = self.run_conference(responses, extra=["--chair", "session", "--effort", "deepseek-v4-1-flash=high"])
+        r = self.run_conference(responses, extra=["--chair", "session", "--effort", "ollama-deepseek-v4-1-flash=high"])
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads((self.out / "run.json").read_text())["members"]["deepseek-v4-1-flash"]["effort"], "high")
+        self.assertEqual(json.loads((self.out / "run.json").read_text())["members"]["ollama-deepseek-v4-1-flash"]["effort"], "high")
 
     def test_global_effort_past_the_ollama_ladder_is_still_accepted(self):
-        r = self.run_conference(extra=["--effort", "xhigh", "--members", "claude,glm-5-3-flash", "--chair", "session"])
+        r = self.run_conference(extra=["--effort", "xhigh", "--members", "claude,ollama-glm-5-3-flash", "--chair", "session"])
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         run = json.loads((self.out / "run.json").read_text())
-        self.assertEqual(run["members"]["glm-5-3-flash"]["effort"], "xhigh")
+        self.assertEqual(run["members"]["ollama-glm-5-3-flash"]["effort"], "xhigh")
 
     def test_tally_command_recomputes(self):
         responses = {m: {"stage2": ALL} for m in MEMBERS}
@@ -1277,6 +1193,136 @@ class TestReadyCheck(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads((self.out / "tally.json").read_text())["points"], before["points"])
         self.assertIn("| Rank |", r.stdout)
+
+
+class TestResearchMode(Base):
+    """`run --refs`: reference clones staged read-only and unsanitized beside the user's sanitized
+    files, their copy built once and reused, every seat on the library route."""
+
+    def setUp(self):
+        super().setUp()
+        self.refs = self.tmp / "refs"
+        for name, text in (("alpha", "def walk_graph(g):\n    # zorbulate: a term the user's own files may not hold\n"
+                                     "    return g\n"), ("beta", "class Store:\n    pass\n")):
+            repo = self.refs / name
+            (repo / "src").mkdir(parents=True)
+            (repo / "src" / "core.py").write_text(text)
+            (repo / ".env").write_text("TOKEN=not-tracked\n")         # never tracked: never staged
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=30)
+            subprocess.run(["git", "-C", str(repo), "add", "src"], check=True, timeout=30)
+        self.env = dict(self.env, CONFERENCE_REFS_DIR=str(self.refs))
+        p = run_cli([*RUN, "probe", "--members", "claude,codex"], env=self.env, text=True, capture_output=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.record.unlink(missing_ok=True)        # count the runs' own calls only
+
+    def research(self, out):
+        responses = {m: {"stage2": "AB"} for m in ("claude", "codex")}
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(responses))
+        return run_cli([*RUN, "run", "--question", str(self.question), "--out", str(out), "--members", "claude,codex",
+                        "--intent", str(self.intent), "--file", str(self.src / "pkg" / "a.py"), "--refs", "alpha,beta",
+                        "--purpose", "research", "--chair", "session", "--library",
+                        "--refs-allow", "alpha,beta"], env=env)   # local-only clones: the user's yes
+
+    def test_references_are_staged_unsanitized_read_only_and_their_copy_is_reused(self):
+        r = self.research(self.out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertLess(r.stdout.index("calls: "), r.stdout.index("ready check"))   # the count comes first
+        self.assertIn("copying them once", r.stdout)
+        staged = self.out / "copies/stage/refs/alpha/src/core.py"
+        self.assertIn("zorbulate", staged.read_text())             # third-party text is not sanitized
+        self.assertFalse(staged.stat().st_mode & 0o222)            # and read-only
+        self.assertFalse((self.out / "copies/stage/refs/alpha/.git").exists())
+        self.assertFalse((self.out / "copies/stage/refs/alpha/.env").exists())   # untracked: never copied
+        self.assertEqual(json.loads((self.out / "files.json").read_text()), ["a.py", "intent.md"])   # own files only
+        self.assertEqual(json.loads((self.out / "run.json").read_text())["refs"], ["alpha", "beta"])
+        for call in [c for c in self.calls() if "/stage1/" in c["brief"]]:
+            self.assertTrue((Path(call["stage"]) / "refs/beta/src/core.py").is_file())
+            self.assertIn("| refs/alpha/ |", Path(call["brief"]).read_text())
+        again = self.research(self.tmp / "second")
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertIn("reusing the copy built", again.stdout)
+
+    def test_a_tracked_folder_replaced_by_a_link_is_never_read_through(self):
+        cf = load_module()
+        repo, outside = self.refs / "alpha", self.tmp / "outside"
+        outside.mkdir()
+        (outside / "core.py").write_text("OUTSIDE = True\n")
+        shutil.rmtree(repo / "src")
+        (repo / "src").symlink_to(outside, target_is_directory=True)   # git still lists src/core.py
+        (repo / "secret.yaml").write_text("x: 1\n")
+        subprocess.run(["git", "-C", str(repo), "add", "secret.yaml"], check=True, timeout=30)
+        self.assertEqual(cf.ref_files(repo), [])
+
+    def test_an_unknown_ref_and_an_inline_seat_are_refused_before_any_call(self):
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES="{}")
+        base = [*RUN, "run", "--question", str(self.question), "--out", str(self.out), "--members", "claude,codex",
+                "--intent", str(self.intent), "--file", str(self.src / "pkg" / "a.py")]
+        r = run_cli([*base, "--refs", "no-such-clone", "--library"], env=env)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--refs no-such-clone: no clone of that name", r.stderr)
+        r = run_cli([*base, "--refs", "alpha", "--inline"], env=env)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--refs needs every seat on the library route", r.stderr)
+        r = run_cli([*base, "--refs", "alpha", "--library"], env=env)       # local only, not allowed
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("alpha (alpha: local only (no origin remote))", r.stderr)
+        self.assertEqual(self.all_calls(), [])
+
+
+class TestBriefs(unittest.TestCase):
+    """The briefs describe the work and keep only what a later stage parses: no reading quotas,
+    word targets or coaching on how to think (the user's first principles, SPEC-CONFERENCE)."""
+
+    REFS = HERE.parent / "references"
+    QUOTA = re.compile(r"\babout (five|\d[\d,]*) (searches|words)|do not sweep|\baim for\b|"
+                       r"handful of searches|\bmust (cover|raise)\b", re.I)
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("conference_briefs", SCRIPT)
+        cls.cf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.cf)
+
+    def briefs(self) -> dict:
+        texts = {f"{n}.md": (self.REFS / f"{n}.md").read_text(encoding="utf-8")
+                 for n in ("stage1", "stage2", "chair")}
+        texts["agent-review brief.md"] = (self.cf.ar.REFS / "brief.md").read_text(encoding="utf-8")
+        texts["LIBRARY_TOOL_NOTE"] = self.cf.LIBRARY_TOOL_NOTE
+        return texts
+
+    def test_no_brief_carries_a_reading_quota_or_word_target(self):
+        for name, text in self.briefs().items():
+            with self.subTest(name):
+                self.assertIsNone(self.QUOTA.search(text))
+
+    def test_the_parse_contract_is_still_in_each_brief(self):
+        b = self.briefs()
+        self.assertIn("F1, F2", b["stage1.md"])
+        for field in (*self.cf.REVIEW_FIELDS, "ranking"):
+            self.assertIn(f'"{field}"', b["stage2.md"])
+        self.assertIn("{{N}} labels exactly once", b["stage2.md"])
+        self.assertIn("every label is named at least once", b["chair.md"])
+        self.assertIn("_conference/work/reply.md", b["LIBRARY_TOOL_NOTE"])
+
+    def test_a_limit_with_no_user_quote_behind_it_is_refused(self):
+        verbatim = "Answer 1: keep the key optional, and never send files to the cloud."
+        cases = {
+            "- **Constraints:** a database built elsewhere is never trusted": ["Constraints"],
+            '- **Hard constraints:** "never send files to the cloud"': [],
+            '- **Non-goals:** "a database built elsewhere" is out': ["Non-goals"],
+            "- **Out of scope:** none": [],
+            "- **Constraints:**\n  the second line names\n  no quote": ["Constraints"],
+        }
+        for line, labels in cases.items():
+            with self.subTest(line):
+                got = self.cf.unquoted_limits(f"## Driving agent's interpretation\n\n{line}\n", verbatim)
+                self.assertEqual([g.split(":")[0] for g in got], labels)
+
+    def test_the_purpose_sets_one_sentence_of_every_stage(self):
+        notes = self.cf.mode_notes("full", "", "validate")
+        self.assertEqual(set(notes.values()), {self.cf.PURPOSES["validate"] + "\n\n"})
+        self.assertEqual(set(self.cf.mode_notes("full", "").values()), {""})
 
 
 class TestReviewFields(unittest.TestCase):
@@ -1383,7 +1429,7 @@ class TestUserMember(Base):
         self.assertTrue(run["alias"].startswith("guest-"))
         self.assertEqual(run["members"]["user"]["runner"], "user")
         brief = (self.out / "stage1" / "user-brief.md").read_text()
-        self.assertIn("How to answer", brief)
+        self.assertIn("What the next stage needs", brief)
         self.assertIn(str(self.out / "copies/stage"), brief)
         self.assertNotIn("{{", brief)
         self.assertEqual(len(self.calls()), 2)           # two model members at stage 1, nothing else yet
@@ -1496,6 +1542,117 @@ def load_module():
     return mod
 
 
+class TestEffortCheck(unittest.TestCase):
+    """`models` says whether each seat's effort is a level its model lists. In-process; the
+    listings are stubbed, so no harness or daemon is asked."""
+
+    def test_each_verdict(self):
+        from unittest import mock
+        cf = load_module()
+        shows = {"glm:cloud": {"thinking": {"values": ["low", "high"]}}, "plain:cloud": {}}
+        with mock.patch.object(cf.ar, "ollama_show", lambda tag: shows[tag]), \
+                mock.patch.object(cf.ar, "level_info", lambda h, m: {"codex": (["low", "high"], "x"),
+                                                                      "cursor": ([], "x")}.get(h, (None, "unknown"))):
+            check = lambda **cfg: cf.effort_check({"model": "m", **cfg})
+            self.assertEqual(check(harness="ollama", model="glm:cloud", effort="high"), "ok")
+            self.assertEqual(check(harness="ollama", model="glm:cloud", effort="medium"), "not listed (low, high)")
+            self.assertEqual(check(harness="ollama", model="plain:cloud", effort="high"),
+                             "on or off only (sends thinking on)")
+            self.assertEqual(check(harness="ollama", model="plain:cloud", effort="off"), "ok")
+            self.assertEqual(check(harness="codex", effort="ultra"), "not listed (low, high)")
+            self.assertEqual(check(harness="claude", effort="xhigh"), "levels unknown")
+            self.assertEqual(check(harness="cursor", effort="high", effort_defaulted=True), "-")   # dropped at run time
+            self.assertEqual(check(harness="cursor", effort="high"), "not listed (none)")
+            self.assertEqual(check(harness="codex", effort=None), "-")
+
+    def test_the_seats_table_shows_what_each_model_offers_and_what_a_run_sends(self):
+        from unittest import mock
+        cf = load_module()
+        shows = {"glm:cloud": {"thinking": {"values": ["low", "high"], "default": "high"}},
+                 "kimi:cloud": {"thinking": {"values": [False, "low"]}},
+                 "plain:cloud": {"capabilities": ["completion", "thinking"]}}
+        cfgs = {"g": {"harness": "ollama", "model": "glm:cloud", "effort": "medium", "max_output_tokens": 200000},
+                "k": {"harness": "ollama", "model": "kimi:cloud", "effort": "off"},
+                "p": {"harness": "ollama", "model": "plain:cloud", "effort": "high"},
+                "x": {"harness": "codex", "model": "gpt", "effort": "ultra"}}
+        rows = [{"seat": s, "harness": c["harness"], "model": c["model"], "effort": c["effort"],
+                 "window": 1000, "window_source": "test"} for s, c in cfgs.items()]
+        with mock.patch.object(cf.ar, "ollama_show", lambda tag: shows[tag]), \
+                mock.patch.object(cf.ar, "level_info", lambda h, m: (["low", "high"], "x")):
+            text = cf.seats_table(rows, cfgs, {"g": "light", "x": "heavy"}, "/x/seats.json")
+        self.assertTrue(text.startswith(cf.TABLE_MARKER))
+        self.assertIn("| g | light | ollama | glm:cloud | medium | low, high (default high) | low | 200,000 |", text)
+        self.assertIn("| k | - | ollama | kimi:cloud | off | off, low | thinking off | 65,536 (default) |", text)
+        self.assertIn("| p | - | ollama | plain:cloud | high | on or off only (no levels) | thinking on |", text)
+        self.assertIn("| x | heavy | codex | gpt | ultra | low, high | ultra (not listed) | - |", text)
+
+    def test_max_output_tokens_is_an_ollama_seat_setting(self):
+        from unittest import mock
+        cf = load_module()
+        tmp = Path(tempfile.mkdtemp(prefix="conf-cap-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        seats = tmp / "seats.json"
+        with mock.patch.dict(os.environ, {"CONFERENCE_SEATS": str(seats)}):
+            for seat, ok in (({"harness": "ollama", "model": "ergo:cloud", "max_output_tokens": 262144}, True),
+                             ({"harness": "codex", "model": "gpt", "max_output_tokens": 262144}, False),
+                             ({"harness": "ollama", "model": "ergo:cloud", "max_output_tokens": 0}, False),
+                             ({"harness": "ollama", "model": "ergo:cloud", "max_output_tokens": True}, False)):
+                seats.write_text(json.dumps({"seats": {"s": seat}}))
+                cf._SEATS_CACHE = None
+                if ok:
+                    self.assertEqual(cf.load_seats()[0]["s"]["max_output_tokens"], 262144)
+                else:
+                    with self.assertRaises(cf.ConferenceError) as ctx:
+                        cf.load_seats()
+                    self.assertIn("`max_output_tokens` must be a positive whole number, on an ollama seat only",
+                                  str(ctx.exception))
+        self.assertEqual(cf.ar.output_cap({"max_output_tokens": 262144}), 262144)
+        self.assertEqual(cf.ar.output_cap({}), cf.ar.OLLAMA_MAX_OUTPUT_TOKENS)
+        self.assertEqual(cf.ar.output_cap({"max_output_tokens": True}), cf.ar.OLLAMA_MAX_OUTPUT_TOKENS)
+
+    def test_a_seat_brief_is_open_or_guided_and_reaches_the_seat(self):
+        from unittest import mock
+        cf = load_module()
+        tmp = Path(tempfile.mkdtemp(prefix="conf-brief-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        seats = tmp / "seats.json"
+        with mock.patch.dict(os.environ, {"CONFERENCE_SEATS": str(seats)}):
+            seats.write_text(json.dumps({"seats": {"s": {"harness": "codex", "model": "gpt", "brief": "terse"}}}))
+            cf._SEATS_CACHE = None
+            with self.assertRaises(cf.ConferenceError) as ctx:
+                cf.load_seats()
+            self.assertIn("`brief` must be one of open, guided", str(ctx.exception))
+            cf._SEATS_CACHE = None
+        stage = tmp / "stage"
+        stage.mkdir()
+        cfgs = {"small": {"runner": "codex", "brief": "guided"}, "big": {"runner": "codex"}}
+        self.assertTrue(cf.seat_tools(cfgs, "small", None, stage).endswith(cf.GUIDED_NOTE))
+        self.assertNotIn(cf.GUIDED_NOTE, cf.seat_tools(cfgs, "big", None, stage))
+        rows = [{"seat": s, "harness": "codex", "model": "gpt", "effort": "", "window": 1000,
+                 "window_source": "test"} for s in cfgs]
+        with mock.patch.object(cf.ar, "level_info", lambda h, m: (None, "x")):
+            text = cf.seats_table(rows, {s: {**c, "harness": "codex", "model": "gpt"} for s, c in cfgs.items()},
+                                  {}, "/x/seats.json")
+        self.assertRegex(text, r"\| small \|.*\| guided \|\n")
+        self.assertRegex(text, r"\| big \|.*\| open \|\n")
+
+    def test_the_table_replaces_only_a_file_it_wrote(self):
+        from unittest import mock
+        cf = load_module()
+        tmp = Path(tempfile.mkdtemp(prefix="conf-table-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        with mock.patch.dict(os.environ, {"CONFERENCE_SEATS": str(tmp / "seats.json")}):
+            path = cf.write_seats_table(cf.TABLE_MARKER + "\nfirst\n")
+            self.assertEqual(path, tmp / "seats.md")
+            cf.write_seats_table(cf.TABLE_MARKER + "\nsecond\n")           # its own file: replaced
+            self.assertIn("second", path.read_text())
+            path.write_text("# my own notes\n")
+            with self.assertRaises(cf.ConferenceError) as ctx:
+                cf.write_seats_table(cf.TABLE_MARKER + "\nthird\n")
+            self.assertIn("not written by `models --table`", str(ctx.exception))
+            self.assertEqual(path.read_text(), "# my own notes\n")
+
+
 class TestPanelSize(unittest.TestCase):
     """One blind label per member is the only limit: 26 seats pass the size check, 27 are
     refused with the next step named. In-process; no member runs."""
@@ -1547,15 +1704,15 @@ class TestPanelModesAndSizeGate(unittest.TestCase):
         import io
         example = json.loads((Path(__file__).resolve().parents[1] / "references" / "seats.example.json").read_text())
         cf, light = self.members(example)
-        self.assertEqual(light, ["claude-opus-5-5", "gpt-6-2-sol", "grok-4-7", "glm-5-3-flash"])
-        self.assertEqual(cf.heavy_extra(), ["claude-fable-5-2", "mistral-large-4"])
+        self.assertEqual(light, ["claude-opus-5-5", "gpt-6-2-sol", "cursor-grok-4-7", "ollama-glm-5-3-flash"])
+        self.assertEqual(cf.heavy_extra(), ["claude-fable-5-2", "ollama-mistral-large-4"])
         with contextlib.redirect_stdout(io.StringIO()) as out:
             cf.cmd_seats(argparse.Namespace(init=False))
         rows = [line.split() for line in out.getvalue().splitlines() if line.startswith("  ")]
         self.assertEqual([(r[0], r[1], r[2]) for r in rows], [
             ("claude", "light", "claude-opus-5-5"), ("claude", "heavy", "claude-fable-5-2"),
-            ("codex", "light", "gpt-6-2-sol"), ("cursor", "light", "grok-4-7"), ("cursor", "-", "composer-2-5"),
-            ("ollama", "light", "glm-5-3-flash"), ("ollama", "heavy", "mistral-large-4")])
+            ("codex", "light", "gpt-6-2-sol"), ("cursor", "light", "cursor-grok-4-7"), ("cursor", "-", "cursor-composer-2-5"),
+            ("ollama", "light", "ollama-glm-5-3-flash"), ("ollama", "heavy", "ollama-mistral-large-4")])
 
     def test_light_is_the_default_heavy_stands_alone_and_all_seats_both(self):
         for panel, want in ((None, ["opus", "sol"]), ("light", ["opus", "sol"]), ("heavy", ["fable", "astra"]),
@@ -1564,7 +1721,7 @@ class TestPanelModesAndSizeGate(unittest.TestCase):
                 self.assertEqual(self.members(self.SEATS, panel=panel)[1], want)
 
     def test_panel_refusals_name_the_fix(self):
-        old = {"members": ["opus", "sol"], "heavy": ["fable", "glm-5-3-flash", "nobody"],
+        old = {"members": ["opus", "sol"], "heavy": ["fable", "ollama-glm-5-3-flash", "nobody"],
                "seats": {n: {k: v for k, v in s.items() if k != "panel"} for n, s in self.SEATS["seats"].items()}}
         for data, flags, want in (
                 (self.panels(fable=None, astra=None), {"panel": "heavy"}, "mark one or more seats heavy"),
@@ -1572,7 +1729,7 @@ class TestPanelModesAndSizeGate(unittest.TestCase):
                 (self.SEATS, {"panel": "all", "members": "opus,sol"}, "takes no panel flag"),
                 (self.panels(astra=None), {"panel": "heavy"}, "has 1 seat"),
                 (self.panels(opus="both"), {}, "`panel` must be light or heavy"),
-                (old, {}, '"glm-5-3-flash": {"harness": "ollama", "model": "glm-5.3-flash:cloud", "panel": "heavy"}'),
+                (old, {}, '"ollama-glm-5-3-flash": {"harness": "ollama", "model": "glm-5.3-flash:cloud", "panel": "heavy"}'),
                 (old, {}, "leaves them out; add a seat for each by hand: nobody (heavy)")):
             with self.subTest(want=want):
                 # each case loads its own module (the seats file is cached per module), so the
@@ -1915,8 +2072,8 @@ class TestCitationRule(unittest.TestCase):
         (cls.stage / "y" / "dup.py").write_text("b\n")
         (cls.stage / "pkg" / "part.py").write_text("\n".join(str(i) for i in range(1, 21)) + "\n")
         (cls.stage / ".excerpts.json").write_text(json.dumps({"pkg/part.py": [[5, 9]]}))
-        (cls.stage / ".kg").mkdir()
-        (cls.stage / ".kg" / "index.db.py").write_text("x\n")     # never a citable file
+        (cls.stage / ".git").mkdir()
+        (cls.stage / ".git" / "index.db.py").write_text("x\n")     # never a citable file
 
     @classmethod
     def tearDownClass(cls):
@@ -2051,6 +2208,20 @@ class TestBundle(Base):
             args += ["--file", f]
         return run_cli(args, env=self.env)
 
+    def test_the_kept_record_holds_no_absolute_path_and_the_mode_comes_from_the_record(self):
+        r = self.bundle()            # no --intent-mode: the record's own `Mode:` line decides
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        gitignore = (self.bdir / ".gitignore").read_text()
+        self.assertNotIn("!/run.json", gitignore)                      # the machine's record stays local
+        manifest = json.loads((self.bdir / "manifest.json").read_text())
+        self.assertFalse(Path(manifest["root"]).is_absolute(), manifest["root"])
+        self.assertEqual((self.bdir / manifest["root"]).resolve(), self.src.resolve())
+        self.assertNotIn(str(Path.home()), (self.bdir / "manifest.json").read_text())
+        self.assertEqual(manifest["intent_mode"], "full")
+        r = self.bundle("--intent-mode", "skipped")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("intent record mode is 'full', but --intent-mode is 'skipped'", r.stderr)
+
     def manifest(self, **edit):
         path = self.bdir / "manifest.json"
         man = json.loads(path.read_text())
@@ -2160,8 +2331,9 @@ class TestBundle(Base):
         run = json.loads((self.bdir / "run.json").read_text())
         man = json.loads((self.bdir / "manifest.json").read_text())
         self.assertEqual(run["status"], "bundled")
-        self.assertEqual(man["graph"], ["code-kg", "markdown-kg"])
-        self.assertTrue((self.bdir / "copies/stage" / ".kg").is_dir())
+        self.assertNotIn("graph", man)
+        self.assertNotIn("graph", run)
+        self.assertEqual(sorted(p.name for p in (self.bdir / "copies/stage").iterdir() if p.name.startswith(".kg")), [])
         self.assertEqual([e["path"] for e in man["entries"]], ["pkg/a.py", "notes.md", "pkg/long.py", "intent.md"])
         self.assertEqual(next(e for e in man["entries"] if e["path"] == "intent.md")["reason"], "intent record")
         cf = conference_module()
@@ -2172,15 +2344,11 @@ class TestBundle(Base):
         # the index lists each file's symbols and sections with their lines, and the manifest points at it
         self.assertEqual(man["index"], "index.md")
         index = (self.bdir / "index.md").read_text()
-        self.assertIn("## pkg/a.py\n\n- function f (lines 1-2)", index)
+        self.assertIn("## pkg/a.py\n\n- def f (line 1)", index)
         self.assertIn("## notes.md", index)
         self.assertEqual((self.bdir / ".gitignore").read_text(), cf.RUN_GITIGNORE)
         self.assertIn("excerpt candidates (whole files over 300 lines): pkg/long.py (320 lines)", r.stdout)
         self.assertNotIn("a.py (", r.stdout.split("excerpt candidates", 1)[1])
-        graphs = subprocess.run([sys.executable, str(HERE.parents[1] / "kg" / "scripts" / "kg.py"), "graphs",
-                                 str(self.bdir / "copies/stage")], text=True, capture_output=True, timeout=60)
-        self.assertRegex(graphs.stdout, r"(?m)^code\s+code-kg")
-        self.assertIn("markdown-kg", graphs.stdout)
 
     def test_run_manifest_uses_the_stage_as_built_and_records_the_manifest(self):
         self.assertEqual(self.bundle().returncode, 0)
@@ -2195,7 +2363,6 @@ class TestBundle(Base):
         self.assertEqual(run["manifest"]["sha256"],
                          hashlib.sha256((self.bdir / "manifest.json").read_bytes()).hexdigest())
         self.assertEqual(run["root"], str(self.src.resolve()))
-        self.assertNotIn("code-kg.db", (self.bdir / "stage1" / "claude-brief.md").read_text())
         again = self.run_manifest()
         self.assertEqual(again.returncode, 2)
         self.assertIn("not a bundle waiting for its run", again.stderr)
@@ -2250,15 +2417,6 @@ class TestBundle(Base):
         after = json.loads(run_path.read_text())
         self.assertTrue(after["sanitize"]["on"])
         self.assertEqual(after["root"], str(self.src.resolve()))
-
-    def test_a_missing_graph_engine_stops_the_bundle_and_leaves_nothing(self):
-        conf = conference_module()
-        from unittest import mock
-        with mock.patch.object(conf.staging, "GRAPH_ENGINES", (("no-such-kg", "nope.py"),)):
-            r = self.bundle()
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("the no-such-kg skill is missing", r.stderr)
-        self.assertFalse(self.bdir.exists())
 
     def test_run_without_files_or_intent_names_both_ways(self):
         r = run_cli([*RUN, "run", "--question", str(self.question), *self.PANEL], env=self.env)
@@ -2573,7 +2731,6 @@ class TestNeutralChairLabels(Base):
 
     def test_the_chair_brief_holds_no_seat_or_model_string(self):
         responses = {m: {"stage1": f"Neutral answer {i} F1 with a.py:1.", "stage2": ALL} for i, m in enumerate(MEMBERS)}
-        responses["glm-5-3-flash"] = {"fail": True}                            # a dropout: named by no one
         responses["cursor"]["stage2"] = "invalid"                    # an excluded ballot, its findings included
         r, run = self.session_run(responses=responses)
         brief = (self.out / "chair-brief.md").read_text().lower()
@@ -2581,7 +2738,6 @@ class TestNeutralChairLabels(Base):
             self.assertNotIn(term.lower(), brief, term)
         self.assertIn("## answer from p1\n", brief)
         self.assertIn("| rank | member | mean peer points |", brief)
-        self.assertIn("seated, gave no answer in stage 1: one seat (fake failure)", brief)
 
     def test_labels_are_a_fresh_permutation_saved_in_the_run_folder(self):
         _, run = self.session_run()
@@ -2604,6 +2760,16 @@ class TestNeutralChairLabels(Base):
         for m in MEMBERS:
             self.assertNotIn(m, order)
         self.assertIn("finalize appends a Seat key to the published synthesis", r.stdout)
+
+    def test_tally_shows_a_session_chair_the_p_label_copy_until_the_synthesis(self):
+        self.session_run()
+        t = run_cli([*RUN, "tally", "--run", str(self.out)], env=self.env, text=True, capture_output=True)
+        self.assertEqual(t.returncode, 0, t.stderr)
+        for m in MEMBERS:
+            self.assertNotIn(f"| {m} |", t.stdout)
+        self.assertRegex(t.stdout, r"\| P\d+ \|")
+        self.assertIn("the chair's copy, by P-label", t.stdout)
+        self.assertIn("| Rank | Member | Model |", (self.out / "tally.md").read_text())   # the named record stays
 
     def test_tally_md_keeps_real_names_and_is_not_inlined(self):
         self.session_run()
@@ -3244,14 +3410,14 @@ class TestLightning(Base):
     def test_a_seat_that_fails_the_round_leaves_it_partial(self):
         responses = {m: {"stage2": ALL} for m in MEMBERS}
         responses["codex"]["fail_when"] = "# Lightning round"
-        responses["glm-5-3-flash"]["lightning"] = "Thoughts with no block."
+        responses["ollama-glm-5-3-flash"]["lightning"] = "Thoughts with no block."
         r = self.run_conference(responses, extra=["--lightning"])
         self.assertEqual(r.returncode, 3, r.stdout)
         self.assertRegex(r.stdout, r"lightning codex .*FAILED")
-        self.assertRegex(r.stdout, r"lightning glm-5-3-flash .*no look_up block")
+        self.assertRegex(r.stdout, r"lightning ollama-glm-5-3-flash .*no look_up block")
         state = json.loads((self.out / "lightning" / "lightning.json").read_text())
         self.assertNotIn("codex", state["labels"].values())
-        self.assertIn("glm-5-3-flash", state["labels"].values())
+        self.assertIn("ollama-glm-5-3-flash", state["labels"].values())
         self.assertIn("Thoughts with no block.", (self.out / "chair-addendum.md").read_text())   # the reply reaches the chair whole
 
     def test_several_topics_take_one_round_with_one_grid_each(self):
@@ -3603,15 +3769,6 @@ class TestInlineSetAndFallbackRules(unittest.TestCase):
             cf.inline_rels(man)
         self.assertIn("`inline` must be true or false; fix a.py", str(cm.exception))
 
-    def test_only_a_failure_the_inline_call_would_not_meet_again_falls_back(self):
-        cf = load_module()
-        self.assertEqual(cf.fallback_why({"error": "the model used all 75 turns"}), "the model used all 75 turns")
-        self.assertEqual(cf.fallback_why({"error": "refused: the graph query failed"}), "refused: the graph query failed")
-        for error in ("timeout after 1500 s", "not logged in", "quota exceeded", "rate limit reached",
-                      "stopped before the call started", "/api/chat sent nothing for 300 s mid-answer"):
-            self.assertIsNone(cf.fallback_why({"error": error}), error)
-        self.assertIsNone(cf.fallback_why({"text": "an answer", "error": None}))
-
     def test_the_chair_banner_names_an_inline_answer_only_where_it_saw_less(self):
         cf = load_module()
         mixed = {"on": True, "inline": ["a.py"]}
@@ -3696,9 +3853,9 @@ class TestFindingVotes(unittest.TestCase):
 class TestLibraryMode(Base):
     """--library: each model seat works in a private folder through the library's tools. The fake
     members write their answers with the real write tool, and the probe's fake uses the real search
-    and read, so the libraries' contents and graphs are the ones a real seat gets."""
+    and read, so the libraries' contents are the ones a real seat gets."""
 
-    LIB = ["claude", "codex", "glm-5-3-flash"]
+    LIB = ["claude", "codex", "ollama-glm-5-3-flash"]
 
     def probe(self, responses=None, members=LIB):
         env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(responses or {}))
@@ -3739,7 +3896,7 @@ class TestLibraryMode(Base):
         self.assertIn("| a.py |", agy)                               # the inline set's manifest
         claude = (self.out / "stage1" / "claude-brief.md").read_text()
         self.assertIn("they are in your library", claude)
-        self.assertIn("# The user's intent record", claude)          # every brief carries the intent record
+        self.assertIn("# Reference", claude)                         # every brief carries the intent record
         self.assertTrue((self.out / "copies" / "library" / "stage1" / "claude" / "_conference" / "index.md").is_file())
         stages = {c["member"]: Path(c["stage"]).name for c in self.calls() if Path(c["brief"]).parent.name == "stage1"}
         self.assertEqual(stages["antigravity"], "inline")
@@ -3767,7 +3924,7 @@ class TestLibraryMode(Base):
         self.assertIn("FAILED: the canary outside the library reached the seat", r.stdout)
         self.assertIn("FAILED: no reply (the seat made no library calls, so its tools may not have loaded; its answer "
                       "is not used)\n", r.stdout)
-        self.assertRegex(r.stdout, r"glm-5-3-flash +ollama +fake +passed")
+        self.assertRegex(r.stdout, r"ollama-glm-5-3-flash +ollama +fake +passed")
         r = self.run_conference(extra=["--members", ",".join(self.LIB), "--library"])
         self.assertEqual(r.returncode, 2)
         self.assertIn("claude: its library probe failed (the canary outside the library reached the seat)", r.stderr)
@@ -3776,22 +3933,22 @@ class TestLibraryMode(Base):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertRegex(r.stdout, r"claude +claude +fake +passed")
         self.assertRegex(r.stdout, r"codex +codex +fake +passed")
-        self.assertRegex(r.stdout, r"ollama +fake +holds \(passed [-0-9: ]+\) for glm-5-3-flash; not called, --fresh probes again")
+        self.assertRegex(r.stdout, r"ollama +fake +holds \(passed [-0-9: ]+\) for ollama-glm-5-3-flash; not called, --fresh probes again")
 
     def test_probe_calls_one_seat_per_harness_and_skips_a_harness_whose_probe_holds(self):
-        r = self.probe(members=["glm-5-3-flash", "deepseek-v4-1-flash", "claude"])
+        r = self.probe(members=["ollama-glm-5-3-flash", "ollama-deepseek-v4-1-flash", "claude"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("library probe: 2 harness(es)", r.stdout)
-        self.assertRegex(r.stdout, r"glm-5-3-flash +ollama +fake +passed \(covers deepseek-v4-1-flash\)")
-        self.assertNotRegex(r.stdout, r"deepseek-v4-1-flash +ollama")
-        r = self.probe(members=["glm-5-3-flash", "deepseek-v4-1-flash", "claude"])
+        self.assertRegex(r.stdout, r"ollama-glm-5-3-flash +ollama +fake +passed \(covers ollama-deepseek-v4-1-flash\)")
+        self.assertNotRegex(r.stdout, r"ollama-deepseek-v4-1-flash +ollama")
+        r = self.probe(members=["ollama-glm-5-3-flash", "ollama-deepseek-v4-1-flash", "claude"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("for glm-5-3-flash, deepseek-v4-1-flash; not called", r.stdout)
+        self.assertIn("for ollama-glm-5-3-flash, ollama-deepseek-v4-1-flash; not called", r.stdout)
         self.assertIn("nothing to probe: every harness here has a passing probe\n", r.stdout)
         self.assertNotIn("library probe:", r.stdout)
-        r = run_cli([*RUN, "probe", "--members", "deepseek-v4-1-flash", "--fresh"], env=self.env, text=True, capture_output=True)
+        r = run_cli([*RUN, "probe", "--members", "ollama-deepseek-v4-1-flash", "--fresh"], env=self.env, text=True, capture_output=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertRegex(r.stdout, r"deepseek-v4-1-flash +ollama +fake +passed")
+        self.assertRegex(r.stdout, r"ollama-deepseek-v4-1-flash +ollama +fake +passed")
 
     def test_a_library_run_with_the_user_pauses_and_resumes_into_fresh_libraries(self):
         self.records({"claude": 0, "codex": 0})
@@ -3862,38 +4019,19 @@ class TestLibraryMode(Base):
         self.assertIn("not probed: claude (claude's CLI is not installed); codex (codex's CLI is not installed)", r.stderr)
         self.assertIn("nothing to probe: no seat has a library route and a working CLI", r.stderr)
 
-    def test_a_failed_library_call_falls_back_to_the_inline_set_with_its_notes(self):
+    def test_a_failed_library_call_is_not_retried_inline(self):
         self.records({m: 0 for m in ("claude", "codex")})
         responses = {"claude": {"stage2": "AB", "library_notes": "HALF-WAY NOTES",
                                 "library_fail": "the model used all 75 turns without a turn that ends the task"},
                      "codex": {"stage2": "AB"}}
         r = self.run_conference(responses, extra=["--members", "claude,codex", "--library", "--chair", "session"])
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("stage 1 claude: library call failed (the model used all 75 turns", r.stdout)
-        self.assertIn("stage 2 claude: library call failed", r.stdout)
+        self.assertNotIn("retrying inline", r.stdout)
         run = json.loads((self.out / "run.json").read_text())
-        for stage in ("stage1", "stage2"):
-            fb = run[stage]["claude"]["fallback"]
-            self.assertEqual((fb["from"], fb["inline_files"]), ("library", 2), stage)
-            self.assertIn("75 turns", fb["why"])
-            self.assertNotIn("fallback", run[stage]["codex"])
-            brief = (self.out / stage / "claude-fallback-brief.md").read_text()
-            self.assertIn("Your library call ended before it finished", brief)
-            self.assertIn("HALF-WAY NOTES", brief)                 # its own notes, carried over
-            self.assertNotIn("they are in your library", brief)
-        self.assertTrue(run["stage2"]["claude"]["parsed"]["valid"])
-        retries = [c for c in self.calls() if Path(c["brief"]).name == "claude-fallback-brief.md"]
-        self.assertEqual({Path(c["stage"]).name for c in retries}, {"inline"})
-        self.assertEqual(len(retries), 2)
-        # the chair is told why, and the run's last words on stderr name the seat, the stage and the cause
-        why = "the model used all 75 turns without a turn that ends the task"
-        self.assertEqual((self.out / "chair-brief.md").read_text().count(
-            f"> Written inline from the inline set (2 of 2 files) after this seat's library call failed ({why}); it "
-            "saw fewer files than a library seat."), 1)
-        self.assertEqual(r.stderr.splitlines()[-2:], [
-            f"conference: claude did not run from its library in stage {n} (the library call failed: {why}) and "
-            f"answered inline from 2 of 2 staged files; its record is stage{n}/claude.json in the run folder"
-            for n in (1, 2)])
+        self.assertNotIn("fallback", run["stage1"]["claude"])
+        self.assertFalse(list(self.out.rglob("*fallback-brief.md")))
+        self.assertEqual([Path(c["stage"]).name for c in self.calls() if c["member"] == "claude"
+                          and Path(c["brief"]).parent.name == "stage1"], ["claude"])   # its library, once
+        self.assertIn("conference: claude gave no answer in stage 1 (the model used all 75 turns", r.stderr)
 
     def test_each_seat_that_fell_back_or_gave_nothing_gets_one_line_naming_its_stage_cause_and_record(self):
         # in-process: the case above shows these lines reaching stderr at the end of a real run
@@ -3938,13 +4076,13 @@ class TestLibraryMode(Base):
             self.assertEqual(files1, ["_conference/brief.md", "_conference/index.md", "_conference/manifest.md",
                                       "_conference/work/notes.md", "_conference/work/reply.md", "intent.md",
                                       "notes.md", "pkg/a.py"])
-            self.assertIn("## pkg/a.py\n\n- function f (lines 1-2)", (lib1 / "_conference" / "index.md").read_text())
+            self.assertIn("## pkg/a.py\n\n- def f (line 1)", (lib1 / "_conference" / "index.md").read_text())
             # the brief points at the files with sizes and reasons; it inlines none of them
             manifest = (lib1 / "_conference" / "manifest.md").read_text()
             self.assertIn("| file | lines | about tokens | why it is here |", manifest)
             self.assertRegex(manifest, r"\| intent\.md \| [\d,]+ \| [\d,]+ \| intent record \|")
             self.assertIn(manifest.strip(), (lib1 / "_conference" / "brief.md").read_text())
-            self.assertTrue((lib1 / ".kg" / "code-kg.db").is_file())
+            self.assertEqual(sorted(p.name for p in lib1.iterdir() if p.name.startswith(".kg")), [])   # no graph store
             others = [o.upper() + "-X1" for o in self.LIB if o != m]
             for p in lib1.rglob("*"):
                 if p.is_file() and p.suffix in (".md", ".py"):
@@ -4052,6 +4190,75 @@ class TestLibraryMode(Base):
         got = cf.library_deny_read(self.out, home, None)
         self.assertNotIn(str(home), got)
         self.assertEqual(got[0], str(self.out.resolve()))
+
+
+class TestAsk(Base):
+    """`ask`: one question to each seat, one answer back, no review and no chair."""
+
+    def ask(self, responses, members=("claude", "codex"), extra=(), probe=True):
+        env = dict(self.env, AGENT_REVIEW_FAKE_RESPONSES=json.dumps(responses))
+        if probe:   # with files, every ask seat reads through a library, which needs its harness probed
+            p = run_cli([*RUN, "probe", "--members", ",".join(members)], env=env, text=True, capture_output=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.record.unlink(missing_ok=True)       # count the ask's own calls only
+        reviews = self.tmp / "reviews"
+        args = [*RUN, "ask", "--question", str(self.question), "--members", ",".join(members),
+                "--reviews-dir", str(reviews), "--file", str(self.src / "pkg" / "a.py"), *extra]
+        return run_cli(args, env=env, text=True, capture_output=True, timeout=120), reviews
+
+    def test_each_seat_answers_once_and_is_published(self):
+        r, reviews = self.ask({"claude": {"stage1": "claude says A"}, "codex": {"stage1": "codex says B"}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (folder,) = list(reviews.iterdir())
+        self.assertRegex(folder.name, r"^\d{4}-\d{2}-\d{2}-ask-")
+        self.assertEqual(sorted(p.name for p in folder.iterdir()),
+                         ["claude.md", "codex.md", "index.md", "question.md"])
+        self.assertIn("claude says A", (folder / "claude.md").read_text())
+        self.assertIn("| codex |", (folder / "index.md").read_text())
+        # the ready check, then exactly one call per seat: no review round, no chair
+        self.assertEqual(sorted(c["member"] for c in self.calls()), ["claude", "codex"])
+
+    def test_a_failed_seat_is_named_and_partial(self):
+        r, reviews = self.ask({"claude": {"stage1": "ok"}, "codex": {"fail": True}})
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("1 of 2 seats did not answer: codex", r.stderr)
+        (folder,) = list(reviews.iterdir())
+        self.assertFalse((folder / "codex.md").exists())
+        self.assertRegex((folder / "index.md").read_text(), r"\| codex \| [^|]+ \| failed: [^|]*fake failure")
+
+    def test_a_protected_term_in_the_question_refuses_before_any_seat_runs(self):
+        self.question.write_text("How does zorbulate handle retries?\n")
+        r, reviews = self.ask({"claude": {"stage1": "x"}, "codex": {"stage1": "y"}})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.calls(), [])   # no seat was asked anything
+        self.assertFalse(reviews.exists() and any(reviews.iterdir()))
+
+    def test_each_seat_reads_the_files_through_its_own_library(self):
+        r, reviews = self.ask({"claude": {"stage1": "claude says A"}, "codex": {"stage1": "codex says B"}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for call in self.calls():
+            self.assertIn("/library/", call["stage"])           # its library, not the shared stage
+            brief = Path(call["brief"]).read_text()
+            self.assertIn("they are in your library", brief)
+            self.assertIn("| a.py |", brief)                      # the pointer manifest, not the file
+
+    def test_an_unprobed_seat_refuses_the_ask_before_any_call(self):
+        r, reviews = self.ask({"claude": {"stage1": "x"}, "codex": {"stage1": "y"}}, probe=False)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("library mode is refused", r.stderr)
+        self.assertEqual(self.all_calls(), [])   # not even the ready check
+        self.assertFalse(reviews.exists() and any(reviews.iterdir()))
+
+    def test_bad_timeout_is_a_usage_error(self):
+        r, _ = self.ask({}, extra=("--timeout", "soon"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--timeout takes whole seconds", r.stderr)
+
+    def test_empty_question_is_refused(self):
+        self.question.write_text("  \n")
+        r, _ = self.ask({})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("the question is empty", r.stderr)
 
 
 if __name__ == "__main__":

@@ -3,11 +3,11 @@
 
 A library is one seat's private folder for one call. The staged files sit at its root under the
 paths the brief cites; `_conference/` holds the brief's companions (answers to review, the
-manifest) and `_conference/work/`, the only place the seat may write. Its graph (`.kg/`) is
-built over the root by code-kg and markdown-kg before the call.
+manifest, the index) and `_conference/work/`, the only place the seat may write. The tools are
+plain file tools over the folder: no graph is built or queried.
 
 Every tool resolves its path inside the root and refuses anything else: an absolute path, `..`,
-a link, a dot-name (`.kg`, `.calls.jsonl`) or a write outside `_conference/work/`. Results are
+a link, a reserved name (`.calls.jsonl`, `.tmp`) or a write outside `_conference/work/`. Results are
 capped in tokens and say where the next page starts, so a seat with a small window reads in
 pages and keeps its own notes. Every call is logged to `.calls.jsonl` at the root, which code
 reads after the call and no tool can open.
@@ -16,17 +16,17 @@ Two front doors share the same functions:
   serve --root <folder> [--result-tokens N]   an MCP server on stdio, for CLI harnesses
   Library(root).call(name, args)              in-process, for the Ollama tool loop
 
-Standard library only, Python 3.9 and later. kg runs as a child process (skills/kg beside this one).
+Standard library only, Python 3.9 and later.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import stat
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -38,7 +38,7 @@ CONF = "_conference"
 CALL_LOG = ".calls.jsonl"
 REPLY = f"{WORK}/reply.md"
 TMP = ".tmp"
-RESERVED = frozenset({".kg", ".kgignore", CALL_LOG, TMP})
+RESERVED = frozenset({CALL_LOG, TMP})
 BYTES_PER_TOKEN = 3
 DEFAULT_RESULT_TOKENS = 6000
 MIN_RESULT_TOKENS = 500
@@ -47,9 +47,35 @@ MAX_WORK_BYTES = 1024 * 1024          # everything under work/
 MAX_ARG_CHARS = 512 * 1024            # any one argument
 WORK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}\.md\Z")
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-KG_CLI = Path(__file__).resolve().parents[2] / "kg" / "scripts" / "kg.py"
-KG_TIMEOUT_S = 60
-ENV_ALLOW = ("HOME", "PATH", "USER", "LANG", "TMPDIR")
+MAX_PATTERN_CHARS = 500
+MAX_SCAN_BYTES = 2 * 1024 * 1024      # the most of one file a search or outline reads
+HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(\S.*?)[ \t]*#*[ \t]*$")
+SYMBOL_RE = re.compile(r"^([ \t]*)(?:export[ \t]+)?(?:async[ \t]+)?(def|class|function|func|fn)[ \t]+([A-Za-z_$][\w$]*)")
+FENCE_RE = re.compile(r"^[ \t]{0,3}(```|~~~)")
+
+
+def outline_items(text: str, is_markdown: bool) -> list[dict]:
+    """A file's headings (markdown, outside code fences) or its def/class/function lines (any other
+    file), by one regex each: [{"line", "depth", "label"}], depth 0 for the outermost."""
+    items, fenced = [], False
+    for n, raw in enumerate(text.splitlines(), 1):
+        if is_markdown:
+            if FENCE_RE.match(raw):
+                fenced = not fenced
+                continue
+            m = None if fenced else HEADING_RE.match(raw)
+            if m:
+                items.append({"line": n, "depth": len(m.group(1)) - 1, "label": m.group(2)})
+        else:
+            m = SYMBOL_RE.match(raw)
+            if m:
+                depth = len(m.group(1).expandtabs(4)) // 4
+                items.append({"line": n, "depth": depth, "label": f"{m.group(2)} {m.group(3)}"})
+    return items
+
+
+def is_markdown_name(name: str) -> bool:
+    return name.lower().endswith((".md", ".markdown"))
 
 
 class ToolError(Exception):
@@ -65,19 +91,15 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"offset": {"type": "integer", "minimum": 0}},
                      "additionalProperties": False}},
     {"name": "search",
-     "description": "Search the staged files' knowledge graph (code symbols and markdown sections) in plain "
-                    "words. Each hit has an `id` for `open` and a `location` (path:lines) for `read`.",
+     "description": "Search the staged files' text for a literal or a regular expression, ignoring case. "
+                    "Each hit is a path, a line number and the line; pass the line to `read` as `start`.",
      "inputSchema": {"type": "object", "properties": {
          "query": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 30}},
          "required": ["query"], "additionalProperties": False}},
     {"name": "outline",
-     "description": "One file's symbols or sections, one line each with the `id` that `open` takes. No bodies.",
+     "description": "One file's markdown headings, or its def/class/function lines, each with its line number. No bodies.",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}},
                      "required": ["path"], "additionalProperties": False}},
-    {"name": "open",
-     "description": "Open one search or outline hit by its `id`: the symbol's or section's text and its line range.",
-     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
-                     "required": ["id"], "additionalProperties": False}},
     {"name": "read",
      "description": "Read a file's lines with their line numbers, from `start` (1-based), up to `max_tokens` "
                     "(never above the session cap). The result names `next_start` when the file goes on. "
@@ -98,7 +120,7 @@ TOOL_NAMES = tuple(t["name"] for t in TOOLS)
 
 
 def is_reserved(name: str) -> bool:
-    """A name the library keeps for itself at any depth, in any letter case: the graph, the call log
+    """A name the library keeps for itself at any depth, in any letter case: the call log
     and the seat's temp folder. Other dot-names (a staged .github/) are material like any file."""
     return name.casefold() in RESERVED
 
@@ -118,7 +140,12 @@ BUDGET_WARN = 0.8   # of max_calls: past it, every result says how many calls ar
 
 
 class Library:
-    def __init__(self, root: Path, result_tokens: int = DEFAULT_RESULT_TOKENS, max_calls: int | None = None):
+    def __init__(self, root: Path, result_tokens: int = DEFAULT_RESULT_TOKENS, max_calls: int | None = None,
+                 meter: dict | None = None):
+        """`meter`, when given, puts one line under every result saying how much of the seat's
+        context and time is used: {"window": tokens or None, "started": epoch seconds, "timeout":
+        seconds, "base_tokens": the brief's estimate}. The context figure is the brief plus every
+        result sent so far, unless the caller sets `context_used` from the model's own count."""
         root = Path(root)
         if root.is_symlink() or not root.is_dir():
             raise ToolError(f"the library root {root} is not a real folder")
@@ -130,8 +157,27 @@ class Library:
         # calls made so far: the log's count when this front door opened, then counted here, so an
         # edit to the log during the call (the server must be able to write it) can never lower it
         self._used = len(read_calls(self.root)) if max_calls else 0
-        self._lanes: list[str] | None = None
-        self._pinned = False
+        self.meter = meter
+        # tokens of every result sent so far, from the log, so the one-call-per-process front door counts too
+        self._sent = sum(r["tokens"] for r in read_calls(self.root)
+                         if isinstance(r.get("tokens"), int) and not isinstance(r["tokens"], bool)) if meter else 0
+        self.context_used: int | None = None
+
+    def _meter(self) -> str:
+        """The meter line for a result: context and time used, as a share of what the seat has."""
+        m = self.meter
+        if not m:
+            return ""
+        used = self.context_used if self.context_used is not None else int(m.get("base_tokens") or 0) + self._sent
+        window = m.get("window")
+        ctx = (f"about {used:,} of your {window:,}-token context ({round(100 * used / window)}%)" if window
+               else f"about {used:,} tokens of context (your window is not known)")
+        clock = ""
+        if m.get("timeout") and m.get("started"):
+            spent = int(time.time() - float(m["started"]))
+            clock = f"; {spent:,} of {int(m['timeout']):,} s of this call ({round(100 * spent / int(m['timeout']))}%)"
+        return (f"\n\nMeter: {ctx} used so far{clock}. If a limit is reached, what {REPLY} holds is kept as a "
+                "partial answer.")
 
     def _budget(self, name: str) -> str:
         """The tool budget: with `max_calls` set, a call past it is refused unless it is `write`, so
@@ -290,100 +336,43 @@ class Library:
         size = target.stat().st_size
         return {"path": f"{WORK}/{name}", "bytes": size, "appended": bool(append)}
 
-    # ------------------------------------------------------------ kg ---
-    def _pin_workspace(self) -> None:
-        """Make the library its own kg workspace root. Without a workspace config in the root's .kg/,
-        kg walks up to the nearest .git (a library under a source repo's tasks/ finds that repo), lists
-        that repo's folders and labels the notes lane with the run's path. The first fails for a seat
-        sandboxed away from the repo and the second shows the seat the run folder; an empty kg.json
-        stops the walk at the library root."""
-        if self._pinned:
-            return
-        kg_dir = self.root / ".kg"
-        if kg_dir.is_symlink() or not kg_dir.is_dir():
-            raise ToolError("the graph query cannot start: the library has no .kg/ folder of its own, so the graph "
-                            "would look outside the library; use `read` and `outline` instead")
-        names = ("kg.json", "kg.local.json")
-        if any((kg_dir / n).is_symlink() for n in names):
-            raise ToolError("the graph query cannot start: the library's workspace config is a link; "
-                            "use `read` and `outline` instead")
-        if not any((kg_dir / n).exists() for n in names):
-            try:
-                # O_EXCL and O_NOFOLLOW: never written through a link planted under .kg/
-                fd = os.open(kg_dir / "kg.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    fh.write("{}\n")
-            except OSError as exc:
-                raise ToolError(f"the graph query cannot start: .kg/kg.json cannot be written "
-                                f"({exc.strerror}); without it the graph would look outside the library")
-        self._pinned = True
-
-    def _kg(self, *args: str) -> dict:
-        if not KG_CLI.is_file():
-            raise ToolError(f"the kg engine is missing at {KG_CLI}")
-        self._pin_workspace()
-        env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
-        try:
-            # procguard: exempt - a read-only kg query bounded by KG_TIMEOUT_S
-            proc = subprocess.run([sys.executable, str(KG_CLI), *args], capture_output=True, text=True,
-                                  timeout=KG_TIMEOUT_S, cwd=str(self.root), env=env)
-        except subprocess.TimeoutExpired:
-            raise ToolError(f"the graph query took over {KG_TIMEOUT_S} s")
-        try:
-            data = json.loads(proc.stdout) if proc.stdout.strip() else None
-        except json.JSONDecodeError:
-            data = None
-        if proc.returncode != 0 or not isinstance(data, dict):
-            detail = self._scrub(proc.stderr or proc.stdout, json_escaped=False).strip().splitlines()
-            raise ToolError(f"the graph query failed: {detail[-1][:300] if detail else 'no output'}")
-        return json.loads(self._scrub(json.dumps(data, ensure_ascii=False), json_escaped=True))
-
-    def _scrub(self, text: str, json_escaped: bool) -> str:
-        """The seat sees paths relative to its library, never where the library sits on disk: every
-        spelling of the root (as given, resolved, and without macOS's /private) becomes relative."""
-        for prefix in sorted({str(self.root), os.path.realpath(self.root), str(self.root).replace("/private/", "/", 1)},
-                             key=len, reverse=True):
-            esc = json.dumps(prefix, ensure_ascii=False)[1:-1] if json_escaped else prefix
-            text = text.replace(esc + "/", "").replace(esc, ".")
-        return text
-
-    def lanes(self) -> list[str]:
-        """The graph lanes whose folder is this root, and no other: a lane above the root is never searched."""
-        if self._lanes is None:
-            data = self._kg("graphs", "--json", ".")
-            self._lanes = [ln["lane"] for ln in data.get("lanes", [])
-                           if isinstance(ln, dict) and isinstance(ln.get("path"), str)
-                           and (self.root / ln["path"]).resolve() == self.root
-                           and not ln.get("excluded")]
-            if not self._lanes:
-                raise ToolError("the library has no graph; use list_files and read")
-        return self._lanes
-
+    # ------------------------------------------------------ search, outline ---
     def search(self, query: str, limit: int = 10) -> dict:
         if not isinstance(query, str) or not query.strip():
-            raise ToolError("`query` must be plain words")
+            raise ToolError("`query` must be a word, a phrase or a regular expression")
+        query = query.strip()
+        if len(query) > MAX_PATTERN_CHARS:
+            raise ToolError(f"`query` is over {MAX_PATTERN_CHARS} characters; search for something shorter")
         limit = max(1, min(30, int(limit or 10)))
-        args = ["search", "--limit", str(limit), "--json"]
-        for lane in self.lanes():
-            args += ["--lane", lane]
-        # `--` ends the options, so a query such as `-h` or `--tests` is searched for, never read as a flag
-        data = self._kg(*args, "--", ".", query.strip())
-        hits = [{k: h[k] for k in ("id", "location", "title", "snippet") if k in h}
-                for h in data.get("results", []) if isinstance(h, dict) and h.get("lane") in self.lanes()]
-        return self._capped({"query": query.strip(), "hits": hits}, "hits")
+        try:
+            pattern = re.compile(query, re.IGNORECASE)
+        except re.error:
+            pattern = re.compile(re.escape(query), re.IGNORECASE)   # not a valid regex: search it as typed
+        hits, skipped = [], []
+        for p in self.files():
+            rel = p.relative_to(self.root).as_posix()
+            try:
+                if p.stat().st_size > MAX_SCAN_BYTES:
+                    skipped.append(rel)
+                    continue
+                text = self._text(p)
+            except (ToolError, OSError):
+                skipped.append(rel)   # binary or unreadable: named, so a miss is never read as absence
+                continue
+            for n, line in enumerate(text.splitlines(), 1):
+                if pattern.search(line):
+                    hits.append({"path": rel, "line": n, "text": line.strip()[:200]})
+                    if len(hits) >= limit:
+                        res = {"query": query, "hits": hits, "more": True}
+                        return self._capped({**res, **({"not_searched": skipped[:50]} if skipped else {})}, "hits")
+        return self._capped({"query": query, "hits": hits, **({"not_searched": skipped[:50]} if skipped else {})}, "hits")
 
     def outline(self, path: str) -> dict:
         p, rel = self._readable(path)
-        data = self._kg("outline", "--json", "--", rel)
-        return self._capped({k: v for k, v in data.items() if k != "path"} | {"path": rel}, None)
-
-    def open(self, id: str) -> dict:
-        if not isinstance(id, str) or ":" not in id:
-            raise ToolError("`id` is a hit id from search or outline, such as code:src/app.py::main")
-        if id.split(":", 1)[0] not in self.lanes():
-            raise ToolError(f"{id!r} is not in this library's graph")
-        data = self._kg("read", "--json", "--", ".", id)
-        return self._capped(data, None)
+        if p.stat().st_size > MAX_SCAN_BYTES:
+            raise ToolError(f"{rel} is over {MAX_SCAN_BYTES} bytes; use `read` with `start`")
+        items = outline_items(self._text(p), is_markdown_name(rel))
+        return self._capped({"path": rel, "items": items}, "items")
 
     def _capped(self, data: dict, list_key: str | None) -> dict:
         """Trim a result to the cap: drop list items from the end, else cut the longest text field."""
@@ -393,7 +382,7 @@ class Library:
             items = data[list_key]
             while items and estimate_tokens(json.dumps(data)) > self.cap:
                 items.pop()
-            data["cut"] = "hits dropped from the end at the result cap; search with narrower words"
+            data["cut"] = "items dropped from the end at the result cap; narrow the query or use `read` with `start`"
             return data
         text = json.dumps(data, ensure_ascii=False)
         return {"cut": "the result passed the cap; use `read` with `start` to page through the lines instead",
@@ -425,13 +414,16 @@ class Library:
             ok, text = False, f"refused: bad arguments for {name}: {exc}"
         except OSError as exc:
             ok, text = False, f"failed: {exc.strerror or exc}"
-        self._log(name, args, ok, started)
+        tokens = len(text.encode()) // BYTES_PER_TOKEN
+        self._sent += tokens
+        text += self._meter()
+        self._log(name, args, ok, started, tokens)
         return text, not ok
 
-    def _log(self, name: str, args: dict, ok: bool, started: float) -> None:
+    def _log(self, name: str, args: dict, ok: bool, started: float, tokens: int = 0) -> None:
         shown = {k: (v if not isinstance(v, str) or len(v) <= 200 else f"<{len(v)} characters>") for k, v in args.items()}
         line = json.dumps({"t": round(started, 3), "tool": name, "args": shown, "ok": ok,
-                           "ms": int((time.time() - started) * 1000)})
+                           "ms": int((time.time() - started) * 1000), "tokens": tokens})
         try:
             fd = os.open(self.root / CALL_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as fh:
@@ -539,9 +531,34 @@ def main(argv: list[str] | None = None) -> int:
                    help="the seat's tool budget, counted from the call log (default: none)")
     c.add_argument("tool", help=f"one of: {', '.join(TOOL_NAMES)}")
     c.add_argument("args", nargs="?", default="{}", help="the tool's arguments as one JSON object, e.g. '{\"query\": \"total\"}'")
+    for p in (s, c):
+        p.add_argument("--meter", default=None, metavar="JSON",
+                       help="put a usage line under every result: {\"window\": tokens, \"started\": epoch seconds, "
+                            "\"timeout\": seconds, \"base_tokens\": the brief's estimate}")
     a = ap.parse_args(argv)
+    meter = None
+    if a.meter:
+        try:
+            meter = json.loads(a.meter)
+        except json.JSONDecodeError as exc:
+            print(f"library: --meter is not JSON ({exc.msg})", file=sys.stderr)
+            return 2
+        def bad_number(k: str) -> bool:
+            v = meter.get(k)
+            if v is None:
+                return False
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                return True
+            return k in ("window", "timeout") and v < 1     # both divide the meter's shares
+
+        bad = ([k for k in ("window", "started", "timeout", "base_tokens") if bad_number(k)]
+               if isinstance(meter, dict) else ["the whole value"])
+        if bad:
+            print(f"library: --meter must be one JSON object of numbers or null; not a number: {', '.join(bad)}",
+                  file=sys.stderr)
+            return 2
     try:
-        lib = Library(Path(a.root), a.result_tokens, a.max_calls)
+        lib = Library(Path(a.root), a.result_tokens, a.max_calls, meter)
     except ToolError as exc:
         print(f"library: {exc}", file=sys.stderr)
         return 2

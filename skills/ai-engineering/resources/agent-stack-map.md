@@ -41,16 +41,17 @@ For a local-first build, each layer and the section that covers it:
 | Models | Which open-weight model plays which role | N.1, N.2; G.2 (Inkling); J.4 (Nemotron 3) |
 | Decision models | Routing, gating and grading without generated text | N.3 |
 | Runtime and serving | How the local runners behave at depth, and the step up to a server | N.4, N.5; Adjacent infrastructure |
-| Harness and loop | The agent loop, context assembly and prefix-cache discipline | B.5, B.6; B.2 for harness mechanics |
+| Harness and loop | The agent loop, context assembly and prefix-cache discipline | B.5 to B.8; B.2 for harness mechanics |
+| Frameworks and orchestration | Building an agent or a multi-agent workflow on a library instead of operating a harness | A |
 | Protocols and coordination | How agents, tools and sessions talk to each other | B.1, B.3, B.4 |
 | Memory | What persists across sessions | C; M.6 |
-| Knowledge and retrieval | What the agent reads before it reasons | D; M |
+| Knowledge and retrieval | What the agent reads before it reasons, including graphs of a codebase | D; M; I.1, M.7 for code graphs |
 | Tools and skills | What the agent can call | F |
 | Ingestion | Getting web pages and documents in | E |
 | Speech and multimodal | Voice in, voice out, image and audio input | L, L.1, L.2 |
 | Model creation and fine-tuning | Adapting, distilling or merging a model and getting it into a local runner | G, G.0 |
 | Evaluation and self-improvement | Proving a change helped | I; H, H.1 |
-| Governance and safety | What the agent may do, and who approved it | K |
+| Governance and safety | What the agent may do, who approved it, and what attacks it | K; O |
 
 ---
 
@@ -158,7 +159,7 @@ Stars/status verified 2026-07-01 where dated; treat undated `verify` cells as un
 | Grok Build | Apache-2.0 | Coding-agent harness (vendor) | xAI's terminal coding agent: Rust full-screen TUI, headless mode for CI, editor integration over the Agent Client Protocol. | **Squashed periodic exports from an internal monorepo** (1 contributor, 12 commits) - a vendor drop, not a community codebase. Tuned for Grok. Signs in through a browser to xAI; no local-model path in its README. **Telemetry (source read at `2bdd1d6`, 2026-12-09):** product analytics resolve to off by default (`resolve_telemetry_mode` in `xai-grok-shell/src/agent/config.rs`), but xAI's remote settings can turn them on unless `DISABLE_TELEMETRY=1` or `[features] telemetry = false` pins them off. Sinks named in code: an events URL, Mixpanel, session-trace uploads to Google Cloud Storage (follow telemetry when unset) and Sentry; their hosts and keys are injected when xAI builds the binary, so the public source does not show where the official build sends. There is an `auto_update` setting. `bin/protoc` is a DotSlash stub that downloads a compiler when run. | [repo](https://github.com/xai-org/grok-build) |
 | herdr | Apache-2.0 | Multi-agent terminal multiplexer | One Rust binary showing every running agent's state (blocked/working/done); sessions survive detach and restart; socket API lets agents spawn their own panes. | Plugin marketplace - vet extensions separately. Sits beside the harnesses and runs them; it has no agent loop of its own. | [repo](https://github.com/herdrdev/herdr) |
 | Shepherd | MIT | Agent runtime substrate | Makes a run a reversible git-like trace: fork, replay, revert; syscall-level permissions (Seatbelt/Landlock); outputs held as reviewable proposals. | **Self-declared alpha, APIs changing.** macOS/Linux only. The fork-and-replay primitive is the transferable idea. Re-verified 2026-08-14: still early alpha; companion repo `shepherd-experiments` now carries the paper's meta-agent applications, microbenchmarks and a frozen substrate snapshot for reproducibility. | [repo](https://github.com/shepherd-agents/shepherd) |
-| Raven (EverMind) | Apache-2.0 | Self-improving harness | Harness over EverOS memory: durable user + agent memory, evolving skills, Agent Templates, scheduler, tracing. Backed by EverMind (Shanda Group). | **Pre-alpha by its own README**; not on PyPI (install is a Release wheel). Memory benchmark claims are first-party. Re-read 2026-12-09: the loop splits into four strategy modules (memory, planning, capability, action) that a "Curator" keeps rewriting, its own judgement code included; built around hosted models, with no local runner named in the README; installs by `curl \| bash` from the vendor's site, and one documented path has your agent follow install steps from a web page; `raven web` runs as a background daemon. Open issue #122: the host memory consolidator never runs. | [repo](https://github.com/EverMind-AI/Raven) |
+| Raven (EverMind) | Apache-2.0 | Self-improving harness | Harness over EverOS memory: durable user + agent memory, evolving skills, Agent Templates, scheduler, tracing. Backed by EverMind (Shanda Group). | **Pre-alpha by its own README**; not on PyPI (install is a Release wheel). Memory benchmark claims are first-party. Re-read 2026-12-09: the loop splits into four strategy modules (memory, planning, capability, action) that a "Curator" keeps rewriting, its own judgment code included; built around hosted models, with no local runner named in the README; installs by `curl \| bash` from the vendor's site, and one documented path has your agent follow install steps from a web page; `raven web` runs as a background daemon. Open issue #122: the host memory consolidator never runs. | [repo](https://github.com/EverMind-AI/Raven) |
 | OpenWorker | MIT | Desktop task agent | Andrew Ng's desktop "AI coworker": files + 25 app integrations, decomposes a task into steps, gates consequential actions behind approval. | Open beta, 4 contributors, published 2026-07-20. Read it as a **HITL-approval reference implementation**, not a dependency. Re-verified 2026-08-14: still beta, MIT, no material change. | [repo](https://github.com/andrewyng/openworker) |
 | nod | Apache-2.0 | Personal assistant harness (on Pi) | n8n's personal agent: web, Electron desktop, Telegram, WhatsApp and voice over one server. Pi's runtime runs the loop; nod adds a per-action trust check, a vault that fills logins outside the model's view, owner-only memory, and a shell and browser in containers (inside a Lima VM on desktop). Any OpenAI-compatible endpoint works, Ollama included. Released 2026-11-10 as a research preview. Source-read 2026-12-02; see B.7. | **Telemetry on by default** (PostHog EU) until `NOD_ANALYTICS_ENABLED=false` or the per-owner setting; desktop update checks have no off switch found. Sandbox egress is the open internet minus private ranges, and Chromium runs with `--no-sandbox` inside its container. The trust check runs on the user's own agent model by default. | [repo](https://github.com/n8n-io/nod) |
 | Agent Orchestrator | Apache-2.0 | **Meta-harness** (layer *above* harnesses) | Go daemon (`ao` CLI, SQLite, lifecycle/reaper, ~25 harness adapters) plus an Electron/React Kanban supervisor. One worker = one task = one agent process = one git worktree and branch, and the branch's owner owns its PR. Verification is CI and PR review; no LLM critic. Failure handling is declarative in `agent-orchestrator.yaml` (`event -> action`, `retries`, `escalateAfter` as count or duration). Architectural rule is **Observe -> Update -> Derive**: store observed facts, compute status at read time, never store a derived status. (checked 2026-09-02). | **No token or cost budget anywhere**, with automatic retry across premium agents. Handoff is unschema'd plain text injected into the agent's terminal. Two epoch counters mutated by different subsystems already cause session-resume bugs (#4122). Moved from `ComposioHQ`; npm `@aoagents/ao` frozen at 0.10.0 and legacy, so pre-rewrite tutorials describe a system that no longer exists. | [repo](https://github.com/OrchestratorInc/agent-orchestrator) |
@@ -674,7 +675,7 @@ The durable knowledge/context layer agents operate on.
 | Project | License | Role | What it does | Repo |
 |---|---|---|---|---|
 | affaan-m/ECC | MIT | Harness config OS | The largest skill/config distribution in this space: 67 agents, 281 skills, 94 commands, 34+ rule sets, hooks on 20+ event types, a memory/instincts layer and AgentShield, installable across ~12 harnesses. v2.1.0. Renamed from `everything-claude-code`; match on `affaan-m` because same-name copies are common. Mine it for patterns and install profile-scoped - a `full` install rewrites agents, hooks and rules, and 281 skills is a trigger-collision surface. | [repo](https://github.com/affaan-m/ECC) |
-| affaan-m/agentshield | MIT | Agent-config security scanner | Audits agent/skill definitions, MCP configs and tool permissions against a stated 102 rules; CLI, GitHub Action, plugin, GitHub App. The off-the-shelf analogue to a hand-written agent-tooling security checklist; rules are first-party and unaudited, so diff rather than adopt. | [repo](https://github.com/affaan-m/agentshield) |
+| affaan-m/agentshield | MIT | Agent-config security scanner | Audits agent/skill definitions, MCP configs and tool permissions against a stated 102 rules; CLI, GitHub Action, plugin, GitHub App. The off-the-shelf analog to a hand-written agent-tooling security checklist; rules are first-party and unaudited, so diff rather than adopt. | [repo](https://github.com/affaan-m/agentshield) |
 | addyosmani/agent-skills | verify | Skill pack | Reusable agent skills. | [repo](https://github.com/addyosmani/agent-skills) |
 | NVIDIA/skills | verify | Skill pack | NVIDIA agent skills. | [repo](https://github.com/NVIDIA/skills) |
 | anthropics/skills | Apache-2.0 (most skills) | Skill pack | Anthropic's own public Agent Skills repo; includes the document skills (docx/pdf/pptx/xlsx) that back Claude's document handling. | [repo](https://github.com/anthropics/skills) |
@@ -686,7 +687,7 @@ The durable knowledge/context layer agents operate on.
 | cobusgreyling/loop-engineering | MIT | Loop design patterns + CLI | Patterns, starters and tools (`loop`, `loop-audit`, `loop-init`, `loop-cost`) for designing the loop an agent runs in - scheduled triage, CI sweeps, cost accounting - rather than the prompt. Half tooling, half essays; the essays are the reason to read it. | [repo](https://github.com/cobusgreyling/loop-engineering) |
 | cloudflare/security-audit-skill | MIT | Security audit skill | A six-phase audit workflow for coding agents: reconnaissance, coverage-led hunting by isolated sub-agents, disproof by a fresh verifier, schema-validated `findings.json`, independent record verification, then reports derived from the records. Guidance-only by default; the full workflow runs on an explicit audit request. Transferable patterns: a **coverage ledger** of deterministic units (surface x boundary x subsystem x attack class) that is the only accepted coverage claim; three verdicts, where `needs_validation` names one unresolved fact and has no severity; a budget counted in agent invocations, with critic and verifier reserves set aside before any hunter runs; prior runs that feed the next run and never suppress its coverage; two zero-dependency Node validators that bound their own input. Target code runs only in an OS-enforced sandbox with no network; without one the lead stays `needs_validation`. Read in source 2026-11-10. | [repo](https://github.com/cloudflare/security-audit-skill) |
 | google/elephant-goldfish-model | Apache-2.0 | Design-review plugin | Spec-driven design plugin (7 skills, 9 reviewer personas) for Claude Code, Codex, Cursor, Copilot, Antigravity and OpenCode, built on Dave Rensin's essay. The **Elephant** is the long-context session that drafts the design document with the engineer; **Goldfish** are fresh subagents that see only the document and the source files it references. Review runs five stages: a zoom-out for YAGNI and reuse, a naive-reader comprehension test, a design critic, a second zoom-out that prunes what the earlier fixes added, and an implementation-readiness check of named paths and signatures against live code. The author session answers each finding with `PROPOSE FIX`, `CONTEST`, `ESCALATE` or `DECLINE`, and a review stops if the host cannot create isolated subagents. A drift report compares checked-in designs with current code. Not an officially supported Google product. Read in source 2026-11-10. | [repo](https://github.com/google/elephant-goldfish-model) |
-| awslabs/aidlc-workflows | MIT-0 | Lifecycle workflow engine | AWS's AI-Driven Development Life Cycle as one harness-neutral core packaged for Claude Code, Kiro, Codex CLI, Cursor, opencode and GitHub Copilot (stable 2.11.3, daily previews; checked 2026-11-10). A deterministic TypeScript engine owns routing and the record: it decides the next stage, and the orchestrating agent (the "conductor") asks it for the next step and reports back, never choosing the route. Hooks enforce plan approval and state transitions, write an audit log and run "sensors" (the team's own linters and checks), which are advisory unless bound to a gate. State, audit trail, rules and team knowledge live in the project's `aidlc/` folder, and a human correction can become a standing rule. Stated tenets, in priority order: the human drives the engine, tools for determinism, LLM for knowledge, human for judgement. Large surface: 5 phases, 33 stages, 14 agents, 11 workflow scopes. Installs a native binary through a piped shell script; its run-time network behavior was not audited. | [repo](https://github.com/awslabs/aidlc-workflows) |
+| awslabs/aidlc-workflows | MIT-0 | Lifecycle workflow engine | AWS's AI-Driven Development Life Cycle as one harness-neutral core packaged for Claude Code, Kiro, Codex CLI, Cursor, opencode and GitHub Copilot (stable 2.11.3, daily previews; checked 2026-11-10). A deterministic TypeScript engine owns routing and the record: it decides the next stage, and the orchestrating agent (the "conductor") asks it for the next step and reports back, never choosing the route. Hooks enforce plan approval and state transitions, write an audit log and run "sensors" (the team's own linters and checks), which are advisory unless bound to a gate. State, audit trail, rules and team knowledge live in the project's `aidlc/` folder, and a human correction can become a standing rule. Stated tenets, in priority order: the human drives the engine, tools for determinism, LLM for knowledge, human for judgment. Large surface: 5 phases, 33 stages, 14 agents, 11 workflow scopes. Installs a native binary through a piped shell script; its run-time network behavior was not audited. | [repo](https://github.com/awslabs/aidlc-workflows) |
 
 **The Agent Skills standard (checked 2026-11-21).**
 The [specification](https://agentskills.io/specification) is unchanged in substance since 2026-07: `name`, `description` (1,024 characters), and optional `license`, `compatibility`, `metadata` and experimental `allowed-tools`, with a no-consecutive-hyphens rule on `name`.
@@ -952,18 +953,18 @@ Read/Grep, not instead of it - caveat 3 is why.
 
 NVIDIA ships an agent stack at every layer, but it is four products with one prefix
 rather than one product. The single most useful thing to hold onto is **where the
-free OSS ends and the licence begins**, because the boundary does not fall where
+free OSS ends and the license begins**, because the boundary does not fall where
 the "open source" framing suggests.
 
 | Layer | What it is | License reality |
 |---|---|---|
-| [NeMo Agent Toolkit](https://github.com/NVIDIA/NeMo-Agent-Toolkit) | Interop + eval + profiling around *your* framework | Apache-2.0, plain `pip install nvidia-nat`. No GPU, no NVIDIA account, no licence. |
+| [NeMo Agent Toolkit](https://github.com/NVIDIA/NeMo-Agent-Toolkit) | Interop + eval + profiling around *your* framework | Apache-2.0, plain `pip install nvidia-nat`. No GPU, no NVIDIA account, no license. |
 | [NeMo Guardrails](https://github.com/NVIDIA-NeMo/Guardrails) | Programmable I/O rails for LLM apps | Apache-2.0, v0.23.0. Usable standalone; the only platform piece that is genuinely independent. |
 | [NeMo Framework](https://docs.nvidia.com/nemo-framework/user-guide/latest/overview.html) | Self-managed training / post-training / RL | Source Apache-2.0; the **container** ships under the NVIDIA AI Product Agreement. |
 | [NeMo Platform (microservices)](https://docs.nvidia.com/nemo/microservices/latest/) | Customizer, Evaluator, Auditor, Data Designer, Safe Synthesizer, Entity/Data Store, Deployment Mgmt, NIM Proxy, Studio | NGC containers under NVIDIA's SLA. **Production requires NVIDIA AI Enterprise.** |
 | [NIM](https://developer.nvidia.com/nim) | A model + inference engine in a container, exposed as an OpenAI-compatible endpoint | Free to self-host for dev/test/research/eval under free Developer Program membership. **Production requires NVAIE.** |
 | [Blueprints](https://github.com/NVIDIA-AI-Blueprints) | Reference apps: source + Helm chart + sample | Blueprint *source* is Apache-2.0; the NIM containers they pull are not. |
-| [Nemotron 3](https://www.nvidia.com/en-us/ai-data-science/foundation-models/nemotron/) | Open-weight model family, Nano / Super / Ultra | Permissive but **not uniform** - see the licence split below. |
+| [Nemotron 3](https://www.nvidia.com/en-us/ai-data-science/foundation-models/nemotron/) | Open-weight model family, Nano / Super / Ultra | Permissive but **not uniform** - see the license split below. |
 
 ### J.1 - NeMo Agent Toolkit: what it actually is
 
@@ -1028,7 +1029,7 @@ NIM. They version independently.
 | Super | 120B / 12B active (2026-03-11) | Server-class only: vLLM / SGLang / TensorRT-LLM. |
 | Ultra | 550B / 55B active (2026-06-04) | Multi-GPU; the 1M-token NVFP4 context needs Blackwell. |
 
-**The licence is not uniform across the family.** Nano and Super are published
+**The license is not uniform across the family.** Nano and Super are published
 under the NVIDIA Open Model License; the Ultra announcement states **OpenMDW-1.1**
 (Linux Foundation) instead. Both claims come from NVIDIA's own posts and were not
 reconciled - check the specific model card before depending on either (verify).
@@ -1045,7 +1046,7 @@ still does not fit a 64 GB machine.
 went GA 2026-06-25 and open-sourced all its microservices; 3.1.0 is in early access.
 The pipeline is three layers: real-time vision (DeepStream + RT-DETR/Sparse4D
 detection, Cosmos-Embed1 embeddings, a VLM - Cosmos Reason or Qwen3-VL) → a message
-broker (Kafka / Redis Streams / MQTT) → behaviour analytics and VLM-verified alerts →
+broker (Kafka / Redis Streams / MQTT) → behavior analytics and VLM-verified alerts →
 an agent layer exposed over MCP. Audio is not a separate ASR stage in v3; it arrives
 via the Nemotron 3 Nano Omni model handling video and audio together.
 
@@ -1057,7 +1058,7 @@ knowledge graph is what answers cross-clip and cross-stream questions, and the
 "Advanced Retrieval" plan-and-execute mode only runs on a graph backend. That is a
 concrete, working answer to what a graph buys you over a video corpus that pure
 vector RAG cannot deliver. (Caveat: the CA-RAG database defaults were read from the
-current docs but the 3.x top-level architecture page emphasises Elasticsearch, so
+current docs but the 3.x top-level architecture page emphasizes Elasticsearch, so
 the Milvus/Neo4j defaults may describe the 2.x path carried forward - verify.)
 
 ### J.6 - What NVIDIA AI Enterprise actually buys
@@ -1107,7 +1108,7 @@ is the part not visible from NVIDIA's docs alone. The
 [`langchain-ai/langchain-nvidia`](https://github.com/langchain-ai/langchain-nvidia)
 monorepo, developed with NVIDIA, ships `langchain-nvidia-ai-endpoints` (`ChatNVIDIA`,
 `NVIDIAEmbeddings`, `NVIDIARerank`), `langchain-nvidia-trt`,
-`langchain-nvidia-langgraph` (NVIDIA-optimised execution applied at LangGraph compile
+`langchain-nvidia-langgraph` (NVIDIA-optimized execution applied at LangGraph compile
 time - parallel independent nodes, speculative execution of both conditional
 branches, no change to node logic) and `langchain-nvidia-openshell`, which wires
 NVIDIA OpenShell sandboxes to Deep Agents specifically. LangChain joined the Nemotron
@@ -1184,7 +1185,7 @@ Apache-2.0, both work against non-NVIDIA providers, and the profiler has no real
 OSS equivalent. Treat the blueprints as readable reference architectures and
 starting points, which is what NVIDIA intends (AI-Q composes with the RAG blueprint;
 the biomedical agent is a documented fork of AI-Q). Go into NeMo Platform, NIM
-self-hosting and the Data Flywheel with the NVAIE production licence priced in from
+self-hosting and the Data Flywheel with the NVAIE production license priced in from
 the start, not discovered at deployment.
 
 ---
@@ -1852,7 +1853,7 @@ routing and gating in N.3, runner settings in N.4, and the loop and cache in B.5
 - **Frontend:** CopilotKit
 - **Codebase knowledge graph:** graphify · codegraph · codebase-memory-mcp (see Section I.1 for how to rank them)
 - **Agent evals / red-team:** Giskard v3 · deepeval · Opik · NeMo Agent Toolkit (profiling + eval over an existing framework) · NeMo Guardrails (I/O rails)
-- **NVIDIA stack:** NeMo Agent Toolkit · NeMo Guardrails · Nemotron 3 Nano (local) · Data Flywheel + VSS as reference architectures (see Section J for the licence boundary)
+- **NVIDIA stack:** NeMo Agent Toolkit · NeMo Guardrails · Nemotron 3 Nano (local) · Data Flywheel + VSS as reference architectures (see Section J for the license boundary)
 
 ---
 
@@ -1873,9 +1874,9 @@ routing and gating in N.3, runner settings in N.4, and the loop and cache in B.5
 - **GitVizz** - **no license file** (all rights reserved by default) and untouched since 2026-02-12. Do not vendor (verified 2026-07-27).
 - **Codebase knowledge-graph tools generally** - the category's star counts are inflated and every performance number is first-party; see Section I.1's shared caveats before citing any of them. No security advisories were open against graphify, codegraph, codebase-memory-mcp, code-review-graph, herdr or aiden as of 2026-07-27, and all ship auditable source.
 - **Vendor monorepo drops** (Grok Build) - published as squashed periodic exports, so issues and PRs land against a snapshot rather than live history. Fine to use, wrong to treat as a community project you can upstream to.
-- **NVIDIA NeMo Platform / NIM self-hosting** - free for development, testing, research and evaluation; **production requires an NVIDIA AI Enterprise licence**, where NVIDIA defines production as anything else, including serving real end users. Budget it before the pilot, not after (verified 2026-07-28).
+- **NVIDIA NeMo Platform / NIM self-hosting** - free for development, testing, research and evaluation; **production requires an NVIDIA AI Enterprise license**, where NVIDIA defines production as anything else, including serving real end users. Budget it before the pilot, not after (verified 2026-07-28).
 - **NVIDIA Blueprints** - the repo source is Apache-2.0, but the NIM containers a blueprint pulls carry NVIDIA's own terms. "Apache-2.0 blueprint" does not mean an Apache-2.0 deployment (verified 2026-07-28).
-- **Nemotron 3** - the family licence is **not uniform**: Nano and Super under the NVIDIA Open Model License, Ultra announced under OpenMDW-1.1. Check the individual model card (verified 2026-07-28).
+- **Nemotron 3** - the family license is **not uniform**: Nano and Super under the NVIDIA Open Model License, Ultra announced under OpenMDW-1.1. Check the individual model card (verified 2026-07-28).
 - **NeMo Agent Toolkit** - renamed twice (`agentiq`→`aiqtoolkit`→`nvidia-nat`) with all compatibility shims deleted, and breaking changes ship in minor releases. Pin the version; treat any pre-2026 tutorial as stale (verified 2026-07-28).
 - **NeMo-Aligner** - unmaintained since 2025-05-15; superseded by NeMo RL. Do not start new work on it (verified 2026-07-28).
 - **Higgs Audio weights** - repo code is Apache-2.0 but v2 weights are under a Llama-3-derived community license and v3 weights are research and non-commercial with a creator grant. Read the HF LICENSE file, not the repo badge (verified 2026-09-18).
@@ -1884,7 +1885,7 @@ routing and gating in N.3, runner settings in N.4, and the loop and cache in B.5
 - **MinerU** - Apache-2.0 plus MAU and revenue terms; the model card still says agpl-3.0 (verified 2026-09-18).
 - **mlx-embeddings** - GPLv3 per PyPI (verified 2026-09-18).
 - **SurfSense** - custom license with a proprietary subtree (verified 2026-09-18).
-- **Security record.** `advisories.md` lists every published GitHub security advisory and every vetted incident per catalogued tool, generated by `ledger.py`. `ledger.py advisories --pattern` names tools with any supply-chain or malicious-release incident, or three or more critical/high advisories, in 24 months. That rule surfaces candidates, and a high count can also mean open disclosure. Each "avoid" verdict is therefore written in these cautions with its date and evidence, and the tool gains the catalog's `avoid` tag.
+- **Security record.** `advisories.md` lists every published GitHub security advisory and every vetted incident per cataloged tool, generated by `ledger.py`. `ledger.py advisories --pattern` names tools with any supply-chain or malicious-release incident, or three or more critical/high advisories, in 24 months. That rule surfaces candidates, and a high count can also mean open disclosure. Each "avoid" verdict is therefore written in these cautions with its date and evidence, and the tool gains the catalog's `avoid` tag.
 - **LiteLLM** - malicious `litellm` 1.82.7 and 1.82.8 were published to PyPI on 2026-03-24 and quarantined after about 40 minutes (maintainer postmortem); CVE-2026-42208 joined CISA's Known Exploited Vulnerabilities list on 2026-05-08. Pin versions and verify hashes (checked 2026-10-29).
 - **Langflow** - CVE-2026-33017 joined CISA's Known Exploited Vulnerabilities list on 2026-03-25, and the project published 30 critical or high advisories in the 24 months to 2026-10 (checked 2026-10-29).
 - **Graph and memory store licenses** - Memgraph and SurrealDB are BSL 1.1, Neo4j Community is GPL-3.0 with clustering Enterprise-only, Basic Memory is AGPL-3.0, Arize Phoenix is Elastic License 2.0, and Langfuse is MIT except its `ee/` folders (license files read 2026-10-29).
@@ -1910,7 +1911,7 @@ routing and gating in N.3, runner settings in N.4, and the loop and cache in B.5
     - eight critical or high advisories, including SSRF and a sandbox escape, fixed in 0.4.1.
 - **Caution (verdict 2026-10-29, no tag).** Each published a dense run of critical or high advisories in 24 months without a supply-chain incident: **ArcadeDB** (30), **SurrealDB** (19), **FastGPT** (13), **Omnigent** (13 between 2026-06 and 2026-10, concentrated in its sandbox, policy and authentication layers - the features it is adopted for), **LightRAG** (12), **Paperclip** (9) and **RAGFlow** (8). Pin versions, keep their servers off untrusted networks, and re-read `advisories.md` before upgrading.
 - **Open-weight model licenses (2026-11-27)** - "open weights" covers several different grants. Liquid AI's LFM3, LFM3-Omni, d1 and d1-omni use the LFM Open License v1.0, free for commercial use only under $10M annual revenue. Nemotron 3.5 is OpenMDW 1.1 per NVIDIA's catalog, while the Ollama `nemotron-3.5-lightning:30b` tag carries the NVIDIA Open Model Agreement as its license text (read from the pulled tag, 2026-11-27); the two were not reconciled. Tencent Hy4 uses its own Tencent Hy License, with a separate license above a revenue or user threshold per secondary reports. Kimi K3.1 Pro is a modified MIT with a revenue clause for hosted services. Phonon's 40M tags are CC BY-NC 4.0, and only its English 31M model is Apache 2.0. tev1 states no model license. Inkling adds an acceptable use policy to Apache 2.0. Read the card for the exact tag before shipping anything built on one.
-- **No license** - 33 catalogued repos publish no license, so they are all rights reserved however popular; `link-ledger.md` marks each as `NO-LICENSE`. Their code can be read but not copied.
+- **No license** - 33 cataloged repos publish no license, so they are all rights reserved however popular; `link-ledger.md` marks each as `NO-LICENSE`. Their code can be read but not copied.
 
 ---
 

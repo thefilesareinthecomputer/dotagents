@@ -1,6 +1,6 @@
 ---
 name: agent-review
-description: One outside model reviews a fixed set of files read-only and hands its text back - `/agent-review <harness> [model] [effort]` with harness claude (Fable), codex (GPT-6 Astra), cursor (Grok 4.7), antigravity (Gemini 4 Carbon), copilot (Kimi K3) or ollama (a `:cloud` tag such as deepseek-v4.1-flash or glm-5.3-flash, files inlined). Claude shapes the ask with the user, proposes the file list, waits for approval, then runs one headless call with the cleaned files inlined and no tools (or, with --library, a private library of them and six read tools), and summarizes the review. Use when the user wants a second opinion, a review, a critique or a take on specific files from one named harness or model - "ask codex to review", "get grok's take", "have deepseek look at the spec". The panel with blind ranking is agent-conference; an edit task for one harness is its *-task skill.
+description: One outside model reviews a fixed set of files read-only and hands its text back - `/agent-review <harness> [model] [effort]` with harness claude (Fable), codex (GPT-6 Astra), cursor (Grok 4.7), antigravity (Gemini 4 Carbon), copilot (Kimi K3) or ollama (a `:cloud` tag such as deepseek-v4.1-flash or glm-5.3-flash, files inlined). Claude shapes the ask with the user, proposes the file list, waits for approval, then runs one headless call with the cleaned files inlined and no tools (or, with --library, a private library of them and five tools to use on it), and summarizes the review. Use when the user wants a second opinion, a review, a critique or a take on specific files from one named harness or model - "ask codex to review", "get grok's take", "have deepseek look at the spec". The panel with blind ranking is agent-conference; an edit task for one harness is its *-task skill.
 disable-model-invocation: true
 ---
 
@@ -22,8 +22,8 @@ Where `docs/`, `tasks/` and `kb/` each fit is in the `repo` skill's `references/
 1. **Shape the ask.** Turn what the user says into a brief: the question or review
    target in one or two sentences, what a complete answer covers, what is out of
    scope. Write it to a scratch file. For a code review, fill in
-   `references/code-review-brief.md`, which sets five fixed questions (fit to purpose, correctness, security
-   and safety, simplification, tests) and a severity per finding, so every
+   `references/code-review-brief.md`, which sets six fixed questions (fit to purpose, correctness, security
+   and safety, simplification, standards, tests), a severity per finding and example code for each fix, so every
    harness answers the same form and two reviews compare line by line.
 2. **Propose the file list.** Name every file the review needs and nothing more,
    with one line on why each is in. **Wait for the user's approval before running.**
@@ -280,8 +280,9 @@ files. It works in a folder of its own, through `scripts/library.py` and nothing
 
 - **The folder.** It holds the staged files at the paths the brief cites, the
   brief at `_conference/brief.md`, the pointer manifest (`manifest.md`: each file
-  with its lines and size), `index.md` (each file's sections and symbols with
-  their lines), a graph over all of it, and an empty `_conference/work/`. A brief
+  with its lines and size), `index.md` (each file's headings and symbols with
+  their lines), and an empty `_conference/work/`. No graph is built or queried;
+  kg can be run over the folder separately if wanted. A brief
   that names a `_conference/` file the folder does not hold is refused before
   the call, naming the file. For a single review the folder is `<run>/library/`, and
   the run folder, the state folders, the files' source folder and the reviews
@@ -304,12 +305,13 @@ files. It works in a folder of its own, through `scripts/library.py` and nothing
   kept under the state folder in `library-probes/`. Records that agent-conference
   wrote under its own state folder before the probe moved here still count.
 
-- **Tools.** `list_files`, `search`, `outline` and `open` (kg queries over the
-  folder's own graph only; a lane above the folder is never searched), `read`
+- **Tools.** `list_files`, `search` (a literal or regular expression over the
+  folder's text files; hits are path, line and text), `outline` (markdown headings and
+  def/class/function lines, by one regex), `read`
   (numbered lines in pages, `next_start` when the file goes on) and `write`
   (bare lowercase `.md` names into `_conference/work/` only, 256 KB a call,
   1 MB in all). Each tool refuses an absolute path, `..`, a link, an unknown
-  argument and the reserved names `.kg`, `.kgignore`, `.calls.jsonl` and `.tmp`,
+  argument and the reserved names `.calls.jsonl` and `.tmp`,
   and says why. Other dot-named staged files, such as `.github/`, are readable.
   - Each result is capped at 4% of the seat's window (500 to 6,000 tokens).
   - No result shows where the folder sits on disk.
@@ -333,7 +335,7 @@ files. It works in a folder of its own, through `scripts/library.py` and nothing
     starts, the profile is checked: the library must list, and the home folder,
     `/private/tmp`, the session's temp folder and every denied folder must not.
     - Writes are allowed only to the CLI's state (its loader names denied), the
-      empty start folder, and the library's `work/`, `.tmp/`, `.kg/` and call log,
+      empty start folder, and the library's `work/`, `.tmp/` and call log,
       never the staged files.
     - Reads are denied across the home folder, `/Users`, `/private/tmp`,
       `/private/var/folders` (every session's temp and cache), `/Volumes`,
@@ -342,7 +344,7 @@ files. It works in a folder of its own, through `scripts/library.py` and nothing
       `~/Library/Keychains`, where their logins are kept. An allowed folder that is the home folder, or holds a denied
       folder, refuses the call.
     - `TMPDIR` is the folder's own `.tmp/`.
-  - `ollama`: a tool loop in this script. Each `/api/chat` turn carries the six
+  - `ollama`: a tool loop in this script. Each `/api/chat` turn carries the five
     tools, each tool call runs in-process through `library.Library.call`, and the
     result goes back as a `tool` message. The loop stops on a turn without a tool
     call, once `reply.md` ends with the `INPUT-END` line, at 75 turns or at the
@@ -371,7 +373,7 @@ files. It works in a folder of its own, through `scripts/library.py` and nothing
       completed that is not in that log fails the seat, and its reply is not used.
     - agy ends a turn at a refused call. The session stays open, so the seat is
       told that the call was refused and to carry on with the library tools.
-      Past 5 refusals, or 75 tool requests, the turn is cancelled and the call
+      Past 5 refusals, or 75 tool requests, the turn is canceled and the call
       fails with the reason.
     - agy writes the server's tool descriptions in a folder named for the server
       (1.5.26: `antigravity-cli/mcp/<server>/` under its state folder), and the

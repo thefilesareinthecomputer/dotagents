@@ -239,6 +239,25 @@ class TestAgyModelChoice(unittest.TestCase):
         with self.assertRaisesRegex(ar.ReviewError, "cannot turn thinking off"):
             ar.think_setting("off", glm, "glm")
 
+    def test_an_unlisted_think_level_is_reported_once(self):
+        import contextlib, io
+        from unittest import mock
+        glm = {"thinking": {"values": ["low", "high", "max"], "default": "max"}}
+        with mock.patch.object(ar, "_THINK_NOTED", set()):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(ar.think_setting("high", glm, "glm"), "high")        # listed: no note
+                self.assertEqual(ar.think_setting("medium", glm, "glm"), "low")
+                self.assertEqual(ar.think_setting("medium", glm, "glm"), "low")       # same pair: no second note
+                self.assertIs(ar.think_setting("high", {}, "mistral"), True)
+                # off sent as false is the exact mapping, not a substitution: no note
+                self.assertIs(ar.think_setting("off", {"thinking": {"values": [False, "low"]}}, "ds"), False)
+                self.assertIs(ar.think_setting("off", {}, "mistral"), False)
+        self.assertEqual(err.getvalue().splitlines(), [
+            "agent-review: glm does not list think level 'medium'; sent 'low' (listed: low, high, max)",
+            "agent-review: mistral does not list think level 'high'; sent thinking on "
+            "(listed: none, thinking is on or off only)"])
+
     def test_ollama_host_must_be_loopback_http(self):
         from unittest import mock
         with mock.patch.dict(os.environ, {"OLLAMA_HOST": "127.0.0.1:12345"}):
@@ -483,6 +502,9 @@ class TestOllamaStreamTiming(unittest.TestCase):
                     self.end_headers()
                     self.wfile.write(chunk("first "))
                     self.wfile.flush()
+                    if mode == "unread":    # a field the reader does not take, as a new model might send
+                        self.wfile.write((json.dumps({"message": {"reasoning": "hidden"}, "done": False})
+                                          + "\n").encode())
                     if mode == "stall":
                         time.sleep(cls.IDLE * 3)    # silent mid-answer, past the idle limit
                     self.wfile.write(chunk("last", done=True))
@@ -536,6 +558,12 @@ class TestOllamaStreamTiming(unittest.TestCase):
         self.assertEqual(ar.turn_wait({}, 600), 600)                     # a lone call waits one timeout
         self.assertEqual(ar.turn_wait({"turn_calls": 3}, 600), 1800)     # the third topic waits for two
         self.assertEqual(ar.turn_wait({"turn_calls": 0}, 600), 600)
+
+    def test_a_message_field_the_reader_does_not_take_is_recorded(self):
+        got = self.chat("unread", budget=5)
+        self.assertEqual(got["message"]["content"], "first last")
+        self.assertEqual(got["unread_fields"], ["reasoning"])
+        self.assertEqual(self.chat("normal", budget=5)["unread_fields"], [])
 
     def test_a_first_byte_later_than_the_idle_limit_still_succeeds(self):
         got = self.chat("slow_start", budget=5)
@@ -645,13 +673,14 @@ class TestPageFetchAndParse(unittest.TestCase):
 
     def test_a_hostile_page_parses_in_well_under_a_second(self):
         def parse_s(page: str) -> float:
-            start = time.monotonic()
+            # this process's CPU time, not wall time: other work on the machine does not count
+            start = time.process_time()
             ar._page_cells(page)
             ar.parse_claude_windows(page)
-            return time.monotonic() - start
+            return time.process_time() - start
 
         for page in ("<script " * 40000, "<!--" * 100000, "<a " * 100000 + ">", "<a x='>" * 100000, "&#" * 200000):
-            # the best of three, and only when the first is slow, so a busy machine cannot fail it
+            # the best of three, and only when the first is slow
             took = parse_s(page)
             if took >= 1.0:
                 took = min(took, parse_s(page), parse_s(page))
@@ -1868,7 +1897,7 @@ class TestAgyAcpDialogue(unittest.TestCase):
         self.assertEqual((out["text"], out["error"]), ("Written.", None))
         prompts = [m["params"]["prompt"][0]["text"] for m in self.sent(agent, "session/prompt")]
         note = ("A tool call you made was refused: {}. That refusal is final, and the same call would be refused again. "
-                "Your only tools here are the library's (list_files, search, outline, open, read and write, on the "
+                "Your only tools here are the library's (list_files, search, outline, read and write, on the "
                 "`library-ab12cd34` MCP server). Carry on with the task from where you stopped, count the refused step as "
                 "refused, and finish by writing your complete answer to _conference/work/reply.md with the library's "
                 "write tool.")
@@ -1903,7 +1932,7 @@ class TestAgyAcpDialogue(unittest.TestCase):
                 self.assertEqual(str(out), want)
                 self.assertEqual(self.sent(agent, "session/prompt"), [])
 
-    def test_a_model_that_keeps_asking_past_a_cap_is_cancelled_with_the_reason(self):
+    def test_a_model_that_keeps_asking_past_a_cap_is_canceled_with_the_reason(self):
         from unittest import mock
         outcomes = []
 
@@ -1934,9 +1963,9 @@ class TestAgyAcpDialogue(unittest.TestCase):
             agent, out = self.dialogue(asks([own], ends=False))
         self.assertLess(time.monotonic() - started, 5)
         self.assertEqual(out["error"], "the model asked for tools outside its library more than 0 times (read_file); "
-                                       "agy did not end the cancelled turn in 0.2 s")
+                                       "agy did not end the canceled turn in 0.2 s")
 
-    def test_a_request_without_a_one_time_option_is_cancelled_never_answered_with_a_standing_one(self):
+    def test_a_request_without_a_one_time_option_is_canceled_never_answered_with_a_standing_one(self):
         always = ({"optionId": "always", "name": "Always allow", "kind": "allow_always"},
                   {"optionId": "never", "name": "Never", "kind": "reject_always"})
         no_allow = (f"agy offered no allow_once option for call_mcp_tool({self.NAME}/read), so the library call could "
@@ -2894,7 +2923,7 @@ class TestOllama(Base):
 class TestLibraryReview(Base):
     """`run --library` and `probe`: one reviewer works in a private library through the real tools,
     gated by a probe record. The fake harness uses the real search, read and write, and the library
-    gets its real graphs, so one end-to-end case covers the whole route."""
+    holds the real index, so one end-to-end case covers the whole route."""
 
     def probe(self, harness="codex", extra=()):
         return run_cli([*RUN, "probe", "--harness", harness, *extra], env=self.env, text=True, capture_output=True)

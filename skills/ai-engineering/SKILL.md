@@ -1,6 +1,7 @@
 ---
 name: ai-engineering
-description: Authoritative source of truth on AI tooling - read, write, and build modes in one skill, with house doctrine for agent memory systems and agent harness engineering. MUST be used for ANY question about AI/agent tooling or LLM system design, however phrased - designing agent memory or a harness, choosing or comparing frameworks, harnesses, memory, RAG, ingestion, serving or eval components, what a license obliges, whether a project is maintained, or reviewing a proposed AI architecture - answered from the bundled dated corpus, never training memory. MUST be used for ANY request to build or scaffold an agent/AI/RAG system or add an AI feature to existing software, or picking a committed system's stack. Fires when using a catalogued tool teaches something ("note that X broke") and for corpus upkeep (fold in new tools, verify staleness). MCP servers go to build-mcp-server; web research to deep-research.
+disable-model-invocation: true
+description: Authoritative source of truth on AI tooling - read, write, and build modes in one skill, with house doctrine for agent memory systems and agent harness engineering. MUST be used for ANY question about AI/agent tooling or LLM system design, however phrased - designing agent memory or a harness, choosing or comparing frameworks, harnesses, memory, RAG, ingestion, serving or eval components, what a license obliges, whether a project is maintained, or reviewing a proposed AI architecture - answered from the bundled dated corpus, never training memory. MUST be used for ANY request to build or scaffold an agent/AI/RAG system or add an AI feature to existing software, or picking a committed system's stack. Fires when using a cataloged tool teaches something ("note that X broke") and for corpus upkeep (fold in new tools, verify staleness). MCP servers go to build-mcp-server; web research to deep-research.
 ---
 
 # AI Engineering
@@ -17,13 +18,14 @@ when their job fires:
   existing repo, or committing a stack for a specific system -> read and follow
   **`references/project-scaffold.md`**.
 - **Write mode** - folding in new tools, verifying what changed, recording
-  first-hand experience with a catalogued tool -> read and follow
+  first-hand experience with a cataloged tool -> read and follow
   **`references/corpus-update.md`**. It owns every data file under `resources/`.
 - **Cross-pollinate mode** - the user is in a repo doing AI work and wants it and
   this corpus to learn from each other: what the repo uses and learned goes into
   the corpus, and what the corpus knows that applies comes back as a report ->
   read and follow **`references/cross-pollinate.md`**. `ledger.py repo-scan <repo>`
-  does the matching.
+  does the matching. `ledger.py repos --section <name> [--json]` lists the GitHub repos
+  one section holds, for a tool that picks repos by section.
 
 **Read the bundled resources instead of answering from training memory.** Versions,
 licenses, maintenance status and governance all move after a model's training data
@@ -47,20 +49,14 @@ more current than the model reading them.
 - **Deep web research** on a tool -> the `deep-research` skill, then offer to fold the result in via write mode.
 
 **And general engineering is not reimplemented here:**
-- Spec / plan / build / test / review / ship -> `agent-skills` (`/spec`, `/plan`, `/build`, `/test`, `/review`, `/ship`). Use this skill to choose the AI components, then those to build them well.
+- Spec, plan, build, test and review -> the `spec` and `build` skills (`/spec`, `/build`); release -> `repo`. Use this skill to choose the AI components, then those to build them well.
 - **Building an MCP server** -> the system's `build-mcp-server` / `build-mcp-app` skills (official `mcp-server-dev` plugin) and `plugin-dev`'s `mcp-integration`. Do not hand-roll MCP scaffolding here.
-- **A fresh-context build pass** -> delegate to the `ai-engineer` subagent, under the guard below.
 
-**Delegation guard (applies wherever this skill hands work to `ai-engineer`).** Delegate
-only genuinely heavy, *new* build/scaffold work, and only as a **one-shot task with a
-complete, self-contained spec** - then verify the result. Never watch a subagent iterate
-on a single artifact, and never delegate small or iterative edits: those stay inline in
-your own context (a background subagent grinding pass-after-pass on one file is the
-failure mode, not the tool). If a delegated pass comes back wrong twice, stop delegating
-and finish it inline.
+**Builds run in this session.** Heavy build and scaffold work stays in the main session, through the
+`spec` and `build` skills; nothing is handed to a separate builder agent.
 
 If a request is really general software engineering with an AI label on it, say so
-and route to the right `agent-skills` skill rather than absorbing it here.
+and route it to `spec` and `build` rather than absorbing it here.
 
 ## Resources (bundled)
 
@@ -127,5 +123,4 @@ evidence rather than a claim.
 - `link-ledger.md` is **generated** from `resources/catalog.tsv` by `scripts/ledger.py` - never hand-edit it. To add a resource, run `ledger.py ingest <url>` (it canonicalizes + dedupes + classifies + logs conflicts), research the new row per write mode, then `ledger.py render`. Re-adding a known link reports `unchanged` - that's the duplicate guard that the original bundle lacked.
 - Classification is data-driven: domain rules in `resources/rules.tsv`, repo->section map in `resources/seed-sections.tsv`. Teaching a new category is a data edit, not a code change - it scales without limit.
 - The full discovery + freshness + conflict loop (seed aggregators, reading a repo source-first, `deep-research`, `check --probe`) belongs to **write mode** (`references/corpus-update.md`), which owns this engine.
-- For a heavy build/scaffold pass, delegate to the **`ai-engineer`** subagent.
 - **The corpus stays portable.** `resources/*` describes the outside world and is read by people who do not share this environment. Keep environment-specific skill, agent and config names out of it - an entry saying a tool "overlaps my X skill" or "is where our house rules came from" means nothing to another reader and rots when X is renamed. Overlap between the catalog and locally-installed tooling belongs in a separate map keyed on catalog URL, not in prose beside an entry. Routing to sibling skills stays here in SKILL.md, where declaring boundaries is the point.

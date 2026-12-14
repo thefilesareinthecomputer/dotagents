@@ -25,8 +25,7 @@ CALLERS = {
     "closeout_lint": ROOT / "skills" / "wrap-up" / "scripts" / "closeout_lint.py",
     "unicode_smuggle_check": ROOT / "skills" / "my-security-review-checklist" / "scripts" / "unicode_smuggle_check.py",
     # hooks run from a station-shaped stage: they find the engine at ../skills/ (hook_stage.py)
-    "reject_invisibles": stage_hook("reject_invisibles.py"),
-    "reject_identifiers": stage_hook("reject_identifiers.py"),
+    "content_guard": stage_hook("content_guard.py"),
     "scan_body": ROOT / "skills" / "agent-mail" / "scripts" / "scan_body.py",
 }
 PROBES = [

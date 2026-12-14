@@ -1,7 +1,9 @@
 # Hooks folder rules
 
 Every hook here follows the `hook-design` skill: load it before writing or changing a hook, a manifest entry or a hook message.
-The rules are in `../skills/hook-design/references/standard.md` and `../lib/standards/tooling.md`; `../skills/hook-design/scripts/check_hooks.py` checks them, and `seed_hooks.py apply` refuses a hook that fails.
+The rules are in `../skills/hook-design/references/standard.md` and `../lib/standards/tooling.md`; `../skills/hook-design/scripts/check_hooks.py` checks them; run it before `bash sync-hooks.sh`, which installs this folder to ~/.claude/hooks and writes the wiring from manifest.json.
+Every hook opens with a `Purpose:` and a `Radius:` line (`../lib/standards/tooling.md` T11).
 
-The git hooks here are not seeded: `dispatch` and its githooks(5) links (`pre-commit`, `commit-msg`, `pre-push`, ...) run in place through the global `core.hooksPath` that `install-git-hooks.sh` sets.
-Git runs only files named after its hooks, so the agent hooks here are never run by git.
+The git hooks are not here: they live in the sanitize skill (`skills/sanitize/git-hooks/`) and install into git's global ~/.config/git/hooks.
+
+Retired hooks live in `../hooks-archive/`, with `RETIRED.md` saying why each one went. Read it before building a hook, so a retired mistake is not built again.

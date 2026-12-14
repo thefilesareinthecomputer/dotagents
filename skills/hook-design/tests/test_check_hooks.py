@@ -131,6 +131,19 @@ class Entries(unittest.TestCase):
         entry["contract"]["reasons"][0]["events"] = ["PreToolUse"]
         self.assertEqual(self.check(entry), ("PASS", []))
 
+    def test_a_fixture_naming_its_tool_runs_only_on_that_tools_binding(self):
+        """A hook bound to two classes: a fixture for one tool is never sent to the other class's
+        neighbors, which would read a payload they were never bound to."""
+        c = contract()
+        for key in ("refuse", "pass"):
+            c["reasons"][0][key]["tool_name"] = "Write"
+        entry = {"script": "guard.py", "contract": c,
+                 "bindings": [{"event": "PreToolUse", "matcher": ["file-write"]}, *BINDING]}
+        verdict, problems = ch.check_entry(entry, [entry, self.entry("contradicts.py", "pending")],
+                                           self.stage / "guard.py", lambda: self.stage, self.tests_text,
+                                           {"shell": ["Bash"], "file-write": ["Write"]}, self.env)
+        self.assertEqual((verdict, problems), ("PASS", []))
+
     def test_a_hook_with_no_matcher_is_a_neighbor_of_every_class_on_its_event(self):
         wildcard = {"script": "contradicts.py", "bindings": [{"event": "PreToolUse"}], "contract": "pending"}
         verdict, problems = self.check(self.entry("guard.py", contract()), [wildcard])
@@ -229,7 +242,7 @@ class EndToEnd(unittest.TestCase):
         p = subprocess.run([sys.executable, script, "check"], capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertRegex(p.stdout, r"check_hooks: \d+ pass, \d+ pending")
-        p = subprocess.run([sys.executable, script, "neighbors", "deny-bash-file-writes.sh"],
+        p = subprocess.run([sys.executable, script, "neighbors", "shell_write_guard.py"],
                            capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("PreToolUse/shell: ", p.stdout)

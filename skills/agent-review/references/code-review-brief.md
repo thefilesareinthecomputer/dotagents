@@ -9,8 +9,13 @@ Answer each in turn, under its own heading, and say "none found" where that is t
 1. **Fit to purpose.** Where the code runs correctly and still misses the stated goal, with file:line and the change needed.
 2. **Correctness.** List inputs that produce a wrong result, a crash, a hang or a silent no-op. For each, give the file and line, the input that triggers it, what happens, and what should happen.
 3. **Security and safety.** Report anything that reads, writes, runs or sends more than the brief allows: path handling, symlinks, shell or subprocess construction, untrusted input reaching a command, a file or a model, secrets in output or logs, a check that fails open.
-4. **Simplification.** Point out code that does the same thing twice, a branch that cannot run, an abstraction with one caller, or a dependency a stdlib call replaces. Raise one only where the simpler form is shorter and no less clear.
-5. **Tests.** Name the cases the tests do not cover that the findings above need, and any test that passes without exercising the behavior it names.
+4. **Simplification.** Point out code that does the same thing twice, a branch that cannot run, an abstraction with one caller, or a dependency a stdlib call replaces. Raise one only where the simpler form is shorter and no less clear, with no loss of function.
+5. **Standards.** Where the code or its docs drift from the shared standards the repo keeps (for example `lib/standards/`, and the CLI, skill or hook design skills built on them), name the rule and the change that meets it.
+6. **Tests.** Name the cases the tests do not cover that the findings above need, any test that passes without exercising the behavior it names, and where the suite spends its wall clock (shared fixtures, parallel runs, duplicate tests).
+
+# Every finding shows the change
+
+Cite `file:line`, and show example code for the fix: a diff or the replacement function. State the lines it removes, or the gain that justifies lines it adds, and how any speed claim would be measured. A finding without code is a note, not a fix.
 
 # Severity
 

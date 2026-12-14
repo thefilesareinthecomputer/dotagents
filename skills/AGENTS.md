@@ -1,6 +1,6 @@
 # Skills folder rules
 
-Every skill in this folder follows the house profile in [skill-authoring](skill-authoring/SKILL.md).
+Every skill in this folder follows the house profile in [skill-design](skill-design/SKILL.md).
 The rules below earn restating here because they shape every file an agent reads.
 
 **SKILL.md is an interface, not a workshop.**
@@ -16,7 +16,7 @@ Every skill's frontmatter `description` loads at session start whether the skill
 Keep each one as short as it can be while still routing reliably: lead with what the skill is, then the trigger situations, then the boundary lines that send neighboring requests elsewhere.
 Nothing else belongs there, and overlap with a sibling's description is a routing defect - two skills claiming the same words confuse the agent worse than either being verbose.
 Hard limits stay as they are: the open standard caps a description at 1024 characters, and this house aims at 950 and caps it at 1000.
-After editing any skill's frontmatter, run `python3 skills/skill-authoring/scripts/check_descriptions.py`, which checks every description against the cap and the plain-scalar colon rule and exits 1 on a failure; `copilot skill list` remains the strictest parser for anything else.
+After editing any skill's frontmatter, run `python3 skills/skill-design/scripts/check_descriptions.py`, which checks every description against the cap and the plain-scalar colon rule and exits 1 on a failure; `copilot skill list` remains the strictest parser for anything else.
 
 **Abstract behavior into tested code wherever possible.**
 The reliable form of a skill capability is a deterministic script - usually stdlib Python or bash - that SKILL.md invokes and interprets, with its own tests behind it.
@@ -31,8 +31,8 @@ A skill that imports from `lib/` sets `metadata.ships: repo-lib` and a `compatib
 A skill that must read the repo itself, such as the seeder or the skill checkers, says so in its SKILL.md.
 
 **A skill that starts processes or loads models owns their whole life.**
-Agent CLIs, model runners, shells, servers and background work follow [`skill-authoring/references/process-lifecycle.md`](skill-authoring/references/process-lifecycle.md): they spawn through a byte-identical copy of `procguard.py`, have a time limit, stop as a whole process group on every exit path, and release models.
-`skill-authoring/scripts/check_spawns.py` and the repo's `tests/test_spawn_lint.py` fail on a spawn that does not.
+Agent CLIs, model runners, shells, servers and background work follow [`skill-design/references/process-lifecycle.md`](skill-design/references/process-lifecycle.md): they spawn through a byte-identical copy of `procguard.py`, have a time limit, stop as a whole process group on every exit path, and release models.
+`skill-design/scripts/check_spawns.py` and the repo's `tests/test_spawn_lint.py` fail on a spawn that does not.
 
 **Prose-only skills take the same discipline without the code.**
 A skill with no executable surface - pure method, standard, or advisory text - is exempt from the script rule but not from the budget: it is exactly as verbose as its purpose requires and no more.
@@ -47,6 +47,6 @@ The commit gate (the `sanitize` skill's `gate`) scans for exactly these, so a sl
 is caught mechanically - but write as if the gate were not there.
 
 **Systems of record stay behind the interface.**
-Some skills carry one - the URL catalog and ledger in `ai-engineering`, the fixtures and answer keys in `code-kg`.
+Some skills carry one - the URL catalog and ledger in `ai-engineering`, the fixtures and answer keys in `kg`.
 The skill's scripts read and maintain them; under normal operation the main agent never loads them into context once the skill is built.
 If answering through the skill requires opening its system of record directly, the script layer is missing a query path - fix the skill rather than normalizing the read.

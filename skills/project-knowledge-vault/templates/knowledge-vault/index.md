@@ -2,7 +2,7 @@
 
 The shared operational source of truth for the <PROJECT> project. One line on what this project delivers and for whom.
 
-The contract every note here satisfies is in [AGENTS.md](AGENTS.md). Read it before writing. Once the vault is too large to read whole, query it through its knowledge graph rather than opening files; the contract says how.
+The contract every note here satisfies is in [AGENTS.md](AGENTS.md). Read it before writing. Once the vault is too large to read whole, search it and read one section at a time rather than opening files; the contract says how.
 
 ## Reference
 

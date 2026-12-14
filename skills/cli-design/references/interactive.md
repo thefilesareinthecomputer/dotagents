@@ -42,7 +42,7 @@ In raw mode the terminal delivers Ctrl-C as byte 0x03 and Ctrl-D as 0x04; no sig
 ## Typing while work runs
 
 - Enter queues the line and shows it above the input. When the work ends, the queued lines go out together as the next message. `[practice]`
-- A separate send-now key delivers the queued lines at the next safe point in the running work, such as between tool rounds, instead of cancelling it. `[practice]`
+- A separate send-now key delivers the queued lines at the next safe point in the running work, such as between tool rounds, instead of canceling it. `[practice]`
 - A command typed during work waits in the input until the work ends; it is never sent as message text. `[house]`
 - Ctrl-D on an empty line during work keeps its type-ahead meaning: the session ends when the work ends. `[house]`
 - A question asked during work, such as an approval, takes the input line and hands the draft back after the answer. Write the question and the answer into the scrollback, so the record survives. `[house]`

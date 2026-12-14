@@ -30,7 +30,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "skill-authoring" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "skill-design" / "scripts"))
 import procguard  # noqa: E402
 
 MODEL = "claude-opus-5"

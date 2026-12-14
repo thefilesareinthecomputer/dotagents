@@ -1,0 +1,107 @@
+name: release
+
+# Releases for a repo that keeps its version in a root VERSION file (copied from the repo skill's
+# template/release/; version.py goes to .github/scripts/). develop carries the next version as a
+# dev release (X.Y.Z.devN); every pull request into develop is held to that. main changes only by
+# a release PR from develop, which runs `version.py release patch|minor|major`: the version job
+# holds it to a final version higher than main's, named by a CHANGELOG section. After the merge,
+# decide reads the version and release tags v<version> and publishes it. A repo whose tests run in
+# CI adds its test job to decide's `needs:`.
+
+on:
+  push:
+    # No paths-ignore: every merge into main is a release, a docs-only one included.
+    branches: [main]
+  pull_request:  # every pull request: main requires the version check, so a skipped run would block the merge
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}-${{ github.event_name }}
+  # Never cancel a run on main: it may be partway through publishing a release.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Actions are pinned to commit SHAs (the comment names the tag); a repo with Dependabot's
+# github-actions ecosystem gets them updated, any other updates them by hand.
+jobs:
+  dev-version:
+    # develop never carries a final version, so a copy of it is never mistaken for a release.
+    if: github.event_name == 'pull_request' && github.base_ref == 'develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The version is a dev release
+        run: python3 .github/scripts/version.py check-dev VERSION
+
+  version:
+    # Every PR into main is a release.
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: A final version, higher than main's, with its CHANGELOG section
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          # main's VERSION; an empty base only when main exists and has no VERSION yet (the first
+          # release). Any other git failure stops the check rather than passing it.
+          git rev-parse -q --verify "origin/${BASE_REF}" > /dev/null || { echo "::error::origin/${BASE_REF} cannot be read"; exit 1; }
+          if git cat-file -e "origin/${BASE_REF}:VERSION" 2> /dev/null; then
+            git show "origin/${BASE_REF}:VERSION" > "$RUNNER_TEMP/base-VERSION"
+          else
+            : > "$RUNNER_TEMP/base-VERSION"
+          fi
+          python3 .github/scripts/version.py check "$RUNNER_TEMP/base-VERSION" VERSION
+
+  # Two jobs, so the token that can write never meets checked-out code: decide reads the version
+  # with read-only permissions, and release only publishes decide's tag.
+  decide:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.decide.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Decide
+        id: decide
+        run: |
+          version="$(python3 .github/scripts/version.py show VERSION)"
+          case "$version" in
+            *.dev*)
+              echo "::error::main is at ${version}, a dev release, so this push is not a release. A release PR sets the final version: version.py release patch."
+              exit 1 ;;
+          esac
+          tag="v${version}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/${tag}" > /dev/null; then
+            echo "::error::${tag} is already released, so this push to main is not a release. main changes only by a release PR from develop that raises the version."
+            exit 1
+          fi
+
+  release:
+    needs: decide
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.decide.outputs.tag }}
+          SHA: ${{ github.sha }}
+        run: gh release create "${TAG}" --repo "${REPO}" --target "${SHA}" --title "${TAG}" --generate-notes

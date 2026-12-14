@@ -40,7 +40,7 @@ store that does not join to the catalog produces an island nothing else can see.
 | `sync-map-tags` | derive the `map` tag from `agent-stack-map.md`; run after adding or removing a map row |
 | `github-sync [--dormant-days N]` | refresh stars, license, last push and archived state from the GitHub API into `github.tsv`; reports moves, archives, missing licenses, dormancy |
 | `rename OLD NEW [--merge]` | move every record and prose link from one canonical URL (or prefix) to another; `--merge` folds into an existing row and logs it |
-| `advisories-sync` | append every published GitHub security advisory for each catalogued repo to `advisories.tsv` |
+| `advisories-sync` | append every published GitHub security advisory for each cataloged repo to `advisories.tsv` |
 | `advisory URL --id --kind --severity --date --summary --source` | record one incident by hand (a supply-chain compromise, a malicious release) - only from its primary record |
 | `advisories [URL] [--pattern]` | read the security record; `--pattern` lists tools with any supply-chain incident or three or more critical/high advisories in 24 months, for a person to rule on (`set URL --sections '...\|avoid'` plus a dated line in the map's cautions) |
 | `render-advisories` | regenerate `advisories.md` from the store |
@@ -48,7 +48,7 @@ store that does not join to the catalog produces an island nothing else can see.
 | `render [--mark-stale --ttl N]` | regenerate `link-ledger.md` from the catalog (idempotent) |
 | `seed --from-md FILE` | (re)scan a markdown bundle (e.g. the source KB file) into the catalog |
 | `conflicts [--prune --ttl N]` | show the hot/cold conflict ledger; `--prune` ages out cold rows older than N days |
-| `field-note URL --verdict V --finding "…"` | record first-hand experience; rejects an uncatalogued URL |
+| `field-note URL --verdict V --finding "…"` | record first-hand experience; rejects an uncataloged URL |
 | `field-notes [URL] [--verdict V]` | read experience back |
 | `render-notes` | regenerate `field-notes.md` from the notes (idempotent) |
 | `decision / outcome / decisions` | record a committed stack slot and later stamp whether it held |
@@ -58,7 +58,7 @@ Data files (edit these, not the generated `link-ledger.md`):
 - `resources/catalog.tsv` - source of truth, one row per URL.
 - `resources/rules.tsv` - `domain → sections` auto-classify rules (add a row to teach a new domain).
 - `resources/seed-sections.tsv` - `owner/repo → sections` for github/deepwiki repos (URL can't reveal category).
-- `resources/package-map.tsv` - `ecosystem, package` to `url` for packages whose name differs from their catalogued repo's, so `repo-scan` matches them exactly.
+- `resources/package-map.tsv` - `ecosystem, package` to `url` for packages whose name differs from their cataloged repo's, so `repo-scan` matches them exactly.
 
 Engine-managed (do not hand-edit):
 - `resources/_conflicts.tsv` - tracked hot/cold conflict ledger. Each conflict is one row
@@ -103,7 +103,7 @@ For anything moving (versions, GA/maintenance, license), use `WebSearch` or the
    place stops scaling.** The judgment comes first: a known owner, a license, real
    history, and nothing against it in `advisories.tsv`. Then `git clone --depth 1`
    into a new, empty folder under `/tmp`, never install, build, test or run
-   anything from it, and read it with `reader` subagents and `code-kg`, which
+   anything from it, and read it with `reader` subagents and `kg`, which
    parses without executing. Delete the clone once its findings are written
    down, and confirm it is gone before the pass ends.
 3. **Ask DeepWiki last, with targeted questions.** Once steps 1 and 2 have
@@ -115,11 +115,11 @@ For anything moving (versions, GA/maintenance, license), use `WebSearch` or the
 ## Ground truth before prose (run this first)
 
 **Every GitHub row's metadata comes from the API, never from a search summary or a
-README.** `ledger.py github-sync` makes one `gh api` call per catalogued repo root and
+README.** `ledger.py github-sync` makes one `gh api` call per cataloged repo root and
 writes stars, license, last push and archived state to `resources/github.tsv`, which
 `render` shows beside each ledger row with its check date. It also reports the changes
 that matter: a moved repo (fix with `ledger.py rename OLD NEW`, or `--merge` when the new
-URL is already catalogued), an archive, a missing license and a year without a push.
+URL is already cataloged), an archive, a missing license and a year without a push.
 
 **Prose never holds these numbers.** A star count written into the map or the
 reference catalog is stale within weeks (42 of 120 were off by more than 1.5x on

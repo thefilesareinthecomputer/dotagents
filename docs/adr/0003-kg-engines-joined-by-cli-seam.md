@@ -1,6 +1,6 @@
 # ADR 0003: code-kg and markdown-kg stay separate engines, joined by a CLI seam
 
-Status: Accepted
+Status: Superseded on 2026-12-14 by the small `kg` baseline (docs/SPEC.md, "`kg` skill"); the engines this record describes are in `skills-archive/kg-archived-2026-12-14/`. Was: Accepted; amended 2026-12-11 (packaging): the two engines, their shared core and the front door ship as one `kg` skill (`skills/kg/scripts/`). The engines stay two programs joined by the CLI seam below.
 
 Decision owner: user
 
@@ -25,15 +25,15 @@ Option 3, plus one front-door skill.
 
 - The units differ (symbols against sections), the edge semantics differ, and each schema version moves on its own, so the engines stay two.
 - An engine reaches the other only through its CLI.
-  `run_sibling` in `lib/kg_core.py` runs `<command> <subcommand> --json [flags] -- <args>` as an argument list with no shell and a 120 second timeout.
+  `run_sibling` in `skills/kg/scripts/kg_core.py` runs `<command> <subcommand> --json [flags] -- <args>` as an argument list with no shell and a 120 second timeout.
   `--` ends the options because the paths that follow come from corpus text.
   The sibling refreshes its own database first when its tree changed.
 - The only thing an engine learns about the other's layout is the database path that marks an indexed vault or repo.
   It tests that the file exists, skips a symlinked store, and does not open it.
-- Shared conventions live once in `lib/kg_core.py`, which both engines import: the `.kg/` folder layout, glob matching, the tree listing, read-only connections and the sibling runner.
-- The `kg` skill is the front door.
+- Shared conventions live once in `skills/kg/scripts/kg_core.py`, which both engines import: the `.kg/` folder layout, glob matching, the tree listing, read-only connections and the sibling runner.
+- `kg.py` is the front door.
   It finds the lanes (the code lane and each docs lane), searches them together, outlines a file, reads a hit by id and follows links and backlinks, and it never writes.
-  It needs the `lib/` folder and both engines beside it.
+  It, both engines and `kg_core.py` sit together in the `kg` skill's `scripts/`.
 
 ## Consequences
 
@@ -41,4 +41,4 @@ Option 3, plus one front-door skill.
 - A schema change in one engine does not break the other, because the other never reads its tables.
 - Each cross-graph answer costs a subprocess call, bounded by the timeout.
 - The few direct database reads are all read-only: `kg`'s check of whether the code graph indexed a file (an unreadable store counts as holding it and the engine's own answer decides), `kg graphs` reading each lane's stored ingest time (`stored_ingested_at`), and `Store.recorded_manifest`.
-- Structural questions go straight to code-kg, and corpus work goes straight to markdown-kg; `kg` covers lookups that span both.
+- Structural questions go straight to the code engine (the skill's code mode), and corpus work to the text engine (its text mode); `kg.py` covers lookups that span both.

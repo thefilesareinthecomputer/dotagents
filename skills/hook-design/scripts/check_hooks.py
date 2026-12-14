@@ -18,10 +18,10 @@ Prints PASS, PENDING or FAIL per hook, then a summary. Exit 0 when nothing fails
 fails, 2 on a usage error.
 
 `neighbors` prints the hooks that share each of the named hook's bindings, the helpers it loads,
-and the code-kg command that lists their importers.
+and a grep command per helper that lists what else loads it.
 
-Reads the manifests through the seeder (skills/agent-cc-configs-sync/scripts/seed_hooks.py) and
-the tool classes from hooks/_input.py, so neither is restated here. Hooks run staged in a temporary
+Reads hooks/manifest.json, the hook files `sync-hooks.sh --list` names and the tool classes from
+hooks/_input.py, so none of them is restated here. Hooks run staged in a temporary
 folder, as a station holds them, with a temporary state folder. Stdlib only, Python 3.9 or newer.
 """
 from __future__ import annotations
@@ -62,12 +62,16 @@ def load(path: Path, name: str):
 
 
 def entries_and_files(harness: str) -> tuple[list[dict], list[Path], dict[str, list[str]]]:
-    seeder = load(REPO / "skills" / "agent-cc-configs-sync" / "scripts" / "seed_hooks.py", "seed_hooks_for_check")
     hooks_input = load(REPO / "hooks" / "_input.py", "hooks_input_for_check")
     try:
-        entries, files = seeder.load_seeds(REPO, harness)
-    except Exception as exc:        # the seeder's own refusal names the manifest fault
-        raise Usage(f"the manifests do not load: {exc}")
+        entries = json.loads((REPO / "hooks" / "manifest.json").read_text(encoding="utf-8"))["entries"]
+    except (OSError, ValueError, KeyError) as exc:
+        raise Usage(f"hooks/manifest.json does not load: {exc}")
+    listed = subprocess.run(["bash", str(REPO / "sync-hooks.sh"), "--list"], capture_output=True, text=True,
+                            timeout=60, stdin=subprocess.DEVNULL)
+    if listed.returncode != 0 or not listed.stdout.split():
+        raise Usage(f"sync-hooks.sh --list named no hook files: {listed.stderr.strip() or 'no output'}")
+    files = [REPO / "hooks" / name for name in listed.stdout.split()]
     classes = hooks_input.TOOL_CLASSES.get(harness)
     if not classes:
         raise Usage(f"no tool classes for harness {harness!r} in hooks/_input.py")
@@ -216,6 +220,9 @@ def check_entry(entry: dict, entries: list[dict], source: Path, stage_dir, test_
         for r in contract.get("reasons", []):
             if r.get("events") and event not in r["events"]:
                 continue                # this reason applies to the hook's other events only
+            named = r["refuse"].get("tool_name")
+            if named and cls != "*" and named not in classes.get(cls, []):
+                continue                # a fixture naming its tool runs on that tool's binding only
             got = run_hook(script, payload(event, tool, r["refuse"]), env)
             if got != want_refuse:
                 problems.append(f"reason {r['id']}: its `refuse` fixture gave {got} on {event}/{cls}, "
@@ -281,7 +288,7 @@ def cmd_neighbors(args) -> int:
     helpers = helpers_of(source, files)
     print("helpers it loads: " + (", ".join(h.name for h in helpers) or "none found by name; read how it imports"))
     for h in helpers:
-        print(f"  importers: python3 skills/code-kg/scripts/code_kg.py importers {REPO} {h.relative_to(REPO)}")
+        print(f"  importers: grep -rln {h.stem} {REPO / 'hooks'} {REPO / 'tests'}")
     return 0
 
 
@@ -289,8 +296,8 @@ def main(argv: list[str] | None = None) -> int:
     global REPO, TESTS                  # --repo points every helper at another checkout
     ap = argparse.ArgumentParser(
         description="Check hooks against the hook standard (skills/hook-design/references/standard.md).",
-        epilog="examples:\n  check_hooks.py check\n  check_hooks.py check --hook done_claim_gate.py\n"
-               "  check_hooks.py neighbors deny-bash-file-writes.sh\n\n"
+        epilog="examples:\n  check_hooks.py check\n  check_hooks.py check --hook download_guard.py\n"
+               "  check_hooks.py neighbors shell_write_guard.py\n\n"
                "exit codes: 0 nothing fails, 1 a hook fails, 2 usage error",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)

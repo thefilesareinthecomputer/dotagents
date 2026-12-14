@@ -41,7 +41,7 @@ Every protocol message is a direct message (`SendMessage`).
 ## Membership
 
 - The lead runs from the repo the user starts it in.
-  Its roster is a "Team" block in that repo's `tasks/todo.md`, carried forward verbatim on every rewrite.
+  Its roster is a "Team" block in that repo's `tasks/handoff.md`, carried forward verbatim on every rewrite.
   The block also holds each assigned story's assignment commit, each verdict the lead sent, the stall time (30 minutes by default; the user may change it) and the user's budget for a live run.
 - `join` adds a seat only after the user says yes to "seat X in repo Y wants to join; add it?". `leave`, or a seat missing from `ListAgents`, removes it; its unfinished stories stay listed as unowned.
 - After a lead restart, the lead reads the roster, checks each seat against `ListAgents`, and asks each live seat to confirm.

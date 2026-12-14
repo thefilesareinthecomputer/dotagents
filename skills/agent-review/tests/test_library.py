@@ -3,8 +3,7 @@
 in-process) and agent_review.py's library route (prompt, reply capture, Seatbelt profile, the
 CLI argv per harness, and the Ollama tool loop against a fake daemon). No model, no network.
 
-One library with its graph is built once for the module (code-kg and markdown-kg, about 0.5 s);
-the tests that change a library build their own small one without a graph.
+One small library is built once for the module; the tests that change a library build their own.
 """
 
 import hashlib
@@ -13,6 +12,7 @@ import io
 import json
 import os
 import re
+import time
 import shutil
 import subprocess
 import sys
@@ -23,7 +23,6 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent / "scripts"
-SKILLS = HERE.parents[1]
 
 spec = importlib.util.spec_from_file_location("agent_review", SCRIPTS / "agent_review.py")
 ar = importlib.util.module_from_spec(spec)
@@ -33,7 +32,7 @@ L = ar.library
 _TMP: list = []
 
 
-def make_library(root: Path, graph: bool) -> Path:
+def make_library(root: Path) -> Path:
     (root / "src").mkdir(parents=True)
     (root / "_conference" / "work").mkdir(parents=True)
     (root / "_conference" / "answers").mkdir()
@@ -42,18 +41,14 @@ def make_library(root: Path, graph: bool) -> Path:
     (root / "notes.md").write_text("# Notes\n\n## Goal\n\nThe lighthouse keeps the totals honest.\n")
     (root / "long.txt").write_text("".join(f"line {i} " + "x" * 50 + "\n" for i in range(1, 401)))
     (root / "_conference" / "answers" / "A.md").write_text("## Response A\n\nThe answer.\n")
-    (root / ".kgignore").write_text("_conference/work/\n")
-    if graph:
-        for eng in ("code-kg/scripts/code_kg.py", "markdown-kg/scripts/markdown_kg.py"):
-            subprocess.run([sys.executable, str(SKILLS / eng), "init", str(root)], check=True, capture_output=True, timeout=120)
     return root
 
 
 def setUpModule():
     tmp = Path(tempfile.mkdtemp(prefix="library-test-")).resolve()
     _TMP.append(tmp)
-    make_library(tmp / "shared", graph=True)
-    # a graph in the folder above the library, which no tool may reach
+    make_library(tmp / "shared")
+    # a file in the folder above the library, which no tool may reach
     (tmp / "outside.md").write_text("# Outside\n\nThe lighthouse secret lives here.\n")
 
 
@@ -66,7 +61,7 @@ def tmp() -> Path:
 
 
 class TestTools(unittest.TestCase):
-    """The tools against the shared library with its graph."""
+    """The tools against the shared library."""
 
     @classmethod
     def setUpClass(cls):
@@ -110,8 +105,8 @@ class TestTools(unittest.TestCase):
 
     def test_read_refuses_everything_outside_the_library(self):
         for path, why in [("/etc/passwd", "is absolute"), ("~/x", "is absolute"), ("../outside.md", "leaves the library"),
-                          ("src/../../outside.md", "leaves the library"), (".kgignore", "hidden record"),
-                          (".kg/code-kg.db", "hidden record"), (".calls.jsonl", "hidden record"),
+                          ("src/../../outside.md", "leaves the library"), (".tmp/x.md", "hidden record"),
+                          (".calls.jsonl", "hidden record"),
                           ("src", "is not a file"), ("nope.md", "does not exist"), ("", "non-empty"),
                           ("C:/x", "is absolute")]:
             with self.subTest(path=path):
@@ -126,10 +121,22 @@ class TestTools(unittest.TestCase):
     def test_search_finds_hits_in_this_library_only(self):
         res, err = self.call("search", {"query": "lighthouse"})
         self.assertFalse(err)
-        ids = [h["id"] for h in res["hits"]]
-        self.assertIn("code:src/app.py::lighthouse_total", ids)
+        hits = {(h["path"], h["line"]) for h in res["hits"]}
+        self.assertEqual(hits, {("notes.md", 5), ("src/app.py", 1), ("src/app.py", 2)})
         self.assertFalse(any("outside" in json.dumps(h) for h in res["hits"]))
         self.assertNotIn(str(tmp()), json.dumps(res))     # no absolute path reaches the seat
+
+    def test_search_takes_a_regex_a_literal_and_a_limit(self):
+        res, _ = self.call("search", {"query": r"def \w+_total"})
+        self.assertEqual([(h["path"], h["line"]) for h in res["hits"]], [("src/app.py", 1)])
+        res, _ = self.call("search", {"query": "sum(items"})        # an invalid regex is searched as typed
+        self.assertEqual([h["line"] for h in res["hits"]], [3])
+        res, _ = self.call("search", {"query": "line", "limit": 3})
+        self.assertEqual(len(res["hits"]), 3)
+        self.assertTrue(res["more"])
+        res, _ = self.call("search", {"query": "no-such-text-anywhere"})
+        self.assertEqual(res["hits"], [])
+        self.assertIn("must be a word", self.call("search", {"query": "  "})[0])
 
     def test_a_query_that_looks_like_a_flag_is_searched_for(self):
         for query in ("--tests", "-h"):
@@ -138,85 +145,82 @@ class TestTools(unittest.TestCase):
                 self.assertFalse(err, res)
                 self.assertEqual(res["query"], query)
 
-    def test_outline_and_open(self):
+    def test_outline_lists_symbols_and_headings_with_lines(self):
         res, err = self.call("outline", {"path": "src/app.py"})
         self.assertFalse(err)
         self.assertEqual(res["path"], "src/app.py")
-        self.assertNotIn(str(tmp()), json.dumps(res))
-        opened, err = self.call("open", {"id": "code:src/app.py::lighthouse_total"})
-        self.assertFalse(err)
-        self.assertIn("return sum(items)", opened["text"])
+        self.assertEqual(res["items"], [{"line": 1, "depth": 0, "label": "def lighthouse_total"}])
+        res, _ = self.call("outline", {"path": "notes.md"})
+        self.assertEqual([(i["line"], i["depth"], i["label"]) for i in res["items"]], [(1, 0, "Notes"), (3, 1, "Goal")])
+        self.assertIn("is not a file", self.call("outline", {"path": "src"})[0])
 
-    def test_open_refuses_an_id_from_another_graph(self):
-        text, err = self.call("open", {"id": "docs:outside#Outside"})
-        self.assertTrue(err)
-        self.assertIn("not in this library's graph", text)
-        self.assertIn("is a hit id", self.call("open", {"id": "no-colon"})[0])
+    def test_outline_items_skip_fenced_headings_and_find_nested_symbols(self):
+        md = L.outline_items("# A\n```\n# not a heading\n```\n## B ##\n", True)
+        self.assertEqual([(i["line"], i["label"]) for i in md], [(1, "A"), (5, "B")])
+        code = L.outline_items("class K:\n    def m(self):\n        pass\nexport async function f() {}\n", False)
+        self.assertEqual([(i["depth"], i["label"]) for i in code],
+                         [(0, "class K"), (1, "def m"), (0, "function f")])
 
     def test_unknown_tools_and_arguments_are_refused_by_name(self):
         self.assertEqual(self.call("bash", {})[0], "refused: there is no tool 'bash'; the tools are "
-                                                   "list_files, search, outline, open, read, write")
+                                                   "list_files, search, outline, read, write")
         self.assertEqual(self.call("read", {"path": "src/app.py", "cmd": "x"})[0], "refused: read takes no cmd")
         self.assertEqual(self.call("read", {})[0], "refused: read needs path")
         self.assertIn("bad arguments", self.call("read", {"path": "src/app.py", "start": "x"})[0])
 
 
 class TestLibraryInsideARepo(unittest.TestCase):
-    """A library under a source repo's tasks/ (the run folder sits there): the graph query stays
-    inside the library, so a seat denied the repo still searches, and ids do not name the run."""
+    """A library under a source repo's tasks/ (the run folder sits there): the tools stay inside
+    the library, so a seat denied the repo still searches, and results do not name the run."""
 
     @classmethod
     def setUpClass(cls):
         cls.base = Path(tempfile.mkdtemp(prefix="repo-", dir=tmp()))
         (cls.base / "repo" / ".git").mkdir(parents=True)
-        cls.root = make_library(cls.base / "repo" / "tasks" / "run-7" / "seat-a", graph=True)
+        cls.root = make_library(cls.base / "repo" / "tasks" / "run-7" / "seat-a")
         cls.lib = L.Library(cls.root, 600)
 
     @classmethod
     def tearDownClass(cls):
         (cls.base / "repo").chmod(0o755)
 
-    def test_ids_are_library_relative(self):
+    def test_paths_are_library_relative(self):
         res = json.loads(self.lib.call("search", {"query": "lighthouse"})[0])
-        ids = [h["id"] for h in res["hits"]]
-        self.assertIn("root:notes#Notes", ids)
+        self.assertIn("notes.md", [h["path"] for h in res["hits"]])
         self.assertNotIn("run-7", json.dumps(res))
         self.assertNotIn("seat-a", json.dumps(res))
-        opened, err = self.lib.call("open", {"id": "root:notes#Notes"})
-        self.assertFalse(err, opened)
-        self.assertIn("keeps the totals honest", opened)
+        outline = self.lib.call("outline", {"path": "notes.md"})[0]
+        self.assertNotIn("run-7", outline)
 
     @unittest.skipIf(os.geteuid() == 0, "root reads any folder")
-    def test_search_and_open_never_list_the_repo_above(self):
+    def test_search_and_outline_never_list_the_repo_above(self):
         # `x` without `r`: paths below resolve, but listing the repo raises PermissionError, as under the Seatbelt deny
         (self.base / "repo").chmod(0o111)
         fresh = L.Library(self.root, 600)
-        for tool, args in (("search", {"query": "lighthouse"}), ("open", {"id": "root:notes#Notes"})):
+        for tool, args in (("search", {"query": "lighthouse"}), ("outline", {"path": "notes.md"})):
             with self.subTest(tool=tool):
                 text, err = fresh.call(tool, args)
                 self.assertFalse(err, text)
 
-    def test_a_linked_workspace_config_or_no_graph_is_refused_not_followed(self):
-        root = make_library(Path(tempfile.mkdtemp(prefix="pin-", dir=tmp())), graph=True)
-        (root / ".kg" / "kg.json").unlink(missing_ok=True)
-        target = root.parent / "elsewhere.json"
-        (root / ".kg" / "kg.json").symlink_to(target)
-        text, err = L.Library(root, 600).call("search", {"query": "lighthouse"})
-        self.assertTrue(err)
-        self.assertIn("workspace config is a link", text)
-        self.assertFalse(target.exists())                      # nothing written through the link
-        bare = make_library(Path(tempfile.mkdtemp(prefix="nokg-", dir=tmp())), graph=False)
-        text, err = L.Library(bare, 600).call("search", {"query": "lighthouse"})
-        self.assertTrue(err)
-        self.assertIn("no .kg/ folder of its own", text)
-
 
 class TestWrites(unittest.TestCase):
-    """Writes change a library, so each test builds its own small one (no graph)."""
+    """Writes change a library, so each test builds its own small one."""
 
     def setUp(self):
-        self.root = make_library(Path(tempfile.mkdtemp(prefix="lib-", dir=tmp())), graph=False)
+        self.root = make_library(Path(tempfile.mkdtemp(prefix="lib-", dir=tmp())))
         self.lib = L.Library(self.root)
+
+    def test_the_meter_counts_results_across_front_doors_and_is_off_by_default(self):
+        meter = {"window": 1000, "started": time.time(), "timeout": 600, "base_tokens": 100}
+        self.assertNotIn("Meter:", self.lib.call("list_files", {})[0])
+        first = L.Library(self.root, meter=meter)
+        text, _ = first.call("list_files", {})
+        sent = int(re.search(r"about ([\d,]+) of", text).group(1).replace(",", ""))
+        self.assertGreater(sent, 100)
+        again = L.Library(self.root, meter=meter)      # a new process, as the `call` command is
+        text, _ = again.call("list_files", {})
+        self.assertGreater(int(re.search(r"about ([\d,]+) of", text).group(1).replace(",", "")), sent)
+        self.assertRegex(text, r"of your 1,000-token context \(\d+%\) used so far; \d+ of 600 s of this call")
 
     def test_write_append_and_read_back(self):
         self.assertFalse(self.lib.call("write", {"name": "notes.md", "text": "one\n"})[1])
@@ -286,13 +290,6 @@ class TestWrites(unittest.TestCase):
         self.assertEqual([(c["tool"], c["ok"]) for c in calls], [("read", True), ("read", False)])
         self.assertIn("hidden record", self.lib.call("read", {"path": L.CALL_LOG})[0])
 
-    def test_search_without_a_graph_says_so_without_the_folder_path(self):
-        text, err = self.lib.call("search", {"query": "lighthouse"})
-        self.assertTrue(err)
-        self.assertTrue(text.startswith("refused: "), text)
-        self.assertNotIn(str(self.root), text)
-        self.assertNotIn(os.path.realpath(self.root), text)
-
     def test_staged_dot_files_are_material_and_reserved_names_are_not(self):
         (self.root / ".github").mkdir()
         (self.root / ".github" / "ci.yml").write_text("on: push\n")
@@ -304,7 +301,7 @@ class TestWrites(unittest.TestCase):
         self.assertNotIn(".tmp/scratch.md", json.dumps(listed))
         self.assertEqual(listed["not_text"], ["blob.bin"])
         self.assertFalse(self.lib.call("read", {"path": ".github/ci.yml"})[1])
-        for path in (".tmp/scratch.md", ".KG/x", "src/.kg/x"):
+        for path in (".tmp/scratch.md", ".TMP/x", "src/.tmp/x"):
             self.assertIn("hidden record", self.lib.call("read", {"path": path})[0])
 
     def test_a_root_that_is_a_link_is_refused(self):
@@ -322,7 +319,7 @@ class TestWrites(unittest.TestCase):
 
 class TestMcp(unittest.TestCase):
     def setUp(self):
-        self.root = make_library(Path(tempfile.mkdtemp(prefix="mcp-", dir=tmp())), graph=False)
+        self.root = make_library(Path(tempfile.mkdtemp(prefix="mcp-", dir=tmp())))
         self.lib = L.Library(self.root)
 
     def test_the_protocol_round_trip(self):
@@ -395,7 +392,7 @@ class TestHarnessRoute(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="route-", dir=tmp()))
-        self.root = make_library(self.tmp / "seat", graph=False)
+        self.root = make_library(self.tmp / "seat")
         self.brief = self.tmp / "brief.md"
         self.brief.write_text("# Task\n\nAnswer the question.\n")
         self.work = self.tmp / "work"
@@ -489,7 +486,7 @@ class TestHarnessRoute(unittest.TestCase):
         self.assertIn(f'(deny file-read-data (subpath "{self.tmp}"))', text)
         self.assertIn(f'(deny file-read-data (subpath "{Path.home().resolve()}"))', text)
         self.assertIn(f'(allow file-read-data (subpath "{self.root}"))', text)
-        # writes reach the work folder, the temp folder, the graph and the log, never the staged files
+        # writes reach the work folder, the temp folder and the log, never the staged files
         self.assertIn(f'(allow file-write* (subpath "{self.root / "_conference" / "work"}"))', text)
         self.assertIn(f'(allow file-write* (literal "{self.root / ".calls.jsonl"}"))', text)
         self.assertNotIn(f'(allow file-write* (subpath "{self.root}"))', text)
@@ -699,7 +696,7 @@ class TestOllamaToolLoop(unittest.TestCase):
         from fake_ollama import FakeOllama
         self.FakeOllama = FakeOllama
         self.tmp = Path(tempfile.mkdtemp(prefix="loop-", dir=tmp()))
-        self.root = make_library(self.tmp / "seat", graph=False)
+        self.root = make_library(self.tmp / "seat")
         self.brief = self.tmp / "brief.md"
         self.brief.write_text("# Task\n\nAnswer the question.\n")
         self.fake = None
@@ -765,14 +762,18 @@ class TestOllamaToolLoop(unittest.TestCase):
         self.assertEqual(res["exit_code"], 4)
         self.assertEqual(res["error"], "the model used all 3 turns without a turn that ends the task")
 
-    def test_nearly_spent_turns_get_one_note_to_write_now(self):
+    def test_every_tool_result_carries_the_meter_and_no_write_now_note_is_sent(self):
         with mock.patch.object(ar, "LIBRARY_MAX_TURNS", 5):
             res = self.run_loop([self.call("list_files")])
         self.assertEqual(res["exit_code"], 4)
-        self.assertTrue(res["usage"]["turns_note"])
-        notes = [m for m in self.chats()[-1]["messages"] if m["role"] == "user" and "turns are nearly spent" in m["content"]]
-        self.assertEqual(len(notes), 1)
-        self.assertIn("1 left", notes[0]["content"])   # sent after turn 4 of 5 (80%)
+        messages = self.chats()[-1]["messages"]
+        tools = [m["content"] for m in messages if m["role"] == "tool"]
+        self.assertTrue(tools)
+        for text in tools:
+            self.assertRegex(text, r"\n\nMeter: about [\d,]+ of your [\d,]+-token context \(\d+%\) used so far; "
+                                   r"[\d,]+ of [\d,]+ s of this call \(\d+%\)\. If a limit is reached, what "
+                                   r"_conference/work/reply\.md holds is kept as a partial answer\.$")
+        self.assertEqual([m for m in messages[2:] if m["role"] == "user"], [])
 
     def test_a_reply_that_ends_with_the_nonce_line_ends_the_loop_at_once(self):
         def write_reply(body):
@@ -783,18 +784,12 @@ class TestOllamaToolLoop(unittest.TestCase):
         self.assertEqual((res["exit_code"], res["text"], res["library"]["reply_source"]), (0, "Done.", "file"))
         self.assertEqual(len(self.chats()), 1)
 
-    def test_a_reply_without_the_nonce_line_does_not_end_the_loop(self):
+    def test_a_cap_that_trips_keeps_the_unfinished_reply_as_a_partial(self):
         with mock.patch.object(ar, "LIBRARY_MAX_TURNS", 3):
             res = self.run_loop([self.call("write", name="reply.md", text="Done, no check line.\n")])
-        self.assertEqual(res["exit_code"], 4)
+        self.assertEqual((res["exit_code"], res["cut"]), (4, "cap"))
         self.assertIn("kept at", res["error"])
-
-    def test_a_full_window_gets_one_note_to_write_now(self):
-        with mock.patch.object(ar, "LIBRARY_PRESSURE", 0.0001):
-            res = self.run_loop([self.call("list_files"), self.call("list_files"), "done"])
-        self.assertEqual((res["exit_code"], res["text"], res["usage"]["pressure_note"]), (0, "done", True))
-        notes = [m for m in self.chats()[-1]["messages"] if m["role"] == "user" and "nearly full" in m["content"]]
-        self.assertEqual(len(notes), 1)
+        self.assertEqual(Path(res["partial"]).read_text(), "Done, no check line.\n")
 
 
 if __name__ == "__main__":

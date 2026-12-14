@@ -59,7 +59,7 @@ This skill asks *"is what I'm about to say true?"*. A request about what the use
 ### 2. Assemble the surface
 
 Find what the user will speak from, and say so explicitly:
-- The project vault, the project's own truth. **Treat vault notes as hypothesis, not fact**; they may be partial. Search it through its knowledge graph with the `markdown-kg` skill, never by reading its files whole; a vault with no graph gets ingested first.
+- The project vault, the project's own truth. **Treat vault notes as hypothesis, not fact**; they may be partial. Search its notes for the topic's words and identifiers and read only the matching entries, never its files whole; a graph tool may serve the same lookup where the user has one, but nothing here needs it.
 - The project's knowledge base, where it keeps one: general truth, dated. Check the claim's date; a knowledge base dates its currency-sensitive claims for exactly this reason.
 - Research notes not yet verified, which are usable as a lead but not as authority.
 - The BRD, mandate and meeting notes for the project.
@@ -149,11 +149,11 @@ Eight rules separate a run sheet from a document:
 - **Prerequisites first.** Block 0 always covers access and prerequisites, and it names the ones that fail late. A prerequisite that blocks at the final click, after an hour of setup, gets its own sentence.
 - **Exact form.** SQL, a CLI call or an API call goes in as code, because code is unambiguous and makes the step repeatable. Use a UI path only where no scriptable equivalent is documented.
 
-Group the steps into numbered blocks by phase, each heading naming its phase. Close with the open questions and who owns each. Report in chat what the audit changed, then re-ingest the vault's graph.
+Group the steps into numbered blocks by phase, each heading naming its phase. Close with the open questions and who owns each. Report in chat what the audit changed.
 
 ### 7. Close out
 
-Report the headline in chat: **what changed** (the refuted claims, which is the value), what stays, what to avoid asserting. Lead with anything that would have been embarrassing. Then re-ingest the vault's graph with the `markdown-kg` skill, so the new section is searchable.
+Report the headline in chat: **what changed** (the refuted claims, which is the value), what stays, what to avoid asserting. Lead with anything that would have been embarrassing.
 
 If verification surfaced a durable general-knowledge void, offer the research skill as the follow-up and do not auto-run it.
 

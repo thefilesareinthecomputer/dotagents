@@ -22,5 +22,5 @@ A story picked up for work gets a `tasks/` item that points back at it.
 
 A workspace keeps each project's vault in `PROJECTS/<NAME>/`, beside a knowledge engine that queries across them.
 There the vault is the project's working folder, and a `PROJECTS/<NAME>-DELIVERABLES/` sibling stands in for `docs/`:
-it holds the ADRs, designs, guides and runbooks the project ships, and has its own graph, found like any project folder.
+it holds the ADRs, designs, guides and runbooks the project ships, and is found like any project folder.
 A vault inside a repo has no deliverables sibling; its ADRs and designs go to the repo's `docs/`.

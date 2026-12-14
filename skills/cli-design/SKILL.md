@@ -40,7 +40,7 @@ Add to it. Changing or removing something callers use is a breaking change, and 
 
 ## 2. Build to the standard
 
-These rules are the ones callers break on most. The full standard, with the source for each rule, is `references/standard.md`; the rules every kind of tooling shares, this one included, are in `../../lib/standards/tooling.md`.
+These rules are the ones callers break on most. The full standard, with the source for each rule, is `references/standard.md`; the rules every kind of tooling shares, this one included, are in `../../lib/standards/tooling.md`; every script opens with its `Purpose:` and `Radius:` lines (T11), and a person can run it from a shell against the same folders the agent does (T12).
 
 - `--help` and `-h` print help with an example to stdout and exit 0, and do nothing else: no file written, no network, no child program. `--version` prints a version.
 - In a sandbox, a refused read, write or connection is one stderr line naming the resource and a documented exit code, never a silent fallback (`references/standard.md` section 16).
@@ -128,4 +128,4 @@ A check that was not run is reported as not run.
 - The shape of a library, module or HTTP API is interface design, not this skill.
 - A web page or app screen is `frontend-aesthetics`.
 - A server that exposes tools to a model over MCP goes to an MCP server builder skill such as `build-mcp-server`, where one is installed.
-- The rules for how a script starts and stops child processes are in `skill-authoring`; this skill covers what the user sees when it does.
+- The rules for how a script starts and stops child processes are in `skill-design`; this skill covers what the user sees when it does.

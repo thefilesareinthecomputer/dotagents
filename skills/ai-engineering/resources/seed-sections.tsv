@@ -103,6 +103,7 @@ memodb-io/Acontext	memory|map
 mermaid-js/mermaid	adjacent
 microsoft/AI-Engineering-Coach	learning
 microsoft/agent-framework	frameworks|map
+microsoft/FreeHand	harnesses
 microsoft/agent-governance-toolkit	security|harnesses
 microsoft/agent-lightning	tuning|map
 milla-jovovich/mempalace	memory
@@ -296,7 +297,7 @@ magnitudedev/magnitude	serving|models
 opensandbox-group/OpenSandbox	security|harnesses|serving
 superloglabs/superlog	eval|serving|adjacent
 wlsdks/ontology-atlas	codeintel|memory
-Blaizzy/mlx-audio	media|serving
+Neywa-Labs/mlx-audio	media|serving
 Blaizzy/mlx-vlm	serving|models
 Blaizzy/mlx-embeddings	vectordb|serving
 ml-explore/mlx-lm	serving|models|tuning

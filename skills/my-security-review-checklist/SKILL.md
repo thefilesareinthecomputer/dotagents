@@ -15,7 +15,7 @@ agentic mapping and a red-flag summary are in [references/rationale.md](referenc
 
 ## The Checklist
 
-Findings are labelled **Critical** (blocks merge), **Important** (fix before merge),
+Findings are labeled **Critical** (blocks merge), **Important** (fix before merge),
 or **Suggestion** (optional). Treat anything touching secrets, command execution,
 or destructive file ops as Critical until proven otherwise.
 
@@ -26,7 +26,7 @@ or destructive file ops as Critical until proven otherwise.
 - [ ] No secrets echoed into logs, command output, or agent messages
 - [ ] Staged content checked before commit: the station's git hooks run `sanitize gate` on every commit and push. On demand, run `python3 skills/sanitize/scripts/sanitize.py gate --staged` (or `--range origin/<branch>..HEAD` for committed work) and judge each finding it reports
 - [ ] Secrets read from environment, never hardcoded - and missing-secret paths fail loudly, not silently
-- [ ] **Secrets on disk cannot reach agent context.** A clean `.gitignore` does not stop a tool call from reading `.env`, `~/.aws/credentials`, or a private key. The only hard controls are deny rules (`permissions.deny` in `settings.json`, the `block-env-files.sh` hook); ignore files are best-effort. Confirm the deny rule exists for the agents this repo uses (`AGENTS.md`, Secrets out of agent context).
+- [ ] **Secrets on disk cannot reach agent context.** A clean `.gitignore` does not stop a tool call from reading `.env`, `~/.aws/credentials`, or a private key. The only hard controls are deny rules (`permissions.deny` in `settings.json`, the `protected_paths.py` hook); ignore files are best-effort. Confirm the deny rule exists for the agents this repo uses (`AGENTS.md`, Secrets out of agent context).
 
 ### 2. Shell & script safety
 
@@ -43,7 +43,7 @@ or destructive file ops as Critical until proven otherwise.
 - [ ] No hook interpolates untrusted prompt/file/tool content into a shell command
 - [ ] Hooks have sane `timeout` values and fail closed, not open
 - [ ] New hooks are the minimum scope needed (specific matcher, not catch-all) and are reviewed like production code
-- [ ] Anything that starts processes or loads models meets skill-authoring's `references/process-lifecycle.md`, and `check_spawns.py` exits 0 over the change. A leaked child is a denial of service on the user's own machine.
+- [ ] Anything that starts processes or loads models meets skill-design's `references/process-lifecycle.md`, and `check_spawns.py` exits 0 over the change. A leaked child is a denial of service on the user's own machine.
 - [ ] A hook that detects and reports a problem never goes quiet when it breaks. A crash, a timeout or unreadable input reports "could not verify", never silence, because silence reads as all clear. Its test inputs come only from a command-line flag the installed command never passes, never from an environment variable the session could set.
 - [ ] A hook or script calling a local service ignores proxy environment variables (Python: `urllib.request.build_opener(urllib.request.ProxyHandler({}))`), so a stray `HTTP_PROXY` can never route the request, or a token it carries, off the machine.
 
