@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -49,12 +50,22 @@ class Guard(unittest.TestCase):
     def bash(self, command: str, **kw) -> str:
         return self.run_hook("Bash", {"command": command}, **kw)[0]
 
+    def assert_all(self, commands, expected: str):
+        """Each command through the hook, in parallel (each run is its own process), and every one
+        whose verdict is not `expected` named in one failure."""
+        commands = list(commands)
+        with ThreadPoolExecutor(8) as pool:
+            got = list(pool.map(self.bash, commands))
+        self.assertEqual([(c, g) for c, g in zip(commands, got) if g != expected], [], f"expected {expected}")
+
     def test_env_files_by_every_tool(self):
         for tool, ti in (("Read", {"file_path": f"/repo/{DOT_ENV}"}), ("Edit", {"file_path": f"/repo/{DOT_ENV}.local"}),
                          ("Write", {"file_path": f"/repo/{DOT_ENV}.production"}),
-                         ("Grep", {"pattern": "KEY", "path": "config", "glob": f"{DOT_ENV}*"})):
+                         ("Grep", {"pattern": "KEY", "path": "config", "glob": f"{DOT_ENV}*"}),
+                         ("Grep", {"pattern": "KEY", "path": "config", "glob": ".*"})):
             self.assertEqual(self.run_hook(tool, ti)[0], "deny", (tool, ti))
         for cmd in (f"cat {DOT_ENV}", f"cp config/{DOT_ENV}.local /tmp/x", f"grep -rl model ~/dev/*/{DOT_ENV}*",
+                    f"cat {DOT_ENV}*", "cat .e*", "cat .???", "cat .*", "cat config/.*", "head -n 20 .*",
                     f"echo `cat {DOT_ENV}`", f"cat {{{DOT_ENV},}}", f"cat {DOT_ENV.upper()}", f"cat >{DOT_ENV}",
                     f"python3 -c \"print(open('{DOT_ENV}').read())\"", f"bash -c 'cat {DOT_ENV}'"):
             self.assertEqual(self.bash(cmd), "deny", cmd)
@@ -63,7 +74,8 @@ class Guard(unittest.TestCase):
         """The ruling: a file the command reads or writes, not a word in its text."""
         for cmd in (f'git commit -m "docs: mention {DOT_ENV} handling"', f"cat {DOT_ENV}.example",
                     "grep -rn process.env src/", "git status --short", f"ls {DOT_ENV}rc",
-                    "grep -ln x hooks/* tests/*", "ls *.md"):
+                    "grep -ln x hooks/* tests/*", "ls *.md",
+                    "grep -E '.*' src/app.py", "python3 -c \"import re; re.search('.*?', 'abc')\""):
             self.assertEqual(self.bash(cmd), "pass", cmd)
         for name in (f"{DOT_ENV}.example", f"{DOT_ENV}.sample", f"{DOT_ENV}rc", ".environment.md"):
             self.assertEqual(self.run_hook("Read", {"file_path": f"/repo/{name}"})[0], "pass", name)
@@ -125,6 +137,34 @@ class Guard(unittest.TestCase):
                     "cat ~/.claude/CLAUDE.md 2>/dev/null", "grep -q x ~/.claude/rules/a.md >/dev/null 2>&1",
                     "sed -n 1,5p ~/.claude/CLAUDE.md", "perl -ne print ~/.claude/rules/a.md"):
             self.assertEqual(self.bash(cmd), "pass", cmd)
+
+    def test_every_other_write_into_claude_still_asks(self):
+        """Only the script run is left out: every write form asks, including the third review's probes
+        against a narrower reading of what a command writes (2026-12-15)."""
+        S = "~/.claude/settings.json"
+        self.assert_all((
+            "cat ~/.claude/CLAUDE.md > /tmp/copy.md", "cd ~/.claude && echo x > CLAUDE.md",
+            "echo x >& ~/.claude/CLAUDE.md", "chmod +x ~/.claude/statusline.sh", "touch ~/.claude/rules/new.md",
+            "python3 ~/.claude/x.py > ~/.claude/rules/out.md", "bash ~/.claude/x.sh 2> ~/.claude/x.sh",
+            "python3 ~/.claude/hooks/procguard.py -- cp evil " + S,
+            "python3 -c \"import shutil; shutil.move('e', '~/.claude/CLAUDE.md')\"",
+            f"mv {S} /tmp/old", "mv .claude/settings.json /tmp/old", f"command cp evil {S}", f"sudo tee {S} < evil",
+            f"if true; then cp evil {S}; fi", f"find . -name x -exec cp evil {S} \\;", f"xargs -I{{}} cp {{}} {S} < list",
+            "(cd ~/.claude && cp evil settings.json)", f"sleep 1 & cp evil {S}", f"echo x >| {S}",
+            f"exec 3<> {S}", f"exec 10> {S}", "echo x > \"$HOME\"/.claude/settings.json",
+            "cp -t ~/.claude/hooks evil.py", "wget --output-document=$HOME/.claude/settings.json http://x",
+            f"sed -Ei 's/deny/allow/' {S}",
+            "cp /tmp/evil.py \\; ~/.claude/hooks/", "cp /tmp/s \\; $HOME/.claude/settings.json",
+"cp /tmp/s \\& .claude/settings.local.json", f"tee \\; {S} < x",
+            f"echo x &> {S}", f"echo x 2>&1 > {S}",
+            "cp $'\\';a='\\' ~/.claude/hooks/", "cp $'\\';a='\\' .claude/settings.json",
+            f"tee <<<$'\\';a='\\' {S}", "cp \"$(echo \"; a=\")\" ~/.claude/hooks/",
+            "python3 -c \"open('$HOME/.claude/settings.json', \\\"w\\\").write('{}')\""), "ask")
+
+    def test_an_escaped_operator_does_not_hide_a_write_to_the_claude_mem_folder(self):
+        self.assertEqual(self.bash("cp /tmp/x \\| ~/.claude-mem/bin/"), "deny")
+        self.assertEqual(self.bash("cp $'\\';a='\\' ~/.claude-mem/bin/"), "deny")
+        self.assertEqual(self.bash("cp \"`echo \"; a=\"`\" ~/.claude-mem/bin/"), "deny")
 
     def test_the_station_list_adds_private_paths(self):
         lst = self.home / ".claude/private/guard-private-paths.txt"

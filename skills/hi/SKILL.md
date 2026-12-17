@@ -12,17 +12,19 @@ Get up to speed in a few reads, then start work. **Read-only: it never writes, e
 
 From the repo root (`git rev-parse --show-toplevel`, else the current folder), in one parallel batch:
 
-1. **The handoff:** `tasks/handoff.md`, in full. It says what is in flight and where the detail lives. Where it has none, `tasks/plan.md`; where neither exists, the root `README.md`.
+1. **The handoff:** `tasks/handoff.md`. Its **Next** section is the session's work; its **Later** section is not, so nothing in it is reported or opened. A handoff without those sections: its first next item is Next, the rest is Later. No handoff: `tasks/plan.md`, else the root `README.md`.
 2. **Git:** `git status -sb`, `git log --oneline -10`, and `git fetch` then `git status -sb` again, so commits pushed from another station show.
-3. **What the handoff points at, and only that:** a spec, a story, a review. Nothing else in `tasks/` is opened unless the handoff names it.
+3. **The Next item's pointer, and only that:** the spec section or story it names. No other file in `tasks/` is opened.
 
 Memory index and recent activity are already in context from the session start; do not re-read them. A file that is missing is said, never guessed at.
 
 ## Report
 
-A few lines, evidence over narration:
+Three short lines and one question. One focus, not a survey:
 
-- **Branch and tree:** clean or dirty, ahead or behind, what is uncommitted.
-- **In flight:** what the handoff says is next, and anything git shows that the handoff does not (work it calls done that never landed, or landed work it still calls open).
-- **Waiting on the user:** decisions the handoff lists.
-- **End with the single next action**, or a question when the handoff leaves a choice.
+- **Branch and tree:** clean or dirty, ahead or behind.
+- **Next:** the one item, its done line, and any fact the reads found that changes it (work the handoff calls done that never landed, a path it names that does not exist).
+- **Needs your word:** only a decision that blocks the Next item; omit the line when there is none.
+- **End with:** "Start <the Next item's first step>?"
+
+Later items, rulings, other slices and other open decisions are not reported: they are in the handoff for when they become Next.

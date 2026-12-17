@@ -8,10 +8,18 @@ confirms each key item by, and an oracle (one scripted tool call and one grep pa
     answer_eval.py check-tasks evals/battery/battery.json
     answer_eval.py grade evals/battery/battery.json --task retry-delay < answer.txt
     answer_eval.py oracle evals/battery/battery.json
+    answer_eval.py verdict --passlines lines.json runs/ [--require PURPOSE | --require-all]
 
 check-tasks  lint the battery: schema, evidence lines that a plain read confirms, key items that
              exist, at least one `none` task and one exact locate task. Reads only.
 grade        grade one agent answer: only its final `ANSWER:` line counts. Reads only.
+verdict      pass or fail per model, purpose and tool arm, from answer_run records (files, or
+             folders of them) against a pass-lines file: at least as correct as the `without` arm
+             on the same tasks of the same battery, and either `gain_points` more correct or
+             `cost_cut_pct` fewer tokens, tool calls or bytes read. Beside it: how often the tool
+             was chosen, against `chosen_pct`, and the headroom `without` left. Controls and
+             contaminated trials are left out. At a baseline a fail means build; after a build it
+             means drop. Reads only.
 oracle       copy the corpus into a temporary folder (removed on every exit), set the tool up
              there, then check every task is answerable both by the scripted tool call and by the
              grep pattern. Writes nothing outside that folder.
@@ -31,6 +39,7 @@ temporary folder.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import json
 import os
@@ -56,6 +65,13 @@ TOOL_TIMEOUT = 600
 SKILLS = Path(__file__).resolve().parents[2]    # the folder every battery's paths must stay inside
 SNAPSHOTS = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") \
     / "skill-design" / "answer-eval" / "snapshots"   # pinned-commit corpora, built once
+SCAN_TIMEOUT = 3600
+# A repo's own agent config, renamed in each trial copy so the trial never loads it (its hooks,
+# settings and rules would run, and its rules may name the tool), and graded under its real name.
+AGENT_CONFIG = {".claude": ".claude-repo", "claude.md": "CLAUDE.repo.md", "claude.local.md": "CLAUDE.local.repo.md"}
+AGENT_CONFIG_DROPPED = {".mcp.json"}
+ORIGINAL_NAMES = [(re.compile(r"(^|/)\.claude-repo(?=/|$)"), r"\1.claude"),
+                  (re.compile(r"(^|/)CLAUDE(\.local)?\.repo\.md(?=$|::)"), r"\1CLAUDE\2.md")]
 
 
 class Usage(Exception):
@@ -73,7 +89,8 @@ def load(path: Path) -> tuple[dict, Path]:
     if not isinstance(battery, dict) or not isinstance(battery.get("tasks"), list):
         raise Usage(f"{path} must hold an object with a `tasks` list")
     if isinstance(battery.get("corpus"), dict):
-        return battery, snapshot(battery["corpus"], path)
+        spec = battery["corpus"]
+        return battery, (multi_snapshot(spec["repos"], path) if "repos" in spec else snapshot(spec, path))
     corpus = (path.parent / str(battery.get("corpus", ""))).resolve()
     if not corpus.is_relative_to(SKILLS) or not corpus.is_dir():
         raise Usage(f"the battery's corpus {corpus} must be a folder under {SKILLS}")
@@ -92,10 +109,16 @@ def snapshot(spec: dict, battery_path: Path) -> Path:
     """A pinned commit of this repo as a corpus: `{"git": <path to the repo root>, "ref": <full
     commit id>, "exclude": [git glob patterns such as "tasks/**" or "skills/*/evals/**"]}`. Built
     once with `git archive` into the state folder and reused; symlinks and anything outside plain
-    files and folders are left out, and an excluded path that gets through refuses the snapshot."""
+    files and folders are left out, and an excluded path that gets through refuses the snapshot.
+    `"history": true` keeps the history up to `ref` (and nothing later) in a `.git` that every trial
+    copy keeps, for tasks a repo's history answers; it takes no `exclude`. `"overlay": <folder beside
+    the battery>` lays that folder's plain files over the snapshot (a board written for a repo that is
+    only read). A snapshot from a shallow clone is scanned with ClamAV before use unless refcopy's
+    table beside the clone records exactly that commit as scanned clean; its `.git` is not scanned,
+    and older contents reach a trial only as text through repo-history. The source is only read."""
     raw = str(spec.get("git", ""))
     repo = (Path(raw).expanduser() if raw.startswith("~") else battery_path.parent / raw).resolve()
-    ref, exclude = str(spec.get("ref", "")), spec.get("exclude") or []
+    ref, exclude, history = str(spec.get("ref", "")), spec.get("exclude") or [], spec.get("history") is True
     if not (repo / ".git").exists():
         raise Usage(f"a snapshot corpus's `git` must name a git repo's root (a folder holding .git), "
                     f"not {repo}; give it relative to the battery file, or as ~/...")
@@ -103,7 +126,12 @@ def snapshot(spec: dict, battery_path: Path) -> Path:
         raise Usage("a snapshot corpus needs `ref`: a full 40-character commit id, so it never moves")
     if not (isinstance(exclude, list) and all(isinstance(e, str) and not outside_arg(e) for e in exclude)):
         raise Usage("a snapshot's `exclude` must be a list of repo-relative pathspecs")
-    tag = hashlib.sha1(json.dumps([str(repo), sorted(exclude)]).encode()).hexdigest()[:8]
+    if history and exclude:
+        raise Usage("a snapshot with `history` cannot `exclude` paths: git would still hold them; "
+                    "pin a commit whose tree holds nothing to hide, or drop `history`")
+    overlay = overlay_of(spec, battery_path)
+    parts = [str(repo), sorted(exclude), history] + ([overlay_digest(overlay)] if overlay else [])
+    tag = hashlib.sha1(json.dumps(parts).encode()).hexdigest()[:8]
     dest = SNAPSHOTS / f"{ref[:12]}-{tag}"
     if dest.is_dir():
         return dest
@@ -123,23 +151,14 @@ def snapshot(spec: dict, battery_path: Path) -> Path:
                       file=sys.stderr)
     work = Path(tempfile.mkdtemp(prefix=".building-", dir=SNAPSHOTS))
     try:
-        tar = work / "corpus.tar"
-        r = procguard.run(["git", "-C", str(repo), "archive", "--format=tar", "-o", str(tar), ref,
-                           "--", ".", *[f":(exclude,glob){e}" for e in exclude]],
-                          timeout=TOOL_TIMEOUT, capture_output=True, text=True)
-        if r.returncode != 0:
-            raise Usage(f"git archive of {ref[:12]} failed: {r.stderr.strip()[-200:]}")
-        root = work / "corpus"
-        banned = [glob_re(e) for e in exclude]
-        with tarfile.open(tar) as tf:
-            for m in tf.getmembers():
-                if any(b.fullmatch(m.name) for b in banned):
-                    # An excluded path that got through (an answer key, private notes) would void
-                    # every trial, so the snapshot is refused rather than trimmed.
-                    raise Usage(f"the snapshot still holds excluded path {m.name}; check `exclude`")
-                if m.name.startswith("/") or ".." in Path(m.name).parts or not (m.isfile() or m.isdir()):
-                    continue   # links, devices and escaping names never enter a corpus
-                tf.extract(m, root, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+        if history:
+            root = with_history(repo, ref, work / "corpus")
+        else:
+            root = from_archive(repo, ref, exclude, work)
+        if overlay:
+            shutil.copytree(overlay, root, dirs_exist_ok=True)
+        if is_shallow(repo) and not scanned_clean(repo, ref):
+            refuse_unless_clean(root, repo)
         # Beside the snapshot, never inside it: a trial copies the snapshot and must not see host paths.
         (SNAPSHOTS / f"{dest.name}.of").write_text(str(repo) + "\n", encoding="utf-8")
         try:
@@ -150,6 +169,249 @@ def snapshot(spec: dict, battery_path: Path) -> Path:
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return dest
+
+
+PART_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}")
+
+
+def multi_snapshot(parts, battery_path: Path) -> Path:
+    """Several pinned repos side by side as one corpus, one folder each: `{"repos": {"goose":
+    <snapshot spec>, "opencode": <snapshot spec>}}`, for questions across repos. Each part is a
+    snapshot as above, without history (a folder inside a corpus carries no .git); the whole is
+    built once from the parts and reused."""
+    if not (isinstance(parts, dict) and len(parts) >= 2):
+        raise Usage("a corpus's `repos` must name at least two repos, each with its snapshot spec")
+    bad = [n for n in parts if not PART_NAME.fullmatch(str(n))]
+    if bad:
+        raise Usage(f"each name in `repos` becomes a folder name: lowercase letters, digits, - and _ (not {bad[0]!r})")
+    if any(not isinstance(spec, dict) or spec.get("history") for spec in parts.values()):
+        raise Usage("each repo in a corpus of several takes no `history`: its folder carries no .git")
+    roots = {name: snapshot(spec, battery_path) for name, spec in sorted(parts.items())}
+    tag = hashlib.sha1(json.dumps([[n, r.name] for n, r in roots.items()]).encode()).hexdigest()[:8]
+    dest = SNAPSHOTS / f"multi-{tag}"
+    if dest.is_dir():
+        return dest
+    work = Path(tempfile.mkdtemp(prefix=".building-", dir=SNAPSHOTS))
+    try:
+        for name, root in roots.items():
+            copy_corpus(root, work / "corpus" / name)
+        (SNAPSHOTS / f"{dest.name}.of").write_text("repos: " + ", ".join(roots) + "\n", encoding="utf-8")
+        try:
+            (work / "corpus").rename(dest)
+        except OSError:
+            if not dest.is_dir():
+                raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return dest
+
+
+def from_archive(repo: Path, ref: str, exclude: list[str], work: Path) -> Path:
+    """The commit's tree, without history, from `git archive`, refused if an excluded path got in."""
+    tar = work / "corpus.tar"
+    r = procguard.run(["git", "-C", str(repo), "archive", "--format=tar", "-o", str(tar), ref,
+                       "--", ".", *[f":(exclude,glob){e}" for e in exclude]],
+                      timeout=TOOL_TIMEOUT, capture_output=True, text=True, env=clean_git_env())
+    if r.returncode != 0:
+        raise Usage(f"git archive of {ref[:12]} failed: {r.stderr.strip()[-200:]}")
+    root = work / "corpus"
+    banned = [glob_re(e) for e in exclude]
+    with tarfile.open(tar) as tf:
+        for m in tf.getmembers():
+            if any(b.fullmatch(m.name) for b in banned):
+                # An excluded path that got through (an answer key, private notes) would void
+                # every trial, so the snapshot is refused rather than trimmed.
+                raise Usage(f"the snapshot still holds excluded path {m.name}; check `exclude`")
+            if m.name.startswith("/") or ".." in Path(m.name).parts or not (m.isfile() or m.isdir()):
+                continue   # links, devices and escaping names never enter a corpus
+            tf.extract(m, root, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+    root.mkdir(exist_ok=True)   # an empty tree still makes a corpus folder
+    return root
+
+
+def overlay_of(spec: dict, battery_path: Path) -> Path | None:
+    """The snapshot's overlay folder, checked: beside the battery, plain files only."""
+    raw = spec.get("overlay")
+    if raw is None:
+        return None
+    base = battery_path.parent.resolve()
+    folder = (base / str(raw)).resolve()
+    if not isinstance(raw, str) or outside_arg(raw) or not folder.is_relative_to(base) or not folder.is_dir():
+        raise Usage(f"a snapshot's `overlay` must be a folder beside the battery (relative to it), not {raw!r}")
+    links = symlinks_in(folder)
+    if links:
+        raise Usage(f"the snapshot's overlay holds a symlink at {links[0]}; an overlay is plain files")
+    return folder
+
+
+def overlay_digest(folder: Path) -> str:
+    """The overlay's paths and contents, so an edited overlay builds a new snapshot."""
+    h = hashlib.sha1()
+    for p in sorted(folder.rglob("*")):
+        if p.is_file():
+            h.update(p.relative_to(folder).as_posix().encode() + b"\0" + p.read_bytes())
+    return h.hexdigest()
+
+
+def is_shallow(repo: Path) -> bool:
+    r = procguard.run(["git", "-C", str(repo), "rev-parse", "--is-shallow-repository"], timeout=60,
+                      capture_output=True, text=True, env=clean_git_env())
+    if r.returncode != 0:
+        raise Usage(f"cannot tell whether {repo} is a shallow clone: {r.stderr.strip()[-200:]}")
+    return r.stdout.strip() == "true"
+
+
+def scanned_clean(repo: Path, ref: str) -> bool:
+    """Whether refcopy's table beside the clone (`kinds.json`, `clones.NAME`) records exactly this
+    commit as scanned clean when it was brought in. No table, no entry, another commit or a clone
+    brought in unscanned all mean no: the snapshot is scanned here."""
+    try:
+        entry = json.loads((repo.parent / "kinds.json").read_text(encoding="utf-8"))["clones"][repo.name]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return isinstance(entry, dict) and entry.get("commit") == ref and bool(entry.get("scanned"))
+
+
+def scan_tree(root: Path) -> tuple[str, str]:
+    """ClamAV over a snapshot's files (its .git left out: packs are compressed objects it cannot
+    read): ("clean", ""), ("infected" or "unscannable", what it reported), ("unavailable", why) or
+    ("error", why)."""
+    exe = shutil.which("clamscan")
+    if exe is None:
+        return "unavailable", "ClamAV's clamscan is not installed"
+    done = procguard.run([exe, "-r", "-i", "--no-summary", "--alert-exceeds-max=yes", r"--exclude-dir=/\.git$",
+                          str(root)], timeout=SCAN_TIMEOUT, capture_output=True, text=True)
+    found = [line.strip() for line in done.stdout.splitlines() if line.rstrip().endswith(" FOUND")]
+    if found:
+        limits = all("Heuristics.Limits.Exceeded" in line for line in found)
+        return ("unscannable" if limits else "infected"), "; ".join(found[:5])
+    if done.returncode == 0:
+        return "clean", ""
+    said = [line.strip() for line in (done.stdout + "\n" + done.stderr).splitlines() if line.strip()][-3:]
+    return "error", f"clamscan exited {done.returncode}" + (f": {'; '.join(said)}" if said else "")
+
+
+def refuse_unless_clean(root: Path, repo: Path) -> None:
+    state, why = scan_tree(root)
+    if state == "clean":
+        return
+    if state == "unavailable":
+        raise Usage(f"{repo} is a shallow clone, so the snapshot's files were never scanned and must be "
+                    f"before use: {why}; install ClamAV (brew install clamav) and run it again")
+    raise Usage(f"the snapshot of {repo} did not scan clean ({state}): {why}; it is not used")
+
+
+def with_history(repo: Path, ref: str, root: Path) -> Path:
+    """The commit checked out with its history and nothing later: fetched by id into a new repo, so
+    the source is only read, no later commit is reachable, and no remote leads back to the source.
+    Symlinks are checked out as plain files holding their target, since a corpus is plain files."""
+    def run(*args) -> str:
+        r = procguard.run(["git", "-C", str(root), "-c", "core.symlinks=false", *args], env=clean_git_env(),
+                          timeout=TOOL_TIMEOUT, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise Usage(f"building the snapshot with history failed at `git {args[0]}`: {r.stderr.strip()[-200:]}")
+        return r.stdout.strip()
+    root.mkdir(parents=True)
+    run("init", "-q")
+    # --update-shallow: a shallow source (a reference clone) can give its history down to its own
+    # boundary; without it git skips the commit with only a warning and leaves FETCH_HEAD empty.
+    run("fetch", "-q", "--no-tags", "--update-shallow", str(repo), ref)
+    if run("rev-parse", "--verify", "-q", "FETCH_HEAD^{commit}") != ref:
+        raise Usage(f"building the snapshot with history: {repo} did not give commit {ref[:12]}")
+    run("checkout", "-q", "--detach", ref)
+    # FETCH_HEAD names the source's path and the reflogs the identity; neither belongs in a trial.
+    (root / ".git" / "FETCH_HEAD").unlink()
+    shutil.rmtree(root / ".git" / "logs", ignore_errors=True)
+    return root
+
+
+def clean_git_env() -> dict:
+    """The environment for git calls on a corpus: no user or system git config (no hooks path,
+    external diff, template folder or identity of the user's), no inherited GIT_ variables, and a
+    stand-in identity."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="answer-eval",
+               GIT_AUTHOR_EMAIL="answer-eval@example.invalid", GIT_COMMITTER_NAME="answer-eval",
+               GIT_COMMITTER_EMAIL="answer-eval@example.invalid")
+    return env
+
+
+def is_history_snapshot(root: Path) -> bool:
+    """A snapshot built here (it sits in SNAPSHOTS beside its `.of` marker) whose `.git` was made by
+    `with_history`; any other corpus's `.git` (its config, its remotes) never enters a trial."""
+    root = Path(root).resolve()
+    return root.parent == SNAPSHOTS.resolve() and (SNAPSHOTS / f"{root.name}.of").is_file()
+
+
+def copy_ignore(root: Path):
+    """What a corpus copy leaves out: SKIP_DIRS at any depth, except a history snapshot's own root
+    `.git`."""
+    root = Path(root).resolve()
+    keep = is_history_snapshot(root)
+
+    def ignore(folder: str, names: list[str]) -> set[str]:
+        keep_git = keep and Path(folder).resolve() == root
+        return {n for n in names if n in SKIP_DIRS and not (keep_git and n == ".git")}
+    return ignore
+
+
+def _load_clonefile():
+    """macOS clonefile(2): a copy-on-write file copy on APFS, so a 16,000-file corpus copies in a
+    moment and takes no space. None elsewhere."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        fn = ctypes.CDLL(None, use_errno=True).clonefile
+    except (OSError, AttributeError):
+        return None
+    fn.argtypes, fn.restype = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32], ctypes.c_int
+    return fn
+
+
+_clonefile = _load_clonefile()
+CLONE_NOFOLLOW = 1
+
+
+def clone_or_copy(src, dst, *, follow_symlinks=True):
+    """One file: cloned where the disk allows it (same APFS volume), else copied with its metadata.
+    A clone that fails (another disk, another file system) leaves nothing behind, so the copy
+    produces the same file either way."""
+    fn = _clonefile
+    if fn is not None and fn(os.fsencode(src), os.fsencode(dst), CLONE_NOFOLLOW) == 0:
+        return dst
+    return shutil.copy2(src, dst, follow_symlinks=follow_symlinks)
+
+
+def copy_corpus(src: Path, dst: Path) -> None:
+    shutil.copytree(src, dst, symlinks=True, ignore=copy_ignore(src), copy_function=clone_or_copy)
+
+
+def quiet_agent_config(root: Path) -> None:
+    """Rename a repo's own agent config in a trial copy, at any depth (.claude/ to .claude-repo/,
+    CLAUDE.md to CLAUDE.repo.md) and drop .mcp.json, so a trial loads none of it; the grader reads
+    the renamed paths as the originals. AGENTS.md stays: it is a document nothing auto-loads."""
+    for dirpath, dirs, files in os.walk(root):
+        if ".git" in dirs:
+            dirs.remove(".git")
+        for name in list(dirs) + files:
+            key, path = name.casefold(), Path(dirpath) / name
+            if key in AGENT_CONFIG_DROPPED and name in files:
+                path.unlink()
+            elif key in AGENT_CONFIG:
+                target = path.with_name(AGENT_CONFIG[key])
+                if target.exists():   # the rename would overwrite the repo's own file
+                    raise FileExistsError(f"{target} already exists beside {name}, so {name} cannot be "
+                                          "renamed out of the trial's way; this corpus cannot be used as it is")
+                path.rename(target)
+                if name in dirs:
+                    dirs[dirs.index(name)] = AGENT_CONFIG[key]
+
+
+def original_name(item: str) -> str:
+    """An answer item naming a renamed agent-config path, as the repo names it."""
+    for pattern, original in ORIGINAL_NAMES:
+        item = pattern.sub(original, item)
+    return item
 
 
 def outside_arg(arg: str) -> bool:
@@ -199,14 +461,14 @@ def answer_items(text: str, corpus: Path | None = None) -> list[str] | None:
         if named:
             item = f"{named.group(1)}::{named.group(2)}"
         if item:
-            items.append(item)
+            items.append(original_name(item))
     return items
 
 
 def normal(item: str, match: str) -> str:
     """An item as the key compares it: a repo path without a symbol suffix, or a bare name."""
     if match == "path":
-        return item.split("::", 1)[0]
+        return item.split("::", 1)[0].rstrip("/") or item
     name = re.split(r"::|\.|/", item.removesuffix("()"))[-1]
     return name.removesuffix("()")
 
@@ -236,7 +498,9 @@ def grade(task: dict, text: str, corpus: Path | None = None) -> dict:
         precision = len(set(hits)) / len(set(got)) if got else 0.0
         recall = len(set(hits)) / len(set(want)) if want else 0.0
         out.update(precision=round(precision, 3), recall=round(recall, 3))
-        if kind == "covers":
+        if not all(any(h == r or h.startswith(r + "/") for h in hits) for r in key.get("each") or []):
+            ok = False   # a key across repos needs a hit in every one of them
+        elif kind == "covers":
             # An orientation answer: right when it names at least `min` of the key's items. Other
             # items are allowed, up to `max` (default three times the key), so listing every file
             # in the repo never passes.
@@ -248,11 +512,163 @@ def grade(task: dict, text: str, corpus: Path | None = None) -> dict:
     return out
 
 
+# ---------- the verdict ----------
+PASS_LINES = ("gain_points", "cost_cut_pct", "chosen_pct")
+
+
+def tokens(row: dict) -> int:
+    usage = row.get("usage") or {}
+    return sum(int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens",
+                                                 "cache_creation_input_tokens", "cache_read_input_tokens"))
+
+
+def verdict(rows: list[dict], lines: dict) -> dict:
+    """{model: {purpose: {tool arm: figures and `pass`}}} over the rows that count: not controls,
+    not contaminated, naming a purpose, a model and a battery. A task is paired with the `without`
+    arm's trials of the same task in the same battery, on the same model. `pass` is correctness and
+    cost; how often the tool was chosen (`chosen_met` against `chosen_pct`) and the headroom the
+    `without` arm left are reported beside it."""
+    counted = [r for r in rows if not r.get("control") and r.get("outcome") != "contaminated"
+               and r.get("purpose") and r.get("model") and r.get("battery")]
+    return {model: by_purpose([r for r in counted if r["model"] == model], lines)
+            for model in sorted({r["model"] for r in counted})}
+
+
+def by_purpose(rows: list[dict], lines: dict) -> dict:
+    def key(r):
+        return r["battery"], r["task"]
+
+    def pct(rs, test):
+        return 100.0 * sum(map(test, rs)) / len(rs)
+
+    def mean(rs, f):
+        return sum(map(f, rs)) / len(rs)
+
+    def cut(base_rows, arm_rows, f):
+        before = mean(base_rows, f)
+        return 100.0 * (1 - mean(arm_rows, f) / before) if before else 0.0
+
+    out: dict = {}
+    for purpose in sorted({r["purpose"] for r in rows}):
+        mine = [r for r in rows if r["purpose"] == purpose]
+        base = [r for r in mine if r["arm"] == "without"]
+        out[purpose] = {}
+        for arm in sorted({r["arm"] for r in mine} - {"without"}):
+            # Paired: only tasks both arms ran count, so the two are measured on the same questions.
+            shared = {key(r) for r in mine if r["arm"] == arm} & {key(r) for r in base}
+            arm_rows = [r for r in mine if r["arm"] == arm and (key(r) in shared or not base)]
+            fig = {"tasks": len({key(r) for r in arm_rows}), "trials": len(arm_rows)}
+            if not base or not shared:
+                out[purpose][arm] = {**fig, "pass": False, "why": "no `without` trials of the same tasks"}
+                continue
+            base_rows = [r for r in base if key(r) in shared]
+            correct = pct(arm_rows, lambda r: r["outcome"] == "correct")
+            base_correct = pct(base_rows, lambda r: r["outcome"] == "correct")
+            tok_cut = cut(base_rows, arm_rows, tokens)
+            call_cut = cut(base_rows, arm_rows, lambda r: r.get("tool_calls") or 0)
+            read_cut = cut(base_rows, arm_rows, lambda r: r.get("read_bytes") or 0)
+            chosen = pct(arm_rows, lambda r: bool(r.get("used_tool")))
+            fig.update(correct_pct=round(correct, 1), without_correct_pct=round(base_correct, 1),
+                       gain_points=round(correct - base_correct, 1), token_cut_pct=round(tok_cut, 1),
+                       call_cut_pct=round(call_cut, 1), read_cut_pct=round(read_cut, 1),
+                       chosen_pct=round(chosen, 1), chosen_met=chosen >= lines["chosen_pct"],
+                       headroom_points=round(100.0 - base_correct, 1))
+            better = (correct - base_correct >= lines["gain_points"]
+                      or max(tok_cut, call_cut, read_cut) >= lines["cost_cut_pct"])
+            fig["pass"] = correct >= base_correct and better
+            out[purpose][arm] = fig
+    return out
+
+
+def load_records(paths: list[Path]) -> list[dict]:
+    """Every row of every answer_run record named, a folder standing for the .json files in it."""
+    files = []
+    for p in paths:
+        found = sorted(p.glob("*.json")) if p.is_dir() else [p]
+        if not found:
+            raise Usage(f"{p} holds no run record (.json); name a record or a folder of them")
+        files += found
+    rows = []
+    for f in files:
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            raise Usage(f"cannot read the run record {f}: {e}")
+        if not isinstance(rec, dict) or not isinstance(rec.get("rows"), list):
+            raise Usage(f"{f} is not an answer_run record (no `rows` list)")
+        rows += rec["rows"]
+    return rows
+
+
+def load_lines(path: Path) -> dict:
+    try:
+        lines = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise Usage(f"cannot read the pass lines {path}: {e}")
+    if not isinstance(lines, dict) or set(lines) != set(PASS_LINES) or not all(
+            isinstance(lines[k], (int, float)) for k in PASS_LINES):
+        raise Usage(f"{path} must hold exactly {', '.join(PASS_LINES)}, each a number")
+    return lines
+
+
+def verdict_main(args) -> int:
+    lines, rows = load_lines(args.passlines), load_records(args.records)
+    problems = [f"task {r.get('task')} ({r.get('arm')}) names no purpose and is not a control"
+                for r in rows if not r.get("control") and not r.get("purpose")]
+    problems += [f"task {r.get('task')} ({r.get('arm')}) names no model or battery"
+                 for r in rows if not (r.get("model") and r.get("battery"))]
+    v = verdict(rows, lines)
+    for model, purposes in v.items():
+        for purpose, arms in purposes.items():
+            if not arms:
+                problems.append(f"`{purpose}` on {model} has trials only in the `without` arm")
+            problems += [f"`{purpose}` ({arm}, {model}): {f['why']}" for arm, f in arms.items() if "why" in f]
+
+    def passes(purpose):
+        found = [arms for purposes in v.values() for p, arms in purposes.items() if p == purpose]
+        return all(arms and all(f["pass"] for f in arms.values()) for arms in found)
+    measured = {p for purposes in v.values() for p in purposes}
+    failed = []
+    for purpose in args.require or []:
+        if purpose not in measured:
+            problems.append(f"no trials measure `{purpose}`")
+        elif not passes(purpose):
+            failed.append(purpose)
+    if args.require_all:
+        failed += [p for p in measured if not passes(p)]
+    if args.json:
+        print(json.dumps({"verdict": v, "problems": problems, "failed": sorted(set(failed))}, indent=1))
+    else:
+        for model, purposes in v.items():
+            for purpose, arms in purposes.items():
+                for arm, f in arms.items():
+                    state = "pass" if f["pass"] else "fail"
+                    detail = f.get("why") or (
+                        f"{f['correct_pct']}% correct vs {f['without_correct_pct']}% ({f['gain_points']:+} pts), "
+                        f"tokens {f['token_cut_pct']:+}% cut, calls {f['call_cut_pct']:+}% cut, "
+                        f"read {f['read_cut_pct']:+}% cut; chosen {f['chosen_pct']}% (line "
+                        f"{lines['chosen_pct']:g}%, {'met' if f['chosen_met'] else 'short'}); headroom "
+                        f"{f['headroom_points']} pts; {f['tasks']} task(s), {f['trials']} trial(s)")
+                    print(f"{model:18} {purpose:14} {arm:8} {state}  {detail}")
+        for line in problems:
+            print(f"answer_eval: {line}", file=sys.stderr)
+        if failed:
+            print(f"answer_eval: required and not passing: {', '.join(sorted(set(failed)))}", file=sys.stderr)
+    return 1 if problems or failed else 0
+
+
 # ---------- the battery lint ----------
 def check_tasks(battery: dict, corpus: Path) -> list[str]:
     """Every finding that makes the battery untrustworthy, one line each."""
     corpus = corpus.resolve()
     out, ids = [], set()
+    # A task is held to what the tool is for only through the battery's declared purposes, so a
+    # battery that declares none would let every task through unchecked.
+    purposes = battery.get("purposes")
+    if not (isinstance(purposes, list) and purposes and all(isinstance(p, str) and p for p in purposes)):
+        out.append("battery: must declare its `purposes`, a list of the tool's stated purposes that "
+                   "every task other than a control names in `purpose`")
+        purposes = []
     for n, t in enumerate(battery["tasks"], 1):
         tid = t.get("id") if isinstance(t, dict) else None
         where = f"task {tid or n}"
@@ -270,8 +686,7 @@ def check_tasks(battery: dict, corpus: Path) -> list[str]:
             out.append(f"{where}: `phrasing` must be one of {', '.join(PHRASINGS)}")
         # A task that is not a control must say which of the tool's stated purposes it measures, so
         # a battery cannot drift into testing what the tool is not for.
-        purposes = battery.get("purposes")
-        if purposes is not None and not t.get("control") and t.get("purpose") not in purposes:
+        if purposes and not t.get("control") and t.get("purpose") not in purposes:
             out.append(f"{where}: `purpose` must name one of the battery's purposes ({', '.join(purposes)}); "
                        "a task that measures none of them is a control")
         key = t.get("key")
@@ -289,6 +704,13 @@ def check_tasks(battery: dict, corpus: Path) -> list[str]:
             continue
         if key["type"] == "one" and len(items) != 1:
             out.append(f"{where}: a `one` key holds exactly one item")
+        each = key.get("each")
+        if each is not None:
+            if not (isinstance(each, list) and each and all(isinstance(r, str) for r in each)):
+                out.append(f"{where}: `key.each` must be a list of the corpus's repo folders")
+            else:
+                out += [f"{where}: `key.each` names {r}, which no key item is under"
+                        for r in each if not any(str(i).startswith(r + "/") for i in items)]
         if key["type"] == "covers":
             low, high = key.get("min"), key.get("max", 3 * len(items))
             if not (isinstance(low, int) and 1 <= low <= len(items)):
@@ -319,9 +741,10 @@ def check_tasks(battery: dict, corpus: Path) -> list[str]:
         for item in items:
             if item not in evidenced:
                 out.append(f"{where}: key item {item!r} has no evidence a plain read confirms")
+            # A folder is a fair answer where the question asks where something lives.
             if key.get("match", "path") == "path" and not (
-                    (corpus / str(item)).resolve().is_relative_to(corpus) and (corpus / str(item)).is_file()):
-                out.append(f"{where}: key item {item!r} is not a file in the corpus")
+                    (corpus / str(item)).resolve().is_relative_to(corpus) and (corpus / str(item)).exists()):
+                out.append(f"{where}: key item {item!r} is not a file in the corpus (nor a folder)")
         oracle = t.get("oracle")
         if not isinstance(oracle, dict):
             out.append(f"{where}: `oracle` must be an object with `tool` and `grep`")
@@ -388,7 +811,23 @@ def grep_arm(task: dict, root: Path) -> tuple[bool | None, str]:
     found = files if match == "path" else {normal(w, "name")
                                            for line in lines for w in re.findall(r"\w+", line)}
     missing = [i for i in key["items"] if normal(i, match) not in found]
-    return not missing, "missing " + ", ".join(missing) if missing else "all found"
+    return key_shown(key, missing)
+
+
+def key_shown(key: dict, missing: list[str]) -> tuple[bool, str]:
+    """Whether an output shows the key: every item, or for `covers` at least `min` of them, and for a
+    key across repos (`each`) at least one item from every repo."""
+    found = [i for i in key["items"] if i not in missing]
+    absent = [r for r in key.get("each") or [] if not any(i.startswith(r + "/") for i in found)]
+    if absent:
+        return False, f"no item from {', '.join(absent)}; missing {', '.join(missing)}"
+    if not missing:
+        return True, "all found"
+    if key["type"] == "covers":
+        have, need = len(key["items"]) - len(missing), int(key["min"])
+        return have >= need, (f"{have} of {len(key['items'])} found, {need} needed; "
+                              f"missing {', '.join(missing)}")
+    return False, "missing " + ", ".join(missing)
 
 
 ID_KEYS = {"path", "file", "id", "name", "qualname", "symbol", "target", "source", "importer",
@@ -503,7 +942,7 @@ def surfaced(task: dict, stdout: str) -> tuple[bool, str]:
     except ValueError:
         text = stdout
     missing = [i for i in key["items"] if not item_re(i, key.get("match", "path")).search(text)]
-    return not missing, "missing " + ", ".join(missing) if missing else "all found"
+    return key_shown(key, missing)
 
 
 ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]*$")
@@ -538,7 +977,7 @@ def oracle(battery: dict, corpus: Path, battery_path: Path) -> list[dict]:
         root = Path(tmp) / "corpus"
         # The tool's own state (a key file, a cache) lands in the temporary folder, not the user's.
         env = {**os.environ, "HOME": tmp, **{v: tmp for v in state_vars(tool_spec)}}
-        shutil.copytree(corpus, root, symlinks=True, ignore=shutil.ignore_patterns(*SKIP_DIRS))
+        copy_corpus(corpus, root)
         for step in tool_spec.get("setup") or []:
             r = procguard.run([*tool, *step], timeout=TOOL_TIMEOUT, cwd=root, env=env,
                               capture_output=True, text=True)
@@ -560,26 +999,41 @@ def main(argv: list[str] | None = None) -> int:
         epilog="example: answer_eval.py oracle evals/battery/battery.json",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version="answer_eval 1")
-    sub = ap.add_subparsers(dest="cmd", required=True, metavar="{check-tasks,grade,oracle}")
-    for name, text in (("check-tasks", "lint a battery"), ("grade", "grade one answer"),
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="{check-tasks,grade,oracle,verdict}")
+    for name, text in (("check-tasks", "lint one or more batteries"), ("grade", "grade one answer"),
                        ("oracle", "check every task is answerable by the tool and by grep")):
         p = sub.add_parser(name, help=text, description=text)
-        p.add_argument("battery", type=Path)
+        p.add_argument("battery", type=Path, nargs="+" if name == "check-tasks" else None)
         p.add_argument("--json", action="store_true", help="print JSON instead of text")
         if name == "grade":
             p.add_argument("--task", required=True, help="the task id")
             p.add_argument("--answer", type=Path, metavar="FILE",
                            help="the agent's answer (default: stdin)")
+    p = sub.add_parser("verdict", help="pass or fail per purpose against pass lines",
+                       description="pass or fail per purpose and tool arm, from answer_run records")
+    p.add_argument("records", type=Path, nargs="+", help="run records, or folders of them")
+    p.add_argument("--passlines", type=Path, required=True,
+                   help="JSON with gain_points, cost_cut_pct and chosen_pct")
+    p.add_argument("--require", action="append", metavar="PURPOSE", help="exit 1 unless it passes")
+    p.add_argument("--require-all", action="store_true", help="exit 1 unless every purpose passes")
+    p.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = ap.parse_args(argv)
     try:
-        battery, corpus = load(args.battery)
-        if args.cmd == "check-tasks":
-            found = check_tasks(battery, corpus)
+        if args.cmd == "verdict":
+            return verdict_main(args)
+        if args.cmd == "check-tasks":   # every battery is linted, each named, before the exit
+            report = {}
+            for path in args.battery:
+                battery, corpus = load(path)
+                report[str(path)] = {"tasks": len(battery["tasks"]), "findings": check_tasks(battery, corpus)}
             if args.json:
-                print(json.dumps({"findings": found}, indent=1))
+                print(json.dumps(report if len(args.battery) > 1 else next(iter(report.values())), indent=1))
             else:
-                print("\n".join(found) or f"{len(battery['tasks'])} task(s), no findings")
-            return 1 if found else 0
+                for path, r in report.items():
+                    print("\n".join(f"{path}: {f}" for f in r["findings"])
+                          or f"{path}: {r['tasks']} task(s), no findings")
+            return 1 if any(r["findings"] for r in report.values()) else 0
+        battery, corpus = load(args.battery)
         if args.cmd == "grade":
             tasks = {t.get("id"): t for t in battery["tasks"] if isinstance(t, dict)}
             if args.task not in tasks:

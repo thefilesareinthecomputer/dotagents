@@ -11,7 +11,10 @@
 # ---------------------------------------------------------------------------
 /tasks/
 /_RESEARCH/
-/.claude/
+/.claude/*
+!/.claude/seed.json
+!/.claude/README.md
+!/.claude/sources/
 /__archive/
 
 # macOS

@@ -209,4 +209,4 @@ and final state, with one line for uncommitted work.
 
 General git questions, and in-repo branch work that never touches origin. Phase
 3.5 still applies in a single-device repo; the origin-facing phases do not.
-Checking a station against `specs/claude-code/` is `claude-code-configs-sync`.
+Checking a station against `.claude/` is `agent-harness-configs-sync`.

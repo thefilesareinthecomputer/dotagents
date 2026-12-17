@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "harness": "copilot",
+  "rows": [
+    {
+      "element": "Skills",
+      "shape": "NATIVE",
+      "path": "~/.agents/skills/"
+    },
+    {
+      "element": "Rules",
+      "shape": "POINTER",
+      "path": "~/.copilot/copilot-instructions.md",
+      "source": ".copilot/sources/copilot-instructions.md",
+      "note": "explicit shared-guidance pointer; an existing global file is never overwritten"
+    },
+    {
+      "element": "Rules, project",
+      "shape": "N/A",
+      "note": "repository AGENTS.md files are read natively; no duplicate project instruction file is installed"
+    },
+    {
+      "element": "Subagents",
+      "shape": "N/A",
+      "note": "shared agent definitions are not seeded; native mapping and restrictions need architecture review and verification"
+    },
+    {
+      "element": "Commands",
+      "shape": "N/A",
+      "note": "no shared command tree is installed; the portable route is a skill"
+    },
+    {
+      "element": "Permissions",
+      "shape": "N/A",
+      "note": "no persistent per-tool allow or deny list is seeded; grants ride every spawn"
+    },
+    {
+      "element": "Settings",
+      "shape": "FRAGMENT",
+      "path": "~/.copilot/settings.json",
+      "format": "json",
+      "keys": {
+        "customAgents.defaultLocalOnly": true,
+        "autoUpdate": false,
+        "includeCoAuthoredBy": false,
+        "memory": false
+      }
+    },
+    {
+      "element": "Hooks",
+      "shape": "N/A",
+      "note": "shared hooks are not activated; native event semantics and the cross-harness hook architecture need verification"
+    },
+    {
+      "element": "MCP servers",
+      "shape": "N/A",
+      "note": "nothing is seeded; the built-in GitHub server remains subject to each invocation's restrictions"
+    }
+  ]
+}

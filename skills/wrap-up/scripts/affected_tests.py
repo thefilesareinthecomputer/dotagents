@@ -202,7 +202,7 @@ def plan(root: Path, files: list[str]) -> tuple[list[tuple], list[str]]:
                         and (root / "hooks" / rel.parts[1] / "manifest.json").is_file())
         if rel.parts[0] == "hooks" and (len(rel.parts) == 2 or harness_hook):
             if rel.name == "manifest.json":
-                checks[("hook seeder", "suite", "skills/claude-code-configs-sync")] = None
+                checks[("hook seeder", "suite", "skills/agent-harness-configs-sync")] = None
                 continue
             stem = rel.stem.lstrip("_").replace("_", "-")
             tests_dir = root / "tests" / "station-hooks"

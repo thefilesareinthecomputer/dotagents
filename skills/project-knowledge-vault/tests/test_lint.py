@@ -136,6 +136,16 @@ class LintTest(unittest.TestCase):
             f.write("\nDecided in [[notes-meeting-notes#YYYY-MM-DD-KICKOFF]].\n")
         self.assertOnly("anchor")
 
+    def test_a_release_entry_keyed_by_date_and_version_is_clean_and_a_bare_version_is_not(self) -> None:
+        notes = self.v / "notes-release-notes.md"
+        self.assertTrue(notes.is_file(), "the seed carries the release-notes log")
+        with notes.open("a") as f:
+            f.write("\n## YYYY-MM-DD-V1-4-0\n\n### WHAT CHANGED\n- the export command takes a date range\n")
+        self.assertClean()
+        with notes.open("a") as f:
+            f.write("\n## v1.5.0\n\nno date\n")
+        self.assertOnly("dated", count=1)
+
     def test_dated_fires_on_an_undated_notes_h2_but_not_the_register(self) -> None:
         with (self.v / "notes-questions.md").open("a") as f:
             f.write("\n## PLATFORM\n\n- **Which cluster?** Raised in passing.\n")

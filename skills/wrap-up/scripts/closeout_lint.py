@@ -21,7 +21,7 @@ severity table; this file holds no content pattern of its own:
                          is a personal constant in anything published
   - credential-shape     a secret shape (FAIL), or a private-key header with no
                          key material under it (WARN)
-  - work-item-id, role-code, env-catalog
+  - role-code, env-catalog (board IDs are not sensitive, so not reported)
                          identifier shapes, surfaced as candidates (WARN) for the
                          reviewer to rule on, since whether a token names
                          something real needs context this tool does not have;
@@ -247,9 +247,6 @@ RULES = {
                                    "rotate it if it ever reached a remote"),
     "key_header": ("credential-shape", "a private-key header with no key material under it - benign in a "
                                        "fixture or a rule table, a leak anywhere else"),
-    "work_item": ("work-item-id", "a live tracker item's shape with digits that are not an obvious "
-                                  "stand-in - confirm it names nothing real, or use a repdigit, a "
-                                  "sequential run or an NNNNnn placeholder"),
     "role_code": ("role-code", "reads as a person's initials with a role code"),
     "catalog": ("env-catalog", "reads as an environment-prefixed catalog name"),
     "term": ("identifier-term", "a station term-list entry - a private project, client or person "

@@ -2,7 +2,7 @@
 name: build-reviewer-final
 description: Fresh-context reviewer for a whole build from the build skill, once every slice is closed and the repo's full test suite passed at HEAD. Writes one JSON review that `slices.py final` accepts only because the harness recorded this agent writing it. Spawned by the build skill with the ledger, the saved runs, the range and the plan's goal, never with the session's own account. Read-only by instruction apart from its one review file. Not a general code review; one slice is build-reviewer.
 tools: Read, Grep, Glob, Bash
-model: opus
+model: sonnet
 ---
 
 # Build reviewer: the whole build

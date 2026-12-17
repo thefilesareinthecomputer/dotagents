@@ -9,6 +9,7 @@ Run: python3 -m unittest discover -s skills/sanitize/tests -v
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -128,9 +129,9 @@ class TestStaged(GateCase):
         self.assertEqual(self.repo.gate("--staged"), (0, ""))
 
     def test_term_blocks_outside_working_folders_and_warns_loudly_inside_until_the_deadline(self):
-        # user ruling 2026-12-04: a loud warning in tasks/ and _RESEARCH/ now, a block from the
+        # user ruling 2026-12-04: a loud warning in tasks/ now, a block from the
         # deadline on; test_detect.TestSeverity covers both sides of the date for every class
-        for path in ("skills/x/SKILL.md", "skills/x/tasks/a.md", "tasks/plan.md", "_RESEARCH/a.md"):
+        for path in ("skills/x/SKILL.md", "skills/x/tasks/a.md", "tasks/plan.md"):
             self.repo.write(path, f"about {TERM}\n")
         self.repo.git("add", "-A")
         code, out = self.repo.gate("--staged")
@@ -138,8 +139,7 @@ class TestStaged(GateCase):
         self.assertIn("skills/x/SKILL.md:1  term  block", out)
         self.assertIn("skills/x/tasks/a.md:1  term  block", out)
         tier = "warn" if utc_today() < detect.PRIVATE_ROOT_BLOCK_FROM else "block"
-        for path in ("tasks/plan.md", "_RESEARCH/a.md"):
-            self.assertIn(f"{path}:1  term  {tier}", out)
+        self.assertIn(f"tasks/plan.md:1  term  {tier}", out)
         if tier == "warn":
             self.assertIn(f"From {detect.PRIVATE_ROOT_BLOCK_FROM.isoformat()} these BLOCK", out)
             self.assertIn("sanitize.py copy <file>", out)
@@ -316,6 +316,121 @@ class TestRangesAndRefs(GateCase):
         self.assertEqual(self.repo.gate("--refs", "--remote", "origin", stdin=unfetched)[0], 3)
         deleted = f"(delete) {zero} refs/heads/old {head}\n"
         self.assertEqual(self.repo.gate("--refs", "--remote", "origin", stdin=deleted), (0, ""))
+
+    def remote(self) -> Path:
+        """A bare repo added as `origin`, so the gate can ask it what it holds."""
+        bare = Path(self.tmp.name) / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], env=self.repo.env, check=True)
+        self.repo.git("remote", "add", "origin", str(bare))
+        return bare
+
+    def test_a_branch_that_took_pushed_main_commits_is_scanned_for_its_own_commits(self):
+        self.remote()
+        # `main` holds a canary commit that is already on the remote.
+        self.repo.write("a.md", f"key {CANARY}\n", mode="a")
+        on_main = self.repo.commit("main change")
+        self.repo.git("push", "-q", "--no-verify", "origin", "main")
+        # The branch is already on the remote at `old_tip`, then merges `main`.
+        self.repo.git("checkout", "-q", "-b", "feature", self.base)
+        self.repo.write("b.md", "own change\n")
+        old_tip = self.repo.commit("own")
+        self.repo.git("push", "-q", "--no-verify", "origin", "feature")
+        self.repo.git("merge", "-q", "--no-edit", "main")
+        merged = self.repo.git("rev-parse", "HEAD").strip()
+        push = f"refs/heads/feature {merged} refs/heads/feature {old_tip}\n"
+        code, out = self.repo.gate("--refs", "--remote", "origin", stdin=push)
+        self.assertEqual(code, 0, out)
+        # A secret in a commit the branch adds itself still blocks.
+        self.repo.write("c.md", f"key {CANARY}\n")
+        new_tip = self.repo.commit("own again")
+        push = f"refs/heads/feature {new_tip} refs/heads/feature {old_tip}\n"
+        code, out = self.repo.gate("--refs", "--remote", "origin", stdin=push)
+        self.assertEqual(code, 3, out)
+        self.assertIn(new_tip[:8], out)
+        self.assertNotIn(on_main[:8], out)
+
+    def test_a_stale_or_hand_moved_tracking_ref_never_hides_a_commit(self):
+        # The remote never received the canary commit, but a local tracking ref claims it.
+        self.remote()
+        self.repo.git("push", "-q", "--no-verify", "origin", "main")
+        self.repo.write("a.md", f"key {CANARY}\n", mode="a")
+        leaky_commit = self.repo.commit("not on the remote")
+        self.repo.git("update-ref", "refs/remotes/origin/gone", leaky_commit)
+        push = f"refs/heads/main {leaky_commit} refs/heads/main {self.base}\n"
+        code, out = self.repo.gate("--refs", "--remote", "origin", stdin=push)
+        self.assertEqual(code, 3, out)
+        self.assertIn(leaky_commit[:8], out)
+        new_ref = f"refs/heads/side {leaky_commit} refs/heads/side {'0' * 40}\n"
+        self.assertEqual(self.repo.gate("--refs", "--remote", "origin", stdin=new_ref)[0], 3)
+
+    def test_the_push_destination_is_asked_not_the_fetch_url(self):
+        # Fetch from one repo, push to another: a commit the fetch repo holds and the push
+        # repo lacks is still sent by the push, so it must be scanned.
+        fetch = self.remote()
+        push_to = Path(self.tmp.name) / "push.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(push_to)], env=self.repo.env, check=True)
+        self.repo.git("remote", "set-url", "--push", "origin", str(push_to))
+        self.repo.write("a.md", f"key {CANARY}\n", mode="a")
+        leaky_commit = self.repo.commit()
+        self.repo.git("push", "-q", "--no-verify", str(fetch), "main")
+        push = f"refs/heads/main {leaky_commit} refs/heads/main {'0' * 40}\n"
+        code, out = self.repo.gate("--refs", "--remote", "origin", stdin=push)
+        self.assertEqual(code, 3, out)
+        self.assertIn(leaky_commit[:8], out)
+
+    def test_a_credential_in_a_push_url_is_never_printed(self):
+        # git passes the URL itself as the remote when a push names a URL; the warning for a
+        # remote that cannot be asked must not echo a token in it. No network: file only.
+        self.repo.env["GIT_ALLOW_PROTOCOL"] = "file"
+        self.repo.write("b.md", "x\n")
+        head = self.repo.commit()
+        token = "s3cr3t" + "Tok"
+        for url in (f"https://user:{token}@example.invalid/x.git", f"https://{token}@example.invalid/x.git",
+                    "https://" + "user" + ":" + "p" + "@" + token + "@example.invalid/x.git"):
+            push = f"refs/heads/main {head} refs/heads/main {'0' * 40}\n"
+            code, out = self.repo.gate("--refs", "--remote", url, stdin=push)
+            self.assertNotIn(token, out)
+            self.assertIn("example.invalid/x.git", out)
+
+    def test_a_remote_that_cannot_be_asked_scans_the_whole_push(self):
+        # No remote named `origin`: the gate cannot learn what it holds, so it excludes nothing
+        # but the remote tip the push names.
+        self.repo.write("a.md", f"key {CANARY}\n", mode="a")
+        leaky_commit = self.repo.commit()
+        self.repo.git("update-ref", "refs/remotes/origin/main", leaky_commit)
+        self.repo.write("b.md", "later\n")
+        head = self.repo.commit()
+        push = f"refs/heads/main {head} refs/heads/main {self.base}\n"
+        code, out = self.repo.gate("--refs", "--remote", "origin", stdin=push)
+        self.assertEqual(code, 3, out)
+        self.assertIn(leaky_commit[:8], out)
+        self.assertIn("could not ask the remote `origin`", out)
+        # A new ref then falls back to the tracking refs, and says that too.
+        new_ref = f"refs/heads/side {head} refs/heads/side {'0' * 40}\n"
+        out = self.repo.gate("--refs", "--remote", "origin", stdin=new_ref)[1]
+        self.assertIn("local tracking refs", out)
+
+    def test_a_long_report_lists_blocks_first_caps_warnings_and_counts_per_commit(self):
+        # Many warnings must not bury the one finding that blocks, and the reader must see
+        # which commit each count belongs to.
+        self.repo.write("w.md", f"contact {EMAIL}\n" * 30)
+        noisy = self.repo.commit("noisy")
+        self.repo.write("s.md", f"key {CANARY}\n")
+        leaky_commit = self.repo.commit("leaky")
+        code, out = self.repo.gate("--range", f"{self.base}..HEAD")
+        self.assertEqual(code, 3, out)
+        self.assertNotIn(CANARY, out)
+        lines = out.splitlines()
+        block_at = next(i for i, l in enumerate(lines) if "s.md:1  secret  block" in l)
+        warn_at = next(i for i, l in enumerate(lines) if "email  warn" in l)
+        self.assertLess(block_at, warn_at, out)
+        self.assertEqual(sum("email  warn" in l for l in lines), 20, out)
+        self.assertIn("10 more warning(s)", out)
+        self.assertIn("--json", out)
+        self.assertRegex(out, rf"{noisy[:8]}: 0 block, 30 warn")
+        self.assertRegex(out, rf"{leaky_commit[:8]}: 1 block, 0 warn")
+        code, js = self.repo.gate("--range", f"{self.base}..HEAD", "--json")
+        self.assertEqual(len(json.loads(js[:js.rindex("]") + 1])), 31)
 
     def test_an_unreadable_range_blocks(self):
         code, out = self.repo.gate("--range", "nosuchref..HEAD")

@@ -62,6 +62,10 @@ TRIVIAL = re.compile(r"^\s*(?:true|false|:|exit\s+\d+|echo\b.*|printf\b.*|test\s
 NOT_RED = {124: "it timed out", 126: "it could not be run", 127: "its command was not found"}
 # A test file, by path: put back with the code at C3 would hide the code's effect, so it stays.
 TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__)/|(?:^|/)test_[^/]*$|_test\.[^/]+$|\.test\.[^/]+$")
+DOC_PREFIXES = ("docs/", "kb/")
+DOC_EXTS = (".md", ".txt")
+DOC_FILES = frozenset({"README.md", "CHANGELOG.md", "CONTRIBUTING.md"})
+CLAUDE_ENV_VARS = ("CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID")
 SLICE_REVIEWER, FINAL_REVIEWER = "build-reviewer", "build-reviewer-final"
 
 
@@ -114,33 +118,71 @@ def uncommitted(repo: Path) -> list[str]:
     return [r for r in rows if not r[3:].startswith(LEDGERS + "/")]
 
 
-def bash_guards() -> list[str]:
-    """The harness's PreToolUse hook commands bound to Bash, from its settings file; [] when it has
-    none. They run on every acceptance command, as on any Bash call the agent makes itself."""
+def _agy_guards(path: Path) -> list[tuple[str, str]]:
+    """PreToolUse shell hooks from a user-level Antigravity hooks.json file."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as e:
+        raise Refused(f"cannot read the Antigravity hooks in {path} ({e}), so no command runs")
+    if not isinstance(data, dict):
+        raise Refused(f"Antigravity hooks in {path} must be a JSON object, so no command runs")
+    out: list[tuple[str, str]] = []
+    for cfg in data.values():
+        if not isinstance(cfg, dict) or cfg.get("enabled") is False:
+            continue
+        for entry in cfg.get("PreToolUse") or []:
+            if not isinstance(entry, dict):
+                continue
+            matcher = entry.get("matcher") or ""
+            pat = ".*" if matcher in ("", "*") else matcher
+            try:
+                matched = bool(re.search(pat, "run_command"))
+            except re.error as e:
+                raise Refused(f"invalid matcher {matcher!r} in {path} ({e}), so no command runs")
+            if matched:
+                for h in entry.get("hooks") or []:
+                    if isinstance(h, dict) and h.get("type", "command") == "command" and h.get("command"):
+                        out.append(("antigravity", h["command"]))
+    return out
+
+
+def bash_guards() -> list[tuple[str, str]]:
+    """The harness's user-level PreToolUse shell hook commands, as (harness, command) pairs; []
+    when none are configured. Reads only user-level settings/hooks (never untrusted repo files)."""
+    guards: list[tuple[str, str]] = []
     settings = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
     try:
         hooks = json.loads(settings.read_text(encoding="utf-8")).get("hooks", {}).get("PreToolUse", [])
     except FileNotFoundError:
-        return []
+        hooks = []
     except (OSError, ValueError) as e:
         raise Refused(f"cannot read the Bash guards in {settings} ({e}), so no command runs")
-    return [h["command"] for entry in hooks if re.search(entry.get("matcher") or ".*", "Bash")
-            for h in entry.get("hooks", []) if h.get("type") == "command" and h.get("command")]
+    guards += [("claude-code", h["command"]) for entry in hooks if re.search(entry.get("matcher") or ".*", "Bash")
+               for h in entry.get("hooks", []) if h.get("type") == "command" and h.get("command")]
+    agy_global = Path(os.environ.get("AGY_CONFIG_DIR") or Path.home() / ".gemini" / "config") / "hooks.json"
+    guards += _agy_guards(agy_global)
+    return guards
 
 
 def guard(repo: Path, cmd: str) -> None:
-    """Refuse a command any Bash guard denies, the way the harness would before running it."""
+    """Refuse a command any shell guard denies, the way the harness would before running it."""
     guards = bash_guards()
     if not guards:
         print("slices: no Bash guard is configured, so the acceptance command runs unguarded",
               file=sys.stderr)
         return
-    payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(repo),
-                          "session_id": "slices", "tool_input": {"command": cmd}})
-    for hook in guards:
+    cc_payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(repo),
+                             "session_id": "slices", "tool_input": {"command": cmd}})
+    agy_payload = json.dumps({"hookEventName": "PreToolUse", "cwd": str(repo), "conversationId": "slices",
+                              "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}})
+    for harness, hook in guards:
+        payload = agy_payload if harness == "antigravity" else cc_payload
+        env = {**os.environ, "HOOK_HARNESS": harness}
         try:
             p = procguard.run(["sh", "-c", hook], input=payload, capture_output=True, text=True,
-                              cwd=repo, timeout=GUARD_TIMEOUT)
+                              cwd=repo, env=env, timeout=GUARD_TIMEOUT)
         except subprocess.TimeoutExpired:
             raise Refused(f"a Bash guard gave no answer within {GUARD_TIMEOUT} s, so `{cmd}` did not run")
         try:
@@ -149,7 +191,7 @@ def guard(repo: Path, cmd: str) -> None:
             out = {}
         decision = ((out.get("hookSpecificOutput") or {}).get("permissionDecision")
                     or out.get("decision"))
-        if p.returncode == 2 or decision in ("deny", "block", "ask"):
+        if p.returncode == 2 or decision in ("deny", "block", "ask", "force_ask"):
             why = (p.stderr.strip() or json.dumps(out))[:400]
             raise Refused(f"a Bash guard refused the acceptance command `{cmd}`: {why}")
 
@@ -335,7 +377,7 @@ def start(repo: Path, slug: str, title: str, accept: str, keeps: bool, timeout: 
 
 
 def close(repo: Path, slug: str, timeout: float, review: Path | None = None, user_ok: bool = False,
-          last: bool = False) -> str:
+          last: bool = False, no_subagent_hook: bool = False) -> str:
     ledger = load(repo, slug)
     open_ = [s for s in ledger["slices"] if s["state"] == "open"]
     if not open_:
@@ -353,8 +395,8 @@ def close(repo: Path, slug: str, timeout: float, review: Path | None = None, use
     n = f"S{s['n']}"
     head = git(repo, "rev-parse", "HEAD").strip()
     failed = s.setdefault("review_failed", [])
-    if last and (review is not None or user_ok):
-        raise Usage("--last hands this slice's review to the final review; drop --review and --user-ok")
+    if last and (review is not None or user_ok or no_subagent_hook):
+        raise Usage("--last hands this slice's review to the final review; drop --review, --user-ok and --no-subagent-hook")
     if last and failed:
         raise Refused(f"{n} failed its own review, so it closes on its own passing review, not --last")
     # Every command runs once per commit: a second `close` at the same HEAD (the one carrying the
@@ -365,11 +407,14 @@ def close(repo: Path, slug: str, timeout: float, review: Path | None = None, use
         if code != 0:
             raise Refused(f"{n}'s acceptance command exited {code}; the output is in"
                           f" {out.relative_to(repo)}. Fix the work, commit, and close again")
-        earlier = [e for e in ledger["slices"] if e["state"] == "closed" and e["accept"] != s["accept"]]
+        earlier = [e for e in ledger["slices"]
+                   if e["state"] == "closed" and e["accept"] != s["accept"] and not e.get("real")]
         broken = rerun(repo, slug, earlier, f"{n}-with", timeout)
         if broken:
             raise Refused("these earlier slices fail at HEAD, so this slice broke them:\n  "
                           + "\n  ".join(broken) + "\nFix it in this slice, commit, and close again")
+        for e in earlier:
+            e["green_at"] = head
         if s.get("kind") != "keeps":
             without_change(repo, slug, s, head, timeout)
         s["green_at"] = head
@@ -386,7 +431,7 @@ def close(repo: Path, slug: str, timeout: float, review: Path | None = None, use
                       f" {n} alone (SKILL.md, \"Each slice\", step 6) and run"
                       f" `slices.py close {slug} --review /tmp/build-review-{slug}-{n}.json`,"
                       f" or `close {slug} --last` when this is the build's last slice")
-    data, raw, sha = recorded_review(review, SLICE_REVIEWER)
+    data, raw, sha = recorded_review(review, SLICE_REVIEWER, require_record=not no_subagent_hook)
     verdict = str(data.get("verdict", "")).lower()
     named = data.get("slice")
     problems = ([] if str(named) == n else
@@ -425,9 +470,12 @@ def close(repo: Path, slug: str, timeout: float, review: Path | None = None, use
     s.update(state="closed", end=head, result=str(out.relative_to(repo)), review=kept)
     if user_ok:
         s["user_ok"] = True
+    if no_subagent_hook:
+        s["review_unrecorded"] = True
     save(repo, ledger)
     return (f"{n} closed: `{s['accept']}` exit 0 ({out.relative_to(repo)}), review pass ({kept})"
-            + (f"; closed on the user's word after {len(failed)} failing reviews" if user_ok else ""))
+            + (f"; closed on the user's word after {len(failed)} failing reviews" if user_ok else "")
+            + ("; --no-subagent-hook (unrecorded review)" if no_subagent_hook else ""))
 
 
 def requirements(slices: list) -> list[str]:
@@ -437,7 +485,7 @@ def requirements(slices: list) -> list[str]:
 
 def same_code(repo: Path, at: str | None, head: str) -> bool:
     """True when `at` is HEAD, or the commits since touch only tasks/ (plan text, notes, this
-    ledger): such a commit cannot change what a test or a review saw, so nothing reruns for it."""
+    ledger): used for review binding and failed-review checks."""
     if not at or len(at) < 12:  # none, or a prefix short enough to name almost any commit
         return False
     if head.startswith(at) or at.startswith(head):
@@ -449,7 +497,28 @@ def same_code(repo: Path, at: str | None, head: str) -> bool:
     return all(path.startswith("tasks/") for path in changed)
 
 
-def final(repo: Path, slug: str, review: Path | None, timeout: float, suite: str | None = None) -> str:
+def _is_non_code_doc(path: str) -> bool:
+    return (path.startswith("tasks/")
+            or path in DOC_FILES
+            or (path.startswith(DOC_PREFIXES) and path.endswith(DOC_EXTS)))
+
+
+def same_executable_code(repo: Path, at: str | None, head: str) -> bool:
+    """True when `at` is HEAD, or commits since touch only tasks/ or markdown/text docs under
+    docs/, kb/, or top-level README/CHANGELOG/CONTRIBUTING (never executable code)."""
+    if not at or len(at) < 12:
+        return False
+    if head.startswith(at) or at.startswith(head):
+        return True
+    try:
+        changed = git(repo, "diff", "--no-renames", "--name-only", at, head).split()
+    except Refused:
+        return False
+    return all(_is_non_code_doc(path) for path in changed)
+
+
+def final(repo: Path, slug: str, review: Path | None, timeout: float, suite: str | None = None,
+          no_subagent_hook: bool = False) -> str:
     if review is None and suite is None:
         raise Usage("final needs --suite CMD (the repo's full test suite, run once at HEAD),"
                     " --review FILE, or both")
@@ -475,10 +544,11 @@ def final(repo: Path, slug: str, review: Path | None, timeout: float, suite: str
         if TRIVIAL.match(suite):
             raise Refused(f"`{suite}` passes or fails whatever the code does, so it proves nothing; give the"
                           " repo's full test command")
-        # Each close reran every earlier slice, so at the last close's commit they all passed; they
-        # run again only for commits made since.
-        if not same_code(repo, slices[-1].get("green_at"), head):
-            broken = rerun(repo, slug, slices, "final", timeout)
+        # Rerun any slice whose green_at is behind HEAD (including --real slices skipped on
+        # intermediate closes, and any slice if executable code moved past the last close).
+        stale = [e for e in slices if not same_executable_code(repo, e.get("green_at"), head)]
+        if stale:
+            broken = rerun(repo, slug, stale, "final", timeout)
             if broken:
                 raise Refused("these slices passed when they closed and fail at HEAD, so a later commit"
                               " broke them:\n  " + "\n  ".join(broken)
@@ -494,10 +564,10 @@ def final(repo: Path, slug: str, review: Path | None, timeout: float, suite: str
             raise Refused(f"the full suite passes at {head[:12]}; now spawn the {FINAL_REVIEWER} for the"
                           f" whole build and run `slices.py final {slug} --review /tmp/build-review-{slug}.json`")
     ran = ledger.get("suite") or {}
-    if not same_code(repo, ran.get("at"), head) or ran.get("exit") != 0:
+    if not same_executable_code(repo, ran.get("at"), head) or ran.get("exit") != 0:
         raise Refused(f"the full suite has not passed at HEAD ({head[:12]}); run"
                       f" `slices.py final {slug} --suite CMD` first, so no review is spent on red work")
-    data = recorded_review(review, FINAL_REVIEWER)[0]
+    data = recorded_review(review, FINAL_REVIEWER, require_record=not no_subagent_hook)[0]
     verdict = str(data.get("verdict", "")).lower()
     per = data.get("slices") if isinstance(data.get("slices"), dict) else {}
     problems = ([] if verdict in ("pass", "fail") else ["no `verdict` of pass or fail"]) \
@@ -523,41 +593,52 @@ def final(repo: Path, slug: str, review: Path | None, timeout: float, suite: str
     runs = repo / LEDGERS / slug
     if runs.is_dir():
         shutil.move(str(runs), str(dest / "runs"))
-    ledger["final"] = {"at": head, "review": "review.json"}
+    ledger["final"] = {"at": head, "review": "review.json",
+                       **({"review_unrecorded": True} if no_subagent_hook else {})}
     (dest / "ledger.json").write_bytes((json.dumps(ledger, indent=1) + "\n").encode("utf-8"))
     ledger_path(repo, slug).unlink()
     overridden = [f"S{s['n']}" for s in slices if s.get("user_ok")]
+    unrecorded = [f"S{s['n']}" for s in slices if s.get("review_unrecorded")] + (["final"] if no_subagent_hook else [])
     return (f"{slug}: {len(slices)} slice(s) pass at HEAD, review pass; record in"
             f" {dest.relative_to(repo)}/ (commit it)"
-            + (f"; closed on the user's word: {', '.join(overridden)}"
-               if overridden else ""))
+            + (f"; closed on the user's word: {', '.join(overridden)}" if overridden else "")
+            + (f"; unrecorded review: {', '.join(unrecorded)}" if unrecorded else ""))
 
 
-def recorded_review(review: Path, agent: str) -> tuple[dict, bytes, str]:
+def recorded_review(review: Path, agent: str, require_record: bool = True) -> tuple[dict, bytes, str]:
     """The review as JSON with its bytes and sha256, accepted only when the harness recorded the
     named reviewer subagent writing exactly these bytes (the station's auditor_verdict_record.py
-    hook, at SubagentStop)."""
+    hook, at SubagentStop), unless `require_record` is False (--no-subagent-hook, for harnesses
+    without SubagentStop such as Antigravity)."""
     try:
         raw = review.read_bytes()
     except OSError as e:
         raise Refused(f"cannot read the review {review}: {e.strerror}. Spawn the {agent} subagent"
                       " first and pass the file it names")
     digest = hashlib.sha256(raw).hexdigest()
-    try:
-        rows = [json.loads(line) for line in REVIEW_LOG.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except FileNotFoundError:
-        raise Refused(f"{REVIEW_LOG} does not exist: the auditor_verdict_record.py hook is not seeded here,"
-                      " so no review can be accepted. Seed the station's hooks, restart the session, then"
-                      f" spawn the {agent} again")
-    except OSError as e:
-        raise Refused(f"cannot read {REVIEW_LOG} ({e.strerror}); fix its permissions, then run this again")
-    except ValueError as e:
-        raise Refused(f"{REVIEW_LOG} is not valid JSON lines ({e}); it is the hook's log, so restore or"
-                      f" remove it and spawn the {agent} again")
-    if not any(isinstance(r, dict) and r.get("sha256") == digest and r.get("agent") == agent for r in rows):
-        raise Refused(f"{review} has no record of the {agent} subagent writing it ({REVIEW_LOG}),"
-                      f" so it may not be a fresh review. Spawn the {agent} and pass the file it"
-                      " names, unedited")
+    if not require_record:
+        if any(os.environ.get(k) for k in CLAUDE_ENV_VARS):
+            raise Refused("--no-subagent-hook is refused inside Claude Code, where SubagentStop records reviews;"
+                          f" spawn the {agent} subagent and pass the file it writes")
+        print(f"slices: --no-subagent-hook: {review} provenance was not checked by SubagentStop"
+              " (use only on harnesses without SubagentStop, such as Antigravity)", file=sys.stderr)
+    else:
+        try:
+            rows = [json.loads(line) for line in REVIEW_LOG.read_text(encoding="utf-8").splitlines() if line.strip()]
+        except FileNotFoundError:
+            hint = "" if any(os.environ.get(k) for k in CLAUDE_ENV_VARS) else " (or pass --no-subagent-hook on harnesses without SubagentStop)"
+            raise Refused(f"{REVIEW_LOG} does not exist: the auditor_verdict_record.py hook is not seeded here,"
+                          " so no review can be accepted. Seed the station's hooks, restart the session, then"
+                          f" spawn the {agent} again{hint}")
+        except OSError as e:
+            raise Refused(f"cannot read {REVIEW_LOG} ({e.strerror}); fix its permissions, then run this again")
+        except ValueError as e:
+            raise Refused(f"{REVIEW_LOG} is not valid JSON lines ({e}); it is the hook's log, so restore or"
+                          f" remove it and spawn the {agent} again")
+        if not any(isinstance(r, dict) and r.get("sha256") == digest and r.get("agent") == agent for r in rows):
+            raise Refused(f"{review} has no record of the {agent} subagent writing it ({REVIEW_LOG}),"
+                          f" so it may not be a fresh review. Spawn the {agent} and pass the file it"
+                          " names, unedited")
     try:
         data = json.loads(raw)
     except ValueError as e:
@@ -647,6 +728,9 @@ def main(argv: list[str] | None = None) -> int:
                                 " final review covers it; no slice starts after it")
         if name in ("close", "final"):
             p.add_argument("--timeout", type=float, default=1800, help="seconds per acceptance run (default 1800)")
+            p.add_argument("--no-subagent-hook", action="store_true",
+                           help="accept a review without a SubagentStop log entry (for harnesses without"
+                                " SubagentStop, such as Antigravity); recorded in the ledger and named by final")
     args = ap.parse_args(argv)
     procguard.install_signal_handlers()
     try:
@@ -660,9 +744,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "start":
             msg = start(repo, args.slug, args.title, args.accept, args.keeps, args.timeout, args.req, args.real)
         elif args.cmd == "close":
-            msg = close(repo, args.slug, args.timeout, args.review, args.user_ok, args.last)
+            msg = close(repo, args.slug, args.timeout, args.review, args.user_ok, args.last, args.no_subagent_hook)
         elif args.cmd == "final":
-            msg = final(repo, args.slug, args.review, args.timeout, args.suite)
+            msg = final(repo, args.slug, args.review, args.timeout, args.suite, args.no_subagent_hook)
         else:
             msg = status(repo, args.slug)
     except Usage as e:

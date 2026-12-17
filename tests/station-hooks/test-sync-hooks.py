@@ -66,6 +66,48 @@ class Sync(unittest.TestCase):
         r = self.sync("--check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_a_settings_write_says_to_restart_open_sessions_and_a_no_op_does_not(self):
+        self.assertIn("restart open Claude Code sessions", self.sync().stdout)
+        self.assertNotIn("restart", self.sync().stdout)
+
+    def test_a_guard_that_crashes_or_times_out_blocks_the_call(self):
+        """Every PreToolUse handler is wired to block when it fails; no other event's is."""
+        self.sync()
+        hooks = json.loads(self.settings.read_text())["hooks"]
+        on_failure = lambda event: [h.get("onFailure") for g in hooks[event] for h in g["hooks"]]
+        self.assertEqual(on_failure("PreToolUse"), ["block"])
+        for event in ("PostToolUse", "SessionStart"):
+            self.assertEqual(on_failure(event), [None], event)
+            self.assertNotIn("onFailure", hooks[event][0])
+        self.assertNotIn("onFailure", hooks["PreToolUse"][0])    # the field belongs to the handler, not the group
+
+    def test_check_names_a_station_whose_guards_would_fail_open(self):
+        self.sync()
+        data = json.loads(self.settings.read_text())
+        for g in data["hooks"]["PreToolUse"]:
+            for h in g["hooks"]:
+                del h["onFailure"]
+        self.settings.write_text(json.dumps(data))
+        r = self.sync("--check")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("guard.sh (onFailure: block)", r.stdout)
+        self.assertEqual(self.sync().returncode, 0)
+        self.assertEqual(self.sync("--check").returncode, 0)
+
+    def test_check_always_says_what_differs(self):
+        """A duplicate entry and a stray onFailure are each named; check never exits 1 in silence."""
+        self.sync()
+        data = json.loads(self.settings.read_text())
+        guard = data["hooks"]["PreToolUse"][0]["hooks"][0]
+        data["hooks"]["PreToolUse"][0]["hooks"].append({k: v for k, v in guard.items() if k != "onFailure"})
+        data["hooks"]["PostToolUse"][0]["hooks"][0]["onFailure"] = "block"
+        self.settings.write_text(json.dumps(data))
+        r = self.sync("--check")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("guard.sh (a second time)", r.stdout)
+        self.assertIn("lint.py (onFailure: unset)", r.stdout)
+        self.assertNotIn("Traceback", r.stderr)
+
     def test_check_names_a_changed_file_and_a_changed_wiring(self):
         self.sync()
         (self.dest / "guard.sh").write_text("exit 2\n")

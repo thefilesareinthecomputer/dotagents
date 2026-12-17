@@ -14,7 +14,7 @@ Use test-driven development when you code. Nothing is allowed to fail silently.
 All test suites must execute fast and be well-architected with shared fixtures and parallelism wherever possible. All tests must make sense.
 No silent failures are allowed in code. Every code or tool refusal must say why and what to do instead.
 Code should not have silent paths (bare `except`, `// empty`, `or []`, a filter that can drop everything, an exit 0 after an error) - don't allow things like this unless there's a good reason.
-If you get stalled, find why a suite is slow (interpreter start-up, sleeps, polling, real network) and fix the cause rather than raising a timeout and accepting it. Details: `~/.claude/rules/tests.md`, seeded from `specs/claude-code/rules/tests.md`.
+If you get stalled, find why a suite is slow (interpreter start-up, sleeps, polling, real network) and fix the cause rather than raising a timeout and accepting it. Details: `~/.claude/rules/tests.md`, seeded from `.claude/sources/rules/tests.md`.
 Never include credentials, identifiers, secrets, hostnames, ports, or machine-specific info in committed code, comments, documentation, notes, or commit messages.
 In a public repo, gitignore `./tasks/`, `./.claude/inbox/`, `./_archive`, etc.: working notes stay local. 
 Telemetry, remote control, remote supervision, session export, etc. must be (and stay) disabled, without breaking core function (model calls, sign-in, etc.).

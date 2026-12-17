@@ -2,6 +2,73 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.1.1 (2026-12-16)
+
+### Fixed
+
+- `docs/harnesses/README.md`: the folder convention's opening line no longer miscounts the rules under it.
+
+## 1.1.0 (2026-12-16)
+
+### Action needed
+
+- Run `bash ~/.agents/sync-skills.sh` and `bash ~/.agents/sync-hooks.sh`: `claude-code-configs-sync` is renamed `agent-harness-configs-sync` (and `seed_drift_check.py` now points to `skills/agent-harness-configs-sync/scripts/seed.py`).
+- Reseed the Claude Code settings with `agent-harness-configs-sync` and remove the retired deny rules its plan lists.
+- Run `bash sync-hooks.sh` again: it now writes `onFailure: block` on every PreToolUse hook handler, so a guard that crashes, times out or prints invalid output refuses the call instead of letting it through (Claude Code 2.1.295 or later). `sync-hooks.sh --check` names each handler that lacks it. Restart sessions afterward.
+- After pulling, delete any leftover local `specs/` folder (it can hold only `__pycache__` and `.DS_Store`), then run `python3 skills/agent-harness-configs-sync/scripts/seed.py plan --harness all --check`.
+
+### Fixed
+
+- Background and debugger hook tests declare their bound harness instead of inheriting the parent agent, and cover matching Claude Code and Codex shell decisions.
+- `protected_paths.py` no longer treats regex wildcards like `.*` or `.*?` as env files.
+- `slices.py` skips rerunning earlier `--real` slices on intermediate closes (running them once at `final`) and treats non-executable docs/notes commits (`tasks/`, `docs/`, `kb/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`) as no code move.
+- Sanitize no longer reads a document's section or figure number (four dotted numbers under 20 after `Figure`, `Fig.`, `section` or `§`) as an IP address.
+- The push content check is more accurate on branches that took in other work, and its report is easier to read.
+- Claude Code settings seed: the env-file deny rules hold anywhere on disk and name the secret files (`.env`, `.local`, `.*.local`, `.production`, `.development`, `.staging`, `.test`, `.keys`, `.vault`); example env files are no longer denied, and env files with other suffixes are left to the `protected_paths.py` hook. The single-slash rules, whose anchor was ambiguous, are replaced by `~/.claude/...` rules.
+
+### Changed
+
+- `seed.py apply` and `sync-hooks.sh` print one line telling you to restart open sessions when they have written a settings file.
+- Antigravity settings seed: the `statusLine.padding` key is gone, since the CLI drops it when it rewrites its settings.
+- `publish-mirror.sh` publishes `seed.json`, `README.md` and `sources/` from the root `.claude/` and `.cursor/` folders and holds back everything else in them; it rewrites the whole-folder `/.claude/` rule it once seeded in a target's ignore file (a dry run says it would and judges the file as the real run will leave it), refuses when another un-ignore rule there would be switched on or when any other rule would ignore a published file, and puts the ignore file back when that check refuses.
+- Antigravity seeds its own `.antigravity/sources/statusline.sh`; `.claude/sources/statusline.sh` is the Claude Code status line only. No harness folder reads another's sources.
+- Claude Code settings seed: `skill-creator` and `mcp-server-dev` are listed as installed and off.
+- `agents-archive/` holds retired subagents and `RETIRED.md`, the record of why each left; `curator` and `ai-engineer` moved there from `skills-archive/agents/`.
+- **Breaking:** the `specs/` folder is gone. Each harness's seed manifest and templates live in its root dot-folder: `.claude/` (`seed.json`, `sources/`), `.codex/`, `.copilot/`, `.antigravity/`, `.cursor/`, `.goose/`, `.pi/`; the Ollama gate and tunnel scripts live in `.ollama/sources/`. Every station spec (`SPEC-<HARNESS>.md`) and shared contract (`SEEDING-SHAPES.md`, `HARNESS-PROFILES.md` and the rest) lives in `docs/harnesses/`. A script or note naming a `specs/...` path needs the new path.
+- `seed.py` reads a harness's table only from `.<harness>/seed.json`; the `specs/<harness>/seed.json` fallback is removed.
+- `content_guard.py` surfaces identifiers in `docs/harnesses/` and in the agents repo's harness dot-folders instead of `specs/`.
+- Research evidence moved from the legacy root folder to `tasks/research/`; the source-checked Codex reference lives in `docs/research/`, with KB navigation and preserved research-path content reporting.
+- The notes skill's handoff check (`open_loops.py`) also reads the handoff note: one Next item, the spec it names present, passing `spec_check.py` and fully approved, and every State line shown by a command.
+- Story, feature and work-item IDs are no longer treated as sensitive.
+- Eval batteries declare the purposes their tasks measure; the battery lint checks several batteries at once.
+- `answer_eval.py verdict` judges per model and pairs tasks within their battery; how often the tool was chosen and the headroom are reported beside pass, and bytes read count as cost.
+- `answer_run.py` gives every arm git history through `repo-history log [PATH]`, `show REV[:PATH]` and `blame PATH [REV]` (`repo_history.py`, no git flags passed through, no user git config), scores a timeout or turn cap as wrong, renames a repo's own `.claude/` and `CLAUDE.md` in each trial copy, and copies corpora with clone-on-write where the disk allows.
+- History snapshots keep no source path or identity in their `.git`, build from shallow clones, and a folder corpus no longer ships its own `.git`.
+- `notes` handoff mode closes the session's chores (agent mail, commit and push, temp files, small fixes) before writing the note, which carries only decisions for the user and planned work; `wrap-up` resolves agent mail instead of listing it.
+- `hi` reports one item: the handoff's Next, its done line and any decision blocking it, then asks to start it. Later items, rulings and other open decisions are not reported.
+- `notes` handoff note opens with one Next item, keeps work for later under a "Later - not the next session's work" heading, and leaves what shipped to `git log`.
+
+### Added
+
+- `project-knowledge-vault`: a `notes-release-notes.md` note in the vault seed, one dated section per release (`## YYYY-MM-DD-<VERSION>`) with what changed, the steps a reader must take and who has taken them; the contract and both index templates list it. `vault_scaffold.py` adds it to an existing vault on a rerun.
+- Status lines (Claude Code and Antigravity): a third limit after session and weekly, shown when the input carries a gateway spend limit and labeled by its period (`monthly` in the usual enterprise case). Re-apply the status line row to install it.
+- `seed.py`: a `POINTER` row may set `links_to`; a station path that is a link to that repo file then counts as in parity. The Codex rules row sets it to `AGENTS.md`.
+- `.copilot/` station sources with native shared-skill discovery, a non-overwriting global guidance pointer, and the existing four-key settings fragment; `agent-harness-configs-sync` documents Copilot's plan, apply, and verification mode.
+- `.codex/` station sources with native shared-skill discovery, a non-overwriting global guidance pointer, and the existing six-key privacy fragment. Codex sources moved from `specs/codex/`; active references follow the move.
+- `.antigravity/` root folder (moved from `specs/antigravity/`) with `SPEC-ANTIGRAVITY.md` updated for `agy 1.5.31`, `seed.json`, `sources/` (`AGENTS.md`, `settings.json`, `skills.json`), and `README.md`; `seed.py` now checks `.<harness>/` before `specs/<harness>/`, and `agent-harness-configs-sync` (renamed from `claude-code-configs-sync`) handles per-harness modes (`claude-code`, `antigravity`, `codex`, `all`) in one skill.
+- `docs/HARNESS-ARCHITECTURE.md`: high-level cross-harness architecture map (config roots, sandboxing, permissions, hooks, invariant 7 switches, and seeding layout).
+- Shared `statusline.sh` wired for both Claude Code (`.effort.level`) and Antigravity (`.model.effort`), plus Antigravity support in `hooks/_input.py` and `slices.py` (`hooks.json` guards and `--no-subagent-hook`); `build-reviewer-final` moved from `opus` to `sonnet`.
+- `notes/scripts/open_loops.py` names uncommitted work, unpushed commits, a branch with no upstream and unprocessed agent mail, and exits 1 on any.
+- `answer_eval.py` snapshot corpora take an `overlay` folder laid over the pinned commit, and may hold several pinned repos side by side with keys that need a hit in each; a snapshot from a shallow clone is scanned with ClamAV unless refcopy's table records that commit as scanned clean.
+- `refcopy` records each clone it brings in or updates in its table's `clones` section: the commit, when it was cloned, and when it was scanned.
+- `lib/standards/access-control.md`: the rules every hook and permission-settings change answers (what is protected, native rules first, deny or ask, fail closed, use not mention, one rule in one place, proof before reliance).
+- `hook_replay.py` runs a Python hook in-process in worker processes, so a replay of two weeks of commands takes seconds instead of minutes; a hook that crashes counts as a crash.
+
+### Removed
+
+- The retired `_RESEARCH/` folder name is gone from `publish-mirror.sh` (exclude list, required anchor, seeded ignore file), the sanitize gate's working folders and the measure script. Research notes live in `tasks/research/` and source-checked references in `docs/research/`.
+- `specs/drafts/` and its decision-hook draft: moved to `hooks-archive/decision-hook/`; its tests no longer run in the full suite.
+
 ## 1.0.1 (2026-12-14)
 
 ### Fixed

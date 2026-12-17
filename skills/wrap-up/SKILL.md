@@ -15,7 +15,7 @@ Each step's skill owns its procedure: `notes` the repo's text, `repo-device-sync
 git status --porcelain && git fetch origin && git status -sb
 ```
 
-Stop if there is nothing to wrap up, if the tree holds changes this session did not make (ask before staging them), or if the branch has diverged (`repo-device-sync` Phase 3 first). When the session-start notice reported unread agent mail, or the user asks, run `agent-mail` and name what is still open.
+Stop if there is nothing to wrap up, if the tree holds changes this session did not make (ask before staging them), or if the branch has diverged (`repo-device-sync` Phase 3 first). Run `agent-mail` on the inbox and close every message now - read, act, reply, resolve, under its received-mail rule; only a message that needs the user's ruling, or asks for a write or a push, stays open, and it goes into step 3's question.
 
 ## 2. Notes
 

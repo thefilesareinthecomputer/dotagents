@@ -91,7 +91,7 @@ Tooling never steers a model, or a person, into a loop with no defined end. Agen
 
 ## T9. Tests
 
-1. Suites are designed, not accumulated: seconds, under a minute when large; shared fixtures; logic in-process before subprocess runs; no sleeps. The full rules: the user-level `tests.md` rule, seeded from `specs/claude-code/rules/tests.md`. The known causes of a slow suite, each with its fix: `skills/skill-design/references/test-speed.md`.
+1. Suites are designed, not accumulated: seconds, under a minute when large; shared fixtures; logic in-process before subprocess runs; no sleeps. The full rules: the user-level `tests.md` rule, seeded from `.claude/sources/rules/tests.md`. The known causes of a slow suite, each with its fix: `skills/skill-design/references/test-speed.md`.
 2. Every check has a test that shows it failing on bad input, and every refusal has a test that shows its remedy passing (T3.2).
 3. A suite leaves the machine as it found it: no temp folders, processes or state left behind.
 4. Tests run on both Python 3.9 and current.

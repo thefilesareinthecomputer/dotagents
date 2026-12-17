@@ -15,7 +15,7 @@ bash ~/.agents/sync-skills.sh
 ```
 
 The sync script is idempotent and never overwrites a real local entry in
-`~/.claude`. [`SPEC-CLAUDE-CODE.md`](specs/claude-code/SPEC-CLAUDE-CODE.md) covers the rest of the station.
+`~/.claude`. [`SPEC-CLAUDE-CODE.md`](docs/harnesses/SPEC-CLAUDE-CODE.md) covers the rest of the station.
 
 ## Branches and commits
 

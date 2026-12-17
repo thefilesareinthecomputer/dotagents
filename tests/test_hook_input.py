@@ -182,5 +182,45 @@ class CodexFixture(unittest.TestCase):
         self.assertEqual(hi.detect_harness({}, cc), "claude-code")
 
 
+class AntigravityDocDerived(unittest.TestCase):
+    """Doc-derived Antigravity (agy 1.5.31) camelCase protojson payloads (hooks.md)."""
+
+    def test_detect_from_camel_case_payload_even_with_claude_env(self):
+        payload = {"hookEventName": "PreToolUse", "conversationId": "c1", "cwd": "/repo",
+                   "toolCall": {"id": "t1", "name": "run_command", "args": {"CommandLine": "ls -la"}}}
+        self.assertEqual(hi.detect_harness({"CLAUDECODE": "1"}, payload), "antigravity")
+        ev = hi.parse_event(payload, environ={"CLAUDECODE": "1"})
+        self.assertEqual(ev.harness, "antigravity")
+        self.assertEqual((ev.event, ev.tool_name, ev.tool_class), ("PreToolUse", "run_command", "shell"))
+        self.assertEqual((ev.command, ev.cwd, ev.session_id), ("ls -la", "/repo", "c1"))
+        self.assertEqual(ev.paths, [])
+
+    def test_write_edit_and_read_file_payloads(self):
+        w = hi.parse_event({"hookEventName": "PreToolUse", "conversationId": "c1", "cwd": "/repo",
+                            "toolCall": {"name": "write_file", "args": {"Path": "/repo/a.py", "Content": "x = 1"}}})
+        self.assertEqual((w.tool_class, w.paths, w.new_text, w.old_text), ("file-write", ["/repo/a.py"], "x = 1", ""))
+        e = hi.parse_event({"hookEventName": "PreToolUse", "conversationId": "c1", "cwd": "/repo",
+                            "toolCall": {"name": "edit_file", "args": {"Path": "/repo/a.py", "Target": "x = 1", "Replacement": "x = 2"}}})
+        self.assertEqual((e.tool_class, e.paths, e.new_text, e.old_text), ("file-write", ["/repo/a.py"], "x = 2", "x = 1"))
+        e2 = hi.parse_event({"hookEventName": "PreToolUse", "conversationId": "c1", "cwd": "/repo",
+                             "toolCall": {"name": "edit_file", "args": {"Path": "/repo/a.py", "Edits": [
+                                 {"Target": "a", "Replacement": "b"}, {"Target": "c", "Replacement": "d"}]}}})
+        self.assertEqual((e2.new_text, e2.old_text), ("b\nd", "a\nc"))
+        r = hi.parse_event({"hookEventName": "PreToolUse", "conversationId": "c1", "cwd": "/repo",
+                            "toolCall": {"name": "read_file", "args": {"Path": "/repo/a.py"}}})
+        self.assertEqual((r.tool_class, r.paths, r.command), ("file-read", ["/repo/a.py"], ""))
+
+    def test_events_tables_and_format_decision(self):
+        self.assertIn("Stop", hi.EVENTS["antigravity"])
+        self.assertNotIn("SubagentStop", hi.EVENTS["antigravity"])
+        m, unmapped = hi.expand_matcher("antigravity", ["shell", "file-write"])
+        self.assertEqual(m, "run_command|write_file|edit_file")
+        self.assertEqual(unmapped, [])
+        self.assertEqual(hi.format_decision("antigravity", "deny", "nope"), {"decision": "deny", "reason": "nope"})
+        self.assertEqual(hi.format_decision("claude-code", "ask", "confirm"), {
+            "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
+                                   "permissionDecisionReason": "confirm"}})
+
+
 if __name__ == "__main__":
     unittest.main()

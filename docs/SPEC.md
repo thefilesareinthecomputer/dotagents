@@ -12,7 +12,7 @@ available to Claude Code (and other skill-aware agents) on every device.
 Third-party/upstream skills are **not** published here - they are consumed from
 installed plugins (e.g. `agent-skills@addy-agent-skills`), which auto-update and
 expose namespaced `plugin:skill` entries. This repo carries only what the user
-authors or forks (**39 skills** `agent-conference`, `claude-code-configs-sync`,
+authors or forks (**39 skills** `agent-conference`, `agent-harness-configs-sync`,
 `agent-mail`, `agent-review`, `agent-team`, `ai-engineering`, `ai-slop-magic-eraser`,
 `build`, `cli-design`, `cmon`, `compact-notes`, `compress-media`,
 `deep-research`, `fast`, `frontend-aesthetics`, `gather-learnings`, `get-ready`,
@@ -36,8 +36,10 @@ plugin's own entries in the model's context).
 stop charging every session; restoring one is a `git mv` back plus
 `sync-skills.sh`. `hooks-archive/` does the same for hooks: each retired hook's last script and
 test, and `RETIRED.md`, one entry per retirement with its evidence and its lesson, read before a
-new hook is built. Nothing there is seeded, run by git or run by the test suite. Both archives
-stay in the upstream repo: the public copy leaves them out.
+new hook is built. `agents-archive/` is the same record for subagents: `RETIRED.md` there has one entry per
+retired subagent, and an agent retired with a skill or hook stays inside that bundle. Nothing in the
+archives is seeded, run by git or run by the test suite. All three stay in the upstream repo: the
+public copy leaves them out.
 
 > The `frontend-aesthetics` skill (and the archived `docker` and `django`
 > skills) share one design: a method plus a **deterministic gate that runs outside the
@@ -99,16 +101,16 @@ assembly step, so:
   tree into `~/.claude/{skills,agents,commands}`, preserving device-local entries.
 - Keep the living docs current (this file, `README.md` - incl. its Install
   and What's inside sections - and the working notes in `tasks/`).
-- Maintain [`specs/claude-code/SPEC-CLAUDE-CODE.md`](../specs/claude-code/SPEC-CLAUDE-CODE.md) - the standing
+- Maintain [`docs/harnesses/SPEC-CLAUDE-CODE.md`](harnesses/SPEC-CLAUDE-CODE.md) - the standing
   seed spec for the full Claude Code station around this repo: required plugins,
   CLI deps, and the global `CLAUDE.md` pointer, `settings.json` and that harness's
-  own hooks. Hooks every harness shares live once in `hooks/` with a manifest, and
-  the seeder in `claude-code-configs-sync` writes each harness's wiring from both.
+  own hooks. Shared hook scripts live in `hooks/`; `sync-hooks.sh` installs Claude wiring.
+  Other harnesses need verified native bindings before installation.
   Keep it in sync with the live station; it contains no personal constants by
   rule (`my-security-review-checklist` §8).
 
-**Two kinds of `SPEC-*` file, and they do not mix.** `specs/<harness>/SPEC-<HARNESS>.md` is
-long-lived: one per agent harness, always describing current state, never
+**Two kinds of `SPEC-*` file, and they do not mix.** A station spec,
+`docs/harnesses/SPEC-<HARNESS>.md`, is long-lived: one per agent harness, always describing current state, never
 retiring. `tasks/SPEC-FEATURE-NAME.md` is ephemeral: one per in-flight feature,
 graduating into this spec (`docs/SPEC.md`) or an ADR in `docs/adr/` and moving to `tasks/completed/` when it ships. The test is
 whether the document outlives the work it describes. Nothing external forces this
@@ -146,7 +148,7 @@ proof of concept stays on cloud.
 **Ollama is reached through the Ollama app only.** Local tools may call the app's
 HTTP API on `127.0.0.1:11434`; what is forbidden is exposure, meaning any bind,
 forward or proxy off loopback, except the authenticated, inference-only path that
-[`specs/ollama/SPEC-OLLAMA.md`](../specs/ollama/SPEC-OLLAMA.md) defines for the
+[`docs/harnesses/SPEC-OLLAMA.md`](harnesses/SPEC-OLLAMA.md) defines for the
 user's own machines. `OLLAMA_HOST` is never set to `0.0.0.0` or any
 routable address, on any machine, for any reason, however temporary. Binding the
 model server off loopback publishes an unauthenticated inference endpoint and, on
@@ -176,7 +178,7 @@ foothold. This is not a preference to weigh against convenience.
    any routable address. Tools and harnesses on the same machine may call the
    app's HTTP API on `127.0.0.1:11434`; nothing binds, forwards or proxies that
    port to another address. One exception: the authenticated, inference-only path
-   between the user's own machines that `specs/ollama/SPEC-OLLAMA.md` defines, and
+   between the user's own machines that `docs/harnesses/SPEC-OLLAMA.md` defines, and
    nothing looser. No other exception, no temporary override, no "just for this
    test".
 6. Work that matters runs on Anthropic or genuinely local models. Hosted
@@ -189,12 +191,12 @@ foothold. This is not a preference to weigh against convenience.
    Model calls, sign-in and hooks are core function and stay untouched; a
    switch that would break them is recorded in the harness spec as the
    exception, not flipped. `harness_probe.py` reports the state per harness;
-   each `specs/<harness>/SPEC-*.md` names the switch.
+   each harness station spec names the switch.
 
 ## Workflow to propagate a change
 
 1. Add/edit a skill under `skills/<name>/`.
-2. Commit + push (`develop`), then a pull request `develop` to `main` (the repo-device-sync route).
+2. Commit + push (`develop`). `main` takes changes only by a release pull request from `develop`, which sets the version with `.github/scripts/version.py release patch|minor|major`; CI tags `v<version>` after the merge (`CONTRIBUTING.md`).
 3. On each machine: `git pull && bash ~/.agents/sync-skills.sh`.
 
 ## `kg` skill

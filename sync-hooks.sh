@@ -95,6 +95,7 @@ from _input import TOOL_CLASSES  # the one class -> tool-name map
 CLASSES = TOOL_CLASSES["claude-code"]
 HOME = "~/.claude/hooks"  # the form the harness expands; the live wiring uses it
 INTERP = {".py": "python3", ".sh": "bash"}
+GUARD_EVENT = "PreToolUse"  # the event whose hooks decide a call; each of its handlers blocks when it fails
 
 def fail(msg):
     print(f"sync-hooks: {msg}", file=sys.stderr)
@@ -122,6 +123,8 @@ for e in entries:
         hook = {"type": "command", "command": f"{interp} {HOME}/{script}"}
         if "timeout" in b:
             hook["timeout"] = b["timeout"]
+        if b["event"] == GUARD_EVENT:
+            hook["onFailure"] = "block"   # a guard that crashes, times out or prints garbage refuses the call
         groups = wiring.setdefault(b["event"], [])
         group = next((g for g in groups if g.get("matcher", "") == matcher), None)
         if group is None:
@@ -149,17 +152,34 @@ for event, groups in (current.get("hooks") or {}).items():
 merged = {ev: kept.get(ev, []) + wiring.get(ev, []) for ev in list(kept) + [e for e in wiring if e not in kept]}
 
 def flat(w):
-    return sorted((ev, g.get("matcher", ""), h.get("command", ""), h.get("timeout"))
+    # "" and 0 stand for an absent field, so two entries that differ only there still sort
+    return sorted((ev, g.get("matcher", ""), h.get("command", ""), h.get("timeout") or 0, h.get("onFailure") or "")
                   for ev, gs in w.items() for g in gs for h in g.get("hooks", []))
 
 have, want = flat(current.get("hooks") or {}), flat(merged)
 if have == want:
     sys.exit(0)
 if mode == "check":
+    # Message shapes are an interface: the seed-drift notice relays only lines of these shapes.
+    said = 0
+    def say(verb, t, note=""):
+        global said
+        said += 1
+        print(f"sync-hooks: settings.json {verb} {t[0]} {t[1] or '*'} -> {t[2]}" + (f" ({note})" if note else ""))
+    held, wanted, explained = {t[:4] for t in have}, {t[:4] for t in want}, set()
     for t in sorted(set(want) - set(have)):
-        print(f"sync-hooks: settings.json lacks {t[0]} {t[1] or '*'} -> {t[2]}")
+        if t[:4] not in held:
+            say("lacks", t)
+        else:                       # the entry is there, without the failure behavior the manifest gives it
+            say("lacks", t, f"onFailure: {t[4] or 'unset'}")
+            explained.add(t[:4])
     for t in sorted(set(have) - set(want)):
-        print(f"sync-hooks: settings.json still has {t[0]} {t[1] or '*'} -> {t[2]}")
+        if t[:4] not in wanted:
+            say("still has", t)
+        elif t[:4] not in explained:
+            say("still has", t, "a second time")
+    if not said:
+        print("sync-hooks: settings.json holds the same hook entry more than once; run bash sync-hooks.sh to rewrite the wiring")
     sys.exit(1)
 current["hooks"] = merged
 settings.parent.mkdir(parents=True, exist_ok=True)
@@ -168,6 +188,7 @@ with os.fdopen(fd, "w") as f:
     f.write(json.dumps(current, indent=2) + "\n")
 os.replace(tmp, settings)
 print(f"wrote the hook wiring into {settings}")
+print("restart open Claude Code sessions: one that was open during this write may not honor its permission rules until it restarts")
 PY
 code=$?
 set -e

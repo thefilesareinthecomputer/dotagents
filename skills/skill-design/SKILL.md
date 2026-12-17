@@ -372,7 +372,7 @@ large); a slower one states its reason at the top of the file. Shared fixtures
 are built once, logic is tested in-process before any subprocess run, slow
 independent cases run in parallel, and nothing sleeps or repeats an identical
 call. Every check has a test showing it fail on bad input. The full rules are
-the user-level `tests.md` rule seeded from `specs/claude-code/rules/tests.md`;
+the user-level `tests.md` rule seeded from `.claude/sources/rules/tests.md`;
 `references/test-speed.md` has the causes of slow suites found in this repo, how
 to find them and the fix for each. `python3 tests/run_all.py` runs every suite.
 

@@ -5,11 +5,15 @@
   "script": "tool.py"
  },
  "about": "A one-task battery for answer_run's own tests; its key was written by hand.",
+ "purposes": [
+  "locate"
+ ],
  "tasks": [
   {
    "id": "retry-delay",
    "kind": "locate",
    "phrasing": "paraphrase",
+   "purpose": "locate",
    "question": "Where is the wait before retrying a failed model call worked out?",
    "key": {
     "type": "one",

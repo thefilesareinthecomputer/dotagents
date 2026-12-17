@@ -527,6 +527,8 @@ WELL_KNOWN_BLOCKS = frozenset({"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", 
                                "::/96", "::ffff:0:0:0/96", "64:ff9b::/96"})
 # Only `v` or the word `version` marks a version string; anything wider would let an address through.
 VERSION_BEFORE = re.compile(r"(?:\bv|\bversion\s?)$", re.I)
+# A document cites a section or figure four levels deep (`Figure 6.5.4.2.A`, `section 6.2.3.2`, `§6.5.4.2`).
+CITATION_BEFORE = re.compile(r"(?:\bfig(?:ure)?\.?[ \t]|\bsection[ \t]|§)$", re.I)
 # A requirements or constraints line pins a four-part version (a cuda wheel pinned with `==` and four
 # numbers): a package name (with extras) at the line's start, then a PEP 440 comparison with no space,
 # then the dotted quad, then the line's end, an environment marker (`;`) or a comment. A shell test
@@ -592,14 +594,25 @@ def as_address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | No
         return None
 
 
+def cited(value: str, text: str, start: int, end: int) -> bool:
+    """A section or figure number: four small dotted numbers (each under 20) after a citation word
+    and a space, or the section sign, with no port or prefix after it. A private or IPv6 address
+    never reads as one."""
+    parts = value.split(".")
+    return (len(parts) == 4 and all(p.isdigit() and int(p) < 20 for p in parts)
+            and not ipaddress.ip_address(value).is_private
+            and not re.match(r"[:/]\d", text[end:end + 2])
+            and bool(CITATION_BEFORE.search(text[max(0, start - 9):start])))
+
+
 def _address_allowed(value: str, text: str, start: int, end: int) -> bool:
     """True for a match that is not an address worth hiding: not a valid address at all (a
-    clock time, a MAC read as IPv6), a version string (`v1.2.3.4`, `version 10.0.0.1`), a short
+    clock time, a MAC read as IPv6), a version string (`v1.2.3.4`, `version 10.0.0.1`), a section or figure number, a short
     `::` form outside global unicast (more often code; `fe80::1` too), loopback, unspecified,
     multicast, a documentation address, a public resolver, a fixed vendor endpoint, a netmask,
     or a well-known block named as a network. A full link-local IPv6 address is kept: its
     interface id is often built from the MAC."""
-    if VERSION_BEFORE.search(text[max(0, start - 9):start]):
+    if VERSION_BEFORE.search(text[max(0, start - 9):start]) or cited(value, text, start, end):
         return True
     line_start = text.rfind("\n", 0, start) + 1
     if ("." in value and ":" not in value and REQUIREMENT_PIN.match(text[line_start:start])
@@ -828,7 +841,7 @@ HARMLESS_USE = re.compile(
     re.I,
 )
 PROJECT_FOLDER = re.compile(r"(?:PROJECTS/)?[\w]+[-_](?:OKF|ENRICH|STAGING|PREV)\b")
-MESSAGE_CLASSES = ("role_code", "catalog", "work_item", "term", "secret", "ip_address", "private_ip",
+MESSAGE_CLASSES = ("role_code", "catalog", "term", "secret", "ip_address", "private_ip",
                    "mac_address", "host")
 
 
@@ -848,6 +861,9 @@ def find_message(text: str, terms=None) -> list[Hit]:
 
 
 # ---------------------------------------------------------------- severity tables
+# A board ID (STORY-, FEATURE-, WI- and the like) is in no table: it is not sensitive, and PR
+# bodies and commit messages need it (user ruling, 2026-12-14). The detector stays for callers
+# that ask for the shape by name.
 # One detector set, one table per consumer. A class missing from a table is not reported
 # by that consumer. Invisible characters are judged by rule: the attack rules block, the
 # variation selectors warn, and the cosmetic rules follow the consumer's "other" entry.
@@ -860,7 +876,7 @@ PROJECT_PATHS = ("/PROJECTS/", "/_PROJECTS/", "/tasks/", "/DRAFTS/", "/__archive
 # blocks like anywhere else (user ruling, 2026-12-04: "a bigger warn now, then a 7 day
 # deadline"). The gate also reads a file moved out of one whole, because older content there
 # may predate the ruling.
-PRIVATE_ROOTS = ("tasks/", "_RESEARCH/")
+PRIVATE_ROOTS = ("tasks/",)
 PRIVATE_ROOT_CLASSES = ("term", "ip_address", "mac_address", "host")
 PRIVATE_ROOT_BLOCK_FROM = datetime.date(2026, 12, 11)
 
@@ -874,7 +890,7 @@ TIERS = {
     "gate": {
         "secret": BLOCK, "disclosure": BLOCK, "home_path": BLOCK, "temp_path": BLOCK,
         "term": BLOCK, "email": WARN, "phone": WARN, "key_header": WARN,
-        "work_item": WARN, "role_code": WARN, "catalog": WARN, "guid": WARN, "project_folder": WARN,
+        "role_code": WARN, "catalog": WARN, "guid": WARN, "project_folder": WARN,
         "ip_address": BLOCK, "mac_address": BLOCK, "host": BLOCK, "private_ip": WARN,
         "invisible-attack": BLOCK, "invisible-selector": WARN, "invisible-other": WARN,
     },
@@ -887,14 +903,14 @@ TIERS = {
     "review": {
         "secret": BLOCK, "term": BLOCK, "home_path": BLOCK, "temp_path": BLOCK, "email": BLOCK,
         "ip_address": BLOCK, "mac_address": BLOCK, "host": BLOCK, "private_ip": WARN,
-        "key_header": WARN, "work_item": WARN, "role_code": WARN, "catalog": WARN,
+        "key_header": WARN, "role_code": WARN, "catalog": WARN,
         "invisible-attack": BLOCK, "invisible-selector": WARN,
     },
     # agent-mail stays on this machine, between agents that already know its network, so the
     # network classes are not reported here. Revisit if mail ever leaves the machine.
     "mail": {
         "secret": BLOCK, "term": BLOCK, "email": BLOCK, "phone": BLOCK, "key_header": BLOCK,
-        "work_item": BLOCK, "role_code": BLOCK, "catalog": BLOCK,
+        "role_code": BLOCK, "catalog": BLOCK,
         "invisible-attack": BLOCK,
     },
 }

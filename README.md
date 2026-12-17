@@ -64,17 +64,17 @@ Each skill's own commands are in its `SKILL.md`; the skills are listed under [Wh
 
 | Harness | Setup | Note | Spec |
 |---|---|---|---|
-| **Claude Code** | `sync-skills.sh` | Reads skills, subagents and commands; the fullest station spec | [SPEC-CLAUDE-CODE](specs/claude-code/SPEC-CLAUDE-CODE.md) |
-| **Antigravity CLI** | one `skills.json` pointer | Reads `.agents/` per project, not `~/.agents/` globally | [SPEC-ANTIGRAVITY](specs/antigravity/SPEC-ANTIGRAVITY.md) |
-| **Codex CLI** | none | Its privacy switches are a five-key `config.toml` fragment | [SPEC-CODEX](specs/codex/SPEC-CODEX.md) |
-| **GitHub Copilot** | none | Strictest skill parser of the set | [SPEC-COPILOT](specs/copilot/SPEC-COPILOT.md) |
-| **Cursor** | none | Subagents load per repo: `sync-skills.sh --cursor <repo>` | [SPEC-CURSOR](specs/cursor/SPEC-CURSOR.md) |
-| **deepagents** | in code | Skill paths are passed to `create_deep_agent` | [SPEC-DEEPAGENTS](specs/deepagents/SPEC-DEEPAGENTS.md) |
-| **Gemini CLI** | none | Retired for consumer tiers; see Antigravity | [SPEC-GEMINI](specs/gemini/SPEC-GEMINI.md) |
-| **goose** | none | If it misses `~/.agents`, use `.goose/skills/` in the project | [SPEC-GOOSE](specs/goose/SPEC-GOOSE.md) |
-| **Kimi Code CLI** | none | | [SPEC-KIMI](specs/kimi/SPEC-KIMI.md) |
-| **opencode** | none | `opencode debug skill` shows what it found | [SPEC-OPENCODE](specs/opencode/SPEC-OPENCODE.md) |
-| **Pi** | none | Finds only `<name>/SKILL.md` folders | [SPEC-PI](specs/pi/SPEC-PI.md) |
+| **Claude Code** | `sync-skills.sh` | Reads skills, subagents and commands; the fullest station spec | [SPEC-CLAUDE-CODE](docs/harnesses/SPEC-CLAUDE-CODE.md) |
+| **Antigravity CLI** | one `skills.json` pointer | Reads `.agents/` per project, not `~/.agents/` globally | [SPEC-ANTIGRAVITY](docs/harnesses/SPEC-ANTIGRAVITY.md) |
+| **Codex CLI** | native skills; seed remaining settings | Shared guidance pointer and six-key privacy fragment | [SPEC-CODEX](docs/harnesses/SPEC-CODEX.md) |
+| **GitHub Copilot** | native skills; seed remaining settings | Shared guidance pointer and four-key settings fragment | [SPEC-COPILOT](docs/harnesses/SPEC-COPILOT.md) |
+| **Cursor** | none | Subagents load per repo: `sync-skills.sh --cursor <repo>` | [SPEC-CURSOR](docs/harnesses/SPEC-CURSOR.md) |
+| **deepagents** | in code | Skill paths are passed to `create_deep_agent` | [SPEC-DEEPAGENTS](docs/harnesses/SPEC-DEEPAGENTS.md) |
+| **Gemini CLI** | none | Retired for consumer tiers; see Antigravity | [SPEC-GEMINI](docs/harnesses/SPEC-GEMINI.md) |
+| **goose** | none | If it misses `~/.agents`, use `.goose/skills/` in the project | [SPEC-GOOSE](docs/harnesses/SPEC-GOOSE.md) |
+| **Kimi Code CLI** | none | | [SPEC-KIMI](docs/harnesses/SPEC-KIMI.md) |
+| **opencode** | none | `opencode debug skill` shows what it found | [SPEC-OPENCODE](docs/harnesses/SPEC-OPENCODE.md) |
+| **Pi** | none | Finds only `<name>/SKILL.md` folders | [SPEC-PI](docs/harnesses/SPEC-PI.md) |
 
 Every harness in the table can load `skills/`.
 The subagents in `agents/` and the slash commands in `commands/` are Claude Code formats.
@@ -83,9 +83,9 @@ To make a subagent or command work everywhere, rewrite it as a skill.
 Two optional skill fields keep the original behavior in Claude Code and Copilot: `disable-model-invocation: true` runs the skill only when you type its slash command, and `context: fork` runs it in its own subagent.
 Other harnesses ignore those fields and load the skill as usual.
 
-[`specs/`](specs/) has one station spec per harness. Each lists the config, plugins, CLI tools, hooks and permission rules that harness needs, including its privacy and remote-control switches.
-`seed.py plan --harness all` in the `claude-code-configs-sync` skill checks a machine against them.
-[`specs/HARNESS-PROFILES.md`](specs/HARNESS-PROFILES.md) compares the harnesses with dated evidence.
+[`docs/harnesses/`](docs/harnesses/README.md) has one station spec per harness, and each harness that takes seeds keeps them in its own `.<harness>/` folder (`seed.json` and `sources/`). Each spec lists the config, plugins, CLI tools, hooks and permission rules that harness needs, including its privacy and remote-control switches.
+`seed.py plan --harness all` in the `agent-harness-configs-sync` skill checks a machine against them.
+[`docs/harnesses/HARNESS-PROFILES.md`](docs/harnesses/HARNESS-PROFILES.md) compares the harnesses with dated evidence.
 
 Because every harness reads the same tree, sessions in different harnesses running side by side share one skill set and the same working rules in [`AGENTS.md`](AGENTS.md).
 [`agent-mail`](skills/agent-mail/SKILL.md) lets those sessions message each other through files, with no daemon and no network.
@@ -127,7 +127,7 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 
 | Skill | What it does |
 |---|---|
-| `kg` | Finds things in a repo's code and notes and checks its links, offline and stdlib-only, from one `.kg/` at the repo root: `find` (every hit under its function or heading, with the total), `search`, `outline`, `open` and `links`. |
+| `kg` | Finds things in a repo's code and notes and checks its links, offline and stdlib-only, from an index kept outside the repo: `search` (files ranked by the words and the graph), `graph` (what a file or name defines, uses, imports and changed with, each link saying how it was found), `recent`, `find`, `outline`, `open` and `links`. |
 | `project-knowledge-vault` | Seeds, finds and lints a flat project vault (in a repo's `kb/`, or a workspace vault with its deliverables folder): the contract, a scaffolder, a linter, the BRD, solution design, ADR and knowledge-base entry templates, and `references/vault-in-a-repo.md`, how the skills that write `kb/` notes and a multi-project workspace use the vault. |
 | `gather-learnings` | Sweeps a vault's dated notes and the running session into its learnings file, and keeps its question register current. |
 | `compact-notes` | Rewrites one meeting-note section into a fixed summary format, with a backup and a verify. |
@@ -157,7 +157,7 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 | `scan` | `/scan <path>` updates ClamAV's signatures if needed, scans a file or folder, and checks apps, installers and programs with Gatekeeper, the signer, the quarantine tag and a SHA-256; `--sweep` lists what in a folder was made on the Mac rather than downloaded. Report-only. |
 | `hook-design` | Builds, changes and audits agent hooks against the hook standard, with a checker that runs each hook's contract fixtures. |
 | `skill-design` | House profile for authoring and auditing skills, subagents, commands and hooks. |
-| `claude-code-configs-sync` | Seeds or reconciles a machine's harness configs and hooks against `specs/`. |
+| `agent-harness-configs-sync` | Seeds or reconciles a machine's harness configs and hooks against each `.<harness>/seed.json`. |
 | `update` | `/update [plugins\|global\|system\|repos]` inspects pending updates read-only: what each incoming version changes, its new setting defaults against the station seed, and a cutover plan with rollback. The `plugins` scope is built. |
 | `agent-mail` | File-based messages between agents working separate repos on the same machine. |
 | `nuke` | `nuke` stops every AI process on the machine at once, with `list`, `only`, `except`, `verify`, `--freeze` and `doctor`; it kills anything spawned or connecting out during shutdown and reports writes and persistence changes. It is a standalone command installed as a real copy, with a shell fallback when Python is broken and an independent check after each stop. `/nuke` runs it from a session and keeps that session up. |
@@ -187,10 +187,10 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 | `/wrap-up` | Closes the session: review, inbox and notes, commit and push, then reflect. |
 
 The development stages are skills: `/spec` writes the spec and its slice plan, `/build` builds it slice by slice with its tests and reviews, and `repo` holds the release standard. They adapt parts of Addy Osmani's [`agent-skills`](https://github.com/addyosmani/agent-skills) (MIT).
-Upstream skills come from installed plugins, never from this tree; [`SPEC-CLAUDE-CODE.md`](specs/claude-code/SPEC-CLAUDE-CODE.md) section 3 lists them.
+Upstream skills come from installed plugins, never from this tree; [`SPEC-CLAUDE-CODE.md`](docs/harnesses/SPEC-CLAUDE-CODE.md) section 3 lists them.
 
 The status line shows the model, folder, branch, reasoning effort, context, session cost and rate-limit use on every prompt.
-Both scripts and what each field means are in [`specs/claude-code/`](specs/claude-code/SPEC-CLAUDE-CODE.md), section 9.
+Both scripts and what each field means are in [`SPEC-CLAUDE-CODE.md`](docs/harnesses/SPEC-CLAUDE-CODE.md), section 9.
 
 ![Status line on a Sonnet 5 session at medium effort: 42k of context, $0.43 spent, neither rate limit registering yet.](images/statusline-cheap.png)
 
@@ -220,7 +220,9 @@ Judgment stays in the prose.
   commands/        one .md per slash command
   hooks/           Claude Code's hooks, their helpers and manifest, a flat mirror of ~/.claude/hooks
   hooks-archive/   retired hooks and why each went (upstream only, not in the public copy)
-  specs/           one folder per harness: station spec and seed files
+  agents-archive/  retired subagents and why each went (upstream only, not in the public copy)
+  .<harness>/      one folder per harness that takes seeds (.claude/, .codex/, .copilot/, ...): seed.json and sources/
+  docs/            what the repo is: SPEC.md, decisions, and one station spec per harness in docs/harnesses/
   tests/           station hook suites, repo-wide checks, run_all.py (runs every suite)
   sync-skills.sh   links skills, agents and commands into ~/.claude
   sync-hooks.sh    copies hooks/ into ~/.claude/hooks and writes their wiring
@@ -231,7 +233,7 @@ Third-party plugins load from their own cache under `~/.claude/plugins/` and nev
 
 ## More
 
-- [`AGENTS.md`](AGENTS.md) - the rules every agent works under, in every harness. Claude Code loads it through the one-line pointer in [`specs/claude-code/CLAUDE.md.example`](specs/claude-code/CLAUDE.md.example).
+- [`AGENTS.md`](AGENTS.md) - the rules every agent works under, in every harness. Claude Code loads it through the one-line pointer in [`.claude/sources/CLAUDE.md.example`](.claude/sources/CLAUDE.md.example).
 - [`docs/SPEC.md`](docs/SPEC.md) - what this repo is, its scope and invariants; decisions are in [`docs/adr/`](docs/adr/).
 - [`CHANGELOG.md`](CHANGELOG.md) - what each push changes and any action a pulling machine needs to take.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) - setup, branches, skill conventions, verification and style.

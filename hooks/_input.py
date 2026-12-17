@@ -48,6 +48,17 @@ TOOL_CLASSES: dict[str, dict[str, list[str]]] = {
         "file-write": ["apply_patch"],
         "mcp": ["mcp__.*"],
     },
+    # Doc-derived (agy 1.5.31, built-in agy-customizations/docs/hooks.md, 2026-12-15):
+    # camelCase protojson payloads with lowercase tool names.
+    "antigravity": {
+        "shell": ["run_command"],
+        "file-write": ["write_file", "edit_file"],
+        "file-read": ["read_file"],
+        "agent": ["invoke_subagent"],
+        "mcp": ["mcp__.*"],
+        "dialog": ["ask_question"],
+        "web-search": ["search_web"],
+    },
 }
 
 CLASSES = ("shell", "file-write", "file-read", "search", "agent", "mcp", "dialog", "web", "web-search")
@@ -63,6 +74,7 @@ EVENTS: dict[str, list[str]] = {
                     "UserPromptSubmit", "Stop", "SubagentStart", "SubagentStop", "SessionStart", "SessionEnd",
                     "PreCompact", "Notification"],
     "codex": ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"],
+    "antigravity": ["SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop"],
 }
 
 # SessionStart sources a harness reports in `source`, as captured; a binding is
@@ -71,13 +83,19 @@ EVENTS: dict[str, list[str]] = {
 SESSION_SOURCES: dict[str, list[str]] = {
     "claude-code": ["startup", "resume", "clear", "compact"],
     "codex": ["startup"],
+    "antigravity": ["startup"],
 }
 
 # Where each harness keeps its hook scripts and its wiring (portable form).
-HOOK_HOME: dict[str, str] = {"claude-code": "~/.claude/hooks", "codex": "~/.codex/hooks"}
+HOOK_HOME: dict[str, str] = {
+    "claude-code": "~/.claude/hooks",
+    "codex": "~/.codex/hooks",
+    "antigravity": "~/.gemini/config/hooks",
+}
 WIRING: dict[str, tuple[str, str]] = {
     "claude-code": ("~/.claude/settings.json", "hooks"),
     "codex": ("~/.codex/hooks.json", "hooks"),
+    "antigravity": ("~/.gemini/config/hooks.json", ""),
 }
 
 HARNESSES = tuple(TOOL_CLASSES)
@@ -111,6 +129,8 @@ def detect_harness(environ: dict | None = None, payload: dict | None = None) -> 
     if env.get("HOOK_HARNESS") in HARNESSES:
         return env["HOOK_HARNESS"]
     p = payload or {}
+    if "hookEventName" in p or "conversationId" in p or "toolCall" in p:
+        return "antigravity"
     if "turn_id" in p:
         return "codex"
     if "prompt_id" in p:
@@ -205,10 +225,50 @@ def _texts(ti: dict) -> tuple[str, str]:
     return ti.get("new_string") or "", ti.get("old_string") or ""
 
 
+def _agy_paths(args: dict) -> list[str]:
+    p = args.get("Path")
+    return [p] if isinstance(p, str) and p else []
+
+
+def _agy_texts(args: dict) -> tuple[str, str]:
+    if isinstance(args.get("Content"), str):
+        return args["Content"], ""
+    edits = args.get("Edits")
+    if isinstance(edits, list) and edits:
+        new = "\n".join(e.get("Replacement") or "" for e in edits if isinstance(e, dict))
+        old = "\n".join(e.get("Target") or "" for e in edits if isinstance(e, dict))
+        return new, old
+    return args.get("Replacement") or "", args.get("Target") or ""
+
+
+def format_decision(harness: str, decision: str, reason: str) -> dict:
+    """Format a PreToolUse permission decision for the given harness."""
+    if harness == "antigravity":
+        return {"decision": decision, "reason": reason}
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
+                                   "permissionDecisionReason": reason}}
+
+
 def parse_event(payload: dict, harness: str | None = None, environ: dict | None = None) -> Event:
     """Normalize one hook payload. `harness` overrides environment detection."""
     h = harness or detect_harness(environ, payload)
     ev = Event(harness=h, raw=payload)
+    if h == "antigravity":
+        ev.event = str(payload.get("hookEventName") or "")
+        ev.cwd = str(payload.get("cwd") or "")
+        ev.session_id = str(payload.get("conversationId") or "")
+        tc = payload.get("toolCall")
+        tc = tc if isinstance(tc, dict) else {}
+        ev.tool_name = str(tc.get("name") or "")
+        if ev.tool_name:
+            ev.tool_class = tool_class(h, ev.tool_name)
+        args = tc.get("args")
+        args = args if isinstance(args, dict) else {}
+        cmd = args.get("CommandLine")
+        ev.command = cmd if isinstance(cmd, str) else ""
+        ev.paths = _agy_paths(args)
+        ev.new_text, ev.old_text = _agy_texts(args)
+        return ev
     ev.event = str(payload.get("hook_event_name") or "")
     ev.cwd = str(payload.get("cwd") or "")
     ev.session_id = str(payload.get("session_id") or "")

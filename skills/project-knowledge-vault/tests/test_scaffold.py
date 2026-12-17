@@ -16,7 +16,7 @@ TEMPLATE = SKILL / "templates" / "knowledge-vault"
 BRD = SKILL / "templates" / "templates" / "brd.md"
 # The vault filename of every seed file, mapped to its one source copy.
 SEEDS = {**{p.name: p for p in TEMPLATE.iterdir() if not p.name.startswith(".")}, "00-brd.md": BRD}
-SEED_COUNT = 18
+SEED_COUNT = 19
 DELIVERABLES = SKILL / "templates" / "deliverables"
 # The deliverables folder's path for every seed file, mapped to its source, and the folders it makes.
 DELIVERABLE_SEEDS = {**{p.name: p for p in DELIVERABLES.iterdir() if not p.name.startswith(".")},
