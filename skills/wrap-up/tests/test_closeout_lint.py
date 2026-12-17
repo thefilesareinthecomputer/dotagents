@@ -223,13 +223,12 @@ class TestIdentifiers(LintCase):
     # does it - not to hide anything from the sweep.
     UNSUPPRESSED_ID = "510001"
 
-    def test_catches_a_tracker_shaped_identifier(self) -> None:
+    def test_a_board_id_is_not_flagged(self) -> None:
+        # The user's ruling (2026-12-14): a story or work-item ID is not sensitive, even
+        # under --strict.
         body = "Split " + "STORY-" + self.UNSUPPRESSED_ID + " into three.\n"
-        self.assertIn("work-item-id", self.rules(body))
-        # A candidate, so it surfaces without failing an ordinary run; --strict is
-        # where the caller asks for it to block.
-        self.assertEqual(self.lint(body)[0], 0)
-        self.assertEqual(run("--strict", self.write("STRICT.md", body))[0], 1)
+        self.assertNotIn("work-item-id", self.rules(body))
+        self.assertEqual(run("--strict", self.write("STRICT.md", body))[0], 0)
 
     def test_quiet_on_zero_sequence_placeholder(self) -> None:
         code, out = self.lint("The scaffolder emits STORY-" + "000001" + ".\n")

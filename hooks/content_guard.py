@@ -13,8 +13,9 @@ one rule source), found beside this hook's folder; the station term list is
 ~/.claude/private/identifier-terms.txt, plus the PROJECTS/ folder names of the target's repo. The
 push check runs the same rules over everything pushed, so this is the early warning.
 
-Identifiers are surfaced only for files that travel (GUARDED below) and never in a project
-workspace (detect.PROJECT_PATHS); the model judges each hit and is never shown the value.
+Identifiers are surfaced for files that travel (GUARDED below), including explicit
+research paths. Other project working files (detect.PROJECT_PATHS) are exempt;
+the model judges each hit and is never shown the value.
 A detector that does not load, or a payload it cannot read, refuses the call (_fail.block): a
 guard that cannot check does not let the write through. A leading `--terms-file PATH` is for tests.
 """
@@ -56,10 +57,15 @@ def _load_detect():
 
 # ------------------------------------------------------------------ files that travel
 
+RESEARCH_PATHS = ("/tasks/research/", "/docs/research/")
+
 GUARDED = (
     "/.claude/skills/", "/.agents/skills/", "/.claude/hooks/", "/.claude/tools/", "/.claude/agents/",
     "/.claude/commands/", "/.agents/hooks/", "/.agents/agents/", "/.agents/commands/",
-    "/_RESEARCH/", "/RESEARCH/", "/LEARNING/", "/KNOWLEDGE-BASE/", "/specs/",
+    "/_RESEARCH/", "/RESEARCH/", "/LEARNING/", "/KNOWLEDGE-BASE/", "/docs/harnesses/",
+    # harness seed sources in the agents repo; a station's own ~/.codex and the like are not these
+    "/.agents/.claude/sources/", "/.agents/.claude/seed.json", "/.agents/.codex/", "/.agents/.copilot/",
+    "/.agents/.antigravity/", "/.agents/.cursor/", "/.agents/.goose/", "/.agents/.pi/", "/.agents/.ollama/",
 )
 # Always checked: this guard and the term list itself (only the list's comment lines).
 SELF_GUARDED = ("/hooks/content_guard.py", "/private/identifier-terms.txt")
@@ -69,7 +75,6 @@ REASONS = {
     "role_code": "a person's initials with a role code",
     "catalog": "an environment-prefixed catalog name",
     "project_folder": "a project folder-naming convention",
-    "work_item": "a work-item identifier that is not a synthetic run",
 }
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
@@ -93,6 +98,8 @@ def guarded(path: str, detect) -> bool:
     p = path.replace("\\", "/")
     p = p if p.startswith("/") else "/" + p
     if p.endswith(SELF_GUARDED):
+        return True
+    if any(m in p for m in RESEARCH_PATHS):
         return True
     if any(m in p for m in detect.PROJECT_PATHS):
         return False

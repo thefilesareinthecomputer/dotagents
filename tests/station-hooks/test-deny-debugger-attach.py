@@ -25,14 +25,16 @@ from hook_stage import hook as stage_hook  # noqa: E402
 
 TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("deny_debugger_attach.py"))
 STATE = tempfile.TemporaryDirectory()          # the failure log goes here, never to the real state folder
-ENV = dict(os.environ, XDG_STATE_HOME=STATE.name)
+# Declare the binding under test; never inherit the agent running the suite.
+ENV = dict(os.environ, XDG_STATE_HOME=STATE.name, HOOK_HARNESS="claude-code")
 
 
-def run(command: str, tool: str = "Bash") -> subprocess.CompletedProcess:
+def run(command: str, tool: str = "Bash", harness: str = "claude-code") -> subprocess.CompletedProcess:
     payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "session_id": "t",
                "tool_input": {"command": command}}
     return subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload),
-                          capture_output=True, text=True, timeout=10, env=ENV)
+                          capture_output=True, text=True, timeout=10,
+                          env=dict(ENV, HOOK_HARNESS=harness))
 
 
 class DebuggerCase(unittest.TestCase):
@@ -97,6 +99,12 @@ class DebuggerCase(unittest.TestCase):
 
     def test_other_tools_pass(self):
         self.assertEqual(run("lldb -p 1", tool="Read").returncode, 0)
+
+    def test_claude_code_and_codex_share_shell_decisions(self):
+        for harness in ("claude-code", "codex"):
+            for cmd, want in (("lldb -p 1234", 2), ("grep -n lldb file.py", 0)):
+                with self.subTest(harness=harness, cmd=cmd):
+                    self.assertEqual(run(cmd, harness=harness).returncode, want)
 
 
 class ErrorPaths(unittest.TestCase):

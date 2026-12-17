@@ -1,0 +1,575 @@
+{
+ "name": "kg-nonstandard",
+ "corpus": "corpus",
+ "tool": {
+  "script": "../../scripts/kg.py",
+  "name": "kg",
+  "setup": [
+   [
+    "init"
+   ]
+  ]
+ },
+ "card": "../card.md",
+ "purposes": [
+  "lanes",
+  "concept",
+  "markdown",
+  "docs-code",
+  "research",
+  "terrain",
+  "sequencing",
+  "impact"
+ ],
+ "about": "An invented tide-gauge repo that follows no layout convention: code in lib/ and services/, docs in documentation/, a notebook in _LOGBOOK/, a board in PLANNING/, research in inbox/. Every key was found by a plain read of the files its evidence names, never by running kg.",
+ "tasks": [
+  {
+   "id": "one-bad-reading",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Which function keeps a single faulty gauge reading from setting off a warning?",
+   "purpose": "concept",
+   "key": {
+    "type": "one",
+    "match": "name",
+    "items": [
+     "smooth"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "smooth",
+     "file": "lib/gauge.py",
+     "line": 5,
+     "text": "so one bad reading does not raise an alarm"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "faulty",
+     "reading",
+     "warning"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "low-water-waits",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Which code decides that a low-water warning waits until morning?",
+   "purpose": "concept",
+   "key": {
+    "type": "one",
+    "match": "name",
+    "items": [
+     "Notify"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "Notify",
+     "file": "services/harbor/alerts.go",
+     "line": 8,
+     "text": "if band == \"low\" && hour >= QuietHoursStart {"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "low",
+     "water",
+     "morning"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "night-calls-date",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "On what date did harbor masters ask for no more late-night low-water calls? Answer with the date.",
+   "purpose": "markdown",
+   "key": {
+    "type": "one",
+    "match": "name",
+    "items": [
+     "2026-04-09"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "2026-04-09",
+     "file": "_LOGBOOK/2026-04-09.md",
+     "line": 7,
+     "text": "Harbor masters asked us to stop low-water calls"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "harbor",
+     "masters",
+     "night"
+    ],
+    "grep": "eleven at night"
+   }
+  },
+  {
+   "id": "rhea-entries",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Which logbook entries did rhea write?",
+   "purpose": "markdown",
+   "key": {
+    "type": "set",
+    "match": "path",
+    "items": [
+     "_LOGBOOK/2026-04-02.md",
+     "_LOGBOOK/2026-04-15.md"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "_LOGBOOK/2026-04-02.md",
+     "file": "_LOGBOOK/2026-04-02.md",
+     "line": 2,
+     "text": "author: rhea"
+    },
+    {
+     "item": "_LOGBOOK/2026-04-15.md",
+     "file": "_LOGBOOK/2026-04-15.md",
+     "line": 2,
+     "text": "author: rhea"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "find",
+     "author: rhea"
+    ],
+    "grep": "author: rhea"
+   }
+  },
+  {
+   "id": "sms-decision-replaced",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Which decision record replaced the decision to send warnings through an SMS gateway?",
+   "purpose": "markdown",
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "documentation/decisions/DR-3-push-to-radio.md"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "documentation/decisions/DR-3-push-to-radio.md",
+     "file": "documentation/decisions/DR-2-sms-gateway.md",
+     "line": 3,
+     "text": "State: replaced by DR-3"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "replaced"
+    ],
+    "grep": "replaced by"
+   }
+  },
+  {
+   "id": "level-doc-drift",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "Which document gives a warning level that the code does not use?",
+   "purpose": "docs-code",
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "documentation/overview.md"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "documentation/overview.md",
+     "file": "documentation/overview.md",
+     "line": 4,
+     "text": "low water below 0.6 m"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "low",
+     "water"
+    ],
+    "grep": "0.6 m"
+   }
+  },
+  {
+   "id": "test-for-dr-1",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "Which test checks the rule decided in DR-1?",
+   "purpose": "docs-code",
+   "key": {
+    "type": "one",
+    "match": "name",
+    "items": [
+     "TestLowWaterWaitsForMorning"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "TestLowWaterWaitsForMorning",
+     "file": "services/harbor/alerts_test.go",
+     "line": 5,
+     "text": "func TestLowWaterWaitsForMorning"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "quiet",
+     "hours"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "tide-tables-bear-on",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "Which existing files does the research note inbox/2026-04-20-tide-tables-api.md bear on? List the files.",
+   "purpose": "research",
+   "key": {
+    "type": "covers",
+    "match": "path",
+    "items": [
+     "lib/thresholds.py",
+     "lib/gauge.py",
+     "documentation/overview.md"
+    ],
+    "min": 2
+   },
+   "evidence": [
+    {
+     "item": "lib/thresholds.py",
+     "file": "lib/thresholds.py",
+     "line": 1,
+     "text": "When a level becomes a warning"
+    },
+    {
+     "item": "lib/gauge.py",
+     "file": "lib/gauge.py",
+     "line": 1,
+     "text": "Readings from one tide gauge"
+    },
+    {
+     "item": "documentation/overview.md",
+     "file": "documentation/overview.md",
+     "line": 4,
+     "text": "raise a warning"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "predicted",
+     "level",
+     "surge"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "coffee-bears-on-nothing",
+   "kind": "none",
+   "phrasing": "paraphrase",
+   "question": "Which existing code, decision or board item does the note inbox/2026-04-21-office-coffee.md bear on? Answer none if it bears on nothing.",
+   "purpose": "research",
+   "key": {
+    "type": "none",
+    "match": "path",
+    "items": []
+   },
+   "evidence": [],
+   "oracle": {
+    "tool": [
+     "search",
+     "coffee"
+    ],
+    "grep": "coffee"
+   }
+  },
+  {
+   "id": "where-things-live",
+   "kind": "orientation",
+   "phrasing": "paraphrase",
+   "question": "Where does this repo keep its decision records, its task board, its team notebook and its tests? Name each folder or file.",
+   "purpose": "terrain",
+   "key": {
+    "type": "covers",
+    "match": "path",
+    "items": [
+     "documentation/decisions",
+     "PLANNING/board.md",
+     "_LOGBOOK",
+     "services/harbor/alerts_test.go"
+    ],
+    "min": 3
+   },
+   "evidence": [
+    {
+     "item": "documentation/decisions",
+     "file": "documentation/decisions/DR-1-quiet-hours.md",
+     "line": 1,
+     "text": "# DR-1: Quiet hours for low water"
+    },
+    {
+     "item": "PLANNING/board.md",
+     "file": "PLANNING/board.md",
+     "line": 1,
+     "text": "# Board"
+    },
+    {
+     "item": "_LOGBOOK",
+     "file": "_LOGBOOK/2026-04-02.md",
+     "line": 5,
+     "text": "# Gauge 7 drift"
+    },
+    {
+     "item": "services/harbor/alerts_test.go",
+     "file": "services/harbor/alerts_test.go",
+     "line": 5,
+     "text": "func TestLowWaterWaitsForMorning"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "outline",
+     "README.txt"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "board-order",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "In what order can TW-12, TW-13, TW-14 and TW-15 be done, given what blocks each?",
+   "purpose": "sequencing",
+   "key": {
+    "type": "ordered",
+    "match": "name",
+    "items": [
+     "TW-14",
+     "TW-13",
+     "TW-12",
+     "TW-15"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "TW-14",
+     "file": "PLANNING/board.md",
+     "line": 6,
+     "text": "TW-14 Radio gateway account"
+    },
+    {
+     "item": "TW-13",
+     "file": "PLANNING/board.md",
+     "line": 5,
+     "text": "(blocked-by: TW-14)"
+    },
+    {
+     "item": "TW-12",
+     "file": "PLANNING/board.md",
+     "line": 4,
+     "text": "(blocked-by: TW-13)"
+    },
+    {
+     "item": "TW-15",
+     "file": "PLANNING/board.md",
+     "line": 7,
+     "text": "(blocked-by: TW-12)"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "find",
+     "blocked-by"
+    ],
+    "grep": "blocked-by"
+   }
+  },
+  {
+   "id": "quiet-hours-everywhere",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Across the code, the docs and the team notebook, which files deal with holding low-water warnings at night?",
+   "purpose": "lanes",
+   "key": {
+    "type": "set",
+    "match": "path",
+    "items": [
+     "services/harbor/alerts.go",
+     "documentation/decisions/DR-1-quiet-hours.md",
+     "_LOGBOOK/2026-04-09.md"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "services/harbor/alerts.go",
+     "file": "services/harbor/alerts.go",
+     "line": 4,
+     "text": "const QuietHoursStart = 23"
+    },
+    {
+     "item": "documentation/decisions/DR-1-quiet-hours.md",
+     "file": "documentation/decisions/DR-1-quiet-hours.md",
+     "line": 5,
+     "text": "Low-water warnings after 23:00 wait until morning"
+    },
+    {
+     "item": "_LOGBOOK/2026-04-09.md",
+     "file": "_LOGBOOK/2026-04-09.md",
+     "line": 7,
+     "text": "stop low-water calls after eleven at night"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "low",
+     "water",
+     "night"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "radio-change-touches",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "A change is planned: warnings go out as push messages on the harbor radio net. Which existing code file will it change?",
+   "purpose": "impact",
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "services/harbor/alerts.go"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "services/harbor/alerts.go",
+     "file": "services/harbor/alerts.go",
+     "line": 1,
+     "text": "// Package harbor sends warnings to harbor masters."
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "warnings",
+     "send"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "band-callers",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "Which Python function would change behavior if the rule that turns a level into a warning band changed?",
+   "purpose": "impact",
+   "key": {
+    "type": "one",
+    "match": "name",
+    "items": [
+     "latest_band"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "latest_band",
+     "file": "lib/report.py",
+     "line": 8,
+     "text": "return band(levels[-1]) if levels else \"normal\""
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "find",
+     "band("
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "why-quiet-hours-code",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "Which decision record explains why the harbor service holds some warnings back at night?",
+   "purpose": "impact",
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "documentation/decisions/DR-1-quiet-hours.md"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "documentation/decisions/DR-1-quiet-hours.md",
+     "file": "documentation/decisions/DR-1-quiet-hours.md",
+     "line": 5,
+     "text": "Low-water warnings after 23:00 wait until morning"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "night",
+     "warnings"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "high-water-constant",
+   "kind": "locate",
+   "phrasing": "exact",
+   "question": "Which file defines HIGH_WATER_CM?",
+   "control": true,
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "lib/thresholds.py"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "lib/thresholds.py",
+     "file": "lib/thresholds.py",
+     "line": 3,
+     "text": "HIGH_WATER_CM = 520"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "find",
+     "HIGH_WATER_CM ="
+    ],
+    "grep": "HIGH_WATER_CM ="
+   }
+  }
+ ]
+}

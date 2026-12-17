@@ -27,7 +27,8 @@ from hook_stage import hook as stage_hook  # noqa: E402
 
 TARGET = Path(os.environ.get("HOOK_UNDER_TEST") or stage_hook("background_guard.py"))
 STATE = tempfile.TemporaryDirectory()          # the failure log goes here, never to the real state folder
-ENV = dict(os.environ, XDG_STATE_HOME=STATE.name)
+# Declare the binding under test; never inherit the agent running the suite.
+ENV = dict(os.environ, XDG_STATE_HOME=STATE.name, HOOK_HARNESS="claude-code")
 REPO = Path(__file__).resolve().parents[2]
 # The guard accepts procguard by content, so the tests point at the copy beside the hook
 # under test rather than at whatever this machine's station holds.
@@ -35,13 +36,15 @@ PG = f"python3 {TARGET.parent / 'procguard.py'}"
 SKILL_COPY = REPO / "skills" / "skill-design" / "scripts" / "procguard.py"
 
 
-def run(command: str, background: bool = False, tool: str = "Bash") -> subprocess.CompletedProcess:
+def run(command: str, background: bool = False, tool: str = "Bash",
+        harness: str = "claude-code") -> subprocess.CompletedProcess:
     tool_input = {"command": command}
     if background:
         tool_input["run_in_background"] = True
     payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "session_id": "t", "tool_input": tool_input}
     return subprocess.run([sys.executable, str(TARGET)], input=json.dumps(payload),
-                          capture_output=True, text=True, timeout=10, env=ENV)
+                          capture_output=True, text=True, timeout=10,
+                          env=dict(ENV, HOOK_HARNESS=harness))
 
 
 class BackgroundCase(unittest.TestCase):
@@ -97,6 +100,12 @@ class BackgroundCase(unittest.TestCase):
         for cmd in ("python3 /tmp/bench.py", "python3 - <<'EOF'\nprint(1)\nEOF", "make test"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(run(cmd).returncode, 0)
+
+    def test_claude_code_and_codex_share_shell_decisions(self):
+        for harness in ("claude-code", "codex"):
+            for cmd, want in (("sleep 1000 &", 2), ("make && make test", 0)):
+                with self.subTest(harness=harness, cmd=cmd):
+                    self.assertEqual(run(cmd, harness=harness).returncode, want)
 
 
 class DetachCase(unittest.TestCase):

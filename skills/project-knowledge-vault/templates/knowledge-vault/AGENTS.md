@@ -51,6 +51,7 @@ Collaboration happens across the gradient rather than in a designated place. The
 | `notes-meeting-notes.md` | `meeting_note` | Standups, working sessions, refinements, planning. One dated section per meeting, with an UPCOMING block for prep. |
 | `notes-pr-reviews.md` | `reference` | Story and pull-request reviews. One section per pull request, holding its comment thread and draft replies. |
 | `notes-updates.md` | `reference` | Status write-ups and per-topic summaries. One dated section per update. |
+| `notes-release-notes.md` | `reference` | Release notes. One dated section per release: what changed, the steps a reader must take, and who has taken them. |
 | `notes-learnings.md` | `reference` | Durable facts written to outlive the threads that produced them. One dated section per sweep. |
 | `notes-questions.md` | `reference` | The open-question register. The only home for a question still awaiting an answer. |
 | `user-stories.md` | `user_story` | The live board. |
@@ -167,6 +168,7 @@ Material rarely arrives in the vault's shape. A file is classified by what it ho
 | Chat exports and threads | `notes-general-notes.md` |
 | Email | `notes-email-notes.md` |
 | Status reports and write-ups | `notes-updates.md` |
+| Release notes, upgrade steps and what-changed announcements | `notes-release-notes.md` |
 | Facts, gotchas, "turns out" notes | `notes-learnings.md` |
 | Lists of open questions | `notes-questions.md` |
 | Scratch notes and journals | the log their content matches; otherwise `notes-general-notes.md` |

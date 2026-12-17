@@ -64,6 +64,36 @@ class Guard(unittest.TestCase):
             r = self.run_hook("Write", {"file_path": path, "content": f"about {TERM}\n"})
             self.assertEqual((r.returncode, r.stdout), (0, ""), path)
 
+    def test_station_specs_keep_identifier_reporting_in_docs_harnesses(self):
+        r = self.run_hook("Write", {"file_path": "/home/u/.agents/docs/harnesses/SPEC-X.md", "content": f"about {TERM}\n"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout, "a station spec is a file that travels")
+        self.assertIn("a project alias", json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn(TERM, r.stdout)
+
+    def test_harness_seed_sources_keep_identifier_reporting(self):
+        for path in ("/home/u/.agents/.codex/sources/AGENTS.md", "/home/u/.agents/.copilot/seed.json",
+                     "/home/u/.agents/.antigravity/sources/settings.json", "/home/u/.agents/.goose/seed.json",
+                     "/home/u/.agents/.pi/seed.json", "/home/u/.agents/.ollama/sources/ollama_gate.py",
+                     "/home/u/.agents/.cursor/seed.json", "/home/u/.agents/.claude/sources/settings.json"):
+            with self.subTest(path=path):
+                r = self.run_hook("Write", {"file_path": path, "content": f"about {TERM}\n"})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertTrue(r.stdout, "a seed source is a file that travels")
+        r = self.run_hook("Write", {"file_path": "/home/u/.codex/config.toml", "content": f"about {TERM}\n"})
+        self.assertEqual((r.returncode, r.stdout), (0, ""), "a station's own config is not a file that travels")
+
+    def test_relocated_research_keeps_identifier_reporting(self):
+        for path in ("/work/repo/tasks/research/topic/findings.md", "/work/repo/docs/research/topic.md"):
+            with self.subTest(path=path):
+                r = self.run_hook("Write", {"file_path": path, "content": f"about {TERM}\n"})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertTrue(r.stdout, "research target must retain identifier reporting")
+                self.assertIn("a project alias", json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"])
+                self.assertNotIn(TERM, r.stdout)
+        r = self.run_hook("Write", {"file_path": "/work/repo/tasks/plan.md", "content": f"mention tasks/research and {TERM}\n"})
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
     def test_a_commit_message_that_describes_sensitivity_is_refused(self):
         for command in (f'git commit -m "{DISCLOSURE}"', f'git commit -qam "{DISCLOSURE}"',
                         f'git -C /work/repo commit --message="{DISCLOSURE}"',
@@ -95,6 +125,16 @@ class Guard(unittest.TestCase):
             self.assertEqual(self.commit("gh pr create -t ok -F body.md", cwd=d).returncode, 2)
             r = self.commit("gh pr create -t ok --body-file later.md", cwd=d)
             self.assertIn("does not exist yet", r.stderr)
+
+    def test_board_ids_pass_in_messages_pr_text_and_files_that_travel(self):
+        """The user's ruling (2026-12-14): a story or work-item ID is not sensitive."""
+        story = "STORY-" + "583920"
+        for command in (f'git commit -m "Add the export ({story})"',
+                        "gh pr create -t 'Add the export' -b 'Stories carried: " + story + ", WI-" + "771204'"):
+            r = self.commit(command)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), command)
+        r = self.run_hook("Write", {"file_path": "/home/u/.agents/skills/s/SKILL.md", "content": f"see {story}\n"})
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
 
     def test_a_guard_that_cannot_check_refuses(self):
         r = self.run_hook("Bash", {}, raw="not json")

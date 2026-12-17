@@ -4,7 +4,9 @@
 Purpose: answer "where is X" in a codebase or a markdown vault with every hit placed under its
 enclosing heading or definition, and say when a link or anchor does not resolve.
 Radius: reads the text files under the repo root (the folder holding .kg/kg.local.json, else .git,
-else the current folder); only `init` writes, and only <root>/.kg/. No network, no subprocess, stdlib only.
+else the current folder); `init` writes only <root>/.kg/kg.local.json; the index lives outside the repo,
+under KG_STATE or ~/.cache/kg. No network, stdlib only; in a
+git repo it reads history with `git log` (local, read-only) for `recent` and `changed-with`.
 
 Commands:
   kg init [--force]                 write <root>/.kg/kg.local.json: where code, tests, docs and the
@@ -12,10 +14,14 @@ Commands:
   kg find PATTERN [-i] [--regex]    every hit, grouped under its enclosing heading or definition,
                                     with the true total
   kg search WORDS ...               sections ranked by full-text match; a heading or definition
-                                    named by the words comes first
+                                    named by the words comes first; on a root holding several
+                                    repos, ranked within each repo, so every repo answers
   kg outline FILE                   the headings and definitions in one file, with line numbers
   kg open FILE SECTION              print one section, named by its title or its line number
   kg links [PATH ...] [--check]     every markdown link, wikilink and anchor that does not resolve
+  kg recent [--limit N]             the latest commits, newest first, with the files each changed
+  kg graph FILE|NAME                what a file defines, uses, imports, and who uses and imports it;
+                                    or where a name is defined and used; each link says how it was found
 
 Every command takes --root DIR, --in LANE (code, tests, docs, vault, other) and --json, which
 prints one object: {"command", "root", "total", "results", "skipped"}; "total" counts every match,
@@ -29,12 +35,19 @@ that does not exist, or a `links` path that holds no markdown file.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import subprocess
 import json
+import math
 import os
 import re
 import sqlite3
 import sys
+import time
+import urllib.parse
 from pathlib import Path
+
+import procguard
 
 LANES = ("code", "tests", "docs", "vault")
 CONVENTIONS = {  # the folder names `init` looks for at the root, per lane
@@ -48,13 +61,15 @@ CONVENTIONS = {  # the folder names `init` looks for at the root, per lane
 SKIP_DIRS = {".git", ".kg", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".next",
              ".mypy_cache", ".pytest_cache"}
 OUTPUT_DIRS = ("build", "dist", "target", "out", "coverage")
+# What marks a folder as a repo of its own, for a root holding several side by side
+REPO_MARKS = (".git", "README.md", "README", "package.json", "Cargo.toml", "pyproject.toml", "go.mod", "pom.xml")
 MAX_FILE_BYTES = 2_000_000
 MD_SUFFIXES = {".md", ".markdown"}
 TEST_DIR = re.compile(r"(?:^|/)(?:tests?|__tests__)/")
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 DEFINITION = re.compile(  # one line that opens a definition, in the common languages
     r"^\s*(?:export\s+)?(?:default\s+)?(?:pub\s+)?(?:async\s+)?"
-    r"(?:def|class|function|func|fn|interface|type|struct|enum|trait|module|impl)\s+([A-Za-z_$][\w$.]*)"
+    r"(?:def|class|function|func|fn|interface|type|struct|enum|trait|module|mod|impl)\s+([A-Za-z_$][\w$.]*)"
     r"|^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\(|function\b)")
 FENCE = re.compile(r"^\s*(```|~~~)")
 
@@ -180,36 +195,464 @@ def cmd_find(corpus: Corpus, a) -> list[dict]:
     return list(groups.values())
 
 
-def cmd_search(corpus: Corpus, a) -> list[dict]:
+TEST_WORDS = {"test", "tests", "testing", "tested", "spec", "specs", "fixture", "fixtures", "mock", "mocks"}
+STOPWORDS = set("a an and are as at be by can do does for from how in is it its of on or that the this "
+                "to what when where whether which who why with each all".split())
+INDEX_VERSION = "11"
+# The import graph: per language, the lines that import another module (one table, no module per language)
+IMPORTS = [
+    ((".py",), re.compile(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))")),
+    ((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts"),
+     re.compile(r"""(?:\bfrom\s+|\brequire\(\s*|\bimport\(\s*|^\s*import\s+)['"]([^'"]+)['"]""")),
+    ((".rs",), re.compile(r"^\s*(?:pub(?:\([\w:]+\))?\s+)?(?:use|mod)\s+([\w:]+)")),
+    ((".go",), re.compile(r'^\s*(?:import\s+)?(?:[\w.]+\s+)?"([\w./-]+)"\s*$')),
+    ((".sh", ".bash", ".zsh"), re.compile(r"^\s*(?:source|\.)\s+['\"]?([\w./-]+)")),
+]
+CODE_SUFFIXES = {".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".go", ".rs", ".java",
+                 ".kt", ".scala", ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".swift", ".sh",
+                 ".bash", ".zsh", ".ex", ".exs", ".clj", ".hs", ".lua", ".dart", ".vue", ".svelte"}
+GENERIC_STEMS = {"mod", "index", "main", "lib", "__init__", "init", "types", "utils", "util", "core"}
+
+
+def split_ident(text: str) -> str:
+    """The words inside identifiers, so `sessionManager` and `session_manager` also say `session manager`."""
+    words = re.findall(r"[A-Za-z][a-z0-9]*|[A-Z]+(?![a-z])|\d+", re.sub(r"[_\-./]", " ", text))
+    return " ".join(w.lower() for w in words)
+
+
+def import_keys(rel: str, lines: list[str]) -> set[str]:
+    """What a file imports, as keys a target file can be matched on: each module path's segments
+    singly and in neighbor pairs (`session/store`), and a relative import resolved from the file."""
+    suffix = Path(rel).suffix.lower()
+    rx = next((r for sufs, r in IMPORTS if suffix in sufs), None)
+    keys: set[str] = set()
+    if rx is None:
+        return keys
+    for line in lines:
+        m = rx.search(line)
+        if not m:
+            continue
+        spec = next(g for g in m.groups() if g)
+        if spec.startswith("."):
+            if suffix == ".py":   # from .store import x: dots climb packages
+                dots = len(spec) - len(spec.lstrip("."))
+                base = Path(rel).parent
+                for _ in range(dots - 1):
+                    base = base.parent
+                spec = (base / spec.lstrip(".").replace(".", "/")).as_posix()
+            else:
+                spec = os.path.normpath(os.path.join(os.path.dirname(rel), spec))
+            keys.add(Path(spec).with_suffix("").as_posix() if Path(spec).suffix in (".ts", ".js") else spec)
+            continue   # a relative import names one exact path; its parts would match look-alikes elsewhere
+        parts = [x for x in re.split(r"[/.:]+", spec) if x and x not in ("crate", "super", "self", "@")]
+        keys.update(x.lower() for x in parts)
+        keys.update(f"{x}/{y}".lower() for x, y in zip(parts, parts[1:]))
+    return keys
+
+
+def target_keys(rel: str) -> list[str]:
+    """The keys an import of this file would carry: its path without suffix, its folder and name,
+    and its name alone when the name is specific enough to mean this file."""
+    path = Path(rel)
+    stem = file_stem(rel)
+    parent = path.parent.parent.name if stem == path.parent.name else path.parent.name
+    keys = [path.with_suffix("").as_posix(), f"{parent}/{stem}".lower()]
+    if "_" in stem or "-" in stem or len(stem) >= 8:
+        keys.append(stem.lower())
+    return keys
+
+
+def file_stem(rel: str) -> str:
+    """The name other files use for this one: its stem, or its folder's for mod.rs, index.ts and the like."""
+    path = Path(rel)
+    return path.parent.name if path.stem.lower() in GENERIC_STEMS and path.parent.name else path.stem
+
+
+IDENT = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]{2,}\b")
+COMPOUND = re.compile(r"\b[A-Za-z]\w*?(?:[a-z][A-Z]|_)\w*")   # sessionManager, session_manager
+
+
+def forget(db: sqlite3.Connection, rel: str) -> None:
+    db.execute("DELETE FROM s WHERE rowid IN (SELECT rid FROM rows WHERE path = ?)", (rel,))
+    db.execute("DELETE FROM rows WHERE path = ?", (rel,))
+    db.execute("DELETE FROM edges WHERE src = ?", (rel,))
+    db.execute("DELETE FROM defs WHERE path = ?", (rel,))
+    db.execute("DELETE FROM uses WHERE path = ?", (rel,))
+    db.execute("DELETE FROM tkeys WHERE path = ?", (rel,))
+
+
+def index_dir(root: Path) -> Path:
+    """Where a repo's index lives: under KG_STATE, else the user's cache folder, one folder per repo path."""
+    base = os.environ.get("KG_STATE") or os.path.join(os.environ.get("XDG_CACHE_HOME") or "~/.cache", "kg")
+    key = hashlib.sha1(str(root.resolve()).encode()).hexdigest()[:12]
+    return Path(base).expanduser() / f"{root.name}-{key}"
+
+
+SCHEMA = """CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE files (path TEXT PRIMARY KEY, mtime INTEGER, size INTEGER, why TEXT);
+CREATE TABLE rows (path TEXT, rid INTEGER); CREATE INDEX rows_path ON rows (path);
+CREATE TABLE edges (src TEXT, key TEXT); CREATE INDEX edges_key ON edges (key); CREATE INDEX edges_src ON edges (src);
+CREATE TABLE tkeys (key TEXT, path TEXT); CREATE INDEX tkeys_key ON tkeys (key); CREATE INDEX tkeys_path ON tkeys (path);
+CREATE TABLE commits (sha TEXT, n INTEGER, ts INTEGER, subject TEXT);
+CREATE TABLE changes (sha TEXT, path TEXT); CREATE INDEX changes_path ON changes (path); CREATE INDEX changes_sha ON changes (sha);
+CREATE TABLE defs (name TEXT, path TEXT); CREATE INDEX defs_name ON defs (name); CREATE INDEX defs_path ON defs (path);
+CREATE TABLE uses (path TEXT, name TEXT); CREATE INDEX uses_name ON uses (name); CREATE INDEX uses_path ON uses (path);
+CREATE VIRTUAL TABLE s USING fts5(title, pathwords, body, name UNINDEXED, path UNINDEXED, line UNINDEXED,
+  test UNINDEXED, tokenize = 'porter unicode61');"""
+# Every object kg creates, by name, the FTS5 table's own shadow tables included: anything else is foreign.
+OWN_SCHEMA = set(re.findall(r"CREATE (?:VIRTUAL )?(?:TABLE|INDEX) (\w+)", SCHEMA)) | {
+    f"s_{x}" for x in ("data", "idx", "content", "docsize", "config")}
+HISTORY_COMMITS = 500     # how far back history reaches
+HISTORY_HALF_LIFE = 60.0  # days: a commit this old counts half as much as one made today
+
+
+def connect_index(path: Path | None) -> sqlite3.Connection:
+    """A connection that trusts nothing in the file's schema: no trigger or view runs from it."""
+    db = sqlite3.connect(str(path) if path else ":memory:")
+    db.execute("PRAGMA trusted_schema = OFF")
+    if hasattr(sqlite3, "SQLITE_DBCONFIG_DEFENSIVE"):   # Python 3.12+
+        db.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
+    return db
+
+
+def own_schema(db: sqlite3.Connection) -> bool:
+    """Whether every object in the file is one kg creates: tables and indexes by name, nothing else."""
+    try:
+        rows = db.execute("SELECT type, name FROM sqlite_master").fetchall()
+    except sqlite3.DatabaseError as exc:   # a damaged file is rebuilt; a busy one is never deleted
+        if "not a database" in str(exc) or "malformed" in str(exc):
+            return False
+        raise Usage(f"the index is busy or unreadable ({exc}); wait for the other kg to finish and run again")
+    return all(t in ("table", "index") and (n in OWN_SCHEMA or n.startswith("sqlite_autoindex_")) for t, n in rows)
+
+
+def open_index(corpus: Corpus) -> sqlite3.Connection:
+    """The search index, in `index_dir(root)` outside the repo, refreshed from each file's size and
+    mtime so only changed files are read again."""
+    # Never inside the repo: a repo could ship an index (rows, triggers) built to mislead, and
+    # nothing in its tree can prove kg made it. A per-user folder keyed by the repo's path can.
+    kg_dir = index_dir(corpus.root)
+    kg_dir.mkdir(mode=0o700, parents=True, exist_ok=True)   # the index holds the repo's text: private
+    st = kg_dir.stat()
+    if st.st_uid != os.getuid() or st.st_mode & 0o022:
+        raise Usage(f"{kg_dir} belongs to another account or others can write to it; kg keeps a repo's index "
+                    "only in a folder you own: set KG_STATE to one, or fix its owner and mode (chmod 700)")
+    path = kg_dir / "index.db"
+    files = [path, *(kg_dir / f"index.db{x}" for x in ("-wal", "-shm", "-journal"))]
+    for f in files:
+        if f.is_symlink():
+            raise Usage(f"{f} is a link; kg writes only a real index file. Remove the link first")
+    db = connect_index(path)
+    try:
+        version = db.execute("SELECT v FROM meta WHERE k = 'version'").fetchone() if own_schema(db) and \
+            db.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone() else None
+    except sqlite3.DatabaseError:   # damaged (a crash under synchronous OFF): replaced whole, like a stale one
+        version = None
+    if not version or version[0] != INDEX_VERSION:   # foreign, damaged or older: replaced whole, never patched
+        db.close()
+        for f in files:
+            f.unlink(missing_ok=True)
+        db = connect_index(path)
+        db.executescript(SCHEMA)
+        db.execute("INSERT INTO meta VALUES ('version', ?)", (INDEX_VERSION,))
+        db.commit()
+    db.execute("PRAGMA journal_mode = WAL")
+    db.execute("PRAGMA synchronous = OFF")   # an index lost in a crash is rebuilt, never trusted half-written
+    known = {p: (m, z, w) for p, m, z, w in db.execute("SELECT path, mtime, size, why FROM files")}
+    seen = set()
+    for rel in corpus.all_files:
+        seen.add(rel)
+        try:
+            st = (corpus.root / rel).lstat()
+        except OSError as exc:
+            corpus.skipped.append({"path": rel, "why": f"unreadable ({exc.strerror})"})
+            continue
+        old = known.get(rel)
+        if old and old[0] == st.st_mtime_ns and old[1] == st.st_size:
+            if old[2] and old[2] != "binary":
+                corpus.skipped.append({"path": rel, "why": old[2]})
+            continue
+        if old:
+            forget(db, rel)
+        before = len(corpus.skipped)
+        lines = corpus.lines(rel)
+        why = corpus.skipped[-1]["why"] if len(corpus.skipped) > before else ("binary" if lines is None else None)
+        db.execute("INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?)", (rel, st.st_mtime_ns, st.st_size, why))
+        if lines is None:
+            continue
+        pathwords = split_ident(rel)
+        db.executemany("INSERT INTO edges VALUES (?, ?)", [(rel, k) for k in import_keys(rel, lines)])
+        if Path(rel).suffix.lower() in CODE_SUFFIXES:   # only code is imported
+            db.executemany("INSERT INTO tkeys VALUES (?, ?)", [(k, rel) for k in target_keys(rel)])
+        secs = sections(rel, lines) or [{"title": Path(rel).name, "line": 1, "end": len(lines), "whole": True}]
+        if secs[0]["line"] > 1 and any(x.strip() for x in lines[:secs[0]["line"] - 1]):
+            # The text before the first section (a module docstring, a note's frontmatter) is searchable too.
+            secs = [{"title": Path(rel).name, "line": 1, "end": secs[0]["line"] - 1, "whole": True}, *secs]
+        if Path(rel).suffix.lower() in CODE_SUFFIXES:   # the name graph: what a code file defines and uses
+            defined = {sec["title"] for sec in secs if len(sec["title"]) >= 3 and not sec.get("whole")}
+            db.executemany("INSERT INTO defs VALUES (?, ?)", [(n, rel) for n in defined])
+            used = set(IDENT.findall("\n".join(lines))) - defined
+            db.executemany("INSERT INTO uses VALUES (?, ?)", [(rel, n) for n in used])
+        test_spans = [(t["line"], t["end"]) for t in secs if t["title"].lower() in ("tests", "test")]
+        for sec in secs:
+            body = "\n".join(lines[sec["line"] - 1:sec["end"]])
+            idents = " ".join(split_ident(w) for w in set(COMPOUND.findall(body)))
+            is_test = (sec["title"].lower().startswith("test") or TEST_DIR.search(rel) is not None
+                       or any(a <= sec["line"] <= b for a, b in test_spans)
+                       or (sec["line"] > 1 and "test" in lines[sec["line"] - 2] and "#[" in lines[sec["line"] - 2]))
+            rid = db.execute("INSERT INTO s VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (f"{split_ident(sec['title'])} {split_ident(Path(rel).stem)}", pathwords,
+                              f"{body}\n{idents}", sec["title"], rel, sec["line"], int(is_test))).lastrowid
+            db.execute("INSERT INTO rows VALUES (?, ?)", (rel, rid))
+    gone = [p for p in known if p not in seen]
+    for rel in gone:
+        forget(db, rel)
+        db.execute("DELETE FROM files WHERE path = ?", (rel,))
+    db.commit()
+    return db
+
+
+GRAPH_WEIGHT = 0.3   # how much the graph rank counts against the best text match (doc-link rounds, 2026-12-15)
+
+
+def rank_by_graph(db, best: dict, seeds: list, terms: set, repos: list, allowed: set) -> None:
+    """Personalized PageRank over the name graph (file A uses a name file B defines), seeded by the
+    files the words match, as aider's repo map ranks files: the file that defines what the matching
+    files use rises even when its own words differ. A name defined in many files, or private, counts
+    for less; one the query names, or a long specific one, for more. Updates `best` in place."""
+    if not seeds:
+        return
+    text = {rel: -v[0][1] for rel, v in seeds}
+    top = max(text.values()) or 1.0
+    marks = ",".join("?" * len(text))
+    # What the seeds use, and who defines it: rank flows from the seeds outward. (Edges into the
+    # seeds from files with no rank of their own would carry nothing, so they are not fetched.)
+    rows = db.execute(f"SELECT u.path, d.path, d.name FROM uses u JOIN defs d ON d.name = u.name "
+                      f"WHERE u.path IN ({marks}) AND u.path != d.path", tuple(text)).fetchall()
+    definers: dict[str, set] = {}
+    for _src, dst, name in rows:
+        definers.setdefault(name, set()).add(dst)
+    repo_of = (lambda r: r.split("/")[0]) if repos else (lambda r: "")
+    out: dict[str, dict] = {}
+    for src, dst, name in rows:
+        if repo_of(src) != repo_of(dst) or dst not in allowed or src not in allowed:
+            continue
+        mul = 10.0 if set(split_ident(name).split()) & terms else 1.0
+        if name.startswith("_"):
+            mul *= 0.1
+        if len(name) >= 8 and ("_" in name.strip("_") or re.search(r"[a-z][A-Z]", name)):
+            mul *= 10.0
+        w = mul / len(definers[name])
+        out.setdefault(src, {})[dst] = out.get(src, {}).get(dst, 0.0) + w
+    nodes = set(text) | set(out) | {d for m in out.values() for d in m}
+    pers = {n: text.get(n, 0.0) / sum(text.values()) for n in nodes}
+    rank = dict(pers)
+    for _ in range(20):
+        nxt = {n: 0.15 * pers[n] for n in nodes}
+        spill = 0.0
+        for n in nodes:
+            edges = out.get(n)
+            if not edges:
+                spill += rank[n]
+                continue
+            total = sum(edges.values())
+            for dst, w in edges.items():
+                nxt[dst] += 0.85 * rank[n] * w / total
+        for n in nodes:
+            nxt[n] += 0.85 * spill * pers[n]
+        rank = nxt
+    peak = max(rank.values()) or 1.0
+    for rel, r in rank.items():   # the graph reorders what the words found; it never outvotes them
+        if rel in best:
+            (is_named, bm), name, line = best[rel]
+            best[rel] = ((is_named, bm - GRAPH_WEIGHT * top * r / peak), name, line)
+
+
+def git_history(root: Path, known_head: str | None = None) -> tuple[str, list[tuple]] | None:
+    """HEAD and the latest commits (sha, order, time, subject, files), or None when the root is not
+    a git repo git can read. Names only, no contents and no rename detection, so a history fetched
+    without file contents is enough."""
+    if not (root / ".git").exists():
+        return None
+    mark = "@kg" + os.urandom(8).hex()   # a commit message cannot forge a boundary it cannot predict
+    base = ["git", "-C", str(root), "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+            "-c", "diff.renames=false"]
+    # GIT_NO_LAZY_FETCH stops a partial clone fetching missing objects, from git 2.44 on (older git ignores
+    # it); names-only history needs no file contents, so a blob-filtered clone fetches nothing either way.
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+    try:
+        head = procguard.run([*base, "rev-parse", "HEAD"], timeout=30, capture_output=True, text=True, env=env)
+        if head.returncode != 0:
+            return None
+        if head.stdout.strip() == known_head:   # unchanged since the last read: no log to read
+            return known_head, []
+        log = procguard.run([*base, "log", "--no-merges", "--no-renames", f"-n{HISTORY_COMMITS}", "--name-only",
+                             f"--pretty=format:{mark}C%H %ct%n%s%n{mark}F"], timeout=120, capture_output=True, text=True,
+                            env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if log.returncode != 0:
+        return None
+    commits, bad = [], 0
+    for entry in log.stdout.split(mark + "C")[1:]:
+        meta, _, files = entry.partition(mark + "F")
+        first, _, subject = meta.partition("\n")
+        m = re.fullmatch(r"([0-9a-f]{40}|[0-9a-f]{64}) (\d{1,11})", first.strip())
+        if not m:
+            bad += 1
+            continue
+        subject = re.sub(r"[\x00-\x1f\x7f]+", " ", subject).strip()   # no control bytes reach a terminal
+        commits.append((m.group(1), len(commits), int(m.group(2)), subject, [f for f in files.split("\n") if f]))
+    if bad:
+        print(f"kg: skipped {bad} history entr{'y' if bad == 1 else 'ies'} git printed in an unexpected shape",
+              file=sys.stderr)
+    return head.stdout.strip(), commits
+
+
+def refresh_history(db: sqlite3.Connection, root: Path) -> bool:
+    """Bring the commit tables up to HEAD; False when there is no readable history."""
+    known = db.execute("SELECT v FROM meta WHERE k = 'head'").fetchone()
+    if not (root / ".git").exists():
+        return False
+    got = git_history(root, known[0] if known else None)
+    if got is None:
+        return False
+    head, commits = got
+    if known and known[0] == head:
+        return True
+    db.execute("DELETE FROM commits")
+    db.execute("DELETE FROM changes")
+    db.executemany("INSERT INTO commits VALUES (?, ?, ?, ?)", [(c[0], c[1], c[2], c[3]) for c in commits])
+    db.executemany("INSERT INTO changes VALUES (?, ?)", [(c[0], f) for c in commits for f in c[4]])
+    db.execute("INSERT OR REPLACE INTO meta VALUES ('head', ?)", (head,))
+    db.commit()
+    return True
+
+
+def cmd_recent(corpus: Corpus, a) -> list[dict]:
+    db = open_index(corpus)
+    try:
+        if not refresh_history(db, corpus.root):
+            raise Usage(f"no git history here ({corpus.root} is not a git repo git can read); "
+                        "run kg recent inside a git repo")
+        rows = db.execute("SELECT sha, ts, subject FROM commits ORDER BY n LIMIT ?", (a.limit,)).fetchall()
+        a.matched = db.execute("SELECT count(*) FROM commits").fetchone()[0]
+        out = []
+        for sha, ts, subject in rows:
+            files = sorted(f for (f,) in db.execute("SELECT path FROM changes WHERE sha = ?", (sha,)))
+            out.append({"sha": sha[:10], "date": time.strftime("%Y-%m-%d", time.gmtime(min(ts, 253402300799))),
+                        "subject": subject,
+                        "files": files})
+        return out
+    finally:
+        db.close()
+
+
+def changed_with(db: sqlite3.Connection, rel: str, present: set, before: tuple | None = None) -> list[tuple]:
+    """Files that changed in the same commits as `rel`, weighted so recent and small commits count most
+    (a 500-file sweep says little about any pair); only files present now, so old news cannot crowd in.
+    `before` (a commit's order and time) keeps only older commits, judged from that commit's day."""
+    now = before[1] if before else time.time()
+    score: dict[str, float] = {}
+    subjects: dict[str, list] = {}
+    for sha, ts, subject in db.execute("SELECT c.sha, c.ts, c.subject FROM commits c JOIN changes x ON x.sha = c.sha "
+                                       "WHERE x.path = ? AND c.n > ? ORDER BY c.n",
+                                       (rel, before[0] if before else -1)).fetchall():
+        others = [f for (f,) in db.execute("SELECT path FROM changes WHERE sha = ?", (sha,)) if f != rel]
+        weight = 0.5 ** (max(now - ts, 0) / 86400 / HISTORY_HALF_LIFE) / math.log2(2 + len(others))
+        for f in others:
+            if f in present:
+                score[f] = score.get(f, 0.0) + weight
+                subjects.setdefault(f, []).append(subject)
+    return sorted(((f, w, subjects[f][:3]) for f, w in score.items()), key=lambda x: -x[1])
+
+
+def neighbors(db: sqlite3.Connection, rel: str, present: set, before: tuple | None = None) -> dict[str, dict]:
+    """The files linked to `rel`, by how: `import` (either way), `name` (a name only one file defines,
+    used by one side and defined by the other, weighted by how many), `history` (changed together)."""
+    out: dict[str, dict] = {"import": {}, "name": {}, "history": {}}
+    for q in ("SELECT DISTINCT t.path FROM edges e JOIN tkeys t ON t.key = e.key WHERE e.src = ? AND t.path != ?",
+              "SELECT DISTINCT e.src FROM tkeys t JOIN edges e ON e.key = t.key WHERE t.path = ? AND e.src != ?"):
+        out["import"].update((p, 1.0) for (p,) in db.execute(q, (rel, rel)) if p in present)
+    unique = "SELECT name FROM defs GROUP BY name HAVING count(DISTINCT path) = 1"
+    for q in (f"SELECT d.path, count(*) FROM uses u JOIN defs d ON d.name = u.name WHERE u.path = ? AND d.path != ? "
+              f"AND d.name IN ({unique}) GROUP BY d.path",
+              f"SELECT u.path, count(*) FROM defs d JOIN uses u ON u.name = d.name WHERE d.path = ? AND u.path != ? "
+              f"AND d.name IN ({unique}) GROUP BY u.path"):
+        for p, n in db.execute(q, (rel, rel)):
+            if p in present:
+                out["name"][p] = out["name"].get(p, 0.0) + n
+    out["history"] = {f: w for f, w, _s in changed_with(db, rel, present, before)}
+    return out
+
+
+def cmd_search(corpus: Corpus, a, ctx: dict | None = None) -> list[dict]:
+    """`ctx`, from a caller asking many questions of one repo, holds an open, refreshed index
+    (`db`) and a cache of importer counts (`refs`), so neither is redone per question."""
     words = [w for w in re.findall(r"\w+", " ".join(a.words).lower()) if w]
     if not words:
         raise Usage("search needs at least one word")
-    db = sqlite3.connect(":memory:")
-    db.execute("CREATE VIRTUAL TABLE s USING fts5(title, body, name UNINDEXED, path UNINDEXED, line UNINDEXED,"
-               " lane UNINDEXED)")
-    for rel in corpus.files:
-        lines = corpus.lines(rel)
-        if lines is None:
-            continue
-        secs = sections(rel, lines) or [{"title": Path(rel).name, "line": 1, "end": len(lines)}]
-        for s in secs:
-            body = "\n".join(lines[s["line"] - 1:s["end"]])
-            split = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s["title"]).replace("_", " ")  # BudgetExceeded
-            db.execute("INSERT INTO s VALUES (?, ?, ?, ?, ?, ?)",
-                       (f"{split} {Path(rel).stem}", body, s["title"], rel, s["line"], corpus.lane(rel)))
-    query = " OR ".join('"' + w.replace('"', "") + '"' for w in words)
-    # Every match is ranked, so a definition named by the words is first however many sections
-    # outscore it on text; the index is in memory, so reading all matches is cheap.
-    rows = db.execute("SELECT name, path, line, lane, bm25(s, 10.0, 1.0) FROM s WHERE s MATCH ?",
+    terms = [w for w in words if w not in STOPWORDS] or words
+    db = ctx["db"] if ctx else open_index(corpus)
+    query = " OR ".join('"' + w.replace('"', "") + '"' for w in dict.fromkeys(terms))
+    rows = db.execute("SELECT name, path, line, bm25(s, 10.0, 5.0, 1.0), test FROM s WHERE s MATCH ?",
                       (query,)).fetchall()
+    allowed = set(corpus.files)
+    rows = [r for r in rows if r[1] in allowed]
     joined = "".join(words)
+    wants_tests = bool(TEST_WORDS & set(words))   # a question about tests is answered by tests: no demotion
 
     def named(title: str) -> int:  # 0 when the name is the words, run together or split by _ - . or case
         return 0 if re.sub(r"[\W_]+", "", title.lower()) == joined else 1
-    rows.sort(key=lambda r: (named(r[0]), r[4]))
-    a.matched = len(rows)
-    return [{"path": p, "line": ln, "lane": lane, "name": t, "score": round(-sc, 3)}
-            for t, p, ln, lane, sc in rows[:a.limit]]
+    # One result per file, shown at its best section and scored by its best three, so a file that
+    # matches throughout outranks one lucky function; a test's match counts for less than code's.
+    per_file: dict[str, list] = {}
+    for name, rel, line, score, test in rows:
+        per_file.setdefault(rel, []).append((named(name), score * (0.3 if test and not wants_tests else 1.0), name, line))
+    best: dict[str, tuple] = {}
+    for rel, secs in per_file.items():
+        secs.sort()
+        total = sum(w * sec[1] for w, sec in zip((1.0, 0.5, 0.25), secs))
+        best[rel] = ((secs[0][0], total), secs[0][2], secs[0][3])
+    a.matched = len(best)
+    # The graph: a file other files name (import, call or cite by its stem) is where a thing lives,
+    # not one that only mentions it; tests and notes that mention it rank below the code.
+    ranked = sorted(best.items(), key=lambda kv: kv[1][0])[:1000]
+    rank_by_graph(db, best, ranked[:50], set(terms), corpus.config.get("repos") or [], allowed)
+    ranked = sorted(best.items(), key=lambda kv: kv[1][0])[:1000]
+    refs: dict[str, int] = ctx.setdefault("refs", {}) if ctx else {}
+    todo = [rel for rel, _ in ranked if rel not in refs]   # how many other files import each: one query
+    for i in range(0, len(todo), 500):
+        chunk = todo[i:i + 500]
+        refs.update(dict.fromkeys(chunk, 0))
+        refs.update(db.execute(f"SELECT t.path, count(DISTINCT e.src) FROM tkeys t JOIN edges e ON e.key = t.key "
+                               f"WHERE t.path IN ({','.join('?' * len(chunk))}) AND e.src != t.path "
+                               f"GROUP BY t.path", chunk).fetchall())
+
+    def score(item) -> tuple:
+        rel, ((is_named, bm), _name, _line) = item
+        weight = 1.0 + 0.5 * math.log1p(refs.get(rel, 0))
+        if corpus.lane(rel) == "tests" and not wants_tests:
+            weight *= 0.5
+        return (is_named, bm * weight)    # bm25 is negative: a larger weight ranks higher
+    ranked.sort(key=score)
+    out = [{"path": rel, "line": line, "lane": corpus.lane(rel), "name": name,
+            "score": round(-score((rel, v))[1], 3)} for rel, v in ranked for (_k, name, line) in [v]]
+    if not ctx:
+        db.close()
+    repos = corpus.config.get("repos") or []
+    if not repos:
+        return out[:a.limit]
+    # Several repos: each one's best files, repo by repo, so one large repo cannot fill the list.
+    order = {r: i for i, r in enumerate(repos)}
+    picked, taken = [], {}
+    for r in out:
+        repo = next((x for x in repos if r["path"].startswith(x + "/")), None)
+        if taken.get(repo, 0) < a.limit:
+            taken[repo] = taken.get(repo, 0) + 1
+            picked.append({"repo": repo, **r})
+    picked.sort(key=lambda r: order.get(r["repo"], len(repos)))   # stable: rank order within a repo
+    return picked
 
 
 def resolve_arg(corpus: Corpus, arg: str) -> str | None:
@@ -231,6 +674,76 @@ def read_file(corpus: Corpus, arg: str) -> tuple[str, list[str]]:
     if lines is None:
         raise Usage(f"{rel} is not a text file kg reads (binary, a link, or over 2 MB)")
     return rel, lines
+
+
+def cmd_graph(corpus: Corpus, a) -> list[dict]:
+    """The links around one file or one name, from the index: each row is a relation, the other
+    file, the names that link them, and how the link was found (`definition`, `import`, or `name`,
+    a match by name that a second definition elsewhere could also explain: `candidate`)."""
+    db = open_index(corpus)
+    allowed = set(corpus.files)
+    rel = resolve_arg(corpus, a.target)
+    groups: dict[tuple, set] = {}
+    history_weight: dict[str, float] = {}
+
+    def add(kind: str, path: str, name: str | None, how: str) -> None:
+        if path in allowed:
+            names = groups.setdefault((kind, path, how), set())
+            if name and isinstance(names, set):
+                names.add(name)
+
+    def how_by_name(name: str) -> str:
+        """`name` when exactly one file defines it and it looks like an identifier, not a word."""
+        n = db.execute("SELECT count(DISTINCT path) FROM defs WHERE name = ?", (name,)).fetchone()[0]
+        shaped = bool(re.search(r"[a-z][A-Z]|_.|^[A-Z]\w{3,}", name)) or len(name) >= 10
+        return "name" if n <= 1 and shaped else "candidate"
+    if rel and (corpus.root / rel).is_file():
+        for (name,) in db.execute("SELECT DISTINCT name FROM defs WHERE path = ?", (rel,)):
+            add("defines", rel, name, "definition")
+        for name, path in db.execute("SELECT DISTINCT u.name, d.path FROM uses u JOIN defs d ON d.name = u.name "
+                                     "WHERE u.path = ? AND d.path != ?", (rel, rel)):
+            add("uses", path, name, how_by_name(name))
+        for name, path in db.execute("SELECT DISTINCT d.name, u.path FROM defs d JOIN uses u ON u.name = d.name "
+                                     "WHERE d.path = ? AND u.path != ?", (rel, rel)):
+            add("used-by", path, name, how_by_name(name))
+        for (path,) in db.execute("SELECT DISTINCT t.path FROM edges e JOIN tkeys t ON t.key = e.key "
+                                  "WHERE e.src = ? AND t.path != ?", (rel, rel)):
+            add("imports", path, None, "import")
+        for (path,) in db.execute("SELECT DISTINCT e.src FROM tkeys t JOIN edges e ON e.key = t.key "
+                                  "WHERE t.path = ? AND e.src != ?", (rel, rel)):
+            add("imported-by", path, None, "import")
+        if refresh_history(db, corpus.root):
+            pairs = changed_with(db, rel, allowed)
+            history_weight.update((path, w) for path, w, _s in pairs)
+            for path, _w, subjects in pairs:
+                for subject in subjects:
+                    add("changed-with", path, subject, "history")
+                groups[("changed-with", path, "history")] = list(subjects)   # keep commit order, newest first
+    else:
+        for (path,) in db.execute("SELECT DISTINCT path FROM defs WHERE name = ?", (a.target,)):
+            add("defined-in", path, a.target, "definition")
+        how = how_by_name(a.target)
+        for (path,) in db.execute("SELECT DISTINCT path FROM uses WHERE name = ?", (a.target,)):
+            add("used-by", path, a.target, how)
+        if not groups:
+            db.close()
+            raise Usage(f"{a.target} is neither a file under {corpus.root} nor a name defined or used there; "
+                        "name a file from the current folder or the root, or a function, class or type name")
+    db.close()
+    order = ("defines", "defined-in", "imports", "uses", "imported-by", "used-by", "changed-with")
+    trust = {"definition": 0, "import": 0, "history": 0, "name": 1, "candidate": 2}   # resolved links before guesses
+    rows = sorted(groups.items(), key=lambda kv: (order.index(kv[0][0]), trust[kv[0][2]], -history_weight.get(kv[0][1], 0.0),
+                                                  -len(kv[1]), kv[0][1]))
+    a.matched = len(rows)
+    shown, per = [], {}
+    for (kind, path, how), names in rows:   # --limit applies per relation, so every relation shows
+        per[kind] = per.get(kind, 0) + 1
+        if per[kind] <= a.limit:
+            shown.append({"rel": kind, "path": path, "how": how,
+                          "names": list(names) if kind == "changed-with" else sorted(names)})
+    a.per_relation = {k: (sum(1 for (kind, _p, how) in groups if kind == k and how != "candidate"),
+                          sum(1 for (kind, _p, how) in groups if kind == k and how == "candidate")) for k in per}
+    return shown
 
 
 def cmd_outline(corpus: Corpus, a) -> list[dict]:
@@ -255,7 +768,7 @@ def cmd_open(corpus: Corpus, a) -> list[dict]:
              "text": "\n".join(lines[s["line"] - 1:s["end"]])}]
 
 
-LINK = re.compile(r"(?<!!)\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+LINK = re.compile(r"(?<!!)\[[^\]]{0,500}\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 WIKI = re.compile(r"\[\[([^\]|]+)(?:\|[^\]]*)?\]\]")
 INLINE_CODE = re.compile(r"`[^`]*`")
 
@@ -309,7 +822,7 @@ def cmd_links(corpus: Corpus, a) -> list[dict]:
                 why = None
                 if dest.startswith("..") or not (corpus.root / dest).exists():
                     why = "no such file"
-                elif anchor and Path(dest).suffix.lower() in MD_SUFFIXES and slug(anchor) not in anchors_of(dest):
+                elif anchor and Path(dest).suffix.lower() in MD_SUFFIXES and slug(urllib.parse.unquote(anchor)) not in anchors_of(dest):
                     why = f"no heading #{anchor}"
                 if why:
                     broken.append({"path": rel, "line": i, "target": target, "why": why})
@@ -319,11 +832,22 @@ def cmd_links(corpus: Corpus, a) -> list[dict]:
                 why = None
                 if name.strip() and not found:
                     why = "no such note"
-                elif anchor and slug(anchor) not in anchors_of(found[0] if name.strip() else rel):
+                elif anchor and slug(urllib.parse.unquote(anchor)) not in anchors_of(found[0] if name.strip() else rel):
                     why = f"no heading #{anchor}"
                 if why:
                     broken.append({"path": rel, "line": i, "target": f"[[{target}]]", "why": why})
     return broken
+
+
+def repos_in(root: Path) -> list[str]:
+    """The repos side by side under a root that is not a repo itself: two or more top-level folders,
+    each holding .git, a README or a project manifest. Empty for an ordinary repo."""
+    if any((root / m).exists() for m in REPO_MARKS):
+        return []
+    found = [d.name for d in sorted(root.iterdir()) if d.is_dir() and not d.is_symlink()
+             and not d.name.startswith(".") and d.name not in SKIP_DIRS
+             and any((d / m).exists() for m in REPO_MARKS)]
+    return found if len(found) >= 2 else []
 
 
 def cmd_init(root: Path, force: bool) -> dict:
@@ -336,8 +860,13 @@ def cmd_init(root: Path, force: bool) -> dict:
             raise Usage(f"{target} is a link; kg writes only real files in .kg/. Remove the link first")
     if path.exists() and not force:
         raise Usage(f"{path} already exists; edit it, or run `kg init --force` to write it again")
-    config = {lane: [d for d in names if (root / d).is_dir()] for lane, names in CONVENTIONS.items()}
-    config["exclude"] = [d for d in OUTPUT_DIRS if (root / d).is_dir()]
+    repos = repos_in(root)
+    bases = [f"{r}/" for r in repos] or [""]
+    config = {lane: [b + d for b in bases for d in names if (root / b / d).is_dir()]
+              for lane, names in CONVENTIONS.items()}
+    config["exclude"] = [b + d for b in bases for d in OUTPUT_DIRS if (root / b / d).is_dir()]
+    if repos:
+        config["repos"] = repos
     kg.mkdir(exist_ok=True)
     (kg / ".gitignore").write_bytes(b"# kg's local folder stays out of git\n*\n")
     path.write_bytes((json.dumps(config, indent=2) + "\n").encode("utf-8"))
@@ -357,6 +886,18 @@ def render(command: str, results: list[dict]) -> str:
         out = [f"{r['line']:>6}  {'  ' * (r['level'] - 1)}{r['name']}" for r in results]
     elif command == "open":
         out = [results[0]["text"]]
+    elif command == "recent":
+        for r in results:
+            shown = ", ".join(r["files"][:4]) + (f", +{len(r['files']) - 4} more" if len(r["files"]) > 4 else "")
+            out.append(f"{r['date']}  {r['sha'][:8]}  {r['subject']}  ({shown or 'no files'})")
+    elif command == "graph":
+        last = None
+        for r in results:
+            if r["rel"] != last:
+                last = r["rel"]
+                out.append(f"{last}:")
+            names = f"  ({', '.join(r['names'][:6])}{', ...' if len(r['names']) > 6 else ''})" if r["names"] else ""
+            out.append(f"  {r['path']}  [{r['how']}]{names}")
     elif command == "links":
         out = [f"{r['path']}:{r['line']}  {r['target']}  ({r['why']})" for r in results]
     return "\n".join(out)
@@ -386,6 +927,11 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("open", parents=[common], help="print one section of a file")
     p.add_argument("file")
     p.add_argument("section", help="its title, or the line it starts on")
+    p = sub.add_parser("recent", parents=[common], help="the latest commits, newest first, with their files")
+    p.add_argument("--limit", type=int, default=20, help="commits to print (default 20)")
+    p = sub.add_parser("graph", parents=[common], help="what a file or name links to, and how each link was found")
+    p.add_argument("target", help="a file (from the current folder or the root) or a definition's name")
+    p.add_argument("--limit", type=int, default=20, help="files to print per relation (default 20)")
     p = sub.add_parser("links", parents=[common], help="every link and anchor that does not resolve")
     p.add_argument("paths", nargs="*", help="files or folders to check (default: every markdown file)")
     p.add_argument("--check", action="store_true", help="exit 1 when a link does not resolve (for CI and gates)")
@@ -406,8 +952,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if getattr(a, "limit", 1) < 1:
             raise Usage("--limit must be at least 1")
-        corpus = Corpus(root, load_config(root), a.lane)
+        config = load_config(root) or {"repos": repos_in(root)}   # no config: several repos still found
+        corpus = Corpus(root, config, a.lane)
         results = {"find": cmd_find, "search": cmd_search, "outline": cmd_outline, "open": cmd_open,
+                   "graph": cmd_graph, "recent": cmd_recent,
                    "links": cmd_links}[a.command](corpus, a)
     except Usage as exc:
         print(f"kg: {exc}", file=sys.stderr)
@@ -424,10 +972,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{total} hit(s) in {len(results)} section(s)")
         elif a.command == "links":
             print(f"{total} broken link(s)" if total else "every link resolves")
+        elif a.command == "graph":
+            print("; ".join(f"{k}: {n} file(s)" + (f" + {c} candidate(s)" if c else "")
+                            for k, (n, c) in a.per_relation.items()) + f"; at most {a.limit} shown per relation")
         elif not results:
             print(f"kg: no {'section matches' if a.command == 'search' else 'headings or definitions'}")
-        for s in corpus.skipped:
-            print(f"kg: skipped {s['path']}: {s['why']}", file=sys.stderr)
+        if corpus.skipped:   # named in --json; one line here, so the answer stays readable
+            whys = sorted({s["why"].split(" (")[0] for s in corpus.skipped})
+            print(f"kg: skipped {len(corpus.skipped)} file(s) ({', '.join(whys)}); --json lists them", file=sys.stderr)
     return 1 if a.command == "links" and a.check and results else 0
 
 

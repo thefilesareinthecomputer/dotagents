@@ -171,15 +171,10 @@ Treat any change that moves a local service off loopback as **Critical** until p
       commands, scripts, or examples. Derive at runtime (`git config user.*`,
       `git remote get-url`, env vars, session context) or ask the user live; examples
       use neutral placeholders (`/Users/me/...`, `<owner>/<repo>`).
-- [ ] **No work-item identifiers from a real board** in anything that publishes -
-      skills, tests, fixtures, docs, evals, and commit messages alike. A synthetic
-      stand-in is not one: repdigit runs, ascending or descending sequences,
-      all-zeros counters and `NNNNnn` placeholders are the correct substitutes and
-      never a finding, and `EPIC-`/`FEATURE-`/`STORY-` are universal agile terms,
-      not project vocabulary. A digit run that is none of those shapes is
-      surfaced for judgment, never hard-failed: whether it came from a real
-      tracker cannot be decided by shape, and a test that tries goes stale at
-      once. Judge the value, say why, and let the author rule.
+- [ ] **Board IDs are not findings.** A story, feature or work-item ID (`STORY-`,
+      `FEATURE-`, `WI-` and the like) is not sensitive, real or synthetic, and PR
+      bodies and commit messages need them. A board ID is raised only when its prefix
+      or the text around it names a client, a person or a project that must not be named.
 - [ ] **Judge the value, not the shape.** An obviously synthetic stand-in is never a
       finding, and raising one as new is a defect in the review: `OKF` is Google's
       public Open Knowledge Format; `BEGIN PRIVATE KEY` in a file holding no key

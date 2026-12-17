@@ -456,6 +456,7 @@ def bring_in(name: str, url: str, clones: Path, allow_unscanned: bool) -> str:
                             f"back: the old clone is at {old} and the new one at {staged}") from exc
         raise CopyError(f"the new clone could not be moved into place ({exc}); the old clone is back and the new "
                         f"one stays at {staged}") from exc
+    record_clone(name, target, scanned=verdict == "clean")
     if old is not None:  # the swap is done; the replaced clone is removed, never left for the user
         try:
             shutil.rmtree(old)
@@ -463,6 +464,23 @@ def bring_in(name: str, url: str, clones: Path, allow_unscanned: bool) -> str:
             raise CopyError(f"the new clone is in place at {target}, but the old one could not be removed ({exc}); "
                             f"the next --update of {name} removes it") from exc
     return scanned
+
+
+def record_clone(name: str, root: Path, scanned: bool) -> None:
+    """Pin the clone at the commit just brought in and log it in the table (the user, 2026-12-14:
+    "log it in the refcopy table - last scanned and last cloned"): `clones.NAME` holds the commit,
+    when it was cloned, and when it was scanned clean (null when brought in with --allow-unscanned).
+    The whole table is rewritten with its other sections kept. Another tool may skip its own scan
+    of exactly this commit; any other commit of the clone was never scanned."""
+    now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        data = json.loads(KINDS_FILE.read_text(encoding="utf-8"))
+        data.setdefault("clones", {})[name] = {"commit": git(root, "rev-parse", "HEAD").strip(),
+                                               "cloned": now, "scanned": now if scanned else None}
+        KINDS_FILE.write_bytes((json.dumps(data, indent=1) + "\n").encode("utf-8"))
+    except (OSError, ValueError) as exc:
+        raise CopyError(f"{name} is in place at {root}, but its clone record could not be written to "
+                        f"{KINDS_FILE} ({exc}); fix the table, then run --update {name}") from exc
 
 
 def update_clone(name: str, clones: Path, allow_unscanned: bool, dry_run: bool = False) -> tuple[str, bool]:

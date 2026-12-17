@@ -39,7 +39,8 @@ FILES = {
 }
 KEPT = {"src/app.py", "README.md", "LICENSE"}
 FIXTURE_TABLE = {"kinds": {"harness": ["some-harness"], "memory": [], "data": [], "protocols": [],
-                           "misc": ["sample", "tool", "other", "x"]}}
+                           "misc": ["sample", "tool", "other", "x"]},
+                 "used_by": {"some-repo": ["sample"]}}
 
 
 def setUpModule():
@@ -219,6 +220,8 @@ class Disarm(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("newone", json.loads(refcopy.KINDS_FILE.read_text())["kinds"]["data"])
         self.assertIn("newone: data", out)
+        # the table's other sections (used_by: which repos read which clones) survive a --kind write
+        self.assertEqual(json.loads(refcopy.KINDS_FILE.read_text())["used_by"], {"some-repo": ["sample"]})
 
 
 GIT_ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
@@ -281,6 +284,30 @@ class Arrive(unittest.TestCase):
         self.assertFalse((self.clones / refcopy.STAGING / "tool").exists())
         self.assertTrue((clone / "README.md").is_file())
         self.assertIn("tool: added", out)
+
+    def test_each_clone_brought_in_is_recorded_in_the_table_with_its_scanned_commit(self):
+        # The user, 2026-12-14: clones "are pinned on scan ... and log it in the refcopy table - last
+        # scanned and last cloned". Other sections of the table stay as they were.
+        before = refcopy.KINDS_FILE.read_text()
+        self.addCleanup(refcopy.KINDS_FILE.write_text, before)
+        self.assertEqual(self.run_main("--add", self.url)[0], 0)
+        table = json.loads(refcopy.KINDS_FILE.read_text())
+        entry = table["clones"]["tool"]
+        self.assertEqual(entry["commit"], run_git(self.clones / "tool", "rev-parse", "HEAD"))
+        self.assertRegex(entry["cloned"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual(entry["scanned"], entry["cloned"])
+        self.assertEqual(table["used_by"], {"some-repo": ["sample"]})
+        self.add_upstream_commit()
+        self.assertEqual(self.run_main("--update", "tool")[0], 0)
+        self.assertEqual(json.loads(refcopy.KINDS_FILE.read_text())["clones"]["tool"]["commit"],
+                         run_git(self.clones / "tool", "rev-parse", "HEAD"))
+
+    def test_a_clone_brought_in_unscanned_is_recorded_as_never_scanned(self):
+        before = refcopy.KINDS_FILE.read_text()
+        self.addCleanup(refcopy.KINDS_FILE.write_text, before)
+        with mock.patch.object(refcopy, "scan_clone", lambda path: ("unavailable", "no clamscan")):
+            self.assertEqual(self.run_main("--add", self.url, "--allow-unscanned")[0], 0)
+        self.assertIsNone(json.loads(refcopy.KINDS_FILE.read_text())["clones"]["tool"]["scanned"])
 
     def test_add_refuses_a_name_already_cloned_and_a_url_that_is_not_https(self):
         self.assertEqual(self.run_main("--add", self.url)[0], 0)

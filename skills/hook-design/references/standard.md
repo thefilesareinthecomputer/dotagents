@@ -1,6 +1,6 @@
 # The hook standard
 
-What is particular to hooks. The rules every kind of tooling shares are in `../../../lib/standards/tooling.md` and are not repeated here.
+What is particular to hooks. The rules every kind of tooling shares are in `../../../lib/standards/tooling.md` and are not repeated here. A hook that allows, asks or refuses access also answers `../../../lib/standards/access-control.md` (A1 to A7), which permission settings follow too.
 
 ## Contents
 
@@ -54,7 +54,7 @@ Each manifest entry carries a `contract` object, the one place the hook's behavi
 2. A hook whose work does not apply to a call (another tool, no match) exits 0 in silence. That is documented behavior, not a failure.
 3. A hook on Stop or SubagentStop never blocks when `stop_hook_active` is true; past that point it reports to the user instead (T3.7). A PreToolUse guard needs no such cap: each refusal answers a new call the agent chose, and the refusal's remedy (H4) is what ends the sequence.
 4. A hook that cannot load its own helper still refuses (a guard) or still reports (any other kind), with its own message.
-5. A module with a `str | None` annotation starts with `from __future__ import annotations`, and a 3.11 module such as `tomllib` is imported inside a `try` that degrades. On stock macOS a hook that crashes on import exits 1, which the harness treats as a pass; `tests/test_python_floor.py` catches the import-time cases, and a hook's fail-closed test covers the run-time ones. Stock 3.9's `compile()` segfaults on deeply nested source where `ast.parse` survives, so a hook that reads untrusted source walks the syntax tree and never compiles it.
+5. A module with a `str | None` annotation starts with `from __future__ import annotations`, and a 3.11 module such as `tomllib` is imported inside a `try` that degrades. On stock macOS a hook that crashes on import exits 1, which the harness treats as a pass unless the handler is wired with `onFailure: block`, as `sync-hooks.sh` wires every PreToolUse handler; `tests/test_python_floor.py` catches the import-time cases, and a hook's fail-closed test covers the run-time ones. Stock 3.9's `compile()` segfaults on deeply nested source where `ast.parse` survives, so a hook that reads untrusted source walks the syntax tree and never compiles it.
 
 ## H4. Messages and remedies
 
@@ -74,7 +74,7 @@ Each manifest entry carries a `contract` object, the one place the hook's behavi
 ## H6. Reading shell commands
 
 1. A hook that reads a shell command uses the shared helpers in `hooks/` for splitting, quoting, heredocs and redirect targets; it does not add its own heredoc regex or separator split. Several hooks reading the same command differently is how they come to disagree.
-2. A heredoc body fed to a program that is not a shell (`python3 - <<EOF`, `git commit -F -`) is that program's data, not shell text: no trigger, redirect or copy check reads it. A body fed to `bash`, `sh`, `eval` or `source` is shell text.
+2. A heredoc body fed to a program that is not a shell (`python3 - <<EOF`, `git commit -F -`) is that program's data, not shell text: no trigger, redirect or copy check reads it. A body fed to `bash`, `sh`, `eval` or `source` is shell text, and so is a body whose program pipes it on, hands it to `xargs`, or sits after a command substitution, and one given to a git subcommand that does not read a message. With an unquoted delimiter the shell expands the body first, so a `$( )` or backtick in it runs: that body is read as shell too.
 3. Regexes in shell hooks are plain POSIX ERE plus `\b`; a distinctive multi-word phrase beats a clever construct. An unsupported construct fails by not matching, so the hook looks healthy while detecting nothing. The Bash tool's `grep` is ugrep, a script started from it finds BSD grep, and a seeded hook meets BSD or GNU grep; check `grep --version` before concluding a matching bug is in the pattern.
 4. Payload text never passes through a shell string operation (T10.2): a bash `${var//...}` over the incoming text is quadratic in its size, which is how one hook ran for hours on a large write while the harness's 5-second budget silently skipped it. Text goes from `jq` straight into the matching command, or the hook is Python.
 

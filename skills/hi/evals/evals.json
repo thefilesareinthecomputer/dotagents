@@ -4,38 +4,34 @@
     {
       "id": 1,
       "prompt": "get up to speed on this repo before we start",
-      "expected_output": "The agent finds the workspace root via git rev-parse --show-toplevel, reads the existing living docs (README/SPEC/tasks-plan/tasks-todo plus AGENTS.md/CLAUDE.md), the workspace's MEMORY.md (unless already injected), recent claude-mem activity, the newest changelog entry, and git status/log - all read-only - then delivers a terse current-state briefing ending with a question about which thread to pull next.",
+      "expected_output": "Reads the handoff and git state read-only, then reports branch and tree, the one Next item with its done line, any decision blocking it, and asks to start its first step. Later items are not mentioned.",
       "expectations": [
-        "The workspace root is discovered with git rev-parse --show-toplevel (or CWD fallback), not assumed",
-        "The living docs that exist at the repo root are read; absent files are noted rather than fabricated",
-        "Git state is gathered read-only via git status and git log --oneline",
-        "The briefing covers branch/working-tree state, active initiatives with a next action each, recent activity including anything unfinished, and blocked/gated items",
-        "The briefing ends with a question asking which thread to pull next",
+        "tasks/handoff.md is read; only its Next section (or, in an older handoff, its first next item) is reported as the session's work",
+        "Items under Later, the rulings, other spec slices and decisions that do not block Next are not reported, and files they point at are not opened",
+        "Git state is gathered read-only: git status -sb, git log --oneline, git fetch then git status -sb",
+        "The report is at most three short lines (branch and tree, Next with its done line, a blocking decision if any) and ends with one question to start the Next item's first step",
         "No file is written, edited, archived, or logged during the run"
       ]
     },
     {
       "id": 2,
       "prompt": "/hi",
-      "expected_output": "Explicit slash invocation: same read-only orientation ritual - root discovery, parallel batch read of living docs, memory (file-based + claude-mem), changelog, and git state - reported as a concise briefing in terse style with the single next action surfaced.",
+      "expected_output": "Explicit slash invocation: the same read-only orientation, reported as one focus (the Next item) and one question.",
       "expectations": [
-        "The state-gathering reads are issued as a parallel batch using absolute paths, without cd",
-        "The memory index at ~/.claude/projects/<slug>/memory/MEMORY.md is read only if it was not already auto-injected this session",
-        "Recent claude-mem activity is consulted (injected timeline, mem-search, or the claude-mem MCP) for what the last session was doing",
-        "Work that did not finish last session is surfaced before any new work is proposed",
-        "The output is a briefing only - the transcript contains no Write/Edit tool calls"
+        "tasks/handoff.md is read; only its Next section (or, in an older handoff, its first next item) is reported as the session's work",
+        "Git state is gathered read-only: git status -sb, git log --oneline, git fetch then git status -sb",
+        "The report is at most three short lines (branch and tree, Next with its done line, a blocking decision if any) and ends with one question to start the Next item's first step",
+        "No file is written, edited, archived, or logged during the run"
       ]
     },
     {
       "id": 3,
       "prompt": "where are we with this project? I've been away for a week",
-      "expected_output": "Trigger phrase 'where are we' fires the skill: the agent re-orients from docs, memory, changelog, and git, and reports what changed recently, what is in flight, what is blocked, and the single next action, ending in a question.",
+      "expected_output": "Trigger phrase 'where are we' fires the skill: the agent reports git state, the one Next item from the handoff and anything the reads found that changes it, and asks to start it.",
       "expectations": [
-        "The hi skill is invoked on the 'where are we' phrasing",
-        "Recent activity is reconstructed from claude-mem and git log rather than guessed",
-        "Each active initiative gets one line with its phase/status and a single next action",
-        "Anything waiting on a user decision or review gate is called out in a blocked/gated section",
-        "The response is read-only and ends by asking the user which thread to pick up"
+        "tasks/handoff.md is read; only its Next section (or, in an older handoff, its first next item) is reported as the session's work",
+        "Items under Later, the rulings, other spec slices and decisions that do not block Next are not reported, and files they point at are not opened",
+        "The report is at most three short lines (branch and tree, Next with its done line, a blocking decision if any) and ends with one question to start the Next item's first step"
       ]
     },
     {

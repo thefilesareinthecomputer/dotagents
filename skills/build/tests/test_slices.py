@@ -559,6 +559,85 @@ class Slices(unittest.TestCase):
         self.assertEqual(self.call("start", "Bad Slug", "x", "--accept", "true")[0], 2)
         self.assertEqual(self.call("status", "none")[0], 1)
 
+    def test_real_earlier_slice_is_not_rerun_on_intermediate_close_but_runs_at_final(self):
+        # S1 is --real: it runs at its own close and once at final, not on S2's intermediate close.
+        self.assertEqual(self.call("start", "b", "s1", "--accept", "grep -q v2 app.txt", "--req", "R1", "--real")[0], 0)
+        self.commit("app.txt", "v2\n")
+        self.assertEqual(self.close(1)[0], 0)
+        self.assertEqual(self.call("start", "b", "s2", "--accept", "grep -q notes notes.txt", "--req", "R1")[0], 0)
+        self.commit("notes.txt", "notes\n")
+        with mock.patch.object(slices, "run_accept", wraps=slices.run_accept) as run:
+            rc, out = self.close(2)
+        self.assertEqual(rc, 0, out)
+        cmds_at_s2 = [c.args[1] for c in run.call_args_list]
+        self.assertNotIn("grep -q v2 app.txt", cmds_at_s2)
+        # At final --suite, the skipped --real slice S1 reruns once at HEAD.
+        with mock.patch.object(slices, "run_accept", wraps=slices.run_accept) as run:
+            rc, out = self.call("final", "b", "--suite", "test -f app.txt")
+        self.assertEqual(rc, 1)  # asks for final review after passing suite
+        cmds_at_final = [c.args[1] for c in run.call_args_list]
+        self.assertIn("grep -q v2 app.txt", cmds_at_final)
+
+    def test_docs_and_kb_commits_do_not_invalidate_suite_but_do_not_bypass_review_at(self):
+        self.build_two_slices()
+        self.call("final", "b", "--suite", "test -f app.txt")
+        (self.repo / "docs").mkdir()
+        (self.repo / "kb").mkdir()
+        self.commit("docs/SPEC.md", "# spec\n")
+        self.commit("kb/notes.md", "# notes\n")
+        self.commit("CHANGELOG.md", "# changes\n")
+        # Review written at HEAD passes without rerunning the suite (docs-only commits kept suite valid).
+        good = {"verdict": "pass", "at": self.head(),
+                "slices": {"S1": {"verdict": "pass", "reason": "sets v2"},
+                           "S2": {"verdict": "pass", "reason": "adds notes"}}}
+        with mock.patch.object(slices, "run_accept", wraps=slices.run_accept) as run:
+            rc, out = self.call("final", "b", "--review", str(self.final_review(good)))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(run.call_args_list, [])
+        # A .py file under docs/ IS executable code and invalidates the suite.
+        self.assertFalse(slices.same_executable_code(self.repo, "0" * 12, self.head()))
+        self.assertFalse(slices._is_non_code_doc("docs/conf.py"))
+        self.assertTrue(slices._is_non_code_doc("docs/SPEC.md"))
+
+    def test_antigravity_user_hooks_json_guards_commands_and_no_subagent_hook_refused_in_claude(self):
+        deny = self.config / "agy_deny.py"
+        deny.write_text("import json, os, sys\n"
+                        "p = json.load(sys.stdin)\n"
+                        "assert os.environ.get('HOOK_HARNESS') == 'antigravity'\n"
+                        "if 'rm -rf' in p['toolCall']['args']['CommandLine']:\n"
+                        "    print(json.dumps({'decision': 'deny', 'reason': 'blocked by agy'}))\n")
+        agy_cfg = self.config / "agy"
+        agy_cfg.mkdir()
+        (agy_cfg / "hooks.json").write_text(json.dumps({
+            "guard": {"PreToolUse": [{"matcher": "run_command", "hooks": [{"type": "command",
+                                      "command": f"{sys.executable} {deny}"}]}]}
+        }))
+        with mock.patch.dict("os.environ", {"AGY_CONFIG_DIR": str(agy_cfg)}):
+            rc, out = self.call("start", "b", "x", "--accept", "rm -rf build; test -f x.txt")
+            self.assertEqual(rc, 1)
+            self.assertIn("blocked by agy", out)
+            self.assertEqual(self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")[0], 0)
+        self.commit("app.txt", "v2\n")
+        body = {"slice": "S1", "at": self.head(), "verdict": "pass", "reason": "ok"}
+        rev = self.review(body, recorded=False)
+        # Inside Claude Code, --no-subagent-hook is refused.
+        with mock.patch.dict("os.environ", {"CLAUDECODE": "1"}):
+            rc, out = self.call("close", "b", "--review", str(rev), "--no-subagent-hook")
+            self.assertEqual(rc, 1)
+            self.assertIn("refused inside Claude Code", out)
+        # Outside Claude Code (e.g. Antigravity), --no-subagent-hook works and is audited.
+        clean_env = {k: v for k, v in os.environ.items() if k not in slices.CLAUDE_ENV_VARS}
+        with mock.patch.dict("os.environ", clean_env, clear=True):
+            rc, out = self.call("close", "b", "--review", str(rev), "--no-subagent-hook")
+            self.assertEqual(rc, 0, out)
+            self.assertIn("--no-subagent-hook", out)
+            self.assertEqual(self.call("final", "b", "--suite", "test -f app.txt")[0], 1)
+            fbody = {"verdict": "pass", "at": self.head(), "slices": {"S1": {"verdict": "pass", "reason": "ok"}}}
+            frev = self.final_review(fbody, recorded=False)
+            rc, out = self.call("final", "b", "--review", str(frev), "--no-subagent-hook")
+            self.assertEqual(rc, 0, out)
+            self.assertIn("unrecorded review: S1, final", out)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,14 +39,16 @@ class PublishDrift(unittest.TestCase):
         (stub / "gh").write_text("#!/bin/sh\necho 0\n")   # no open Dependabot alerts
         (stub / "gh").chmod(0o755)
         cls.env = {**CLEAN_ENV, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}"}
+        cls.chains()
 
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def target(self) -> Path:
-        t = Path(tempfile.mkdtemp(prefix="target-", dir=self.tmp))
-        files = {".gitignore": "/tasks/\n/_RESEARCH/\n", "README.md": "old\n",
+    @classmethod
+    def target(cls, ignore: str = "/tasks/\n") -> Path:
+        t = Path(tempfile.mkdtemp(prefix="target-", dir=cls.tmp))
+        files = {".gitignore": ignore, "README.md": "old\n",
                  "skills/markdown-kg/SKILL.md": "retired upstream; its name matches an exclude\n",
                  "skills/gone/SKILL.md": "retired upstream\n"}
         for rel, text in files.items():
@@ -57,13 +60,37 @@ class PublishDrift(unittest.TestCase):
         git(t, "pack-refs", "--all")   # git's own gc does this; it leaves .git/refs folders empty
         return t
 
-    def run_script(self, *args: str) -> subprocess.CompletedProcess:
+    @classmethod
+    def run_script(cls, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, timeout=600,
-                              env=self.env, cwd=ROOT)
+                              env=cls.env, cwd=ROOT)
+
+    @classmethod
+    def chains(cls):
+        """Each publish run stages and scans the whole published tree (about 25 s), so the two
+        targets' runs go side by side, once, and the tests read the results."""
+        cls.plain = cls.target()
+        cls.stale = cls.target("/tasks/\n/.claude/\n!/docs/keep/\n")   # the seeded rule, and a harmless un-ignore
+        cls.both = cls.target("/tasks/\n/.claude/\n/.cursor/\n")   # and one it never wrote
+        def plain():
+            dry = cls.run_script(str(cls.plain))
+            kept = (cls.plain / "skills/markdown-kg/SKILL.md").is_file()
+            return dry, kept, cls.run_script(str(cls.plain), "--prune", "--apply")
+        def both():
+            return cls.run_script(str(cls.both)), cls.run_script(str(cls.both), "--apply")
+        cls.negated = cls.target("/tasks/\n/.claude/\n!/docs/keep/\n!*.json\n")   # an inert un-ignore rule
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            a, b, c = pool.submit(plain), pool.submit(cls.run_script, str(cls.stale), "--apply"), pool.submit(both)
+            d = pool.submit(cls.run_script, str(cls.negated), "--apply")
+            e = pool.submit(cls.run_script, str(cls.target("/kb/\n")))          # no /tasks/ anchor: refused early
+            cls.no_anchor = e.result()
+            cls.dry, cls.kept_after_dry, cls.pruned = a.result()
+            cls.stale_apply = b.result()
+            cls.both_dry, cls.both_apply = c.result()
+            cls.negated_apply = d.result()
 
     def test_drift_is_listed_first_named_with_the_fix_and_removed_by_prune(self):
-        t = self.target()
-        r = self.run_script(str(t))                                       # a dry run without --prune
+        t, r = self.plain, self.dry                                       # a dry run without --prune
         self.assertEqual(r.returncode, 0, r.stderr[-800:])
         out = r.stdout
         self.assertIn("drift: 2 file(s) the target tracks that this copy no longer publishes", out)
@@ -71,17 +98,69 @@ class PublishDrift(unittest.TestCase):
         self.assertIn("rerun with --prune to remove them", out)
         self.assertNotIn(".gitignore", out.split("drift:")[1].split("\n\n")[0])   # the target's own file
         self.assertLess(out.index("drift:"), out.index(">f"))                       # drift before the copy list
-        self.assertTrue((t / "skills/markdown-kg/SKILL.md").is_file())               # a dry run removes nothing
-        r = self.run_script(str(t), "--prune", "--apply")
+        self.assertTrue(self.kept_after_dry)                                         # a dry run removes nothing
+        r = self.pruned
         self.assertEqual(r.returncode, 0, r.stderr[-800:])
         self.assertIn("removed skills/markdown-kg/SKILL.md", r.stdout)
         self.assertFalse((t / "skills/markdown-kg").exists())
         self.assertFalse((t / "skills/gone").exists())
-        self.assertEqual((t / ".gitignore").read_text(), "/tasks/\n/_RESEARCH/\n")
+        self.assertEqual((t / ".gitignore").read_text(), "/tasks/\n")
         self.assertTrue((t / ".git" / "refs" / "heads").is_dir())                # .git is never touched
         subprocess.run(["git", "-C", str(t), "rev-parse", "--git-dir"], check=True, capture_output=True,
                        timeout=30, env=CLEAN_ENV)
 
+    def test_a_target_whose_ignore_file_lacks_the_holdback_anchor_is_refused(self):
+        self.assertEqual(self.no_anchor.returncode, 1, self.no_anchor.stdout[-300:])
+        self.assertIn("missing holdback anchors: /tasks/", self.no_anchor.stderr)
+
+    def test_harness_seed_folders_publish_their_seed_shape_only(self):
+        copied = {line.split(" ", 1)[1] for line in self.dry.stdout.splitlines() if line.startswith(">f")}
+        for d in (".claude", ".cursor"):
+            self.assertIn(f"{d}/seed.json", copied)
+            self.assertIn(f"{d}/README.md", copied)
+            self.assertEqual({c.split("/")[1] for c in copied if c.startswith(d + "/")}, {"seed.json", "README.md", "sources"}, d)
+        self.assertIn(".claude/sources/settings.json", copied)
+        self.assertEqual([c for c in copied if "/.claude/" in c or "/.cursor/" in c], [])   # nested ones stay back
+
+    def test_a_superseded_whole_folder_rule_is_rewritten_by_the_publish(self):
+        r = self.stale_apply
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
+        self.assertIn("will update", r.stdout)
+        self.assertIn("updated", r.stdout)
+        lines = (self.stale / ".gitignore").read_text().split("\n")
+        self.assertNotIn("/.claude/", lines)
+        for rule in ("/.claude/*", "!/.claude/seed.json", "!/.claude/README.md", "!/.claude/sources/"):
+            self.assertIn(rule, lines)
+        self.assertTrue((self.stale / ".claude" / "seed.json").is_file())
+        ignored = subprocess.run(["git", "-C", str(self.stale), "check-ignore", "--no-index", ".claude/seed.json"],
+                                 capture_output=True, timeout=30, env=CLEAN_ENV)
+        self.assertEqual(ignored.returncode, 1)                            # the published file can be committed
+
+    def test_a_dry_run_judges_the_ignore_file_as_the_real_run_will_leave_it(self):
+        r = self.both_dry
+        self.assertIn("would update", r.stdout)
+        self.assertEqual(r.returncode, 1, r.stdout[-400:])                 # /.cursor/ still hides published files
+        self.assertIn("\n  .cursor/seed.json\n", r.stderr)
+        self.assertNotIn("\n  .claude/seed.json\n", r.stderr)            # the pending rewrite accounts for these
+
+    def test_an_un_ignore_rule_the_rewrite_would_switch_on_refuses_before_any_work(self):
+        r = self.negated_apply
+        self.assertEqual(r.returncode, 1, r.stdout[-400:])
+        self.assertIn("un-ignore rules", r.stderr)
+        self.assertIn("\n  !*.json\n", r.stderr)
+        self.assertNotIn("!/docs/keep/", r.stderr)                         # anchored elsewhere: cannot match in .claude/
+        self.assertEqual((self.negated / ".gitignore").read_text(), "/tasks/\n/.claude/\n!/docs/keep/\n!*.json\n")
+        self.assertFalse((self.negated / ".claude").exists())
+
+    def test_a_target_whose_ignore_file_would_swallow_a_published_file_is_refused(self):
+        r = self.both_apply                                                # /.cursor/ is not a rule this script wrote
+        self.assertEqual(r.returncode, 1, r.stdout[-400:])
+        self.assertIn("ignores files this copy publishes", r.stderr)
+        self.assertIn("\n  .cursor/seed.json\n", r.stderr)               # the list names what is hidden
+        self.assertNotIn("\n  .claude/seed.json\n", r.stderr)            # the rewritten rule no longer hides this
+        self.assertFalse((self.both / ".cursor").exists())                 # refused before anything was copied
+        self.assertEqual((self.both / ".gitignore").read_text(), "/tasks/\n/.claude/\n/.cursor/\n")
+        self.assertIn("back as it was", r.stderr)                          # a refused run leaves the target as found
 
 if __name__ == "__main__":
     unittest.main()

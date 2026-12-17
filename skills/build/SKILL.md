@@ -65,9 +65,9 @@ Steps 1 to 6 run once per slice.
 4. **Commit.** The repo's commit gates run; a refusal is fixed and the commit tried once more, then the
    user.
 5. `python3 <skill-dir>/scripts/slices.py close SLUG`. It refuses until something besides the ledger
-   changed since the slice started and is committed, and CMD passes, and every earlier slice's
-   command still passes at HEAD (each command once per commit; saved as `tasks/build/SLUG/S<n>.txt`
-   and `S<n>-with-S<k>.txt`). A refusal names the slice this one broke: fix it here, commit, close
+   changed since the slice started and is committed, and CMD passes, and every earlier non-`--real`
+   slice's command still passes at HEAD (each command once per commit; `--real` slices run at their
+   own close and once at `final`; saved as `tasks/build/SLUG/S<n>.txt` and `S<n>-with-S<k>.txt`). A refusal names the slice this one broke: fix it here, commit, close
    again. A slice that is not `--keeps` must also fail without its own change: in a throwaway
    worktree, its non-test files go back to how they were at its start and CMD must fail there
    (`S<n>-without.txt`; test files are those under `test/`, `tests/` or `__tests__/`, or named
@@ -122,10 +122,11 @@ and `final` names.
    python3 <skill-dir>/scripts/slices.py final SLUG --suite "python3 tests/run_all.py --failures-only"
    ```
 
-   It refuses uncommitted work, reruns the slices' commands only when code moved past the last
-   close (naming a slice a later commit broke), then runs the suite once at HEAD, saves the run as
-   `final-suite.txt` and records the commit it passed on. A failure is fixed in a new slice. Then
-   it asks for the final review. Commits that touch only `tasks/` (plan text, notes) count as no
+   It refuses uncommitted work, reruns any slice whose `green_at` is behind HEAD (including `--real`
+   slices skipped on intermediate closes, naming a slice a later commit broke), then runs the suite
+   once at HEAD, saves the run as `final-suite.txt` and records the commit it passed on. A failure
+   is fixed in a new slice. Then it asks for the final review. Commits that touch only non-executable
+   docs/notes (`tasks/`, `docs/`, `kb/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`) count as no
    move: after one, neither the suite nor the slices nor a review runs again.
 2. **Cross-validate.** Spawn the `build-reviewer-final` subagent, with no session context. Give it
    the slug, `slices.py status SLUG` (each slice's start commit), the runs folder
@@ -193,4 +194,6 @@ into `tasks/reviews/`, where the commit's sanitize gate reads it before it is co
 
 `--repo PATH` goes before the subcommand and names another repo root. `--timeout SECONDS` (default
 1800, on `start`, `close` and `final`) limits each run of an acceptance command or the suite; a run
-past it is saved as exit 124.
+past it is saved as exit 124. `--no-subagent-hook` (on `close` and `final`) accepts a review without
+a `SubagentStop` log entry on harnesses that have no `SubagentStop` event (such as Antigravity),
+recorded in the ledger and named in `final`'s summary.

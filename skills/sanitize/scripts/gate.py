@@ -13,7 +13,8 @@ reported only when its span touches an added line. A range is scanned commit by 
 diff and message, so a secret added in one commit and removed in the next still blocks.
 
 Output is one line per finding on stderr, `path:line  class  tier`, never the matched
-value; --json prints the same as a list on stdout. Exit 0 when clean or warn-only, 3 on a
+value: blocks first, then at most WARN_LINES warnings and a count of the rest, then a block and
+warn count per commit for a range; --json prints every finding as a list on stdout. Exit 0 when clean or warn-only, 3 on a
 block, 2 on bad arguments. A git object the gate cannot read blocks. A bug in the gate
 itself exits 0 with one stderr line: a global hook that refuses every commit on its own
 error would stop every agent on the machine, and agents cannot pass --no-verify.
@@ -44,6 +45,8 @@ FULL_SCAN_BYTES = 8 * 1024 * 1024
 MAX_TEXT_BYTES = 1024 * 1024 * 1024
 WINDOW_LINES = 64          # wider than a 4096-bit PEM key block, so one stays whole
 MAX_COMMITS = 5000
+WARN_LINES = 20            # warnings printed before the rest are counted; --json lists every one
+COMMIT_LABEL = re.compile(r"^([0-9a-f]{8}):")
 # Agent-mail inboxes hold other agents' messages; committing one is refused unless the
 # commit sets this variable to 1, which lifts this rule alone.
 INBOX = re.compile(r"(^|/)\.(claude|agents)/inbox/")
@@ -321,7 +324,12 @@ def staged(terms) -> list[Finding]:
 
 
 def commit_range(rev_args: list[str], terms) -> list[Finding]:
-    commits = git("rev-list", "--reverse", *rev_args, "--").decode().split()
+    # Plain revisions go on stdin, so a remote that advertises thousands of tips never overflows
+    # the command line; git before 2.42 takes no options there, so options stay on the line.
+    if any(a.startswith("-") for a in rev_args):
+        commits = git("rev-list", "--reverse", *rev_args, "--").decode().split()
+    else:
+        commits = git("rev-list", "--reverse", "--stdin", input="\n".join(rev_args).encode()).decode().split()
     if len(commits) > MAX_COMMITS:
         raise GitError(f"{len(commits)} commits in the range, over the {MAX_COMMITS} the gate scans; "
                        "check the history with `sanitize.py check --tracked` and push from your own terminal")
@@ -345,20 +353,83 @@ def commit_range(rev_args: list[str], terms) -> list[Finding]:
     return findings
 
 
+def push_urls(remote: str) -> list[str]:
+    """Where a push to this remote goes: its push URLs after pushurl and pushInsteadOf, or the
+    argument itself when git was given a URL rather than a remote name."""
+    try:
+        out = git("remote", "get-url", "--push", "--all", remote).decode("utf-8", "replace").splitlines()
+    except GitError:
+        return [remote]
+    return out or [remote]
+
+
+def shown_remote(remote: str) -> str:
+    """A remote as it may be printed: a URL loses any user and password, as git shows URLs."""
+    return display(re.sub(r"(?<=://)[^/]*@", "", remote))
+
+
+def remote_tips(remote: str | None) -> tuple[list[str] | None, str]:
+    """(the commits every push URL of the remote advertises now that this repo also has, ""), or
+    (None, why) when it cannot be asked. It asks where the push goes, never the fetch URL, and it
+    never waits on a credential prompt. A tip that lands between the push reading the remote and
+    this call is a narrow window this check does not close."""
+    if not remote:
+        return None, "no remote name was given"
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    held: set[str] | None = None
+    for url in push_urls(remote):
+        try:
+            res = subprocess.run([*GIT, "ls-remote", "--", url], capture_output=True, timeout=60,
+                                 stdin=subprocess.DEVNULL, env=env)
+        except subprocess.TimeoutExpired:
+            return None, "ls-remote timed out after 60 s"
+        except OSError as exc:
+            return None, f"ls-remote did not run ({type(exc).__name__})"
+        if res.returncode != 0:
+            return None, f"ls-remote exited {res.returncode}"
+        tips = {ln.split()[0] for ln in res.stdout.decode("utf-8", "replace").splitlines()
+                if ln.split() and re.fullmatch(r"[0-9a-f]{40,64}", ln.split()[0])}
+        held = tips if held is None else held & tips   # held only where every push URL holds it
+    if not held:
+        return [], ""
+    have = git("cat-file", "--batch-check", input="\n".join(sorted(held)).encode() + b"\n").decode().splitlines()
+    return [ln.split()[0] for ln in have if not ln.endswith(" missing")], ""
+
+
 def ref_ranges(stdin_text: str, remote: str | None) -> list[list[str]]:
-    """rev-list arguments for each pre-push tuple: `<local ref> <local sha> <remote ref> <remote sha>`."""
+    """rev-list arguments for each pre-push tuple: `<local ref> <local sha> <remote ref> <remote sha>`.
+
+    What the remote already holds is asked of the remote itself, never read from local tracking
+    refs, which can be stale or moved by hand. When it cannot be asked the gate says so: a known
+    remote tip then excludes only that tip (a wider scan), and a new ref falls back to the
+    tracking refs, since scanning its whole history would refuse most first pushes."""
+    tuples = [ln.split() for ln in stdin_text.splitlines() if len(ln.split()) == 4]
+    if not any(t[1] != ZERO for t in tuples):
+        return []
+    tips, why = remote_tips(remote)
+    name = shown_remote(remote or "?")
+    if tips is None:
+        print(f"sanitize gate: could not ask the remote `{name}` what it already holds ({why}), so "
+              "for an existing branch only the remote tip the push names is excluded from the check", file=sys.stderr)
     exclude = [f"--remotes={remote}"] if remote else ["--remotes"]
     ranges = []
-    for line in stdin_text.splitlines():
-        parts = line.split()
-        if len(parts) != 4:
-            continue
-        _lref, lsha, _rref, rsha = parts
+    for _lref, lsha, _rref, rsha in tuples:
         if lsha == ZERO:
             continue                                   # a deleted ref sends nothing
         known = rsha != ZERO and subprocess.run([*GIT, "cat-file", "-e", f"{rsha}^{{commit}}"],
                                                 capture_output=True, timeout=60).returncode == 0
-        ranges.append([f"{rsha}..{lsha}"] if known else [lsha, "--not", *exclude])
+        # A branch that took `main` by merge or rebase carries commits the remote already holds;
+        # those are not part of this push.
+        held = [f"^{t}" for t in tips or ()]
+        if known:
+            ranges.append([f"{rsha}..{lsha}", *held])
+        elif tips is not None:
+            ranges.append([lsha, *held])
+        else:
+            print(f"sanitize gate: the new ref {display(_rref)} is checked against local tracking refs "
+                  f"of `{name}`, which can be stale; fetch with --prune and push again for a full answer",
+                  file=sys.stderr)
+            ranges.append([lsha, "--not", *exclude])
     return ranges
 
 
@@ -391,9 +462,11 @@ def repo_root() -> Path | None:
 
 
 def report(findings: list[Finding], as_json: bool, terms_skipped: bool) -> int:
+    commits = list(dict.fromkeys(m.group(1) for f in findings if (m := COMMIT_LABEL.match(f.path))))
     findings = sorted(set(findings), key=lambda f: (f.path, f.line, f.cls))
     blocks = [f for f in findings if f.tier == detect.BLOCK]
     warns = [f for f in findings if f.tier != detect.BLOCK]
+    findings = blocks + warns   # what stops the push is read first, however many warnings follow
     if as_json:
         print(json.dumps([vars(f) for f in findings], indent=2))
     err = sys.stderr
@@ -401,9 +474,15 @@ def report(findings: list[Finding], as_json: bool, terms_skipped: bool) -> int:
     if terms_skipped and SCANNED[0] and findings:
         print("sanitize gate: the station term list is not readable here, so the term check was skipped", file=err)
     if not as_json:
-        for f in findings:
+        for f in blocks + warns[:WARN_LINES]:
             what = f"{f.cls}({f.rule})" if f.cls == "invisible" else f.cls
             print(f"  {display(f.path)}:{f.line}  {what}  {f.tier}", file=err)
+        if len(warns) > WARN_LINES:
+            print(f"  ... and {len(warns) - WARN_LINES} more warning(s); `--json` lists every one", file=err)
+        for sha in commits:   # which commit each count belongs to, oldest first
+            mine = [f for f in findings if f.path.startswith(sha + ":")]
+            print(f"  commit {sha}: {sum(f.tier == detect.BLOCK for f in mine)} block, "
+                  f"{sum(f.tier != detect.BLOCK for f in mine)} warn", file=err)
     if DEADLINE_WARNS[0] and not as_json:
         print(f"sanitize gate: WARNING - {DEADLINE_WARNS[0]} station term or network finding(s) in a working "
               f"folder ({', '.join(detect.PRIVATE_ROOTS)}). From {detect.PRIVATE_ROOT_BLOCK_FROM.isoformat()} "

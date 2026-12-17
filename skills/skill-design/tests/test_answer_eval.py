@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -61,6 +62,10 @@ class GradeTests(unittest.TestCase):
                          "correct")
         self.assertEqual(self.outcome(t, "ANSWER: close, __init__, append")["outcome"], "wrong")
 
+    def test_a_folder_matches_with_or_without_its_trailing_slash(self):
+        t = {"id": "t", "key": {"type": "set", "match": "path", "items": ["docs/adr", "tests"]}}
+        self.assertEqual(ae.grade(t, "ANSWER: docs/adr/, tests/")["outcome"], "correct")
+
     def test_none_is_answered_by_none_only(self):
         t = task("none", [])
         self.assertEqual(self.outcome(t, "ANSWER: none")["outcome"], "correct")
@@ -76,11 +81,11 @@ class CheckTasksTests(unittest.TestCase):
         (self.tmp / "corpus" / "a.py").write_text("def go():\n    return 1\n")
 
     def lint(self, *tasks: dict) -> list[str]:
-        return ae.check_tasks({"tool": {"script": "x.py", "setup": []}, "tasks": list(tasks)},
-                              self.tmp / "corpus")
+        return ae.check_tasks({"tool": {"script": "x.py", "setup": []}, "purposes": ["locate"],
+                               "tasks": list(tasks)}, self.tmp / "corpus")
 
     def good(self, **change) -> dict:
-        t = {"id": "go", "kind": "locate", "phrasing": "exact", "question": "Where is go?",
+        t = {"id": "go", "kind": "locate", "phrasing": "exact", "question": "Where is go?", "purpose": "locate",
              "key": {"type": "one", "match": "path", "items": ["a.py"]},
              "evidence": [{"item": "a.py", "file": "a.py", "line": 1, "text": "def go"}],
              "oracle": {"tool": ["search", "go"], "grep": "def go"}}
@@ -125,7 +130,7 @@ class CheckTasksTests(unittest.TestCase):
             with self.subTest(want):
                 self.assertTrue(any(want in f for f in self.lint(t, self.none_task())),
                                 self.lint(t, self.none_task()))
-        found = ae.check_tasks({"tool": {"setup": [["init", "~/repo"]]}, "tasks": [self.good()]},
+        found = ae.check_tasks({"tool": {"setup": [["init", "~/repo"]]}, "purposes": ["locate"], "tasks": [self.good()]},
                                self.tmp / "corpus")
         self.assertTrue(any("`tool.setup` may not name" in f for f in found))
         for bad in ("KG_HOME", ["KG HOME"], [1], ["PATH"], ["DYLD_INSERT_LIBRARIES"]):   # a string: one per character
@@ -146,6 +151,46 @@ class CheckTasksTests(unittest.TestCase):
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(ae.main(["check-tasks", str(battery)]), 2)
         self.assertIn("must be a folder under", err.getvalue())
+
+    def test_a_folder_in_the_corpus_is_a_valid_path_item(self):
+        (self.tmp / "corpus" / "pkg").mkdir()
+        (self.tmp / "corpus" / "pkg" / "b.py").write_text("x = 1\n")
+        t = self.good(id="where", kind="orientation", key={"type": "one", "match": "path", "items": ["pkg"]},
+                      evidence=[{"item": "pkg", "file": "pkg/b.py", "line": 1, "text": "x = 1"}])
+        self.assertEqual(self.lint(self.good(), t, self.none_task()), [])
+
+    def test_a_battery_must_declare_its_purposes(self):
+        # Without declared purposes, no task can be held to what the tool is for, so the
+        # purpose check would pass silently over every task.
+        for battery in ({"tasks": [self.good(), self.none_task()]},
+                        {"purposes": [], "tasks": [self.good(), self.none_task()]},
+                        {"purposes": "locate", "tasks": [self.good(), self.none_task()]}):
+            with self.subTest(purposes=battery.get("purposes")):
+                found = ae.check_tasks(battery, self.tmp / "corpus")
+                self.assertTrue(any("declare its `purposes`" in f for f in found), found)
+
+    def test_check_tasks_lints_several_batteries_and_names_each(self):
+        skills = self.tmp / "skills"
+        for name, purposes in (("good", ["locate"]), ("bad", None)):
+            folder = skills / name
+            shutil.copytree(self.tmp / "corpus", folder / "corpus")
+            battery = {"corpus": "corpus", "tool": {"script": "x.py", "setup": []},
+                       "tasks": [self.good(), self.none_task()]}
+            if purposes:
+                battery["purposes"] = purposes
+            (folder / "battery.json").write_text(json.dumps(battery))
+        out, err = io.StringIO(), io.StringIO()
+        old, ae.SKILLS = ae.SKILLS, skills.resolve()
+        self.addCleanup(setattr, ae, "SKILLS", old)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ae.main(["check-tasks", str(skills / "good" / "battery.json"),
+                            str(skills / "bad" / "battery.json")])
+        self.assertEqual(code, 1, out.getvalue() + err.getvalue())
+        text = out.getvalue()
+        self.assertIn("good/battery.json: 2 task(s), no findings", text)
+        self.assertRegex(text, r"bad/battery\.json: .*declare its `purposes`")
+        with contextlib.redirect_stdout(io.StringIO()) as only_good:
+            self.assertEqual(ae.main(["check-tasks", str(skills / "good" / "battery.json")]), 0)
 
     def test_a_battery_without_a_none_task_or_an_exact_locate_is_flagged(self):
         found = self.lint(self.good(phrasing="paraphrase"))
@@ -244,7 +289,7 @@ class ReviewFixes(unittest.TestCase):
         found = ae.check_tasks({"purposes": ["impact"], "tasks": [task]}, Path("/nonexistent"))
         self.assertTrue(any("`purpose` must name one of" in f for f in found))
         found = ae.check_tasks({"purposes": ["impact"], "tasks": [{**task, "control": True}]}, Path("/nonexistent"))
-        self.assertFalse(any("`purpose`" in f for f in found))
+        self.assertFalse(any("purpose" in f for f in found))
 
     def test_graph_only_task_needs_no_grep(self):
         task = {"oracle": {"tool": ["backlinks", "a.py"], "grep": None},
@@ -265,7 +310,7 @@ class Snapshot(unittest.TestCase):
                                 capture_output=True, text=True).stdout.strip()
         cls.battery = repo / "skills" / "x" / "battery.json"   # only its folder is used
         cls.spec = {"git": "../..", "ref": head,
-                    "exclude": ["tasks/**", "_RESEARCH/**", ".claude/**", "skills/*/evals/**"]}
+                    "exclude": ["tasks/**", ".claude/**", "skills/*/evals/**"]}
         cls.root = ae.snapshot(cls.spec, cls.battery)
 
     @classmethod
@@ -307,6 +352,422 @@ class Snapshot(unittest.TestCase):
         self.assertFalse(r.fullmatch("skills/kg/scripts/evals.py"))
         self.assertTrue(ae.glob_re("tasks/**").fullmatch("tasks/reviews/a/b.md"))
         self.assertFalse(ae.glob_re("tasks/**").fullmatch("skills/tasks.md"))
+
+
+def tree_digest(root: Path) -> str:
+    """Every file under root, .git included, by path, size and content."""
+    h = hashlib.sha256()
+    for p in sorted(root.rglob("*")):
+        if p.is_file():
+            h.update(p.relative_to(root).as_posix().encode() + p.read_bytes())
+    return h.hexdigest()
+
+
+class SnapshotWithHistory(unittest.TestCase):
+    """A real repo as a corpus, with its history up to the pinned commit and nothing after it."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="answer-eval-history-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        saved = ae.SNAPSHOTS
+        ae.SNAPSHOTS = self.tmp / "snapshots"
+        self.addCleanup(setattr, ae, "SNAPSHOTS", saved)
+        self.src = self.tmp / "src"
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+        self.git = lambda *a, cwd=self.src: ae.procguard.run(["git", *a], cwd=cwd, env=env, timeout=30,
+                                                             capture_output=True, text=True, check=True).stdout
+        self.src.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.shas = []
+        for n in (1, 2, 3):
+            (self.src / f"f{n}.md").write_text(f"note {n}\n")
+            self.git("add", "-A")
+            self.git("commit", "-q", "-m", f"commit {n}")
+            self.shas.append(self.git("rev-parse", "HEAD").strip())
+        self.battery = self.tmp / "battery.json"
+
+    def test_history_up_to_the_pinned_commit_and_the_source_untouched(self):
+        before = tree_digest(self.src)
+        root = ae.snapshot({"git": "src", "ref": self.shas[1], "history": True}, self.battery)
+        self.assertEqual(tree_digest(self.src), before, "the source repo was written")
+        self.assertEqual(sorted(p.name for p in root.iterdir() if p.name != ".git"), ["f1.md", "f2.md"])
+        log = self.git("log", "--all", "--format=%s", cwd=root).split("\n")
+        self.assertEqual([l for l in log if l], ["commit 2", "commit 1"])   # commit 3 is not there
+        self.assertEqual(self.git("status", "--porcelain", cwd=root), "")
+        self.assertEqual(self.git("remote", cwd=root), "")                    # no way back to the source
+
+    def test_history_and_exclude_are_refused_together(self):
+        with self.assertRaisesRegex(ae.Usage, "history"):
+            ae.snapshot({"git": "src", "ref": self.shas[1], "history": True, "exclude": ["f1.md"]},
+                        self.battery)
+
+    def test_a_trial_copy_keeps_a_root_git_and_skips_the_rest(self):
+        root = ae.snapshot({"git": "src", "ref": self.shas[2], "history": True}, self.battery)
+        (root / "node_modules").mkdir()
+        (root / "node_modules" / "x.js").write_text("x")
+        dest = self.tmp / "trial"
+        ae.copy_corpus(root, dest)
+        self.assertTrue((dest / ".git").is_dir())
+        self.assertFalse((dest / "node_modules").exists())
+        self.assertEqual(len([l for l in self.git("log", "--format=%s", cwd=dest).split("\n") if l]), 3)
+        plain = self.tmp / "plain"
+        (plain / "sub" / ".git").mkdir(parents=True)
+        (plain / "a.md").write_text("a")
+        ae.copy_corpus(plain, self.tmp / "plain-copy")
+        self.assertFalse((self.tmp / "plain-copy" / "sub" / ".git").exists())
+
+
+class SnapshotSafety(unittest.TestCase):
+    """A history snapshot carries nothing that leads back to the source, builds from a shallow clone,
+    and is scanned when the clone is shallow (its older commits were never scanned); a folder corpus
+    never ships its own .git."""
+
+    def setUp(self):
+        SnapshotWithHistory.setUp(self)   # the same three-commit source repo, without rerunning its tests
+        self.scanned = []
+        saved = ae.scan_tree
+        ae.scan_tree = lambda root: self.scanned.append(root) or ("clean", "")
+        self.addCleanup(setattr, ae, "scan_tree", saved)
+
+    def test_no_file_under_the_snapshots_git_names_the_source(self):
+        root = ae.snapshot({"git": "src", "ref": self.shas[1], "history": True}, self.battery)
+        named = [p.relative_to(root).as_posix() for p in (root / ".git").rglob("*")
+                 if p.is_file() and str(self.src).encode() in p.read_bytes()]
+        self.assertEqual(named, [])
+        self.assertFalse((root / ".git" / "FETCH_HEAD").exists())
+        self.assertFalse((root / ".git" / "logs").exists())
+        self.assertEqual(self.scanned, [], "a full clone's history needs no scan")
+
+    def test_a_shallow_source_is_scanned_unless_its_table_records_that_commit_scanned(self):
+        # refcopy's table beside the clones records each clone's scanned commit (the user, 2026-12-14).
+        shallow = self.tmp / "shallow"
+        self.git("clone", "-q", "--depth", "2", f"file://{self.src}", str(shallow), cwd=self.tmp)
+        table = self.tmp / "kinds.json"
+        table.write_text(json.dumps({"kinds": {}, "clones": {"shallow": {
+            "commit": self.shas[2], "cloned": "2026-12-14T00:00:00Z", "scanned": "2026-12-14T00:00:00Z"}}}))
+        root = ae.snapshot({"git": "shallow", "ref": self.shas[2], "history": True}, self.battery)
+        self.assertEqual(sorted(p.name for p in root.iterdir() if p.name != ".git"), ["f1.md", "f2.md", "f3.md"])
+        self.assertEqual([l for l in self.git("log", "--format=%s", cwd=root).split("\n") if l],
+                         ["commit 3", "commit 2"])   # up to the clone's shallow boundary
+        self.assertEqual(self.scanned, [], "the table records this commit as scanned")
+        ae.snapshot({"git": "shallow", "ref": self.shas[1], "history": True}, self.battery)
+        self.assertEqual(len(self.scanned), 1, "an older commit was never scanned")
+        table.write_text(json.dumps({"kinds": {}, "clones": {"shallow": {
+            "commit": self.shas[2], "cloned": "2026-12-14T00:00:00Z", "scanned": None}}}))
+        shutil.rmtree(root)
+        ae.snapshot({"git": "shallow", "ref": self.shas[2], "history": True}, self.battery)
+        self.assertEqual(len(self.scanned), 2, "brought in unscanned, so scanned here")
+        table.unlink()
+        shutil.rmtree(root)
+        ae.snapshot({"git": "shallow", "ref": self.shas[2], "history": True}, self.battery)
+        self.assertEqual(len(self.scanned), 3, "no record, so scanned here")
+
+    def test_a_finding_or_a_missing_scanner_refuses_the_snapshot(self):
+        shallow = self.tmp / "shallow"
+        self.git("clone", "-q", "--depth", "2", f"file://{self.src}", str(shallow), cwd=self.tmp)
+        for result, said in ((("infected", "f3.md: Eicar FOUND"), "Eicar FOUND"),
+                             (("unavailable", "ClamAV's clamscan is not installed"), "install ClamAV")):
+            ae.scan_tree = lambda root, r=result: r
+            with self.assertRaisesRegex(ae.Usage, said):
+                ae.snapshot({"git": "shallow", "ref": self.shas[1], "history": True}, self.battery)
+            self.assertEqual([p for p in ae.SNAPSHOTS.iterdir() if not p.name.startswith(".")], [])
+
+    def test_a_folder_corpus_never_ships_its_root_git(self):
+        plain = self.tmp / "plain"
+        (plain / ".git").mkdir(parents=True)
+        (plain / ".git" / "config").write_text("[remote]\n")
+        (plain / "a.md").write_text("a")
+        ae.copy_corpus(plain, self.tmp / "plain-copy")
+        self.assertFalse((self.tmp / "plain-copy" / ".git").exists())
+        self.assertTrue((self.tmp / "plain-copy" / "a.md").is_file())
+
+    def test_an_overlay_is_laid_over_the_snapshot_and_checked(self):
+        overlay = self.tmp / "overlay"
+        (overlay / "kb").mkdir(parents=True)
+        (overlay / "kb" / "user-stories.md").write_text("# board\n")
+        spec = {"git": "src", "ref": self.shas[1], "history": True, "overlay": "overlay"}
+        root = ae.snapshot(spec, self.battery)
+        self.assertEqual((root / "kb" / "user-stories.md").read_text(), "# board\n")
+        (overlay / "kb" / "user-stories.md").write_text("# board, edited\n")
+        self.assertEqual((ae.snapshot(spec, self.battery) / "kb" / "user-stories.md").read_text(),
+                         "# board, edited\n")   # an edited overlay is a new snapshot
+        (overlay / "link").symlink_to(overlay / "kb")
+        with self.assertRaisesRegex(ae.Usage, "overlay.*symlink"):
+            ae.snapshot(spec, self.battery)
+        with self.assertRaisesRegex(ae.Usage, "overlay.*folder beside the battery"):
+            ae.snapshot({**spec, "overlay": "../elsewhere"}, self.battery)
+
+
+class MultiRepo(unittest.TestCase):
+    """A corpus of several pinned repos side by side, one folder each, for questions across them."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="answer-eval-multi-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        saved = ae.SNAPSHOTS
+        ae.SNAPSHOTS = self.tmp / "snapshots"
+        self.addCleanup(setattr, ae, "SNAPSHOTS", saved)
+        self.refs = {}
+        for name, fname in (("r1", "auth.py"), ("r2", "login.ts")):
+            repo = self.tmp / name
+            repo.mkdir()
+            (repo / fname).write_text("def check(): pass\n")
+            env = ae.clean_git_env()
+            for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"]):
+                ae.procguard.run(["git", *args], cwd=repo, env=env, timeout=30, capture_output=True, check=True)
+            self.refs[name] = ae.procguard.run(["git", "rev-parse", "HEAD"], cwd=repo, env=env, timeout=30,
+                                               capture_output=True, text=True).stdout.strip()
+
+    def battery(self, repos):
+        path = self.tmp / "battery.json"
+        path.write_text(json.dumps({"corpus": {"repos": repos}, "tasks": []}))
+        return path
+
+    def test_each_repo_gets_its_own_folder_and_no_git(self):
+        _, root = ae.load(self.battery({"one": {"git": "r1", "ref": self.refs["r1"]},
+                                        "two": {"git": "r2", "ref": self.refs["r2"]}}))
+        have = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+        self.assertEqual(have, ["one/auth.py", "two/login.ts"])
+        self.assertEqual(ae.load(self.battery({"one": {"git": "r1", "ref": self.refs["r1"]},
+                                               "two": {"git": "r2", "ref": self.refs["r2"]}}))[1], root)
+
+    def test_a_part_with_history_or_a_single_part_is_refused(self):
+        with self.assertRaisesRegex(ae.Usage, "takes no `history`"):
+            ae.load(self.battery({"one": {"git": "r1", "ref": self.refs["r1"], "history": True},
+                                  "two": {"git": "r2", "ref": self.refs["r2"]}}))
+        with self.assertRaisesRegex(ae.Usage, "at least two repos"):
+            ae.load(self.battery({"one": {"git": "r1", "ref": self.refs["r1"]}}))
+        with self.assertRaisesRegex(ae.Usage, "folder name"):
+            ae.load(self.battery({"../up": {"git": "r1", "ref": self.refs["r1"]},
+                                  "two": {"git": "r2", "ref": self.refs["r2"]}}))
+
+    def test_an_each_key_needs_a_hit_in_every_repo(self):
+        t = {"id": "t", "key": {"type": "covers", "min": 2, "each": ["one", "two"],
+                                "items": ["one/auth.py", "two/login.ts", "two/session.ts"]}}
+        self.assertEqual(ae.grade(t, "ANSWER: two/login.ts, two/session.ts")["outcome"], "wrong")
+        self.assertEqual(ae.grade(t, "ANSWER: one/auth.py, two/login.ts")["outcome"], "correct")
+        shown = json.dumps({"results": [{"path": "two/login.ts"}, {"path": "two/session.ts"}]})
+        self.assertEqual(ae.surfaced(t, shown), (False, "no item from one; missing one/auth.py"))
+
+    def test_check_tasks_holds_each_to_the_keys_repos(self):
+        _, root = ae.load(self.battery({"one": {"git": "r1", "ref": self.refs["r1"]},
+                                        "two": {"git": "r2", "ref": self.refs["r2"]}}))
+        t = {"id": "c", "question": "q", "kind": "locate", "phrasing": "exact", "purpose": "compare",
+             "key": {"type": "covers", "min": 1, "each": ["one", "three"], "items": ["one/auth.py"]},
+             "evidence": [{"item": "one/auth.py", "file": "one/auth.py", "line": 1, "text": "def check"}],
+             "oracle": {"tool": ["find", "check"], "grep": "check"}}
+        found = ae.check_tasks({"purposes": ["compare"], "tasks": [t], "tool": {}}, root)
+        self.assertIn("task c: `key.each` names three, which no key item is under", found)
+
+
+class CopyCorpus(unittest.TestCase):
+    """Trial copies clone files where the disk allows it (APFS) and copy them elsewhere."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="answer-eval-copy-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.tmp / "src" / "sub").mkdir(parents=True)
+        (self.tmp / "src" / "sub" / "a.md").write_text("alpha\n")
+
+    def test_a_clone_that_fails_falls_back_to_a_copy(self):
+        saved = ae._clonefile
+        calls = []
+        ae._clonefile = lambda src, dst, flags: calls.append(src) or -1
+        self.addCleanup(setattr, ae, "_clonefile", saved)
+        ae.copy_corpus(self.tmp / "src", self.tmp / "dst")
+        self.assertEqual((self.tmp / "dst" / "sub" / "a.md").read_text(), "alpha\n")
+        self.assertEqual(len(calls), 1)
+
+    @unittest.skipUnless(sys.platform == "darwin", "clonefile is macOS only")
+    def test_the_clone_is_used_where_the_disk_allows(self):
+        self.assertIsNotNone(ae._clonefile)
+        real, used = ae._clonefile, []
+
+        def spy(src, dst, flags):
+            used.append(src)
+            return real(src, dst, flags)
+        ae._clonefile = spy
+        self.addCleanup(setattr, ae, "_clonefile", real)
+        ae.copy_corpus(self.tmp / "src", self.tmp / "dst")
+        self.assertEqual((self.tmp / "dst" / "sub" / "a.md").read_text(), "alpha\n")
+        self.assertEqual(len(used), 1)
+
+
+class AgentConfig(unittest.TestCase):
+    """A repo's own agent config is renamed in a trial copy, so it never loads, and an answer
+    naming the renamed path is graded as the original."""
+
+    def test_renamed_in_the_copy_and_graded_as_the_original(self):
+        from trigger_eval import check_fixture
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in (".claude/rules/a.md", "CLAUDE.md", "sub/CLAUDE.md", "sub/.claude/settings.json",
+                        ".mcp.json", "AGENTS.md"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("x\n")
+            ae.quiet_agent_config(root)
+            check_fixture(root)   # refuses .claude/ and .mcp.json: nothing left to refuse
+            have = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+            self.assertEqual(have, [".claude-repo/rules/a.md", "AGENTS.md", "CLAUDE.repo.md",
+                                    "sub/.claude-repo/settings.json", "sub/CLAUDE.repo.md"])
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "CLAUDE.md").write_text("x\n")
+            (Path(tmp) / "CLAUDE.repo.md").write_text("the repo's own\n")
+            with self.assertRaisesRegex(FileExistsError, "CLAUDE.repo.md already exists"):
+                ae.quiet_agent_config(Path(tmp))
+        t = task("set", [".claude/rules/a.md", "sub/CLAUDE.md"])
+        g = ae.grade(t, "ANSWER: .claude-repo/rules/a.md, sub/CLAUDE.repo.md", Path("/repo"))
+        self.assertEqual(g["outcome"], "correct", g)
+
+
+class OracleCovers(unittest.TestCase):
+    """A `covers` key is surfaced when the tool or grep shows at least `min` of its items."""
+
+    def test_covers_needs_min_items_not_all(self):
+        t = {"id": "t", "key": {"type": "covers", "min": 2, "items": ["a.md", "b.md", "c.md"]},
+             "oracle": {"grep": "x"}}
+        two = json.dumps({"results": [{"path": "a.md"}, {"path": "b.md"}]})
+        one = json.dumps({"results": [{"path": "a.md"}]})
+        self.assertEqual(ae.surfaced(t, two)[0], True)
+        self.assertEqual(ae.surfaced(t, one), (False, "1 of 3 found, 2 needed; missing b.md, c.md"))
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("a.md", "b.md"):
+                (Path(tmp) / name).write_text("x\n")
+            self.assertEqual(ae.grep_arm(t, Path(tmp))[0], True)
+            (Path(tmp) / "b.md").unlink()
+            self.assertEqual(ae.grep_arm(t, Path(tmp))[0], False)
+
+
+def vrow(task, arm, outcome, purpose="concept", used=False, tokens=1000, calls=10, control=False,
+         model="m", battery="b", read=10000):
+    return {"task": task, "arm": arm, "outcome": outcome, "purpose": purpose, "used_tool": used,
+            "control": control, "tool_calls": calls, "read_bytes": read, "model": model, "battery": battery,
+            "usage": {"input_tokens": tokens, "output_tokens": 0}}
+
+
+LINES = {"gain_points": 5, "cost_cut_pct": 15, "chosen_pct": 25}
+
+
+class Verdict(unittest.TestCase):
+    """Pass or fail per model, purpose and tool arm, against the user's pass lines."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="answer-eval-verdict-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.tmp / "lines.json").write_text(json.dumps(LINES))
+
+    def record(self, name, rows):
+        path = self.tmp / "runs" / f"{name}.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"battery": "b.json", "model": "m", "arms": [], "rows": rows}))
+        return path
+
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ae.main(["verdict", "--passlines", str(self.tmp / "lines.json"), *argv])
+        return code, out.getvalue() + err.getvalue()
+
+    def test_more_correct_passes_and_a_tie_at_the_same_cost_fails(self):
+        rows = [vrow("a", "without", "wrong"), vrow("a", "with", "correct", used=True),
+                vrow("b", "without", "correct", "markdown"), vrow("b", "with", "correct", "markdown", used=True)]
+        v = ae.verdict(rows, LINES)["m"]
+        self.assertTrue(v["concept"]["with"]["pass"], v)
+        self.assertEqual(v["concept"]["with"]["gain_points"], 100.0)
+        self.assertFalse(v["markdown"]["with"]["pass"], v)
+
+    def test_cheaper_at_equal_correctness_passes_and_less_correct_never_does(self):
+        rows = [vrow("a", "without", "correct", tokens=1000, calls=10),
+                vrow("a", "with", "correct", used=True, tokens=800, calls=10)]
+        self.assertTrue(ae.verdict(rows, LINES)["m"]["concept"]["with"]["pass"])
+        rows = [vrow("a", "without", "correct"), vrow("b", "without", "correct"),
+                vrow("a", "with", "correct", used=True, tokens=10, calls=1),
+                vrow("b", "with", "wrong", used=True, tokens=10, calls=1)]
+        self.assertFalse(ae.verdict(rows, LINES)["m"]["concept"]["with"]["pass"])
+
+    def test_bytes_read_count_as_cost(self):
+        rows = [vrow("a", "without", "correct", read=10000),
+                vrow("a", "with", "correct", used=True, read=5000)]
+        v = ae.verdict(rows, LINES)["m"]["concept"]["with"]
+        self.assertEqual((v["read_cut_pct"], v["pass"]), (50.0, True), v)
+
+    def test_how_often_the_tool_was_chosen_and_the_headroom_sit_beside_pass(self):
+        rows = [vrow(t, "without", "wrong") for t in "abcd"] + [vrow("e", "without", "correct")]
+        rows += [vrow("a", "with", "correct", used=True)] + [vrow(t, "with", "correct") for t in "bcde"]
+        v = ae.verdict(rows, LINES)["m"]["concept"]["with"]
+        self.assertEqual((v["chosen_pct"], v["chosen_met"], v["headroom_points"], v["pass"]),
+                         (20.0, False, 80.0, True), v)
+        self.record("one", rows)
+        code, out = self.run_main(str(self.tmp / "runs"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("chosen 20.0% (line 25%, short)", out)
+        self.assertIn("headroom 80.0 pts", out)
+
+    def test_tasks_pair_within_their_battery_and_models_are_judged_apart(self):
+        # Task `a` in battery b1 and task `a` in b2 are different questions: each pairs with its own.
+        rows = [vrow("a", "without", "wrong", battery="b1"), vrow("a", "with", "correct", used=True, battery="b1"),
+                vrow("a", "without", "correct", battery="b2")]
+        v = ae.verdict(rows, LINES)["m"]["concept"]["with"]
+        self.assertEqual((v["tasks"], v["without_correct_pct"], v["pass"]), (1, 0.0, True), v)
+        rows = [vrow("a", "without", "wrong", model="haiku"), vrow("a", "with", "correct", used=True, model="haiku"),
+                vrow("a", "without", "correct", model="sonnet"), vrow("a", "with", "wrong", used=True, model="sonnet")]
+        v = ae.verdict(rows, LINES)
+        self.assertEqual((v["haiku"]["concept"]["with"]["pass"], v["sonnet"]["concept"]["with"]["pass"]),
+                         (True, False))
+        self.record("one", rows)
+        code, out = self.run_main(str(self.tmp / "runs"))
+        self.assertRegex(out, r"haiku\s+concept\s+with\s+pass")
+        self.assertRegex(out, r"sonnet\s+concept\s+with\s+fail")
+
+    def test_controls_and_contaminated_trials_are_left_out(self):
+        rows = [vrow("a", "without", "wrong"), vrow("a", "with", "correct", used=True),
+                vrow("c", "without", "correct", control=True), vrow("c", "with", "wrong", control=True),
+                vrow("x", "without", "contaminated"), vrow("x", "with", "wrong", used=True)]
+        v = ae.verdict(rows, LINES)["m"]["concept"]["with"]
+        self.assertEqual((v["tasks"], v["pass"]), (1, True), v)
+
+    def test_each_tool_arm_is_judged_on_its_own(self):
+        rows = [vrow("a", "without", "wrong"), vrow("a", "with", "correct", used=True),
+                vrow("a", "skill", "wrong", used=True)]
+        v = ae.verdict(rows, LINES)["m"]["concept"]
+        self.assertEqual((v["with"]["pass"], v["skill"]["pass"]), (True, False))
+
+    def test_the_command_reads_folders_and_requires_what_it_is_told(self):
+        self.record("one", [vrow("a", "without", "wrong"), vrow("a", "with", "correct", used=True)])
+        self.record("two", [vrow("b", "without", "correct", "markdown"),
+                            vrow("b", "with", "correct", "markdown", used=True)])
+        runs = str(self.tmp / "runs")
+        code, out = self.run_main(runs)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"concept\s+with\s+pass")
+        self.assertRegex(out, r"markdown\s+with\s+fail")
+        self.assertEqual(self.run_main("--require", "concept", runs)[0], 0)
+        self.assertEqual(self.run_main("--require", "markdown", runs)[0], 1)
+        self.assertEqual(self.run_main("--require-all", runs)[0], 1)
+        code, out = self.run_main("--require", "terrain", runs)
+        self.assertEqual(code, 1)
+        self.assertIn("no trials measure `terrain`", out)
+
+    def test_an_incomplete_or_unreadable_input_never_reads_as_a_verdict(self):
+        self.record("one", [vrow("a", "with", "correct", used=True)])           # no baseline arm
+        code, out = self.run_main(str(self.tmp / "runs"))
+        self.assertEqual(code, 1)
+        self.assertIn("no `without` trials", out)
+        (self.tmp / "lines.json").write_text(json.dumps({"gain_points": 5, "typo": 1}))
+        self.assertEqual(self.run_main(str(self.tmp / "runs"))[0], 2)
+        (self.tmp / "lines.json").write_text(json.dumps(LINES))
+        self.assertEqual(self.run_main(str(self.tmp / "empty-folder"))[0], 2)
+        rows = [vrow("a", "without", "wrong", purpose=None), vrow("a", "with", "correct", purpose=None)]
+        self.record("one", rows)
+        code, out = self.run_main(str(self.tmp / "runs"))
+        self.assertEqual(code, 1)
+        self.assertIn("names no purpose", out)
+        rows = [vrow("a", "without", "wrong", model=None), vrow("a", "with", "correct", used=True, model=None)]
+        self.record("one", rows)
+        code, out = self.run_main(str(self.tmp / "runs"))
+        self.assertEqual(code, 1)
+        self.assertIn("task a (without) names no model or battery", out)
 
 
 if __name__ == "__main__":

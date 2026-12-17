@@ -131,9 +131,12 @@ for kx in "sk_live_$(printf 'a1B2%.0s' $(seq 6))_xxxx" "AKIA$(printf 'Q7%.0s' $(
   bash "$SEND" --to-repo "$R6" --from A --to B --subject x --body-file "$SK" >/dev/null 2>&1
   rc_is "a key with an x-run suffix (${kx%%[0-9]*}...) is still refused" 9 $?
 done
-S6="$TMP/s6.md"; printf 'see STORY-%s and the hidden %b here\n' "583920" '\0342\0200\0256' > "$S6"
+S6="$TMP/s6.md"; printf 'see the hidden %b here\n' '\0342\0200\0256' > "$S6"
 bash "$SEND" --to-repo "$R6" --from A --to B --subject x --body-file "$S6" >/dev/null 2>&1
-rc_is "a real-shaped work item and a bidi override are refused" 9 $?
+rc_is "a bidi override is refused" 9 $?
+S7="$TMP/s7.md"; printf 'see STORY-%s\n' "583920" > "$S7"
+bash "$SEND" --to-repo "$R6" --from A --to B --subject x --body-file "$S7" >/dev/null 2>&1
+rc_is "a board ID is not sensitive and sends" 0 $?
 bash "$SEND" --to-repo "$R6" --from A --to B --subject "-dash subject" --body-file "$B" >/dev/null 2>&1
 rc_is "subject starting with a dash still sends" 0 $?
 err=$(AGENT_MAIL_SCANNER="$TMP/none.py" bash "$SEND" --to-repo "$R6" --from A --to B --subject x --body-file "$S1" 2>&1 >/dev/null); rc=$?

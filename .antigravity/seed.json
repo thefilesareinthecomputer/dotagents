@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "harness": "antigravity",
+  "rows": [
+    {
+      "element": "Skills",
+      "shape": "POINTER",
+      "path": "~/.gemini/config/skills.json",
+      "format": "json-entries",
+      "target": "skills",
+      "note": "writes resolved absolute path of skills/ when absent"
+    },
+    {
+      "element": "Rules",
+      "shape": "POINTER",
+      "path": "~/.gemini/config/AGENTS.md",
+      "source": ".antigravity/sources/AGENTS.md",
+      "note": "explicit shared-guidance pointer; an existing global file is never overwritten"
+    },
+    {
+      "element": "Status line",
+      "shape": "COPY",
+      "path": "~/.gemini/antigravity-cli/statusline.sh",
+      "source": ".antigravity/sources/statusline.sh",
+      "mode": "0755",
+      "note": "Antigravity's own status line script; reads .model.effort"
+    },
+    {
+      "element": "Settings",
+      "shape": "FRAGMENT",
+      "path": "~/.gemini/antigravity-cli/settings.json",
+      "format": "json",
+      "source": ".antigravity/sources/settings.json",
+      "keys": ["statusLine", "permissions"],
+      "note": "wires statusLine and doc-derived (unprobed) Deny>Ask>Allow permissions (deny/ask unioned, allow replaced) without touching other station-owned settings"
+    },
+    {
+      "element": "Subagents",
+      "shape": "N/A",
+      "note": "Antigravity frontmatter differs from Claude-format agents/*.md; compatibility unverified"
+    },
+    {
+      "element": "Commands",
+      "shape": "N/A",
+      "note": "a flat .md in a skills folder is a slash command; this repo uses the directory form only"
+    },
+    {
+      "element": "Hooks",
+      "shape": "N/A",
+      "note": "the repo's hooks are wired for Claude Code only (sync-hooks.sh); Antigravity hooks.json wiring waits on the cross-harness hook-layout decision"
+    },
+    {
+      "element": "MCP servers",
+      "shape": "N/A",
+      "note": "nothing is seeded; agy mcp list is the inventory"
+    }
+  ]
+}

@@ -31,7 +31,7 @@ sys.path.insert(0, str(REPO / "hooks"))
 import procguard  # noqa: E402
 
 # `evals` holds eval corpora and fixtures, whose `tests` folders are material, never a suite.
-PRUNE_NAMES = {".git", "skills-archive", "hooks-archive", "_archive", "__archive", "node_modules", ".venv",
+PRUNE_NAMES = {".git", "skills-archive", "hooks-archive", "agents-archive", "_archive", "__archive", "node_modules", ".venv",
                "__pycache__", "evals"}
 STATION_HOOKS = "tests/station-hooks"
 # Suites that are not unittest folders: name -> (argv relative to the suite folder, cwd).

@@ -3,8 +3,9 @@
 
   hook_replay.py HOOK CORPUS [--compare OLD_HOOK] [--jobs N] [--show changed|all|none]
 
-HOOK is the hook script to run (a .sh runs under bash, a .py under python3), as a station holds
-it: its helpers must sit beside it, so stage it first with
+HOOK is the hook script to run (a .sh runs under bash once per row; a .py runs in-process in
+--jobs worker processes, each loading the hook once and running it per row, so 14 days of commands
+take seconds), as a station holds it: its helpers must sit beside it, so stage it first with
 `python3 tests/hook_stage.py --into <empty dir> <hook name>`, which prints the staged path.
 CORPUS is JSONL, one row per command, as build_corpus.py writes it:
   {"cmd": "...", "cwd": "...", "then": "block"|"pass", "expect": "block"|"pass" (optional)}
@@ -34,20 +35,84 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
+def payload(row: dict) -> dict:
+    return {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "replay",
+            "tool_input": {"command": row["cmd"]}, "cwd": row.get("cwd") or str(Path.home())}
+
+
+def verdict(row: dict, code: int, stdout: str, stderr: str) -> dict:
+    out = stdout.replace(" ", "")
+    denied = code == 2 or '"permissionDecision":"deny"' in out or '"permissionDecision":"ask"' in out
+    said = (stderr.strip() or stdout.strip()).splitlines()
+    # An exit other than 0 or 2 is a crash, which a harness reads as a pass: never count it as one.
+    now = "block" if denied else "pass" if code == 0 else f"crash (exit {code})"
+    return {**row, "now": now, "said": said[0][:300] if said else ""}
+
+
 def run_one(hook: Path, row: dict, timeout: float, env: dict) -> dict:
-    payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "replay",
-               "tool_input": {"command": row["cmd"]}, "cwd": row.get("cwd") or str(Path.home())}
-    argv = ["bash", str(hook)] if hook.suffix == ".sh" else [sys.executable, str(hook)]
+    """A shell hook, one process per row."""
     try:
-        p = subprocess.run(argv, input=json.dumps(payload), capture_output=True, text=True, timeout=timeout, env=env)
+        p = subprocess.run(["bash", str(hook)], input=json.dumps(payload(row)), capture_output=True, text=True,
+                           timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return {**row, "now": "timeout", "said": f"no answer in {timeout} s"}
-    out = p.stdout.replace(" ", "")
-    denied = p.returncode == 2 or '"permissionDecision":"deny"' in out or '"permissionDecision":"ask"' in out
-    said = (p.stderr.strip() or p.stdout.strip()).splitlines()
-    # An exit other than 0 or 2 is a crash, which a harness reads as a pass: never count it as one.
-    now = "block" if denied else "pass" if p.returncode == 0 else f"crash (exit {p.returncode})"
-    return {**row, "now": now, "said": said[0][:300] if said else ""}
+    return verdict(row, p.returncode, p.stdout, p.stderr)
+
+
+def run_batch(hook: Path, rows: list[dict], timeout: float, env: dict) -> list[dict]:
+    """A Python hook: one worker process runs it in-process for every row of the batch. The batch
+    gets the per-row timeout plus 0.2 s a row; a worker that fails or answers short raises."""
+    limit = timeout + 0.2 * len(rows)
+    try:
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--worker", str(hook)],
+                           input="".join(json.dumps(payload(r)) + "\n" for r in rows),
+                           capture_output=True, text=True, timeout=limit, env=env)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"a worker for {hook.name} gave no answer in {limit:.0f} s")
+    answers = p.stdout.splitlines()
+    if p.returncode != 0 or len(answers) != len(rows):
+        raise RuntimeError(f"a worker for {hook.name} failed (exit {p.returncode}, {len(answers)} of {len(rows)} "
+                           f"answers): {p.stderr.strip()[-300:]}")
+    try:
+        return [verdict(r, a["code"], a["stdout"], a["stderr"]) for r, a in zip(rows, map(json.loads, answers))]
+    except (ValueError, KeyError, TypeError) as exc:     # a hook that wrote to the worker's own stdout
+        raise RuntimeError(f"a worker for {hook.name} answered with something that is not a verdict ({exc})")
+
+
+def worker(hook: Path) -> int:
+    """Run the hook once per payload line on stdin, in this process, as the harness would run it:
+    the payload on stdin, its exit code and output captured. sys.path is restored after each run, so
+    a hook that puts its folder first does not grow it."""
+    import io
+    import runpy
+    lines = sys.stdin.read().splitlines()
+    real_out, base_path = sys.stdout, list(sys.path)
+    for line in lines:
+        out, err = io.StringIO(), io.StringIO()
+        sys.stdin, sys.stdout, sys.stderr = io.StringIO(line), out, err
+        code = 0
+        try:
+            runpy.run_path(str(hook), run_name="__main__")
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else 0 if e.code is None else 1
+            if isinstance(e.code, str):
+                err.write(e.code)
+        except BaseException as e:    # an uncaught error ends a real run with exit 1
+            code = 1
+            err.write(f"{type(e).__name__}: {e}")
+        finally:
+            sys.stdin, sys.stdout, sys.stderr = sys.__stdin__, real_out, sys.__stderr__
+            sys.path[:] = base_path
+        real_out.write(json.dumps({"code": code, "stdout": out.getvalue(), "stderr": err.getvalue()}) + "\n")
+    return 0
+
+
+def run_all(hook: Path, rows: list[dict], args, env: dict, pool) -> list[dict]:
+    if hook.suffix == ".sh":
+        return list(pool.map(lambda r: run_one(hook, r, args.timeout, env), rows))
+    size = -(-len(rows) // args.jobs)
+    batches = [rows[i:i + size] for i in range(0, len(rows), size)]
+    return [r for batch in pool.map(lambda b: run_batch(hook, b, args.timeout, env), batches) for r in batch]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -62,10 +127,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--compare", type=Path, metavar="OLD_HOOK",
                     help="also run each row through this staged earlier version and list every row whose "
                          "verdict changed")
-    ap.add_argument("--jobs", type=int, default=8, help="parallel hook runs (default 8)")
+    ap.add_argument("--jobs", type=int, default=8, help="parallel hook runs or workers (default 8)")
     ap.add_argument("--timeout", type=float, default=15.0, help="seconds per hook run (default 15)")
     ap.add_argument("--show", choices=("changed", "all", "none"), default="changed",
                     help="which mismatched rows to print (default: rows whose expect differs from now)")
+    if argv is None and sys.argv[1:2] == ["--worker"] and len(sys.argv) == 3:
+        return worker(Path(sys.argv[2]))
     args = ap.parse_args(argv)
     for hook in (args.hook, args.compare):
         if hook is not None and not hook.is_file():
@@ -90,10 +157,13 @@ def main(argv: list[str] | None = None) -> int:
     # The hook's decision logs and failure log go to a throwaway state folder, never the real one.
     with tempfile.TemporaryDirectory(prefix="hook-replay-state-") as state:
         env = dict(os.environ, XDG_STATE_HOME=state, CLAUDE_HOOKS_PROBE="1")   # the same mode check_hooks.py uses
-        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-            results = list(pool.map(lambda r: run_one(args.hook, r, args.timeout, env), rows))
-            before = list(pool.map(lambda r: run_one(args.compare, r, args.timeout, env), rows)) \
-                if args.compare else []
+        try:
+            with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+                results = run_all(args.hook, rows, args, env, pool)
+                before = run_all(args.compare, rows, args, env, pool) if args.compare else []
+        except RuntimeError as exc:
+            print(f"hook_replay: {exc}. Next step: run the hook by hand on one row to see its error.", file=sys.stderr)
+            return 2
     if before:
         changed = [(b["now"], r) for b, r in zip(before, results) if b["now"] != r["now"]]
         print(f"compare: {len(changed)} of {len(rows)} rows changed verdict from {args.compare.name} to {args.hook.name}")

@@ -182,6 +182,13 @@ class Replay(unittest.TestCase):
                 self.assertEqual(hr.main([str(hook), str(corpus), "--compare", str(old)]), 0)
             self.assertIn("compare: 2 of 2 rows changed verdict from old.py to guard.py", out.getvalue())
             self.assertIn("[block -> pass] 'echo ok'", out.getvalue())
+            crashing = Path(tmp) / "crash.py"
+            crashing.write_text("import sys, json\nif 'boom' in json.load(sys.stdin)['tool_input']['command']:\n"
+                                "    raise ValueError('x')\n")
+            corpus.write_text(json.dumps({"cmd": "boom", "expect": "pass"}) + "\n" + json.dumps({"cmd": "ok"}) + "\n")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(hr.main([str(crashing), str(corpus), "--jobs", "2"]), 1)
+            self.assertIn("[pass got crash (exit 1)] 'boom'", out.getvalue())
             corpus.write_text("not json\n")
             self.assertEqual(hr.main([str(hook), str(corpus)]), 2)
             self.assertEqual(hr.main([str(Path(tmp) / "missing.py"), str(corpus)]), 2)

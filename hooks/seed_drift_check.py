@@ -62,7 +62,7 @@ DEADLINE_S = 7.0        # with GRACE_S, under the binding's 10 s hook timeout
 GRACE_S = 1.0
 REPORT_DEADLINE_S = 120.0
 MAX_LINES = 10
-SEED = Path("skills") / "claude-code-configs-sync" / "scripts" / "seed.py"
+SEED = Path("skills") / "agent-harness-configs-sync" / "scripts" / "seed.py"
 NEEDS_ACTION = "check: needs action: "
 
 # Lines that name work, each anchored to the exact shape seed.py, sync-hooks.sh and
@@ -72,7 +72,8 @@ EVENT = r"(PreToolUse|PostToolUse|PostToolUseFailure|SessionStart|SessionEnd|Use
 ACTION = re.compile(
     r"^(copy|update|retired)\s+[\w.-]+( \((differs from the station copy|installed by an earlier run[^()]*)\))?$"
     r"|^sync-hooks: [\w.-]+: (~/\.claude/hooks copy is missing or differs|retired, still installed)$"
-    r"|^sync-hooks: settings\.json (lacks|still has) " + EVENT + r" \S+ -> (bash|python3) ~/\.claude/hooks/[\w.-]+$"
+    r"|^sync-hooks: settings\.json (lacks|still has) " + EVENT + r" \S+ -> (bash|python3) ~/\.claude/hooks/[\w.-]+"
+    r"( \((onFailure: [a-z]+|a second time)\))?$"
     r"|^missing\s+[a-z][^:]*:"                                   # a prerequisite line
     r"|^error\s+[A-Za-z][\w ()-]*: "                             # a row error
     r"|^([a-z/]+\s+[A-Za-z][\w ()-]*: )?~/[\w./-]+: (set |absent|present and differs|present without"
@@ -129,7 +130,7 @@ def check(repo: Path, deadline: float) -> tuple[str, list[str]]:
 
 def message(repo: Path, status: str, detail: list[str]) -> str:
     if status == "drift":
-        scripts = shlex.quote(str(repo / "skills" / "claude-code-configs-sync" / "scripts"))
+        scripts = shlex.quote(str(repo / "skills" / "agent-harness-configs-sync" / "scripts"))
         sync = shlex.quote(str(repo / "sync-hooks.sh"))
         work = [d for d in detail if not d.startswith(NEEDS_ACTION)]
         by_hand = [d for d in work if "by hand" in d]

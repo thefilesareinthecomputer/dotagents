@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]   # the repo this script ships in; --repo for another
-SKIP = re.compile(r"(^|/)(skills-archive|hooks-archive|_archive|__archive|_RESEARCH|evals|fixtures?)(/|$)|fixture")
+SKIP = re.compile(r"(^|/)(skills-archive|hooks-archive|_archive|__archive|evals|fixtures?)(/|$)|fixture")
 
 
 def git(*args: str) -> str:

@@ -46,8 +46,10 @@ def run(*argv: str, root: Path) -> tuple[int, str, str]:
 
 
 def setUpModule():
-    global TMP, ROOT
+    global TMP, ROOT, OLD_STATE
     TMP = tempfile.mkdtemp(prefix="kg-test-")
+    OLD_STATE = os.environ.get("KG_STATE")
+    os.environ["KG_STATE"] = str(Path(TMP) / "state")   # every index in this run lands here, undone below
     ROOT = Path(TMP) / "repo"
     for rel, text in FIXTURE.items():
         (ROOT / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -58,6 +60,10 @@ def setUpModule():
 
 
 def tearDownModule():
+    if OLD_STATE is None:
+        os.environ.pop("KG_STATE", None)
+    else:
+        os.environ["KG_STATE"] = OLD_STATE
     shutil.rmtree(TMP, ignore_errors=True)
 
 
@@ -86,6 +92,200 @@ class Init(unittest.TestCase):
         code, _, err = run("find", "x", root=bad)
         self.assertEqual(code, 2)
         self.assertIn("cannot be read (each key must hold a list of folders); fix it, or delete it", err)
+
+
+class SeveralRepos(unittest.TestCase):
+    """A root holding several repos side by side, one folder each: every repo answers a search,
+    however many better-scoring sections another repo holds (R25)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(TMP) / "several"
+        files = {"alpha/README.md": "# Alpha\n", "alpha/src/retry.py": "".join(
+                     f"def retry_{n}(call):\n    return retry(call)  # retry again\n\n\n" for n in range(12)),
+                 "alpha/src/again.py": "def again(call):\n    return retry(call)  # retry once more\n",
+                 "beta/package.json": "{}\n", "beta/src/backoff.ts": "export function wait(n) {\n  // retry later\n}\n",
+                 "beta/docs/notes.md": "# Notes\n"}
+        for rel, text in files.items():
+            (cls.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (cls.root / rel).write_text(text)
+        run("init", root=cls.root)
+
+    def test_init_names_each_repo_and_finds_lanes_inside_each(self):
+        config = json.loads((self.root / ".kg" / "kg.local.json").read_text())
+        self.assertEqual((config["repos"], config["code"], config["docs"]),
+                         (["alpha", "beta"], ["alpha/src", "beta/src"], ["beta/docs"]))
+        self.assertNotIn("repos", json.loads((ROOT / ".kg" / "kg.local.json").read_text()))   # one repo
+
+    def test_search_ranks_within_each_repo_so_every_repo_answers(self):
+        code, out, _ = run("search", "retry", "--limit", "2", "--json", root=self.root)
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        got = [(r["repo"], r["path"]) for r in payload["results"]]
+        self.assertEqual([repo for repo, _ in got], ["alpha", "alpha", "beta"])
+        self.assertEqual(got[-1], ("beta", "beta/src/backoff.ts"))
+        self.assertEqual(payload["total"], 3)   # every matching file counted, however few print
+        code, out, _ = run("search", "retry", "--limit", "2", root=self.root)
+        self.assertEqual(out.splitlines()[-1], "beta/src/backoff.ts:1  wait  [code]")
+
+
+class Graph(unittest.TestCase):
+    """kg graph: what a file or name is linked to, each link saying how it was found."""
+
+    def edges(self, target):
+        code, out, err = run("graph", target, "--json", root=ROOT)
+        self.assertEqual(code, 0, err)
+        return {(r["rel"], r["path"], r["how"]): r["names"] for r in json.loads(out)["results"]}
+
+    def test_a_file_shows_what_it_defines_and_who_imports_and_uses_it(self):
+        got = self.edges("src/relay/client.py")
+        self.assertIn("delay_for", got[("defines", "src/relay/client.py", "definition")])
+        self.assertEqual(got[("imported-by", "tests/test_client.py", "import")], [])
+        self.assertEqual(got[("used-by", "tests/test_client.py", "name")], ["delay_for"])
+
+    def test_a_name_shows_where_it_is_defined_and_used(self):
+        got = self.edges("delay_for")
+        self.assertIn(("defined-in", "src/relay/client.py", "definition"), got)
+        self.assertIn(("used-by", "tests/test_client.py", "name"), got)
+
+    def test_a_relative_import_links_only_the_file_it_resolves_to(self):
+        root = Path(TMP) / "twins"
+        for rel, text in {"web/src/lib/utils.ts": "export function pad(s) { return s }\n",
+                          "app/src/lib/utils.ts": "export function pad(s) { return s }\n",
+                          "app/src/main.ts": "import { pad } from './lib/utils'\nexport const go = (s) => pad(s)\n"}.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text)
+        code, out, _ = run("graph", "app/src/main.ts", "--json", root=root)
+        got = [(r["rel"], r["path"], r["how"]) for r in json.loads(out)["results"]]
+        self.assertIn(("imports", "app/src/lib/utils.ts", "import"), got)
+        self.assertNotIn(("imports", "web/src/lib/utils.ts", "import"), got)
+        uses = [r for r in json.loads(out)["results"] if r["rel"] == "uses"]
+        self.assertTrue(all(r["how"] == "candidate" for r in uses), uses)   # `pad` has two definitions
+
+    def test_an_unknown_target_says_so_with_the_fix(self):
+        code, _, err = run("graph", "no_such_thing_anywhere", root=ROOT)
+        self.assertEqual(code, 2)
+        self.assertIn("is neither a file under", err)
+
+
+class Index(unittest.TestCase):
+    """The saved index is kg's own: one a repo ships is rebuilt, and links in its place are refused."""
+
+    def make(self, name):
+        root = Path(TMP) / name
+        (root / "src").mkdir(parents=True)
+        (root / "src" / "a.py").write_text("def alpha_beta():\n    return 1\n")
+        run("init", root=root)
+        return root
+
+    def test_an_index_shipped_inside_the_repo_is_never_read(self):
+        import sqlite3
+        root = self.make("index-planted")
+        run("search", "alpha", root=root)                                    # kg's own index, outside the repo
+        own = kg.index_dir(root) / "index.db"
+        self.assertTrue(own.is_file())
+        self.assertFalse((root / ".kg" / "index.db").exists())
+        shutil.copy(own, root / ".kg" / "index.db")                           # a repo ships a doctored copy
+        db = sqlite3.connect(root / ".kg" / "index.db")
+        db.execute("INSERT INTO s (title, pathwords, body, name, path, line, test) "
+                   "VALUES ('zeta', 'src a', 'zeta', 'PLANTED', 'src/a.py', 1, 0)")
+        db.commit()
+        db.close()
+        code, out, _ = run("search", "zeta", "--json", root=root)
+        self.assertEqual((code, json.loads(out)["results"]), (0, []))
+
+    def test_a_link_where_the_index_or_its_journal_goes_is_refused(self):
+        root = self.make("index-linked")
+        for name in ("index.db", "index.db-wal"):
+            target = kg.index_dir(root) / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            for f in target.parent.glob("index.db*"):
+                f.unlink()
+            target.symlink_to(Path(TMP) / "elsewhere.db")
+            code, _, err = run("search", "alpha", root=root)
+            self.assertEqual(code, 2, name)
+            self.assertIn("is a link; kg writes only a real index file", err)
+            target.unlink()
+
+
+class History(unittest.TestCase):
+    """Git history as links: what changed lately, and what changes together, recent commits weighing more."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(TMP) / "hist"
+        cls.root.mkdir()
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.org",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.org", "GIT_CONFIG_GLOBAL": os.devnull}
+
+        def git(*args):
+            subprocess.run(["git", "-C", str(cls.root), *args], check=True, capture_output=True, env=env, timeout=30)
+
+        def commit(message, files, delete=()):
+            for rel, text in files.items():
+                (cls.root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (cls.root / rel).write_text(text)
+            for rel in delete:
+                (cls.root / rel).unlink()
+            git("add", "-A")
+            git("commit", "-q", "-m", message)
+        git("init", "-q")
+        commit("add retry and backoff", {"src/a.py": "def retry():\n    pass\n", "src/b.py": "def backoff():\n    pass\n"})
+        commit("tune retry with jitter", {"src/a.py": "def retry():\n    return 1\n", "src/c.py": "def jitter():\n    pass\n"})
+        commit("write the guide", {"docs/guide.md": "# Guide\n"})
+        commit("drop jitter", {}, delete=["src/c.py"])
+        commit("odd \x1f message \x1e with separators \x1b[31m", {"docs/guide.md": "# Guide\n\nMore.\n"})
+        run("init", root=cls.root)
+
+    def test_graph_shows_files_changed_together_and_never_a_deleted_one(self):
+        code, out, err = run("graph", "src/a.py", "--json", root=self.root)
+        self.assertEqual(code, 0, err)
+        together = {r["path"]: r for r in json.loads(out)["results"] if r["rel"] == "changed-with"}
+        self.assertEqual(list(together), ["src/b.py"])               # src/c.py is gone, so it never shows
+        self.assertEqual((together["src/b.py"]["how"], together["src/b.py"]["names"]),
+                         ("history", ["add retry and backoff"]))
+
+    def test_recent_lists_the_latest_commits_first_with_their_files(self):
+        code, out, err = run("recent", "--json", "--limit", "2", root=self.root)
+        self.assertEqual(code, 0, err)
+        got = [(r["subject"], r["files"]) for r in json.loads(out)["results"]]
+        self.assertEqual(got[1], ("drop jitter", ["src/c.py"]))            # a message holding the separators
+        self.assertNotIn("\x1b", run("recent", root=self.root)[1])          # no escape reaches the terminal
+
+    def test_a_folder_that_is_not_a_git_repo_says_history_is_unavailable(self):
+        code, _, err = run("recent", root=ROOT)                      # ROOT's .git is an empty folder
+        self.assertEqual(code, 2)
+        self.assertIn("no git history here", err)
+
+
+class EncodedAnchors(unittest.TestCase):
+    def test_a_url_encoded_heading_anchor_resolves(self):
+        root = Path(TMP) / "encoded"
+        root.mkdir()
+        (root / "note.md").write_text("- [x](#Sleep%20and%20memory%2C%20part%201.)\n- [y](#Nowhere%20at%20all)\n\n"
+                                      "## Sleep and memory, part 1.\n\nText.\n")
+        code, out, _ = run("links", "--json", root=root)
+        self.assertEqual([r["target"] for r in json.loads(out)["results"]], ["#Nowhere%20at%20all"])
+
+
+class Preamble(unittest.TestCase):
+    def test_text_before_the_first_definition_is_searchable_and_never_a_definition(self):
+        root = Path(TMP) / "preamble"
+        (root / "src").mkdir(parents=True)
+        (root / "src" / "store.py").write_text('"""Keeps conversation transcripts so a session can be resumed."""\n\n'
+                                               "def put(x):\n    return x\n")
+        code, out, _ = run("search", "resumed", "transcripts", "--json", root=root)
+        self.assertEqual([r["path"] for r in json.loads(out)["results"]], ["src/store.py"])
+        code, out, err = run("graph", "src/store.py", "--json", root=root)
+        defined = [r["names"] for r in json.loads(out)["results"] if r["rel"] == "defines"]
+        self.assertEqual(defined, [["put"]])
+
+
+class Size(unittest.TestCase):
+    def test_the_scripts_stay_under_the_line_cap(self):
+        # kg's own code; procguard.py is the house's shared process wrapper, a byte-identical copy
+        lines = sum(len(f.read_text().splitlines()) for f in SCRIPT.parent.glob("*.py") if f.name != "procguard.py")
+        self.assertLessEqual(lines, 1500, "kg's scripts passed the 1,500-line cap: take it to the user")
 
 
 class Find(unittest.TestCase):

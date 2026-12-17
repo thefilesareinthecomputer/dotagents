@@ -1,0 +1,612 @@
+{
+ "name": "kg-template",
+ "corpus": "corpus",
+ "tool": {
+  "script": "../../scripts/kg.py",
+  "name": "kg",
+  "setup": [
+   [
+    "init"
+   ]
+  ]
+ },
+ "card": "../card.md",
+ "purposes": [
+  "lanes",
+  "concept",
+  "markdown",
+  "docs-code",
+  "research",
+  "terrain",
+  "sequencing",
+  "impact"
+ ],
+ "about": "An invented ferry-booking repo on the repo baseline layout (src, tests, docs, kb, tasks). Every key was found by a plain read of the files its evidence names, never by running kg.",
+ "tasks": [
+  {
+   "id": "fare-rises-when-full",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Which function makes a seat cost more when a sailing is nearly full?",
+   "purpose": "concept",
+   "key": {
+    "type": "one",
+    "match": "name",
+    "items": [
+     "surge_multiplier"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "surge_multiplier",
+     "file": "src/ferryline/pricing.py",
+     "line": 10,
+     "text": "if capacity and seats_sold / capacity >= LOAD_FACTOR_SURGE"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "seat",
+     "cost",
+     "sailing",
+     "full"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "booking-lock",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Which function decides when a passenger can no longer change a booking before departure?",
+   "purpose": "concept",
+   "key": {
+    "type": "one",
+    "match": "name",
+    "items": [
+     "amendment_cutoff"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "amendment_cutoff",
+     "file": "src/ferryline/booking.py",
+     "line": 19,
+     "text": "After this moment a booking is locked"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "change",
+     "booking",
+     "departure"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "night-texts-learned",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "On what date did the team learn that text alerts sent at night are held back by the carrier? Answer with the date.",
+   "purpose": "markdown",
+   "key": {
+    "type": "one",
+    "match": "name",
+    "items": [
+     "2026-02-17"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "2026-02-17",
+     "file": "kb/notes-learnings.md",
+     "line": 6,
+     "text": "## 2026-02-17"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "text",
+     "alerts",
+     "night",
+     "carrier"
+    ],
+    "grep": "held by the carrier"
+   }
+  },
+  {
+   "id": "alerts-decision-replaced",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Which decision record replaced the one that chose text messages over email for alerts?",
+   "purpose": "markdown",
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "docs/adr/0003-texts-and-push.md"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "docs/adr/0003-texts-and-push.md",
+     "file": "docs/adr/0002-texts-not-email.md",
+     "line": 3,
+     "text": "Status: Superseded by 0003"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "superseded"
+    ],
+    "grep": "Superseded by"
+   }
+  },
+  {
+   "id": "stale-guide",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Which guide is marked as stale in its front matter?",
+   "purpose": "markdown",
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "docs/guides/ops.md"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "docs/guides/ops.md",
+     "file": "docs/guides/ops.md",
+     "line": 4,
+     "text": "status: stale"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "find",
+     "status: stale"
+    ],
+    "grep": "status: stale"
+   }
+  },
+  {
+   "id": "refund-doc-drift",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "Which document states a refund rule that the code no longer follows?",
+   "purpose": "docs-code",
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "docs/guides/refunds.md"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "docs/guides/refunds.md",
+     "file": "docs/guides/refunds.md",
+     "line": 3,
+     "text": "up to 48 hours after booking"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "refund"
+    ],
+    "grep": "48 hours"
+   }
+  },
+  {
+   "id": "tests-for-adr-0001",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "Which test checks the rule decided in ADR 0001?",
+   "purpose": "docs-code",
+   "key": {
+    "type": "one",
+    "match": "name",
+    "items": [
+     "test_surge_starts_at_eighty_percent"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "test_surge_starts_at_eighty_percent",
+     "file": "tests/test_pricing.py",
+     "line": 4,
+     "text": "def test_surge_starts_at_eighty_percent"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "surge"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "push-api-bears-on",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "Which existing files does the research note tasks/research/harbor-push-api.md bear on? List the files.",
+   "purpose": "research",
+   "key": {
+    "type": "covers",
+    "match": "path",
+    "items": [
+     "src/ferryline/notify.py",
+     "kb/notes-learnings.md",
+     "kb/user-stories.md"
+    ],
+    "min": 2
+   },
+   "evidence": [
+    {
+     "item": "src/ferryline/notify.py",
+     "file": "src/ferryline/notify.py",
+     "line": 1,
+     "text": "Tells passengers when their sailing changes"
+    },
+    {
+     "item": "kb/notes-learnings.md",
+     "file": "kb/notes-learnings.md",
+     "line": 4,
+     "text": "sends times in local time, not UTC"
+    },
+    {
+     "item": "kb/user-stories.md",
+     "file": "kb/user-stories.md",
+     "line": 6,
+     "text": "## STORY-000102 Departure alerts by text"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "delay",
+     "departure",
+     "UTC"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "kayaks-bear-on-nothing",
+   "kind": "none",
+   "phrasing": "paraphrase",
+   "question": "Which existing code, story or decision does the research note tasks/research/kayak-rentals.md bear on? Answer none if it bears on nothing.",
+   "purpose": "research",
+   "key": {
+    "type": "none",
+    "match": "path",
+    "items": []
+   },
+   "evidence": [],
+   "oracle": {
+    "tool": [
+     "search",
+     "kayak"
+    ],
+    "grep": "kayak"
+   }
+  },
+  {
+   "id": "where-things-live",
+   "kind": "orientation",
+   "phrasing": "paraphrase",
+   "question": "Where does this repo keep its decision records, its user stories, its working notes and its tests? Name each folder or file.",
+   "purpose": "terrain",
+   "key": {
+    "type": "covers",
+    "match": "path",
+    "items": [
+     "docs/adr",
+     "kb/user-stories.md",
+     "tasks",
+     "tests"
+    ],
+    "min": 3
+   },
+   "evidence": [
+    {
+     "item": "docs/adr",
+     "file": "docs/adr/0001-fares-rise-on-busy-sailings.md",
+     "line": 1,
+     "text": "# 0001 - Fares rise on busy sailings"
+    },
+    {
+     "item": "kb/user-stories.md",
+     "file": "kb/user-stories.md",
+     "line": 1,
+     "text": "# User stories"
+    },
+    {
+     "item": "tasks",
+     "file": "tasks/plan.md",
+     "line": 1,
+     "text": "# Plan"
+    },
+    {
+     "item": "tests",
+     "file": "tests/test_pricing.py",
+     "line": 4,
+     "text": "def test_surge_starts_at_eighty_percent"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "outline",
+     "README.md"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "group-work-order",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "In what order can STORY-000103, STORY-000104 and STORY-000105 be done, given what each depends on?",
+   "purpose": "sequencing",
+   "key": {
+    "type": "ordered",
+    "match": "name",
+    "items": [
+     "STORY-000105",
+     "STORY-000103",
+     "STORY-000104"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "STORY-000105",
+     "file": "kb/user-stories.md",
+     "line": 18,
+     "text": "## STORY-000105 One price for a group"
+    },
+    {
+     "item": "STORY-000103",
+     "file": "kb/user-stories.md",
+     "line": 12,
+     "text": "Depends on: STORY-000105"
+    },
+    {
+     "item": "STORY-000104",
+     "file": "kb/user-stories.md",
+     "line": 16,
+     "text": "Depends on: STORY-000103"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "find",
+     "Depends on"
+    ],
+    "grep": "Depends on"
+   }
+  },
+  {
+   "id": "next-step-in-working-notes",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Which of the agent's working notes says what to do next about pricing for groups?",
+   "purpose": "lanes",
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "tasks/plan.md"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "tasks/plan.md",
+     "file": "tasks/plan.md",
+     "line": 7,
+     "text": "Price a group as one fare"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "--in",
+     "other",
+     "group",
+     "price"
+    ],
+    "grep": "group"
+   }
+  },
+  {
+   "id": "refund-window-everywhere",
+   "kind": "locate",
+   "phrasing": "paraphrase",
+   "question": "Across the code and the docs, which files state how long a cancelled booking stays refundable?",
+   "purpose": "lanes",
+   "key": {
+    "type": "set",
+    "match": "path",
+    "items": [
+     "src/ferryline/booking.py",
+     "docs/SPEC.md",
+     "docs/guides/refunds.md"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "src/ferryline/booking.py",
+     "file": "src/ferryline/booking.py",
+     "line": 7,
+     "text": "REFUND_WINDOW_HOURS = 24"
+    },
+    {
+     "item": "docs/SPEC.md",
+     "file": "docs/SPEC.md",
+     "line": 7,
+     "text": "refunded in full within a day of booking"
+    },
+    {
+     "item": "docs/guides/refunds.md",
+     "file": "docs/guides/refunds.md",
+     "line": 3,
+     "text": "up to 48 hours after booking"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "refund"
+    ],
+    "grep": "refund"
+   }
+  },
+  {
+   "id": "group-price-touches",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "The story to price a group as one fare is next. Which existing source files will it most likely change?",
+   "purpose": "impact",
+   "key": {
+    "type": "covers",
+    "match": "path",
+    "items": [
+     "src/ferryline/pricing.py",
+     "src/ferryline/booking.py",
+     "web/booking-form.ts"
+    ],
+    "min": 2
+   },
+   "evidence": [
+    {
+     "item": "src/ferryline/pricing.py",
+     "file": "src/ferryline/pricing.py",
+     "line": 15,
+     "text": "def fare_for(seats_sold: int, capacity: int, child: bool = False) -> float:"
+    },
+    {
+     "item": "src/ferryline/booking.py",
+     "file": "src/ferryline/booking.py",
+     "line": 29,
+     "text": "booking = Booking(sailing.id, passenger, fare_for(sailing.sold, sailing.capacity))"
+    },
+    {
+     "item": "web/booking-form.ts",
+     "file": "web/booking-form.ts",
+     "line": 9,
+     "text": "return (await res.json()).fare;"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "fare",
+     "group"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "fare-callers",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "If the function that computes one seat's fare changed its signature, which functions calling it would break?",
+   "purpose": "impact",
+   "key": {
+    "type": "set",
+    "match": "name",
+    "items": [
+     "book",
+     "test_child_fare_is_half"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "book",
+     "file": "src/ferryline/booking.py",
+     "line": 29,
+     "text": "booking = Booking(sailing.id, passenger, fare_for(sailing.sold, sailing.capacity))"
+    },
+    {
+     "item": "test_child_fare_is_half",
+     "file": "tests/test_pricing.py",
+     "line": 9,
+     "text": "assert fare_for(0, 100, child=True) == 6.25"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "find",
+     "fare_for("
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "story-behind-notify",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "Which story is the module that tells passengers about changed sailings being built for?",
+   "purpose": "impact",
+   "key": {
+    "type": "one",
+    "match": "name",
+    "items": [
+     "STORY-000102"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "STORY-000102",
+     "file": "kb/user-stories.md",
+     "line": 6,
+     "text": "## STORY-000102 Departure alerts by text"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "search",
+     "alerts"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "booking-store-file",
+   "kind": "locate",
+   "phrasing": "exact",
+   "question": "Which file defines the class BookingStore?",
+   "control": true,
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "src/ferryline/storage.py"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "src/ferryline/storage.py",
+     "file": "src/ferryline/storage.py",
+     "line": 4,
+     "text": "class BookingStore"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "find",
+     "class BookingStore"
+    ],
+    "grep": "class BookingStore"
+   }
+  }
+ ]
+}

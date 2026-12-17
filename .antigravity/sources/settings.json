@@ -1,0 +1,71 @@
+{
+  "statusLine": {
+    "type": "command",
+    "command": "~/.gemini/antigravity-cli/statusline.sh",
+    "enabled": true
+  },
+  "permissions": {
+    "allow": [
+      "command(ls)",
+      "command(tree)",
+      "command(grep)",
+      "command(rg)",
+      "command(wc)",
+      "command(diff)",
+      "command(git status)",
+      "command(git diff)",
+      "command(git log)",
+      "command(git show)",
+      "command(git ls-files)",
+      "command(git rev-parse)",
+      "command(git check-ignore)",
+      "command(gh pr view)",
+      "command(gh pr list)",
+      "command(gh issue view)",
+      "command(gh issue list)"
+    ],
+    "ask": [
+      "command(git push)",
+      "command(regex:^git(\\s+-[A-Za-z-]+\\s+\\S+|\\s+--\\S+)*\\s+push(\\s|$))",
+      "command(regex:.*(agent_review|codex_task|cursor_task|antigravity_task|harness_bench)\\.py.*)"
+    ],
+    "deny": [
+      "read_file(.env)",
+      "read_file(.env.local)",
+      "read_file(.env.production)",
+      "read_file(.env.development)",
+      "read_file(.env.staging)",
+      "read_file(.env.test)",
+      "read_file(.env.keys)",
+      "read_file(.env.vault)",
+      "write_file(.env)",
+      "write_file(.env.local)",
+      "write_file(.env.production)",
+      "write_file(.env.development)",
+      "write_file(.env.staging)",
+      "write_file(.env.test)",
+      "write_file(.env.keys)",
+      "write_file(.env.vault)",
+      "edit_file(.env)",
+      "edit_file(.env.local)",
+      "edit_file(.env.production)",
+      "edit_file(.env.development)",
+      "edit_file(.env.staging)",
+      "edit_file(.env.test)",
+      "edit_file(.env.keys)",
+      "edit_file(.env.vault)",
+      "read_file(~/.claude/private)",
+      "write_file(~/.claude/private)",
+      "edit_file(~/.claude/private)",
+      "write_file(~/.claude/state)",
+      "edit_file(~/.claude/state)",
+      "write_file(~/.claude-mem/bin)",
+      "edit_file(~/.claude-mem/bin)",
+      "read_file(~/.ssh)",
+      "write_file(~/.ssh)",
+      "edit_file(~/.ssh)",
+      "command(rm -rf)",
+      "command(sudo)"
+    ]
+  }
+}

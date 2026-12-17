@@ -1,6 +1,6 @@
 # Making a slow suite fast
 
-A suite runs in seconds, a large one in under a minute (`specs/claude-code/rules/tests.md`).
+A suite runs in seconds, a large one in under a minute (`.claude/sources/rules/tests.md`).
 Find the cause, fix it at the source, and measure before and after.
 Each cause below was found in this repo, with the fix that removed it.
 

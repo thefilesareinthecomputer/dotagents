@@ -30,7 +30,7 @@ No suite here needs an environment of its own: every suite runs on the standard 
 
 Current contents:
 - `station-hooks/` - tests for the PreToolUse/SessionStart hooks seeded onto
-  each machine per [`SPEC-CLAUDE-CODE.md`](../specs/claude-code/SPEC-CLAUDE-CODE.md) (e.g. `guard-rm.sh`,
+  each machine per [`SPEC-CLAUDE-CODE.md`](../docs/harnesses/SPEC-CLAUDE-CODE.md) (e.g. `guard-rm.sh`,
   `shell_write_guard.py`), not owned by any one skill. The hooks live in the
   repository's `hooks/`; `test_hook_input.py` here covers the shared input reader
   against captured hook events (`fixtures/hooks/`).

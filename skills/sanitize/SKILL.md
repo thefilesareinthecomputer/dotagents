@@ -134,16 +134,25 @@ added line. A range (and a pre-push ref list) is scanned commit by commit, readi
 commit's diff and message, so a secret added and then removed still counts.
 The gate blocks with exit `3` on secrets, hidden-character attacks (tag, bidi, zero-width),
 a home path with a real login (a placeholder owner, such as a one-letter name, passes), a
-station term or a network shape (below) anywhere outside the repo-root `tasks/` and
-`_RESEARCH/`. Inside those two it prints a loud warning, with the date from which it blocks
+station term or a network shape (below) anywhere outside the repo-root `tasks/`.
+Inside it the gate prints a loud warning, with the date from which it blocks
 there too (`PRIVATE_ROOT_BLOCK_FROM` in `detect.py`), and the `copy` command that swaps each
 value for a placeholder without anyone typing it. It also blocks a commit message that
 describes sensitivity or holds a
-term or a network shape. The other identifier shapes (emails, work items, GUIDs, private
+term or a network shape. Board IDs (`STORY-`, `FEATURE-`, `WI-` and the like) are not sensitive: the gate, the
+write and message checks and agent-mail never report them, so PR bodies and commit messages
+can carry them (a web search or fetch still asks, since that text leaves the machine). The other identifier shapes (emails, GUIDs, private
 addresses) warn and exit `0`. `--files` reads whole files at the review severity the
 wrap-up lint uses; `--tier publish --files` is the check a public copy must pass (terms,
 home and temp paths, network shapes, hidden-character attacks; a missing term list
-blocks). Output is `path:line  class  tier` and never includes the value.
+blocks). Output is `path:line  class  tier`, blocks first, at most 20 warnings and then a
+count, and for a range or push a block and warn count per commit; it never includes the value.
+A push is checked only for commits its destination does not already hold, asked of every push
+URL itself (`git ls-remote`, with git's own credential prompt off and a 60 s bound; a URL's
+user and password are never printed) rather than read from local tracking refs,
+so a branch that took `main` by merge or rebase answers only for its own commits. When the
+destination cannot be asked the gate says so: an existing branch is then scanned wider, and a new
+branch is checked against the local tracking refs, with a warning to fetch with `--prune`.
 
 The network shapes, which say where a machine is or what it is called:
 - `ip_address`: a public address, a Tailscale address (IPv4 or IPv6), or a full

@@ -23,6 +23,7 @@ This vault sits in a code repo, and the repo's own files hold these roles. The v
 - [notes-meeting-notes](notes-meeting-notes.md) - Standups, working sessions, refinements and planning, one dated section per meeting.
 - [notes-pr-reviews](notes-pr-reviews.md) - Story and pull-request reviews, each section carrying the item under review and its comment thread.
 - [notes-questions](notes-questions.md) - Open questions with no answer yet.
+- [notes-release-notes](notes-release-notes.md) - Release notes, one dated section per release, saying what changed and what each reader must do.
 - [notes-updates](notes-updates.md) - Status updates and per-topic write-ups, one dated section per update.
 
 ## Work

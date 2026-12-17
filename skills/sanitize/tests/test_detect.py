@@ -318,7 +318,7 @@ class TestMessages(unittest.TestCase):
     def test_identifiers_in_a_message(self):
         found = {h.cls for h in detect.find_message("touch Quorvex-OKF for STORY-" + "583920",
                                                     {"zorbulate"})}
-        self.assertEqual(found, {"project_folder", "work_item"})
+        self.assertEqual(found, {"project_folder"})   # a board ID is not sensitive (2026-12-14)
 
 
 def ip4(*octets):
@@ -367,6 +367,21 @@ class TestNetworkShapes(unittest.TestCase):
                      "readability-lxml " + ip4(0, 8, 4, 1), "oid " + ip4(1, 3, 6, 1) + ".4.1", "x" + ip4(52, 2, 3, 4),
                      "pkg_" + ip4(52, 2, 3, 4)):
             self.assertEqual(classes(text), [], text)
+
+    def test_a_document_section_or_figure_number_is_not_an_address(self):
+        """A model card cites sections four levels deep (2026-12-15: a research brief's citations)."""
+        for text in ("Figure " + ip4(6, 5, 4, 2) + ".A", "Fig. " + ip4(6, 5, 4, 3), "section " + ip4(6, 2, 3, 2),
+                     "(§" + ip4(6, 5, 4, 2) + ")", "Section " + ip4(6, 5, 4, 2)):
+            self.assertEqual(classes(text), [], text)
+        # the same number with no citation word before it is still an address
+        self.assertEqual(classes("host " + ip4(6, 5, 4, 2) + " here"), ["ip_address"])
+        # a citation word does not clear what no section number looks like (security review, 2026-12-15)
+        ula = ":".join(("fd12", "3456", "789a", "", "1"))
+        for text in ("[section " + ip4(192, 168, 1, 20) + "]", "§" + ip4(172, 16, 5, 9),
+                     "network section " + ip4(10, 20, 30, 40) + " is the gateway", "section " + ip4(10, 1, 2, 3) + ":22",
+                     "section " + ula,
+                     "Fig.\n" + ip4(10, 1, 2, 3), "Fig. " + ip4(34, 82, 11, 5) + " is the bastion", "section " + ip4(6, 5, 4, 2) + "/24"):
+            self.assertNotEqual(classes(text), [], text)
 
     def test_a_pinned_requirement_is_a_version_and_a_bare_dotted_quad_is_still_an_address(self):
         """uv export writes four-part pins into constraints.txt (2026-12-12: cuda and nvidia wheels)."""
@@ -513,7 +528,7 @@ class TestSeverity(unittest.TestCase):
         for cls in ("ip_address", "mac_address", "host"):
             self.assertEqual(detect.severity("gate", self.hit(cls)), "block", cls)
             self.assertEqual(detect.severity("gate", self.hit(cls), "skills/x/SKILL.md"), "block", cls)
-            for path in ("tasks/plan.md", "_RESEARCH/a.md"):
+            for path in ("tasks/plan.md",):
                 self.assertEqual(detect.severity("gate", self.hit(cls), path, today=self.before), "warn", cls)
                 self.assertEqual(detect.severity("gate", self.hit(cls), path, today=self.deadline), "block", cls)
             self.assertEqual(detect.severity("publish", self.hit(cls)), "block", cls)
@@ -526,9 +541,11 @@ class TestSeverity(unittest.TestCase):
         self.assertEqual(detect.severity("gate", self.hit("term")), "block")
         self.assertEqual(detect.severity("gate", self.hit("term"), "skills/x/SKILL.md"), "block")
         # working folders: a loud warning until the deadline, then a block like anywhere else
-        for path in ("tasks/plan.md", "_RESEARCH/a.md"):
+        for path in ("tasks/plan.md",):
             self.assertEqual(detect.severity("gate", self.hit("term"), path, today=self.before), "warn")
             self.assertEqual(detect.severity("gate", self.hit("term"), path, today=self.deadline), "block")
+        # the retired research folder is no working folder: a term there blocks on any date
+        self.assertEqual(detect.severity("gate", self.hit("term"), "_RESEARCH/a.md", today=self.before), "block")
         self.assertEqual(detect.severity("gate", self.hit("term"), "skills/x/SKILL.md", today=self.before), "block")
         self.assertEqual(detect.severity("gate", self.hit("email"), "tasks/plan.md", today=self.deadline), "warn")
         self.assertEqual(detect.severity("gate", self.hit("term"), "skills/tasks/a.md"), "block")
@@ -547,7 +564,8 @@ class TestSeverity(unittest.TestCase):
     def test_mail(self):
         self.assertIsNone(detect.severity("mail", self.hit("home_path")))
         self.assertIsNone(detect.severity("mail", self.hit("guid")))
-        self.assertEqual(detect.severity("mail", self.hit("work_item")), "block")
+        for consumer in ("gate", "review", "mail", "publish"):   # a board ID is not sensitive (2026-12-14)
+            self.assertIsNone(detect.severity(consumer, self.hit("work_item")), consumer)
         self.assertEqual(detect.severity("mail", self.hit("invisible", "tag-smuggling")), "block")
 
 

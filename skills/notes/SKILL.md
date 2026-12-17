@@ -1,6 +1,6 @@
 ---
 name: notes
-description: End-of-session documentation sweep. Use when the user types /notes, says "take notes", "update the docs", "write up the session", or at the end of ANY work session - including in a fresh repo with no docs yet - to capture everything completed, learned, decided, planned or discovered into the repo's living docs (SPEC.md, README.md, tasks/plan.md, tasks/handoff.md, created if missing), enforce the hot-file size budgets, roll finished work into tasks/completed/, and correct anything in the repo the session made false - a renamed path or flag still cited in a skill, comment or config. `/notes handoff` also writes a detailed next-session note and a starter message to paste. Repo text only - it never commits or pushes; a whole-session closeout that also commits belongs to wrap-up, and permanent memory belongs to reflect. A dictated one-line edit to a README is a plain edit, not a sweep.
+description: End-of-session documentation sweep. Use when the user types /notes, says "take notes", "update the docs", "write up the session", or at the end of ANY work session - including in a fresh repo with no docs yet - to capture everything completed, learned, decided, planned or discovered into the repo's living docs (SPEC.md, README.md, tasks/plan.md, tasks/handoff.md, created if missing), enforce the hot-file size budgets, roll finished work into tasks/completed/, and correct anything in the repo the session made false - a renamed path or flag still cited in a skill, comment or config. `/notes handoff` first closes the session's chores (mail, commit, push), then writes a next-session note and a starter message to paste. Otherwise repo text only, never a commit or push; a whole-session closeout that also commits belongs to wrap-up, and permanent memory belongs to reflect. A dictated one-line edit to a README is a plain edit, not a sweep.
 ---
 
 # Notes - session documentation sweep
@@ -18,7 +18,7 @@ and keep going. A late trim to a hot file is bounded and fine; reopening
 
 ## Handoff mode
 
-`/notes handoff` writes `tasks/handoff.md`, a detailed note for the next session to finish every loose end this one left, and ends the reply with a starter message for the user to paste into that session. Run the sweep first unless it already ran this session, then follow `references/handoff.md`. Every state line in the note comes from a command run now, never from memory.
+`/notes handoff` first closes every loop the session can close - agent mail, uncommitted and unpushed work, temp files, small fixes - then writes `tasks/handoff.md` for the next session and ends the reply with a starter message for the user to paste into that session. The note carries only decisions that need the user's word and planned work too large for this session; a chore in it is a defect, and `scripts/open_loops.py` exits 1 on any loop still open. Run the sweep first unless it already ran this session, then follow `references/handoff.md`. Every state line in the note comes from a command run now, never from memory.
 
 ## Step 1 - Reconstruct
 
@@ -196,4 +196,4 @@ decision it needs - the report is chat output and does not outlive the session.
 - **Don't name the user**, and **no secrets** - these files are tracked, so treat
   them as public. Record that a value exists and where it lives, never the value.
 - **Evidence over narrative.** Every claim traces to a real change.
-- Writes docs only. Does not commit or push unless asked.
+- Writes docs only. Does not commit or push unless asked; handoff mode is that ask.

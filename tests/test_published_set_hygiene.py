@@ -17,7 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCANNER = ROOT / "skills" / "my-security-review-checklist" / "scripts" / "unicode_smuggle_check.py"
-PUBLISHED = ["agents", "commands", "skills", "lib", "specs", "tests", "app", ".github", "sync-skills.sh"]
+PUBLISHED = ["agents", "commands", "skills", "lib", "docs", "tests", "app", ".github", "sync-skills.sh",
+             ".codex", ".copilot", ".antigravity", ".goose", ".pi", ".ollama"]
 
 
 class PublishedSetHygiene(unittest.TestCase):

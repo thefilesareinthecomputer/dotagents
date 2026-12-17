@@ -1,0 +1,122 @@
+{
+  "env": {
+    "DISABLE_AUTOUPDATER": "1",
+    "DISABLE_TELEMETRY": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_ERROR_REPORTING": "1",
+    "DISABLE_FEEDBACK_COMMAND": "1",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+    "CLAUDE_MEM_TELEMETRY": "false",
+    "DO_NOT_TRACK": "1"
+  },
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
+  "permissions": {
+    "allow": [
+      "Bash(ls:*)",
+      "Bash(tree:*)",
+      "Bash(find:*)",
+      "Bash(grep:*)",
+      "Bash(rg:*)",
+      "Bash(wc:*)",
+      "Bash(diff:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git ls-files:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git check-ignore:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr list:*)",
+      "Bash(gh issue view:*)",
+      "Bash(gh issue list:*)",
+      "WebSearch",
+      "Read(~/.claude/plugins/**)"
+    ],
+    "ask": [
+      "Bash(*codex_task.py*run*)",
+      "Bash(*task.py*codex*)",
+      "Bash(*cursor_task.py*run*)",
+      "Bash(*task.py*cursor*)",
+      "Bash(*antigravity_task.py*run*)",
+      "Bash(*task.py*antigravity*)",
+      "Bash(*task.py*tryout*run*)",
+      "Bash(*harness_bench.py*run*)",
+      "Bash(*task.py*apply*)",
+      "Bash(git push*)",
+      "Bash(git -C * push*)",
+      "Bash(git -c * push*)",
+      "Bash(git --* push*)",
+      "Bash(*slices.py*--no-subagent-hook*)"
+    ],
+    "deny": [
+      "Read(//**/.env)",
+      "Read(//**/.env.local)",
+      "Read(//**/.env.*.local)",
+      "Read(//**/.env.production)",
+      "Read(//**/.env.development)",
+      "Read(//**/.env.staging)",
+      "Read(//**/.env.test)",
+      "Read(//**/.env.keys)",
+      "Read(//**/.env.vault)",
+      "Edit(//**/.env)",
+      "Edit(//**/.env.local)",
+      "Edit(//**/.env.*.local)",
+      "Edit(//**/.env.production)",
+      "Edit(//**/.env.development)",
+      "Edit(//**/.env.staging)",
+      "Edit(//**/.env.test)",
+      "Edit(//**/.env.keys)",
+      "Edit(//**/.env.vault)",
+      "Read(~/.claude/private/**)",
+      "Edit(~/.claude/private/**)",
+      "Edit(~/.claude/state/**)",
+      "Edit(**/.claude-mem/bin/**)",
+      "mcp__playwright__browser_run_code_unsafe"
+    ]
+  },
+  "disableRemoteControl": true,
+  "enableArtifact": false,
+  "deniedMcpServers": [
+    {
+      "serverName": "claude.ai Gmail"
+    },
+    {
+      "serverName": "claude.ai Google Calendar"
+    },
+    {
+      "serverName": "claude.ai Google Drive"
+    },
+    {
+      "serverName": "claude.ai Claude Docs"
+    }
+  ],
+  "cleanupPeriodDays": 3650,
+  "crossSessionInbound": "accept",
+  "idleCompaction": false,
+  "statusLine": {
+    "type": "command",
+    "command": "bash ~/.claude/statusline.sh"
+  },
+  "subagentStatusLine": {
+    "type": "command",
+    "command": "bash ~/.claude/subagent-statusline.sh"
+  },
+  "enabledPlugins": {
+    "claude-mem@thedotmack": true,
+    "skill-creator@claude-plugins-official": false,
+    "mcp-server-dev@claude-plugins-official": false
+  },
+  "extraKnownMarketplaces": {
+    "thedotmack": {
+      "source": {
+        "source": "github",
+        "repo": "thedotmack/claude-mem"
+      }
+    }
+  },
+  "autoUpdatesChannel": "latest"
+}

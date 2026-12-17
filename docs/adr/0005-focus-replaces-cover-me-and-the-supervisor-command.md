@@ -1,6 +1,6 @@
 # ADR 0005: /focus is the one entry to the supervisor, in place of cover-me and a supervisor command
 
-Status: Accepted
+Status: Superseded on 2026-12-14: `focus` and the `supervisor` subagent are archived together in `skills-archive/focus/`; no skill replaces them. Was: Accepted
 
 Decision owner: user
 

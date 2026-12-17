@@ -4,12 +4,14 @@
 Each trial is `claude -p` on a pinned model in a fresh copy of the battery's corpus, answering
 one task's question; `answer_eval.grade` scores the final `ANSWER:` line against the key. Arms:
 
-  without  read-only file tools and shell reads; no tool on PATH
+  without  read-only file tools and shell reads, git history through repo-history; no tool on PATH
   with     the same, plus the battery's tool on PATH under its `name` (built in setup) and `card.md`
   skill    the same tool on PATH and the installed skills, with no card: tests the SKILL.md
 
 Skills and slash commands are off in `without` and `with`, so only the card differs. A
-`without` trial that touches the tool anyway is `contaminated` and left out of its score.
+`without` trial that touches the tool anyway is `contaminated` and left out of its score. A trial
+that hits the timeout or the turn cap is scored wrong, never dropped. The repo's own agent config
+(.claude/, CLAUDE.md, .mcp.json) is renamed or dropped in each copy, so no trial loads it.
 
     answer_run.py evals/battery/battery.json --dry-run          # the plan and call count
     answer_run.py evals/battery/battery.json --tasks retry-delay --trials 1
@@ -46,7 +48,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import procguard  # noqa: E402
-from answer_eval import SKIP_DIRS, TOOL_TIMEOUT, Usage, grade, load, state_vars  # noqa: E402
+from answer_eval import (TOOL_TIMEOUT, Usage, clean_git_env, clone_or_copy, copy_corpus,  # noqa: E402
+                         grade, load, quiet_agent_config, state_vars)
 from trigger_eval import (DEFAULT_MODEL, PROBE_ENV_DROPPED, PROBE_SETTINGS,  # noqa: E402
                           EvalError, check_fixture)
 
@@ -63,20 +66,39 @@ ARMS = {  # name: (tool on PATH, card in prompt, skills and user settings on)
 # No `rg`: its --pre option runs any program, and these arms load no user hooks to catch it.
 # No `cat`, `head` or `tail` either: with a redirect they write files (a trial wrote a script to /tmp
 # that way), and the Read tool covers reading.
-READ_TOOLS = ["Read", "Grep", "Glob"] + [f"Bash({c}:*)" for c in ("grep", "ls", "wc")]
-PATH_TOKEN = re.compile(r"(?:^|(?<=[\s:=\"'(]))(~?/[^\s'\"`;|&)<>]+)")
+# git's history is open to every arm, so a history task is fair to all of them, but only through
+# repo-history (repo_history.py, on PATH in every trial): git itself takes `--output=FILE`, which
+# writes anywhere, the trial repo's own git config included, and a prefix rule cannot see flags.
+READ_TOOLS = ["Read", "Grep", "Glob"] + [f"Bash({c}:*)" for c in ("grep", "ls", "wc", "repo-history")]
+HISTORY = Path(__file__).resolve().parent / "repo_history.py"
+PATH_TOKEN = re.compile(r"(?:^|(?<=[\s:=\"'(])|(?<=\s-[A-Za-z]))(~?/[^\s'\"`;|&)<>]+)")   # -S/etc/x too
+HOME_VAR = re.compile(r"\$HOME\b|\$\{HOME\}|(?:^|(?<=[\s=:'\"(]))~(?=$|[\s/'\"])")   # $HOME, ${HOME}, ~
+TOKEN_SPLIT = re.compile(r"[\s'\"`;|&()<>=:]+")
 ALLOWED_OUTSIDE = ("/dev/null",)
 
 
 def escaped(call: str, roots: tuple[str, ...]) -> bool:
     """Whether a recorded call names a path outside the trial's folder. The battery's keys and the
-    live repo sit outside it, so a trial that reads there is not a clean measurement."""
-    for p in PATH_TOKEN.findall(call):
+    live repo sit outside it, so a trial that reads there is not a clean measurement. An absolute
+    token counts when its top-level folder exists, so globs, quoting and braces still count, while a
+    quoted search pattern such as `grep -v '/tests/'` names no folder and reads nothing."""
+    tokens = PATH_TOKEN.findall(call)
+    kind, _, command = call.partition(": ")
+    if kind == "Bash":   # as the shell reads it: quotes and backslashes undone
+        try:
+            tokens += [w for w in shlex.split(command) if w.startswith("/")]
+        except ValueError:
+            return True   # unbalanced quoting: the words it runs cannot be known
+    for p in tokens:
         full = os.path.expanduser(p)
         if full in ALLOWED_OUTSIDE or any(full == r or full.startswith(r + "/") for r in roots):
             continue
-        return True
-    return False
+        # A real path, glob or brace list starts in a top-level folder that exists (/etc, /Users);
+        # a search pattern that only looks like a path (`/tests/`, `/node_modules/`) does not.
+        if os.path.lexists("/" + full.lstrip("/").split("/", 1)[0]):
+            return True
+    # A relative path that climbs (`../..`), or one under $HOME, leaves the trial's folder too.
+    return bool(HOME_VAR.search(call)) or any(".." in token.split("/") for token in TOKEN_SPLIT.split(call))
 TOOL_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}$")
 
 
@@ -132,7 +154,8 @@ def used_tool(call: str, tool: Tool) -> bool:
             return True
     return False
 PROMPT = ("Answer this question about the repository in the current folder, working only from "
-          "its files.\n\nQuestion: {question}\n\nEnd your reply with exactly one line "
+          "its files. Its git history, where it has one, is readable with `repo-history log [PATH]`, "
+          "`repo-history show REV[:PATH]` and `repo-history blame PATH [REV]`.\n\nQuestion: {question}\n\nEnd your reply with exactly one line "
           "`ANSWER: <items>`, comma-separated: repo-relative file paths, or, when the question "
           "asks for a function, method or class, its name (`path::name` is fine); or "
           "`ANSWER: none` when nothing in the repo matches.")
@@ -198,7 +221,8 @@ def read_stream(lines, model: str) -> dict:
 def build_base(battery: dict, corpus: Path, script: Path, tool: Tool, where: Path) -> Path:
     """The corpus with the tool's setup run once (its graphs built), copied into each tool trial."""
     base = where / "built"
-    shutil.copytree(corpus, base, symlinks=True, ignore=shutil.ignore_patterns(*SKIP_DIRS))
+    copy_corpus(corpus, base)
+    quiet_agent_config(base)   # before setup, so the tool indexes the copy a trial will see
     env = {**os.environ, **{v: str(where) for v in tool.state_env}}
     for step in (battery.get("tool") or {}).get("setup") or []:
         r = procguard.run([sys.executable, str(script), *step], cwd=base, env=env,
@@ -215,26 +239,28 @@ def trial(corpus: Path, base: Path | None, script: Path, tool: Tool, card: str, 
     try:
         root, state, bin_dir = tmp / "repo", tmp / "state", tmp / "bin"
         if on_path:   # the built copy, graphs included; copytree keeps mtimes, so they read as fresh
-            shutil.copytree(base, root, symlinks=True)
+            shutil.copytree(base, root, symlinks=True, copy_function=clone_or_copy)
         else:
-            shutil.copytree(corpus, root, symlinks=True, ignore=shutil.ignore_patterns(*SKIP_DIRS))
+            copy_corpus(corpus, root)
+            quiet_agent_config(root)
         check_fixture(root)
         state.mkdir()
-        gi = procguard.run(["git", "init", "-q"], cwd=root, timeout=30, capture_output=True, text=True)
+        env = {k: v for k, v in clean_git_env().items() if k not in PROBE_ENV_DROPPED}
+        gi = procguard.run(["git", "init", "-q"], cwd=root, env=env, timeout=30, capture_output=True, text=True)
         if gi.returncode != 0:
             raise RuntimeError(f"git init failed in the trial folder: {gi.stderr.strip()[-200:]}")
-        env = {k: v for k, v in os.environ.items() if k not in PROBE_ENV_DROPPED}
         # CLAUDE_CODE_TMPDIR keeps the harness's per-project folder and socket inside this
         # trial's folder, so both go when it is removed (without it, one is left per trial).
         env.update(XDG_STATE_HOME=str(state), CLAUDE_HOOKS_PROBE="1",
                    MEMGATE_WARN_FILE=str(state / "memory-gate-warned"),
                    CLAUDE_CODE_TMPDIR=str(state), **{v: str(state) for v in tool.state_env})
-        if on_path:
-            bin_dir.mkdir()
-            shim = bin_dir / tool.name
-            shim.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} "$@"\n')
+        bin_dir.mkdir()
+        # repo-history runs isolated (-I): no PYTHONPATH or user site a `VAR=... repo-history` could plant.
+        for name, target, flags in [("repo-history", HISTORY, " -I")] + ([(tool.name, script, "")] if on_path else []):
+            shim = bin_dir / name
+            shim.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)}{flags} {shlex.quote(str(target))} "$@"\n')
             shim.chmod(0o755)
-            env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+        env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
         prompt = PROMPT.format(question=task["question"])
         if with_card:
             prompt = card.strip() + "\n\n" + prompt
@@ -245,8 +271,17 @@ def trial(corpus: Path, base: Path | None, script: Path, tool: Tool, card: str, 
         if not skills:
             argv += ["--disable-slash-commands", "--setting-sources", "project,local"]
         start = time.monotonic()
-        r = procguard.run(argv, input=prompt, cwd=root, env=env, timeout=timeout,
-                          capture_output=True, text=True)
+        try:
+            r = procguard.run(argv, input=prompt, cwd=root, env=env, timeout=timeout,
+                              capture_output=True, text=True)
+        except subprocess.TimeoutExpired:
+            # Out of time is a wrong answer: dropping it would score a tool that stalls as never failing.
+            return {"task": task["id"], "arm": arm, "model": model, "control": bool(task.get("control")),
+                    "outcome": "wrong", "stopped": "timeout",
+                    "grade": {"task": task["id"], "outcome": "wrong", "answer": None},
+                    "outside_calls": [], "used_tool": False, "seconds": timeout, "tool_calls": 0,
+                    "tool_errors": 0, "read_bytes": 0, "calls": [], "usage": {}, "cost_usd": None,
+                    "turns": None, "error": "timeout", "answer_text": ""}
         seconds = round(time.monotonic() - start, 1)
         got = read_stream(r.stdout.splitlines(), model)
         if got["text"] is None:
@@ -259,10 +294,11 @@ def trial(corpus: Path, base: Path | None, script: Path, tool: Tool, card: str, 
         roots = tuple({str(tmp), str(tmp.resolve())})
         outside = [t for t in got["tools"] if escaped(t, roots)]
         # Reading outside the trial (the live repo, the battery's keys) voids a trial in any arm.
+        stopped = "max_turns" if got["error"] == "error_max_turns" else None
         outcome = ("contaminated" if outside or (arm == "without" and touched)
-                   else graded["outcome"])
-        return {"task": task["id"], "arm": arm, "control": bool(task.get("control")),
-                "outcome": outcome, "grade": graded, "outside_calls": outside,
+                   else "wrong" if stopped and graded["outcome"] != "correct" else graded["outcome"])
+        return {"task": task["id"], "arm": arm, "model": model, "control": bool(task.get("control")),
+                "outcome": outcome, "stopped": stopped, "grade": graded, "outside_calls": outside,
                 "used_tool": touched, "seconds": seconds, "tool_calls": len(got["tools"]),
                 "tool_errors": sum(c["error"] for c in got["calls"]),
                 "read_bytes": sum(c.get("bytes", 0) for c in got["calls"]),
@@ -270,6 +306,16 @@ def trial(corpus: Path, base: Path | None, script: Path, tool: Tool, card: str, 
                 "turns": got["turns"], "error": got["error"], "answer_text": got["text"] if task.get("report") else got["text"][-2000:]}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def label_rows(rows: list[dict], battery: dict, battery_path: Path) -> list[dict]:
+    """Each row with its task's `purpose` (None for a control) and its battery (the battery file's
+    folder name), so a verdict reads it per purpose and pairs a task only within its battery."""
+    purposes = {t.get("id"): t.get("purpose") for t in battery["tasks"] if isinstance(t, dict)}
+    for r in rows:
+        r["purpose"] = purposes.get(r["task"])
+        r["battery"] = battery_path.resolve().parent.name
+    return rows
 
 
 LETTER = {"correct": "c", "wrong": "w", "no-answer-line": "n", "contaminated": "x"}
@@ -432,7 +478,7 @@ def main(argv: list[str] | None = None) -> int:
                     failures.append(f"answer_run: {futures[fut][0]} ({futures[fut][1]}) did not run: {exc}")
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)
-    rows.sort(key=lambda r: (r["task"], r["arm"]))
+    rows = label_rows(sorted(rows, key=lambda r: (r["task"], r["arm"])), battery, a.battery)
     record = {"battery": str(a.battery), "model": a.model, "arms": a.arms, "trials": a.trials,
               "rows": rows, "failed": failures}
     if a.out:
