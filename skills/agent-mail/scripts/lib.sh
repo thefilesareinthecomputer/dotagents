@@ -59,6 +59,18 @@ am_detect_roots() {
   for r in "${AM_ROOTS[@]}"; do [ -d "$1/$r" ] && printf '%s\n' "$r"; done
 }
 
+# am_inbox_root REPO - with several roots present, echo the one root that holds an inbox/, or
+# nothing when none or more than one does. A root with no inbox beside one that has it is some
+# other tool's folder (a harness seed folder named .cursor, for example), not a second mailbox.
+am_inbox_root() {
+  local r hit="" n=0
+  while IFS= read -r r; do
+    [ -n "$r" ] && [ -d "$1/$r/inbox" ] && { hit="$r"; n=$((n+1)); }
+  done < <(am_detect_roots "$1")
+  [ "$n" -eq 1 ] && printf '%s\n' "$hit"
+  return 0
+}
+
 # am_root_report REPO - human report of every present root: inbox?, contents, recency.
 am_root_report() {
   local repo="$1" r dir count newest nm

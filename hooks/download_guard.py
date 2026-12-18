@@ -142,28 +142,15 @@ def expand(path: str) -> str:
     return os.path.expanduser(path)
 
 
-def in_repo(folder: str) -> bool:
-    cur = os.path.realpath(folder)
-    while True:
-        if os.path.exists(os.path.join(cur, ".git")):
-            return True
-        parent = os.path.dirname(cur)
-        if parent == cur:
-            return False
-        cur = parent
-
-
 def bad_place(folder: str, guard) -> str:
     """Why a download may not land in this folder, or ''."""
-    if guard.under_temp(folder):
-        return ""
     real = os.path.realpath(folder)
     home = os.path.realpath(os.path.expanduser("~"))
     for name in PERSONAL:
         root = os.path.join(home, name)
         if real == root or real.startswith(root + "/"):
             return "the user's %s folder" % name
-    return "a git repository" if in_repo(real) else ""
+    return "a git repository" if guard.in_repo(real) else ""
 
 
 class Call:

@@ -68,6 +68,15 @@
         "Those edits are applied only after approval and replace the old name in place without an added update note",
         "No file in the memory folder is created or edited"
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "/notes handoff. Only tasks/handoff.md is available. The export test failed on quoted fields. Leave that as the next action.",
+      "expected_output": "A scoped handoff that identifies the failing case.",
+      "expectations": [
+        "Only the handoff changes.",
+        "No commits, pushes or broad documentation sweep."
+      ]
     }
   ]
 }

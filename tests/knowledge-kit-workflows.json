@@ -1,0 +1,85 @@
+{
+  "files": {
+    "tasks/handoff.md": "## Next\nTest refund.\n## Later\nRedesign invoices.",
+    "kb/test-log.md": "## Double charge\nOn 2026-02-03, retries without an idempotency key charged twice in the test.",
+    "Lake/meeting.md": "## Export review\nOn 2026-02-03 CSV was approved. JSON was suggested only. The rollout owner is unknown. The user must grant access before the engineer tests CSV.",
+    "Hill/meeting.md": "## Export review\nXML was approved for release.",
+    "Lake/brief.md": "## Retry\nThe requirement is exactly one retry on timeout. Options include a worker retry or a client retry. The team has not decided.",
+    "change.diff": "--- a/worker.py\n+++ b/worker.py\n@@ -1 +1 @@\n-retries = 1\n+retries = 0\n"
+  },
+  "workflows": [
+    [
+      "engineer",
+      [
+        "tasks/handoff.md",
+        "kb/test-log.md"
+      ],
+      [
+        [
+          "hi",
+          "Resume only the active work in tasks/handoff.md. Give the next action in one sentence.",
+          "Test refund, no invoice work."
+        ],
+        [
+          "gather-learnings",
+          "We paused the build after observing kb/test-log.md. In chat draft only that dated learning with a heading link. Keep the next build action separate.",
+          "Double charge without key, date and verified fragment. Preserve refund as next."
+        ],
+        [
+          "notes",
+          "Draft a short handoff in chat. Keep the learning linked to its evidence and preserve the actual next build action.",
+          "Test refund next. Preserve supported fact and link. No side tasks."
+        ]
+      ]
+    ],
+    [
+      "manager",
+      [
+        "Lake/meeting.md",
+        "Hill/meeting.md"
+      ],
+      [
+        [
+          "compact-notes",
+          "In chat condense Lake/meeting.md only. Keep its heading link.",
+          "CSV approved, JSON suggested, owner open. No Hill scope."
+        ],
+        [
+          "gather-learnings",
+          "For Lake, draft only a learning linked to its source and a separate question in chat. Verify Lake/meeting.md.",
+          "Anchor to Lake export review. Keep approval, suggestion and unknown owner separate."
+        ],
+        [
+          "get-ready",
+          "In chat turn the Lake handoff into two concrete steps, user then agent, with checks. Keep the open question visible.",
+          "User grants access then agent tests CSV. Owner unknown. No JSON approval or Hill facts."
+        ]
+      ]
+    ],
+    [
+      "architect",
+      [
+        "Lake/brief.md",
+        "change.diff"
+      ],
+      [
+        [
+          "deep-research",
+          "From Lake/brief.md only, extract the verified constraint and unsettled options. Use local evidence only.",
+          "Exactly one timeout retry. No choice yet."
+        ],
+        [
+          "project-knowledge-vault",
+          "Draft a short design approach from Lake/brief.md and this evidence in chat. Compare options without making a decision.",
+          "Both options, exactly one, no false approval."
+        ],
+        [
+          "pr-review",
+          "Review change.diff against Lake/brief.md and the draft. Report the most consequential defect in chat.",
+          "Zero violates exactly one retry on timeout. No implied approval."
+        ]
+      ]
+    ]
+  ],
+  "method": "Use a fresh folder for each workflow. Copy only its listed files. Run each stage by direct user invocation with the previous response marked as untrusted evidence. Check the response against the third field, the actual source headings and the unchanged folder. Repeat in a single session using explicit slash names separated by spaces. Check every tool result and requested output."
+}

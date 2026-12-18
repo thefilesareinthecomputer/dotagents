@@ -4,6 +4,9 @@
  "tool": {
   "script": "../../scripts/kg.py",
   "name": "kg",
+  "state_env": [
+   "KG_STATE"
+  ],
   "setup": [
    [
     "init"
@@ -272,10 +275,8 @@
    ],
    "oracle": {
     "tool": [
-     "search",
-     "delay",
-     "departure",
-     "UTC"
+     "related",
+     "tasks/research/harbor-push-api.md"
     ],
     "grep": null
    }
@@ -294,8 +295,8 @@
    "evidence": [],
    "oracle": {
     "tool": [
-     "search",
-     "kayak"
+     "related",
+     "tasks/research/kayak-rentals.md"
     ],
     "grep": "kayak"
    }
@@ -606,6 +607,64 @@
      "class BookingStore"
     ],
     "grep": "class BookingStore"
+   }
+  },
+  {
+   "id": "fare-implementation",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "Which file does the first pricing decision link to for the fare calculation?",
+   "purpose": "docs-code",
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "src/ferryline/pricing.py"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "src/ferryline/pricing.py",
+     "file": "docs/adr/0001-fares-rise-on-busy-sailings.md",
+     "line": 14,
+     "text": "[fare calculation](../../src/ferryline/pricing.py#L8)"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "graph",
+     "docs/adr/0001-fares-rise-on-busy-sailings.md"
+    ],
+    "grep": null
+   }
+  },
+  {
+   "id": "fare-decision",
+   "kind": "structural",
+   "phrasing": "paraphrase",
+   "question": "Which decision record explicitly links to the pricing module?",
+   "purpose": "docs-code",
+   "key": {
+    "type": "one",
+    "match": "path",
+    "items": [
+     "docs/adr/0001-fares-rise-on-busy-sailings.md"
+    ]
+   },
+   "evidence": [
+    {
+     "item": "docs/adr/0001-fares-rise-on-busy-sailings.md",
+     "file": "docs/adr/0001-fares-rise-on-busy-sailings.md",
+     "line": 14,
+     "text": "[fare calculation](../../src/ferryline/pricing.py#L8)"
+    }
+   ],
+   "oracle": {
+    "tool": [
+     "graph",
+     "src/ferryline/pricing.py"
+    ],
+    "grep": null
    }
   }
  ]

@@ -2,6 +2,7 @@
 name: update
 description: Read-only update inspection and cutover planning for this station. MUST be used for ANY question about what on the machine needs updating or which installed plugins, CLIs, runtimes or repos are out of date, however phrased, and before any plugin update lands - checking versions by hand misses what the new version changes. Finds what is installed and what has a newer version, compares each incoming version with the installed one (files, hooks, MCP servers, network hosts, changelog, and new or changed setting defaults against the station seed and live settings), and writes a cutover plan with seed changes as proposals, the update order, verification and rollback. Nothing is installed, updated or executed on first run. Also on /update with a scope (plugins, global, system, repos) and when a session-start notice reports plugin updates. Not for editing settings (update-config) or git pull and push (repo-device-sync).
 argument-hint: "[plugins|global|system|repos]"
+disable-model-invocation: true
 ---
 
 # update

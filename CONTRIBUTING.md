@@ -23,7 +23,7 @@ Branch from `develop` and target it. `main` changes only by a release pull reque
 
 A release, on the maintainer's word, cut in the upstream repo (a published copy carries `VERSION` and the scripts, not the release workflow):
 
-1. `python3 .github/scripts/version.py release patch` (or `minor`, or `major`): sets `VERSION` and names the changelog's `## Unreleased` section after it.
+1. `python3 .github/scripts/version.py release` (a patch; `minor` or `major` only on the user's word or when the change's impact calls for it): sets `VERSION` and names the changelog's `## Unreleased` section after it.
 2. `python3 .github/scripts/measure.py --suite > tasks/reviews/<version>/numbers.md`: the release's numbers, cited in the pull request.
 3. A pull request from `develop` into `main`; CI's `version` check must pass. After the merge, CI tags `v<version>` and publishes the release.
 4. On `develop`, after it fast-forwards to `main`: `python3 .github/scripts/version.py next`, committed, opens the next patch as a dev version.

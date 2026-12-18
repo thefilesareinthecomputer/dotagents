@@ -19,7 +19,7 @@ The report lists every case whose verdict differs between the two descriptions. 
 that passed on the old description and fails on the new one is a regression, and any
 regression exits 1. Full results land in ~/.local/state/skill-design/trigger-ab/.
 
-At start it also repairs a skill link that an older version of this tool left hidden
+A live run also repairs a skill link that an older version of this tool left hidden
 behind a stand-in folder when it was killed.
 
 Stdlib only. Spends model calls: cases x runs x 2 per skill, shown by --dry-run.
@@ -114,11 +114,15 @@ def restore_all() -> list[str]:
 
 def compare(base: dict, cand: dict) -> dict:
     by_query = {r["query"]: r for r in base["results"]}
+    candidate = {r["query"]: r for r in cand["results"]}
+    if (not by_query or len(by_query) != len(base["results"]) or len(candidate) != len(cand["results"])
+            or candidate.keys() != by_query.keys()
+            or any((row["should_trigger"], row["runs"]) != (candidate[q]["should_trigger"], candidate[q]["runs"])
+                   for q, row in by_query.items())):
+        raise Usage("A/B cases differ or repeat, rerun both descriptions on the same unique cases")
     rows = []
     for r in cand["results"]:
-        b = by_query.get(r["query"])
-        if b is None:
-            continue
+        b = by_query[r["query"]]
         rows.append({"query": r["query"], "should_trigger": r["should_trigger"],
                      "base_pass": b["pass"], "cand_pass": r["pass"],
                      "base": f"{b['triggers']}/{b['runs']}", "cand": f"{r['triggers']}/{r['runs']}"})
@@ -165,7 +169,7 @@ def main(argv: list[str]) -> int:
     if a.base_ref.startswith("-"):
         raise Usage(f"not a git ref: {a.base_ref!r}")
     procguard.install_signal_handlers()
-    for name in restore_all():
+    for name in (() if a.dry_run else restore_all()):
         print(f"restored {skills_link_dir() / name}, left hidden by an earlier run that did not finish")
 
     plan = []
@@ -175,6 +179,9 @@ def main(argv: list[str]) -> int:
         eval_set = root / "skills" / skill / "evals" / "triggers.json"
         if new is None:
             raise Usage(f"no skill {skill!r} with a description under {root / 'skills'}")
+        if te.is_exempt(root / "skills" / skill / "SKILL.md"):
+            print(f"{skill}: manual invocation only, skipped")
+            continue
         if old is None:
             raise Usage(f"{skill!r} has no description at {a.base_ref}")
         if not eval_set.is_file():
@@ -183,6 +190,7 @@ def main(argv: list[str]) -> int:
             print(f"{skill}: description unchanged since {a.base_ref}; skipped")
             continue
         cases = json.loads(eval_set.read_text(encoding="utf-8"))
+        te.validate(cases, a.runs, a.jobs, a.cap, a.timeout)
         plan.append((skill, old, new, cases))
     calls = sum(len(cases) * a.runs * 2 for *_, cases in plan)
     print(f"{len(plan)} skill(s), {calls} probe calls on {a.model}")
@@ -202,7 +210,7 @@ def main(argv: list[str]) -> int:
             except te.EvalError as e:
                 raise Usage(str(e)) from None
         c = compare(results["old"], results["new"])
-        (out_dir / f"{skill}.json").write_text(json.dumps({**results, "compare": c}, indent=2))
+        (out_dir / f"{skill}.json").write_bytes(json.dumps({**results, "compare": c}, indent=2).encode("utf-8"))
         print(report(skill, c))
         if c["regressions"]:
             worst = EXIT_REGRESSION
@@ -211,8 +219,11 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     try:
         sys.exit(main(sys.argv[1:]))
-    except Usage as e:
+    except (Usage, te.EvalError, OSError, ValueError) as e:
         print(f"trigger_ab: {e}", file=sys.stderr)
         sys.exit(EXIT_USAGE)

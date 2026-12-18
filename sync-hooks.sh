@@ -91,8 +91,7 @@ from pathlib import Path
 
 mode, src, settings = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 sys.path.insert(0, str(src))
-from _input import TOOL_CLASSES  # the one class -> tool-name map
-CLASSES = TOOL_CLASSES["claude-code"]
+from _input import expand_matcher  # the one class -> tool-name map and its expansion
 HOME = "~/.claude/hooks"  # the form the harness expands; the live wiring uses it
 INTERP = {".py": "python3", ".sh": "bash"}
 GUARD_EVENT = "PreToolUse"  # the event whose hooks decide a call; each of its handlers blocks when it fails
@@ -116,10 +115,9 @@ for e in entries:
         if "sources" in b:
             matcher = "|".join(b["sources"])
         else:
-            names = []
-            for c in b.get("matcher", []):
-                names += CLASSES.get(c) or fail(f"{script}: unknown tool class {c}")
-            matcher = "|".join(names)
+            matcher, unknown = expand_matcher("claude-code", b.get("matcher", []))
+            if unknown:
+                fail(f"{script}: unknown tool class {', '.join(unknown)}")
         hook = {"type": "command", "command": f"{interp} {HOME}/{script}"}
         if "timeout" in b:
             hook["timeout"] = b["timeout"]

@@ -66,6 +66,17 @@ class RunAllTests(unittest.TestCase):
             rc = run_all.main(["--root", str(self.root), *args])
         return rc, out.getvalue(), err.getvalue()
 
+    def test_extra_workers_need_headroom(self):
+        self.assertEqual(run_all.worker_count(8, 0), 6)
+        self.assertEqual(run_all.worker_count(8, 3), 4)
+        self.assertEqual(run_all.worker_count(8, None), 4)
+        self.assertEqual(run_all.worker_count(2, 0), 1)
+
+    def test_parallel_queue_starts_long_suites_first_without_dropping_unknowns(self):
+        names = ["extra/tests", "skills/nuke/tests", "skills/agent-review/tests", "other/tests"]
+        suites = [run_all.Suite(n, [], self.root) for n in names]
+        self.assertEqual([s.name for s in run_all.schedule(suites)], [names[i] for i in (2, 1, 0, 3)])
+
     def test_discovery_finds_suites_and_skips_fixture_trees(self):
         names = [s.name for s in run_all.discover(self.root)]
         self.assertEqual(names, [

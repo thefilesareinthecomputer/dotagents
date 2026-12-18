@@ -21,6 +21,8 @@ import uuid
 from datetime import date
 from pathlib import Path
 
+from stage_fixture import local_copies
+
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "scripts" / "agent_review.py"
 FAKE = HERE / "fake_harness.py"
@@ -77,7 +79,7 @@ def run_cli(args, env=None, timeout=None, **kw):
     out, err = io.StringIO(), io.StringIO()
     with mock.patch.dict(os.environ, env if env is not None else os.environ, clear=True), \
             mock.patch.object(ar.procguard, "install_signal_handlers", lambda: None), \
-            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            local_copies(ar.staging, TERMS), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             code = ar.main([str(a) for a in args[2:]])
         except SystemExit as exc:   # argparse's usage errors

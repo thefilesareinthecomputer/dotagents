@@ -47,7 +47,8 @@ The values are in `../standard.json`; this file gives the reason for each rule i
 - **`github.protect_develop`** - `develop` refuses force-push and deletion; work is pushed to it
   directly.
 - **`github.merge_settings`** - merge commits on and "delete branch on merge" off in a working
-  repo, so merging a `develop` PR never tries to remove `develop`. A publish copy takes rebase
+  repo, so merging a `develop` PR never tries to remove `develop`. A merged feature or story branch
+  is deleted by hand instead, locally and on origin (`repo-device-sync`, branch parity). A publish copy takes rebase
   merges only: a rebase keeps the locally made publish commit's author, while a squash or merge
   commit is authored by GitHub under the account's profile name, which can be a real name.
 
@@ -115,8 +116,8 @@ dependency, so the lock reaches an install only through a committed constraints 
 - **`uv.dev_version`** - checked only with `develop` checked out: its version is a `.dev` release,
   so a test build is never mistaken for the release. After each release `develop` moves to the
   next patch's `.dev` (`uv version --bump patch --bump dev`: 0.4.1 to 0.4.2.dev1), which presumes
-  nothing about the next release. The user chooses major, minor or patch when the release PR is
-  made, and that PR sets the number: from 0.4.2.dev1, `uv version --bump stable` gives the patch
+  nothing about the next release. The release PR sets the number (the size rule is under
+  "The release PR" below): from 0.4.2.dev1, `uv version --bump stable` gives the patch
   release 0.4.2, `--bump minor` 0.5.0 and `--bump major` 1.0.0. `--bump patch` on a `.dev`
   version skips a patch (0.4.3), so a patch release never uses it.
 - **`uv.readme_lanes`** (warning) - the README installs from a tag with `-c constraints.txt` and
@@ -136,7 +137,8 @@ A working repo that is not a uv tool keeps the same release flow with a root `VE
 - **`version.file`** (warning) - a root `VERSION` holds the version, `X.Y.Z` or `X.Y.Z.devN`.
 - **`version.dev_version`** - checked only with `develop` checked out: its version is a dev release. After each release, `version.py next` moves `develop` to the next patch's `.dev0` and opens a `## Unreleased` changelog section.
 - **`version.release_job`** (warning) - after a merge to `main`, CI tags `v<version>` and publishes a release, with no `paths-ignore`.
-- **The release PR** runs `version.py release patch`, `minor` or `major`, the user's choice, which sets the final number and names the changelog section after it. CI refuses a pull request into `main` whose version is not final, higher than `main`'s, and named by a `## <version>` section; `main`'s protection requires that check. `github.release_tags` then keeps each tag from moving.
+- **The release PR** runs `version.py release`, which sets the final number and names the changelog section after it. CI refuses a pull request into `main` whose version is not final, higher than `main`'s, and named by a `## <version>` section; `main`'s protection requires that check. `github.release_tags` then keeps each tag from moving.
+- **The size of a release** is a patch by default, in a uv tool too. It is a minor or a major only when the user says so, or when the change's impact plainly calls for it: a removed or changed interface that callers rely on is a major, a new capability callers can use is a minor. The release PR names the size and, for anything above a patch, why. A `.dev` on `develop` already past the next patch decides the size unasked, so both `dev_version` rules warn on it.
 
 ## Contents (audit only)
 

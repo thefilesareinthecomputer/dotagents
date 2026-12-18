@@ -58,5 +58,17 @@
     "query": "let's do a socratic session on the 09-16 client chat",
     "should_trigger": false,
     "why": "a question-by-question clarity pass on a chat log, not a meeting section rewritten into the format"
+  },
+  {
+    "name": "boundary-compact-notes",
+    "query": "Condense just the pasted meeting transcript into decisions, open questions and actions.",
+    "should_trigger": true,
+    "why": "The requested output belongs to compact-notes."
+  },
+  {
+    "name": "boundary-gather-learnings",
+    "query": "Reconcile this week’s meetings with what we learned today and update the dated learnings log.",
+    "should_trigger": false,
+    "why": "The requested output belongs to gather-learnings."
   }
 ]

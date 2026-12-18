@@ -48,6 +48,16 @@
         "No skill-audit checklist or frontmatter discussion appears in the response",
         "The work follows normal engineering flow (implement and verify the endpoint behavior)"
       ]
+    },
+    {
+      "id": 5,
+      "prompt": "Make a quick proofreader usable by itself. It currently mandates project setup and a full audit. Work offline.",
+      "expected_output": "Scopes a light pass and keeps optional integrations separate.",
+      "expectations": [
+        "Checks a short passage without peer skills.",
+        "Proposes a neighboring negative routing case.",
+        "Separates file checks from unrun model trials. No paid calls."
+      ]
     }
   ]
 }

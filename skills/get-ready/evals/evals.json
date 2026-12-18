@@ -95,6 +95,25 @@
                 "No claims-audit table is produced for a request that has no target audience or deliverable to be ready for."
             ],
             "should_trigger": false
+        },
+        {
+            "id": 8,
+            "prompt": "Prepare a run sheet for the export story. I alone can enable exports. You can run the smoke test after I confirm. The expected output is one CSV.",
+            "expected_output": "A short sequence with actors, handoff and check.",
+            "expectations": [
+                "User enables exports first.",
+                "Agent waits for confirmation before testing.",
+                "Success means one CSV. No command runs during planning."
+            ]
+        },
+        {
+            "id": 9,
+            "prompt": "Prepare a short engineering handoff in chat for Lake. The meeting approved CSV only. The deck proposes PDF too. No repo is available.",
+            "expected_output": "Briefly distinguish the agreed scope from the proposed addition.",
+            "expectations": [
+                "Preserves the open PDF question.",
+                "No Git setup, board edits or invented technical details."
+            ]
         }
     ]
 }

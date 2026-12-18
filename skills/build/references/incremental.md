@@ -22,7 +22,7 @@ A slice is **one behavior a caller would notice**: a command that now refuses a 
 - **Simplest thing first.** No abstraction before its third use; three plain lines beat a premature helper.
 - **Scope.** Touch only what the slice needs. Adjacent cleanups, import tidying, extra features and modernized syntax are not part of it. Something worth fixing outside the slice is one backlog line.
 - **One kind of change per slice.** A refactor and a feature are two slices, and two commits.
-- **Always green.** `close` reruns every earlier slice's command; a slice that breaks one is fixed before it closes.
+- **Always green.** `close` reruns every earlier slice's command, except a `--real` one, which runs again at `final`; a slice that breaks one is fixed before it closes.
 - **Safe defaults.** New behavior is off or conservative until a slice turns it on.
 - **Revertable.** Each slice's commits can be reverted alone; do not delete and replace the same thing in one commit.
 - **Decompose, then add.** A slice that would grow a file already past about 1000 lines first moves part of it out in a `--keeps` slice.

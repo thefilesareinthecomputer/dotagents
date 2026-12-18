@@ -65,6 +65,15 @@
         "Research/lookup happens instead of a tutoring protocol",
         "No session record is produced"
       ]
+    },
+    {
+      "id": 7,
+      "prompt": "Explain backoff in two sentences using a retry example. No quiz.",
+      "expected_output": "Direct explanation with increasing waits.",
+      "expectations": [
+        "At most two sentences with a concrete example.",
+        "No pretest or follow-up quiz."
+      ]
     }
   ]
 }

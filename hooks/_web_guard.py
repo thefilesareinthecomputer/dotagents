@@ -122,6 +122,17 @@ def temp_roots() -> list[str]:
     return sorted(roots)
 
 
+def in_repo(folder: str) -> bool:
+    cur = os.path.realpath(folder)
+    while True:
+        if os.path.exists(os.path.join(cur, ".git")):
+            return True
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
+
+
 def under_temp(path: str) -> bool:
     real = os.path.realpath(path)
     return any(real == r or real.startswith(r.rstrip("/") + "/") for r in temp_roots())

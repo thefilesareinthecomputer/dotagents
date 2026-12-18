@@ -82,5 +82,17 @@
     "query": "check my inbox",
     "should_trigger": false,
     "why": "agent-mail. Peer mail is its own boot rule and is not one of the sources hi reads."
+  },
+  {
+    "name": "boundary-hi",
+    "query": "Get me oriented from the handoff and tell me where to start.",
+    "should_trigger": true,
+    "why": "The requested output belongs to hi."
+  },
+  {
+    "name": "boundary-pr-review",
+    "query": "Review this branch against main for missing acceptance tests and draft feedback.",
+    "should_trigger": false,
+    "why": "The requested output belongs to pr-review."
   }
 ]

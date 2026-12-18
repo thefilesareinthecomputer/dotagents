@@ -209,11 +209,11 @@ class Handoff(unittest.TestCase):
         two = HANDOFF.replace("- First step", "**Also fix the docs.**\n\n- First step")
         self.assertEqual(self.loops(two), ["handoff: Next holds 2 items: keep one, move the rest to Later"])
 
-    def test_a_spec_with_findings_is_a_loop(self):
-        bad = SPEC.replace('"the report as a CSV file"', '"the report as an Excel file"')
-        [loop] = self.loops(spec=bad)
-        self.assertTrue(loop.startswith("handoff: tasks/SPEC-EXPORT.md fails spec_check: fix it now ("), loop)
-        self.assertIn("unquoted", loop)
+    def test_handoff_checks_status_without_repeating_the_spec_audit(self):
+        # The spec suite tests verbatim quotations. A handoff only needs the decision.
+        self.assertEqual(self.loops(spec="Status: approved by the user"), [])
+        [loop] = self.loops(spec="# Export")
+        self.assertIn("no Status line", loop)
 
     def test_a_spec_not_yet_approved_is_a_decision_to_ask_now(self):
         draft = SPEC.replace("Status: approved by the user 2026-01-01.", "Status: proposed, waiting for the user.")

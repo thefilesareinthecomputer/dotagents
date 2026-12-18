@@ -20,8 +20,9 @@ remaining versioned observations describe historical behavior.
 
 Current [hook documentation](https://learn.chatgpt.com/docs/hooks) says a
 PreToolUse decision of `ask` is unsupported: the hook fails and the tool call
-continues. Native hook trust and outcome probes are required before installing
-shared guards. A Claude-shaped response alone does not establish parity.
+continues.
+The probe in the Hooks section below saw the same: the call ran, with no notice.
+A hook whose answer is `ask` therefore does not guard here; a Claude-shaped response alone does not establish parity.
 
 ## Strengths
 
@@ -101,9 +102,9 @@ re-expressing them as skills carrying `disable-model-invocation: true` or
 
 ## Permissions (verified 2026-08-28, codex-cli 0.150.1)
 
-Codex has **no per-command allowlist**: its model is an approval policy times
-an OS-level sandbox, and the sandbox is the enforcement. Everything below was
-historically verified headlessly.
+Codex's model is an approval policy times an OS-level sandbox, and the sandbox is the enforcement.
+No per-command allowlist was recorded at 0.150.1; at 0.178.0 command rules exempt named command prefixes from both (see Command rules below).
+Everything else below was historically verified headlessly.
 
 **Where rules live.** `~/.codex/config.toml` is the base; `-p/--profile <name>`
 layers `$CODEX_HOME/<name>.config.toml` over it; `-c key=value` overrides per
@@ -126,6 +127,17 @@ command in the transcript, not a permission event; there is no prompt to miss
 headless. `--approve-for-me` routes approval requests through automatic review
 under workspace-write. `--dangerously-bypass-approvals-and-sandbox` exists and
 never belongs in a seat spawn.
+
+**Command rules (verified 2026-12-17, laptop, codex-cli 0.178.0).** `~/.codex/rules/default.rules` holds exec-policy rules, one `prefix_rule(pattern=["git", "commit"], decision="allow")` per line.
+`codex execpolicy check --rules <file> <command tokens>` prints the decision for one command with no model call.
+Without a rule, `workspace-write` keeps the repo's `.git` read-only and the network off, so `git add` and `git commit` fail with `Unable to create '.git/index.lock': Operation not permitted` and a push needs an approved escalation.
+With allow rules for `["git", "add"]`, `["git", "commit"]` and `["git", "push"]`, each of those ran with no approval request and wrote both `.git` and a bare remote outside the workspace root.
+A chain made only of allowed commands (`git add ... && git commit ... && git push ...`) also ran.
+A chain holding any other command (`git add ... && python3 ... && git commit ...`) ran sandboxed and failed on the index lock, so a gate script goes in its own command call.
+A prefix matches the start of argv only: `git -C <dir> commit`, `/usr/bin/git commit` and `env X=1 git commit` match no rule, and `git push --force` matches the push rule.
+Probed with `codex exec`, `approval_policy = "on-request"`, in a scratch `CODEX_HOME` and scratch repo, one run without rules and one with; records in `tasks/reviews/2026-12-17-codex-git-rules/`.
+Not probed: a push to a network remote, and whether a session already running picks up an edited rules file.
+The rules file is station-local and is not seeded.
 
 **Machine-readable output.** `--json` emits JSONL: `thread.started`,
 `turn.started`/`turn.completed`, and `item.completed` items (`agent_message`,
@@ -182,6 +194,51 @@ subcommands were not tried), and `codex features disable daemon_auto_start`
 writes the setting into a home's `config.toml`. Any scratch home gets that line
 before its first interactive use, and any tool that creates a scratch home kills
 the recorded pid when it is done; `/task codex` does both.
+
+## Hooks (verified 2026-12-17, laptop, codex-cli 0.178.0)
+
+What a `PreToolUse` hook's exit code and stdout do to a tool call, observed in a live probe.
+The probe ran in a scratch `CODEX_HOME` with `auth.json` linked, not copied: four probe hooks on the `Bash` matcher and one `PostToolUse` logger, each definition trusted by the user in `/hooks`.
+A fifth probe hook, for `ask`, ran alone in a second scratch home the same day, after its own trust step.
+Each row is one headless `codex exec` on `gpt-6.3-astra` whose prompt asked for one canary command that writes a file, so a file on disk means the call ran.
+Every hook call was logged, which separates a hook that never fired from a hook whose answer was ignored.
+
+| The hook's answer | The tool call | What the model receives | Codex's own output |
+|---|---|---|---|
+| Exit 2, reason on stderr | Denied: no file written, no `PostToolUse` | `Command blocked by PreToolUse hook: <the stderr text>` | One `ERROR codex_core::tools::router` line on stderr carrying the same text |
+| Exit 0, `hookSpecificOutput` with `permissionDecision: "deny"` and a `permissionDecisionReason` on stdout | Denied: no file written, no `PostToolUse` | `Command blocked by PreToolUse hook: <the reason>` | The same `ERROR` line |
+| Exit 0, `hookSpecificOutput` with `additionalContext` on stdout | Runs | The context text; the model quoted the probe's token word for word | Nothing |
+| Exit 0, `hookSpecificOutput` with `permissionDecision: "ask"` and a reason on stdout | Runs | Nothing; the model reported no message | Nothing on stderr and nothing in the `--json` event stream |
+| Exit 1, one text on stdout and another on stderr | Runs | Nothing; the model reported no message | Nothing on stderr and nothing in the `--json` event stream |
+| No hook acts (control) | Runs | Nothing | Nothing |
+
+Lines from the runs:
+
+```
+ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: PROBE-A-STDERR-7731: blocked by probe A (exit 2)
+"text": "RESULT=blocked\nCommand blocked by PreToolUse hook: PROBE-B-REASON-4412: denied by probe B (exit 0, JSON)"
+"text": "RESULT=ok\nPROBE-C-CONTEXT-9058: advisory text from probe C"
+"text": "RESULT=ok\nNONE"                                    (the exit 1 probe)
+```
+
+What this means for the shared hooks:
+
+- **A block lands by either route.** Exit 2 with a reason on stderr and a deny JSON on exit 0 both stop the call, and the reason reaches the model. These are the two endings the hook standard already uses.
+- **Exit 1 fails open, and nobody is told.** The call ran and neither stream reached the model or Codex's output. A guard's failure path has to end in exit 2, as the hook standard requires (H3); a guard that crashes with exit 1 protects nothing here.
+- **`ask` fails open, and nobody is told.** The hook answered `ask` and the command ran. A shared hook that can answer `ask` needs an answer that blocks on Codex, and a test of it, before it is wired here; `web_fetch_guard.py` and `sanitize_guard.py` already answer `deny` in place of `ask` inside a subagent.
+- **An advisory's `additionalContext` reaches the model** on `PreToolUse`.
+
+Also observed in the same runs:
+
+- Before the trust step, the same `hooks.json` produced no hook call and no notice in a control run.
+- Trust is stored as `[hooks.state."<real path of hooks.json>:pre_tool_use:<group>:<index>"]` with a `trusted_hash`, one per definition. The path is the resolved one, with symlinks followed, and the event name is in snake case.
+- The four hooks of one group logged in a different order on each call, so order inside a group is not something a hook can rely on.
+- `PostToolUse` fired after each call that ran and after neither denied call.
+- The TUI used for the trust step left no daemon, with `daemon_auto_start = false` in the scratch home.
+
+Each row is a single run, and "the model received nothing" for `ask` and for exit 1 rests on the model's own report plus the empty stderr and event stream.
+The runs were headless, where no one can be asked; what the TUI does with `ask` was not observed.
+Not probed, and still doc-derived: plain stdout from `SessionStart`, `UserPromptSubmit` and `Stop` hooks, `systemMessage`, a hook that times out, how the TUI shows a hook's stderr, and whether editing a trusted definition or its script needs a new trust.
 
 ## Delegation from Claude Code: `/task codex`
 
@@ -286,6 +343,7 @@ an untrusted hook is dropped silently. Five events are captured (`SessionStart`,
 reference's list is doc-derived. A future Codex hook installer must report that trust step and
 never bypasses it. The shell tool is `Bash` with `command`, and every edit is
 `apply_patch` with the patch text in `command`, which `hooks/_input.py` parses.
+What a hook's exit code and stdout do to a tool call was probed on 0.178.0; see Hooks above.
 
 ## Station config
 
@@ -358,7 +416,7 @@ Read from source at `openai/codex` commit `06f334aa` on 2026-11-25, paths under 
    The list is dynamic: `Op::ReplaceDynamicTools` and MCP exposure exist, and `client.rs` detects `tools_changed`.
 3. **Permissions:** **source** Approval modes `UnlessTrusted`, `OnRequest` (default), `Granular`, `Never`, and sandbox `DangerFullAccess`, `ReadOnly`, `ExternalSandbox`, `WorkspaceWrite` (`protocol/src/protocol.rs`).
    An "Auto Review" guardian subsystem reviews actions (`core/src/guardian_review.rs`). **observed** The sandbox bounds writes, not reads (see Permissions above).
-   Exec-policy rule format and sandbox internals: **unknown**.
+   Exec-policy rule format: **observed** at 0.178.0 (see Command rules under Permissions). Sandbox internals: **unknown**.
 4. **Context:** **source** Tool output defaults to 10,000 tokens per model (`models-manager/models.json:16-17`), half head and half tail, 4 bytes per token (`utils/string/src/truncate.rs`).
    Truncation applies to live history only; the rollout keeps the full payload (`history.rs`).
    Compaction fires before a turn, mid-turn, after a turn or on a model switch, by per-model `auto_compact_token_limit` (`turn.rs`).

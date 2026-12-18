@@ -17,7 +17,7 @@ Each is a level-2 heading (`##`); the checker takes the first heading that start
 
 ## Requirements
 
-`## Requirements`: one list item per requirement, numbered `R1`, `R2` and on, each quoting the words it traces to in double quotes (straight or curly), then what it means in one line. A quote must appear verbatim in "The user's words", letter case and punctuation included; only spacing and line breaks are ignored. Two separate phrases are two quotes. Every double-quoted span in the item is read as a quote, so the meaning after it uses backticks or single quotes, never double quotes. A line that is not a `-` or `*` bullet starting with `R<n>` is not read as a requirement.
+`## Requirements`: one list item per requirement, numbered `R1`, `R2` and on, each quoting the words it traces to in double quotes (straight or curly), then what it means in one line. A quote must appear verbatim in "The user's words", letter case and punctuation included; only spacing and line breaks are ignored. Two separate phrases are two quotes. Every double-quoted span in the item is read as a quote, so the meaning after it uses backticks or single quotes, never double quotes. A line that is not a `-` or `*` bullet starting with `R<n>` is not read as a requirement. A requirement the user did not state is marked `(agent's own)` after its id and needs no quote; the checker passes it and lists it (`agent's own: PATH: R3`, and `agents_own` in `--json`) so the user approves it knowingly.
 
 ```markdown
 ## Requirements
@@ -55,7 +55,7 @@ The first table row under the heading is the header; the table ends at the first
 |---|---|
 | `no-words` | the section is missing (an empty one shows as `unquoted` on every requirement) |
 | `no-requirements`, `no-plan` | the section is missing or holds no requirement or slice row |
-| `unquoted` | a requirement quotes nothing, or a quote is not verbatim in the user's words |
+| `unquoted` | a requirement quotes nothing and is not marked `(agent's own)`, or a quote is not verbatim in the user's words |
 | `duplicate-requirement` | an `R<n>` is defined twice |
 | `slice-no-requirement` | a slice names no requirement, or one not defined |
 | `bad-real` | Real is not `yes` or `no` |

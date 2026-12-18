@@ -334,7 +334,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     out = os.path.abspath(args.out or os.path.join(os.path.dirname(os.path.abspath(args.manifest)),
                                                    "downloads-" + time.strftime("%Y%m%d-%H%M%S")))
-    if not guard.under_temp(os.path.dirname(out)):
+    if guard.in_repo(out):
+        print("web_download: output inside a git repository, choose a separate scratch folder", file=sys.stderr)
+        return 2
+    if not guard.under_temp(os.path.dirname(out)) or not guard.below_temp(out):
         print("web_download: the batch folder must be under a temp root, not %s" % out, file=sys.stderr)
         return 2
     os.makedirs(out, mode=0o700, exist_ok=True)

@@ -6,6 +6,9 @@ question first).
 Radius: PreToolUse on Read, Write, Edit, MultiEdit, NotebookEdit, Grep, Glob and Bash. It reads
 the paths a call operates on (the file a file tool names; a search's path and glob; the path
 arguments of a shell command), never prose: a commit message that mentions a file is not a hit.
+Regex text in a here-document fed to a program is not a glob, nor is the pattern operand of grep,
+rg or sed or a find pattern that names no file, and a redirect to a place a write rule does not
+protect is not a write of the protected place.
 It can deny a call or ask the user first; it changes nothing.
 
 The rules are data, in protected-paths.json beside this file, with `~` resolved to the home
@@ -28,7 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from _fail import block  # noqa: E402
-from _paths import norm, shell_paths  # noqa: E402
+from _paths import REDIRECT, norm, shell_paths  # noqa: E402
 
 NAME = "protected_paths.py"
 FILE_TOOLS = {"Read", "Write", "Edit", "MultiEdit", "NotebookEdit"}
@@ -96,11 +99,32 @@ def hit(rule: dict, raw: str, path: str) -> bool:
     return low == under or low.startswith(under + "/")
 
 
-def applies(rule: dict, tool: str, command: str) -> bool:
+CHANGES_DIR = re.compile(r"(^|[;&|(\s])(cd|pushd)\s|\s-C\s")
+
+
+def without_redirects_elsewhere(rule: dict, command: str, cwd: str) -> str:
+    """The command with each redirect cut out whose target is a plain path this rule does not
+    protect (`> /tmp/run.log`), so that redirect is no evidence of writing the protected place. A
+    target holding `$`, a backtick, a backslash, a glob or `..`, one the shell reads on past a quote,
+    or a relative one after a `cd` or a `-C`, stays in."""
+    def keep_or_cut(m: re.Match) -> str:
+        target, after = m.group(2), command[m.end():m.end() + 1]
+        if any(c in target for c in "$`\\*?[") or ".." in target.split("/") or after in ("'", '"') \
+                or (not target.startswith(("/", "~")) and CHANGES_DIR.search(command)):
+            return m.group(0)
+        if hit(rule, target, norm(target, cwd)):
+            return m.group(0)
+        lead = m.group(0)[0]
+        return (lead if lead not in "0123456789&>" else "") + " "
+    return REDIRECT.sub(keep_or_cut, command)
+
+
+def applies(rule: dict, tool: str, command: str, cwd: str = "") -> bool:
     tools = rule.get("tools", "all")
     if tools != "all" and tool not in tools:
         return False
-    if tool == "Bash" and rule.get("bash_writes") and not re.search(rule["bash_writes"], command):
+    if tool == "Bash" and rule.get("bash_writes") \
+            and not re.search(rule["bash_writes"], without_redirects_elsewhere(rule, command, cwd)):
         return False
     return True
 
@@ -114,12 +138,30 @@ def decide(payload: dict) -> tuple[str, str] | None:
     command = str(ti.get("command") or "")
     cwd = str(payload.get("cwd") or "")
     for rule in load_rules():
-        if not applies(rule, tool, command):
-            continue
-        for raw in found:
+        # a write the command aims at one target (`-o`, a clone's destination, `git -C dir pull`)
+        # counts for that target only, so `grep -o` near a ~/.claude path is no write of it
+        aimed = named_write_targets(command) if tool == "Bash" and rule.get("bash_writes") else []
+        if not applies(rule, tool, command, cwd):
+            found_here = aimed
+        else:
+            found_here = found
+        for raw in found_here:
             if hit(rule, raw, norm(raw, cwd)):
                 return rule["decision"], rule["reason"].replace("{path}", raw)
     return None
+
+
+NAMED_WRITE = (
+    re.compile(r"(?:^|\s)(?:-o|--output|--output-document|--out)(?:=|\s+)(['\"]?)([^\s'\";&|<>]+)\1"),
+    re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?clone\b[^|;&\n]*?\s(['\"]?)([^\s'\";&|<>-][^\s'\";&|<>]*)\1\s*(?:$|[;&|\n>])"),
+    re.compile(r"\bgit\s+-C\s+(['\"]?)([^\s'\";&|<>]+)\1\s+(?:pull|checkout|restore|reset|apply|am|merge|stash|switch|worktree)\b"),
+)
+
+
+def named_write_targets(command: str) -> list[str]:
+    """The targets of writes the command aims at one path: an `-o`/`--output` value, the last
+    argument of `git clone`, and the folder `git -C` points a writing git subcommand at."""
+    return [m.group(2) for rx in NAMED_WRITE for m in rx.finditer(command)]
 
 
 def main() -> int:

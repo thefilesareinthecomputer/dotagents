@@ -39,5 +39,17 @@
 
   {"name": "not-a-fresh-draft", "should_trigger": false,
    "query": "Write me a blog post about Iceberg table formats.",
-   "why": "Authoring from scratch is not an eraser pass."}
+   "why": "Authoring from scratch is not an eraser pass."},
+  {
+    "name": "boundary-ai-slop-magic-eraser",
+    "query": "Fix typos in this paragraph only. Keep the numbers and Markdown links.",
+    "should_trigger": true,
+    "why": "The requested output belongs to ai-slop-magic-eraser."
+  },
+  {
+    "name": "boundary-cmon",
+    "query": "Your last answer was too long. Give me just the decision and the blocker.",
+    "should_trigger": false,
+    "why": "The requested output belongs to cmon."
+  }
 ]

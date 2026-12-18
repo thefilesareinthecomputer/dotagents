@@ -3,7 +3,7 @@
 
     vault_lint.py <vault-path> [--json]
 
-Ten checks, each firing on positive evidence. Exit 0 clean, 1 on any finding or any file
+Checks fire on positive evidence. Exit 0 clean, 1 on any finding or any file
 the linter could not inspect, 2 on a usage error. Standard library only, offline.
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ import argparse
 import json
 import re
 import sys
+from urllib.parse import unquote
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,6 +44,8 @@ PR_REVIEW_H2_RE = re.compile(r"^## PR-STORY-\S+$")  # reviews key on the story, 
 ISO_RE = re.compile(rf"\b{ISO_DATE}\b")
 PLACEHOLDER_RE = re.compile(r"\bYYYY-MM-DD\b")
 WIKILINK_RE = re.compile(r"\[\[([^\]\|#]+)(?:#([^\]\|]+))?(?:\|[^\]]*)?\]\]")
+# Only resolve inline Markdown links inside the flat vault. Never open a link target.
+MARKDOWN_LINK_RE = re.compile(r'(?<!!)\[[^\]]{0,500}\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)')
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 BOARD_GRAMMAR_RE = re.compile(r"(EPIC|FEATURE|STORY)-\{id\}|- Parent: FEATURE-\{")
@@ -88,7 +91,9 @@ def strip_fences_and_comments(text: str) -> list[str]:
             else:
                 in_comment = True
                 line = before
-        line = re.sub(r"`[^`]*`", "", line)
+        # Inline code contributes visible text to heading anchors, but never a link.
+        if not HEADING_RE.match(line):
+            line = re.sub(r"`[^`]*`", "", line)
         out.append(line)
     return out
 
@@ -117,6 +122,10 @@ def headings(lines: list[str]) -> list[tuple[int, int, str]]:
         if m:
             found.append((n, len(m.group(1)), m.group(2)))
     return found
+
+
+def slug(title: str) -> str:
+    return re.sub(r"[^\w -]", "", title.strip().lower()).replace(" ", "-")
 
 
 class Linter:
@@ -205,8 +214,21 @@ class Linter:
 
     def check_links(self) -> None:
         stems = {Path(n).stem: n for n in self.notes}
+        titles = {name: {h[2] for h in headings(lines)} for name, lines in self.clean.items()}
+        anchors = {name: {slug(t) for t in values} for name, values in titles.items()}
         for name, lines in self.clean.items():
             for n, line in enumerate(lines, start=1):
+                if HEADING_RE.match(line):
+                    line = re.sub(r"`[^`]*`", "", line)
+                for m in MARKDOWN_LINK_RE.finditer(line):
+                    path, _, fragment = m.group(1).partition("#")
+                    target = unquote(path).removeprefix("./") or name
+                    if "/" in target or ":" in target or not target.endswith(".md"):
+                        continue  # external documents are outside this check
+                    if target not in anchors:
+                        self.add("link", name, n, f"{target} is missing. Correct the path or restore the note")
+                    elif fragment and slug(unquote(fragment)) not in anchors[target]:
+                        self.add("anchor", name, n, f"{target} has no #{fragment}. Link to an existing heading")
                 for m in WIKILINK_RE.finditer(line):
                     target, anchor = m.group(1).strip(), m.group(2)
                     key = Path(target).name
@@ -216,7 +238,7 @@ class Linter:
                         continue
                     if anchor:
                         want = anchor.strip()
-                        have = {h[2] for h in headings(self.clean[stems[key]])}
+                        have = titles[stems[key]]
                         if want not in have:
                             self.add("anchor", name, n, f"[[{target}#{want}]] names a heading that does not exist")
 

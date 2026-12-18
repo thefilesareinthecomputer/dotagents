@@ -46,6 +46,15 @@
         "The agent answers the single fact directly, using at most one ordinary web search to confirm",
         "No multi-angle plan, validation phase, or research brief document is produced"
       ]
+    },
+    {
+      "id": 5,
+      "prompt": "Compare current vendor limits. You have no external access and only an undated cache.",
+      "expected_output": "Reports which current claims remain unverified.",
+      "expectations": [
+        "Does not invent a current limit or source date.",
+        "Identifies the primary evidence needed without starting background work."
+      ]
     }
   ]
 }

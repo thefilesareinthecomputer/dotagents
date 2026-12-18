@@ -196,16 +196,17 @@ foothold. This is not a preference to weigh against convenience.
 ## Workflow to propagate a change
 
 1. Add/edit a skill under `skills/<name>/`.
-2. Commit + push (`develop`). `main` takes changes only by a release pull request from `develop`, which sets the version with `.github/scripts/version.py release patch|minor|major`; CI tags `v<version>` after the merge (`CONTRIBUTING.md`).
+2. Commit + push (`develop`). `main` takes changes only by a release pull request from `develop`, which sets the version with `.github/scripts/version.py release` (a patch by default, `minor` or `major` when called for); CI tags `v<version>` after the merge (`CONTRIBUTING.md`).
 3. On each machine: `git pull && bash ~/.agents/sync-skills.sh`.
 
 ## `kg` skill
 
-`skills/kg/scripts/kg.py` is one stdlib script with six commands: `init`, `find`, `search`, `outline`, `open` and `links`.
-It works the same in a codebase with no vault and in a markdown vault, and a person runs it from a shell as an agent does.
-One `.kg/` lives at the repo root; `init` writes `kg.local.json` there, naming where the repo keeps its code, tests, docs and vault and what to exclude, and `.kg/` keeps itself out of git.
-Every other command reads and writes nothing: `search` builds its full-text index in memory for each call.
-Nothing is cut silently: `find` prints every hit with the true total, and a file it could not read is named.
+KG runs offline in one standard-library script, `skills/kg/scripts/kg.py`. It works with code, Markdown or both. Only `init` writes project configuration in `.kg/kg.local.json`. Indexes use `KG_STATE` or the user cache.
+
+`explore` limits the whole page including navigation metadata to 4,096 bytes by default. Agents can zoom out from a line, pin several clues, supply alternative wording for a Markdown clue and [trace a shared destination](knowledge-management-kit.md#trace-a-shared-destination). A route shows recorded links or imports. Check the source before inferring impact.
+
+`search` and `related` rank candidates. `graph` and `recent` show relationships and changes. `find`, `outline`, `open` and `links` support direct inspection. The page limit applies only to Explorer.
+
 It starts as a small baseline and grows only where a measured lookup fails; the earlier engines are in `skills-archive/kg-archived-2026-12-14/` (ADRs 0002 and 0003 describe them).
 
 ## `nuke` (emergency stop)

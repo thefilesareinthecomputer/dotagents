@@ -314,7 +314,8 @@ def check_doc(report, doc, name, helps, subs=()):
     missing = []
     for number, rest, named in doc_command_lines(text, name, subs):
         lines += 1
-        for flag in re.findall(r"(?<![\w-])--[A-Za-z0-9][\w-]*", rest):
+        unquoted = re.sub(r'"(?:\\.|[^"\\])*"|\'[^\']*\'', " ", rest)
+        for flag in re.findall(r"(?<![\w-])--[A-Za-z0-9][\w-]*", unquoted):
             if not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(flag), known):
                 missing.append(("%s at %s:%d" % (flag, os.path.basename(doc), number), named))
     checked = "checked: --help%s" % (" and each --sub" if len(helps) > 1 else "")

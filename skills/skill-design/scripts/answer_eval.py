@@ -160,7 +160,7 @@ def snapshot(spec: dict, battery_path: Path) -> Path:
         if is_shallow(repo) and not scanned_clean(repo, ref):
             refuse_unless_clean(root, repo)
         # Beside the snapshot, never inside it: a trial copies the snapshot and must not see host paths.
-        (SNAPSHOTS / f"{dest.name}.of").write_text(str(repo) + "\n", encoding="utf-8")
+        (SNAPSHOTS / f"{dest.name}.of").write_bytes((str(repo) + "\n").encode("utf-8"))
         try:
             root.rename(dest)
         except OSError:
@@ -195,7 +195,7 @@ def multi_snapshot(parts, battery_path: Path) -> Path:
     try:
         for name, root in roots.items():
             copy_corpus(root, work / "corpus" / name)
-        (SNAPSHOTS / f"{dest.name}.of").write_text("repos: " + ", ".join(roots) + "\n", encoding="utf-8")
+        (SNAPSHOTS / f"{dest.name}.of").write_bytes(("repos: " + ", ".join(roots) + "\n").encode("utf-8"))
         try:
             (work / "corpus").rename(dest)
         except OSError:
@@ -534,19 +534,33 @@ def verdict(rows: list[dict], lines: dict) -> dict:
             for model in sorted({r["model"] for r in counted})}
 
 
+def rounded(value):
+    return None if value is None else round(value, 1)
+
+
+def show_cut(value):
+    return "unavailable" if value is None else f"{value:+}%"
+
+
 def by_purpose(rows: list[dict], lines: dict) -> dict:
     def key(r):
         return r["battery"], r["task"]
 
     def pct(rs, test):
-        return 100.0 * sum(map(test, rs)) / len(rs)
+        return 100.0 * mean(rs, test)
 
     def mean(rs, f):
-        return sum(map(f, rs)) / len(rs)
+        # Each question has one vote even when one arm has more retries.
+        groups = {}
+        for row in rs:
+            groups.setdefault(key(row), []).append(f(row))
+        return sum(sum(v) / len(v) for v in groups.values()) / len(groups)
 
     def cut(base_rows, arm_rows, f):
+        if any(f(r) is None for r in base_rows + arm_rows):
+            return None
         before = mean(base_rows, f)
-        return 100.0 * (1 - mean(arm_rows, f) / before) if before else 0.0
+        return 100.0 * (1 - mean(arm_rows, f) / before) if before else None
 
     out: dict = {}
     for purpose in sorted({r["purpose"] for r in rows}):
@@ -564,17 +578,17 @@ def by_purpose(rows: list[dict], lines: dict) -> dict:
             base_rows = [r for r in base if key(r) in shared]
             correct = pct(arm_rows, lambda r: r["outcome"] == "correct")
             base_correct = pct(base_rows, lambda r: r["outcome"] == "correct")
-            tok_cut = cut(base_rows, arm_rows, tokens)
-            call_cut = cut(base_rows, arm_rows, lambda r: r.get("tool_calls") or 0)
-            read_cut = cut(base_rows, arm_rows, lambda r: r.get("read_bytes") or 0)
+            tok_cut = cut(base_rows, arm_rows, lambda r: tokens(r) if r.get("usage") else None)
+            call_cut = cut(base_rows, arm_rows, lambda r: r.get("tool_calls"))
+            read_cut = cut(base_rows, arm_rows, lambda r: r.get("read_bytes"))
             chosen = pct(arm_rows, lambda r: bool(r.get("used_tool")))
             fig.update(correct_pct=round(correct, 1), without_correct_pct=round(base_correct, 1),
-                       gain_points=round(correct - base_correct, 1), token_cut_pct=round(tok_cut, 1),
-                       call_cut_pct=round(call_cut, 1), read_cut_pct=round(read_cut, 1),
+                       gain_points=round(correct - base_correct, 1), token_cut_pct=rounded(tok_cut),
+                       call_cut_pct=rounded(call_cut), read_cut_pct=rounded(read_cut),
                        chosen_pct=round(chosen, 1), chosen_met=chosen >= lines["chosen_pct"],
                        headroom_points=round(100.0 - base_correct, 1))
             better = (correct - base_correct >= lines["gain_points"]
-                      or max(tok_cut, call_cut, read_cut) >= lines["cost_cut_pct"])
+                      or any(c is not None and c >= lines["cost_cut_pct"] for c in (tok_cut, call_cut, read_cut)))
             fig["pass"] = correct >= base_correct and better
             out[purpose][arm] = fig
     return out
@@ -618,6 +632,8 @@ def verdict_main(args) -> int:
     problems += [f"task {r.get('task')} ({r.get('arm')}) names no model or battery"
                  for r in rows if not (r.get("model") and r.get("battery"))]
     v = verdict(rows, lines)
+    if not v:
+        problems.append("no eligible trials, supply paired non-control trials without contamination")
     for model, purposes in v.items():
         for purpose, arms in purposes.items():
             if not arms:
@@ -645,8 +661,8 @@ def verdict_main(args) -> int:
                     state = "pass" if f["pass"] else "fail"
                     detail = f.get("why") or (
                         f"{f['correct_pct']}% correct vs {f['without_correct_pct']}% ({f['gain_points']:+} pts), "
-                        f"tokens {f['token_cut_pct']:+}% cut, calls {f['call_cut_pct']:+}% cut, "
-                        f"read {f['read_cut_pct']:+}% cut; chosen {f['chosen_pct']}% (line "
+                        f"tokens {show_cut(f['token_cut_pct'])} cut, calls {show_cut(f['call_cut_pct'])} cut, "
+                        f"read {show_cut(f['read_cut_pct'])} cut; chosen {f['chosen_pct']}% (line "
                         f"{lines['chosen_pct']:g}%, {'met' if f['chosen_met'] else 'short'}); headroom "
                         f"{f['headroom_points']} pts; {f['tasks']} task(s), {f['trials']} trial(s)")
                     print(f"{model:18} {purpose:14} {arm:8} {state}  {detail}")
@@ -808,9 +824,11 @@ def grep_arm(task: dict, root: Path) -> tuple[bool | None, str]:
     if key["type"] == "none":
         return not files, f"{len(files)} file(s) matched"
     match = key.get("match", "path")
-    found = files if match == "path" else {normal(w, "name")
-                                           for line in lines for w in re.findall(r"\w+", line)}
-    missing = [i for i in key["items"] if normal(i, match) not in found]
+    if match == "path":
+        missing = [i for i in key["items"] if normal(i, match) not in files]
+    else:
+        text = "\n".join(lines)
+        missing = [i for i in key["items"] if not item_re(i, match).search(text)]
     return key_shown(key, missing)
 
 
@@ -842,6 +860,8 @@ def id_text(obj) -> str:
     def walk(o) -> None:
         if isinstance(o, dict):
             for k, v in o.items():
+                if k == "skipped":
+                    continue  # diagnostics never establish that the tool returned an answer
                 if k in ID_KEYS and isinstance(v, str):
                     out.append(v)
                 else:
@@ -861,8 +881,7 @@ def item_re(item: str, match: str) -> re.Pattern:
 
 
 def key_rank(task: dict, stdout: str) -> int | None:
-    """The 1-based result position by which every key item has appeared in a hit's identifying
-    fields, when the tool's JSON has a `results` list; None when it has none or an item never does."""
+    """First result position meeting the same coverage and per-repo rules as the grader."""
     try:
         results = json.loads(stdout).get("results")
     except (ValueError, AttributeError):
@@ -870,14 +889,15 @@ def key_rank(task: dict, stdout: str) -> int | None:
     if not isinstance(results, list) or task["key"]["type"] == "none":
         return None
     match = task["key"].get("match", "path")
-    worst = 0
-    for item in task["key"]["items"]:
-        pat = item_re(item, match)
-        pos = next((i for i, hit in enumerate(results, 1) if pat.search(id_text(hit))), None)
-        if pos is None:
-            return None
-        worst = max(worst, pos)
-    return worst
+    pending = {item: item_re(item, match) for item in task["key"]["items"]}
+    for pos, hit in enumerate(results, 1):
+        text = id_text(hit)
+        found = [item for item, pat in pending.items() if pat.search(text)]
+        for item in found:
+            del pending[item]
+        if found and key_shown(task["key"], list(pending))[0]:
+            return pos
+    return None
 
 
 def tool_arm(task: dict, tool: list[str], root: Path, env: dict) -> tuple[bool, str, dict]:
@@ -902,7 +922,8 @@ def returned_paths(stdout: str) -> set[str]:
     (`code:`) and a symbol or section suffix (`::f`, `#Goal`) dropped. An answer that names
     every file finds every key, so recall alone cannot tell a precise answer from a dump."""
     try:
-        text = id_text(json.loads(stdout))
+        payload = json.loads(stdout)
+        text = id_text(payload)
     except ValueError:
         return set()
     out = set()
@@ -925,22 +946,27 @@ def surfaced(task: dict, stdout: str) -> tuple[bool, str]:
         try:
             payload = json.loads(stdout)
             results = payload.get("results")
+            if not isinstance(results, list):
+                return False, "negative cases require a results list"
             searched = (payload.get("scope") or {}).get("searched", [])
             rungs = [s.get("rung") for s in searched]
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, TypeError):
             return False, "tool output is not the JSON object a search returns"
         # A `none` task asks for an implementation. Notes that only mention the thing are the
         # near-miss the agent must judge, so only the code lane's rung decides; with no code lane,
         # every lane does.
         code = [s.get("rung") for s in searched if s.get("lane") == "code"]
         deciding = code if code else rungs
-        weak = all(rung in (None, "any-term") for rung in deciding) if deciding else results == []
+        weak = all(rung == "any-term" for rung in deciding) if deciding else results == []
         return results == [] or weak, (f"{len(results or [])} result(s), rungs "
                                        + ", ".join(str(rung or "-") for rung in rungs))
     try:
-        text = id_text(json.loads(stdout))   # only what the hits are, not text they quote
+        payload = json.loads(stdout)
     except ValueError:
-        text = stdout
+        return False, "invalid JSON from tool, check its --json output"
+    if isinstance(payload, dict) and "results" in payload and not isinstance(payload["results"], list):
+        return False, "expected a results list"
+    text = id_text(payload)
     missing = [i for i in key["items"] if not item_re(i, key.get("match", "path")).search(text)]
     return key_shown(key, missing)
 
@@ -985,7 +1011,9 @@ def oracle(battery: dict, corpus: Path, battery_path: Path) -> list[dict]:
                 why = (r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[-1]
                 raise RuntimeError(f"tool setup `{' '.join(step)}` failed: {why}")
         for t in battery["tasks"]:
+            started = time.perf_counter()
             tool_ok, tool_why, size = tool_arm(t, tool, root, env)
+            size["tool_seconds"] = round(time.perf_counter() - started, 6)
             grep_ok, grep_why = grep_arm(t, root)
             rows.append({"task": t["id"], "tool": tool_ok, "tool_detail": tool_why,
                          "grep": grep_ok, "grep_detail": grep_why, **size})
@@ -1076,15 +1104,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{r['task']:<24} tool {'yes' if r['tool'] else 'NO '} ({r['tool_detail']}; "
                   f"{rank}, {r['bytes']} bytes)   grep "
                   f"{'n/a' if r['grep'] is None else 'yes' if r['grep'] else 'NO '} ({r['grep_detail']})")
-        print(f"{len(rows) - len(bad)} of {len(rows)} task(s) answerable by both; of "
+        print(f"{len(rows) - len(bad)} of {len(rows)} task(s) passed applicable checks; of "
               f"{gate['ranked']} ranked, key at 1: {gate['hit_at_1']}, within 3: "
               f"{gate['hit_at_3']}; tool output {gate['bytes']} bytes in all")
     for r in bad:
-        arms = [a for a in ("tool", "grep") if not r[a]]
+        arms = [a for a in ("tool", "grep") if r[a] is False]
         print(f"answer_eval: task {r['task']} is not answerable by {' or '.join(arms)}",
               file=sys.stderr)
     return 1 if bad else 0
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

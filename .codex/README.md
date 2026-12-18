@@ -18,6 +18,14 @@ Review the plan before applying station settings. This source migration does not
 apply them. Never copy a complete user config, authentication state, plugin state,
 or project trust into this folder. No executable project config is added here.
 
+## Working progress
+
+In a Codex TUI that offers them, select `task-progress` and `run-state` with
+`/statusline`. Keep those near the front for narrow terminals. Task progress
+appears when the agent publishes a checklist with `update_plan`. Shell commands
+alone do not populate it. The compact counter is separate from the plan details.
+This display preference stays local.
+
 ## Source and local-state boundary
 
 Keep machine inventories, trust entries, credentials, private path lists and local

@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook  # noqa: E402
@@ -81,6 +82,143 @@ class Guard(unittest.TestCase):
             self.assertEqual(self.run_hook("Read", {"file_path": f"/repo/{name}"})[0], "pass", name)
         self.assertEqual(self.run_hook("Agent", {"prompt": f"read {DOT_ENV}"})[0], "pass")
 
+    def test_regex_in_a_heredoc_fed_to_a_program_and_a_redirect_elsewhere_are_not_hits(self):
+        """Measured 2026-12-16: most refusals of the last 7 days were these two misreads."""
+        self.assert_all((
+            "python3 - <<'EOF'\nimport re\nprint(re.findall(r\"(.*?)x\", 'ax'))\nEOF",
+            "cat > /tmp/probe.py <<'EOF'\nP = re.compile(r'[0-9.]*')\nQ = '.*'\nEOF",
+            "python3 ~/.claude/hooks/procguard.py --timeout 9 -- python3 x.py > /tmp/run.log 2>&1",
+            "python3 ~/.claude/skills/wrap-up/scripts/closeout_lint.py . > /tmp/lint.txt",
+            "ls ~/.claude/hooks/station_check.py 2>&1 | tail -1",
+            "cat ~/.claude/CLAUDE.md > /tmp/copy.md",          # a copy out of ~/.claude writes nothing into it
+        ), "pass")
+        self.assert_all((
+            f"python3 - <<'EOF'\nprint(open('{DOT_ENV}').read())\nEOF",
+            f"python3 - <<'EOF'\nimport glob\nprint(glob.glob('{DOT_ENV}*'))\nEOF",
+            "bash <<'EOF'\ncat .*\nEOF",
+            "sh -s <<'EOF'\nhead -n 3 .*\nEOF",
+        ), "deny")
+        self.assert_all((
+            "cat <<'EOF' > ~/.claude/settings.json\n{}\nEOF",
+            "python3 x.py > ~/.claude/hooks/y.py",
+            "cp /tmp/a ~/.claude/hooks/x.py > /tmp/log",
+            "echo x > \"$T/y\"; cat ~/.claude/settings.json",
+            "cd ~/.claude && python3 ~/.claude/hooks/x.py > out.txt",
+            # the second security review's probes (2026-12-16): writes a redirect used to give away
+            "git clone https://example.invalid/x.git ~/.claude/skills/x > /tmp/clone.log 2>&1",
+            "git -C ~/.claude pull > /tmp/pull.log 2>&1",
+            "echo x > ~/\".claude/x\"", "echo x > ~/.cl\\aude/x", "env -C ~/.claude sh -c 'echo x > CLAUDE.md' > /tmp/o",
+        ), "ask")
+        self.assert_all((
+            "python3 - <<'EOF'\nimport glob, os\nfor f in glob.glob(os.path.expanduser('~/.claude/state/*')): os.remove(f)\nEOF",
+            "cat <<'EOF' | sudo sh\nrm -f ~/.claude/state/x\nEOF",
+            "cat <<'EOF' | env bash\ncat .*\nEOF", "sudo -s <<'EOF'\ncat .*\nEOF", "tcsh <<'EOF'\ncat .*\nEOF",
+            "ssh localhost <<'EOF'\ncat .*\nEOF", "echo '<<EOF'; cat .*", "cat <<E\"OF\"\nx\nEOF\ncat .*",
+            "go build -o ~/.claude-mem/bin/node ./cmd > /tmp/build.log 2>&1",
+        ), "deny")
+
+    def test_pattern_text_of_sed_grep_and_find_is_not_a_glob_and_a_file_beside_it_still_is(self):
+        """Measured 2026-12-17 over 14 days of real commands: 32 of the env-file rule's 68 refusals were
+        a sed script, a grep or rg pattern after `;` or a newline, or a find pattern that names no
+        file. Each shape is cut from one of those commands, with its names changed."""
+        self.assert_all((
+            "ls src | sed 's|.*/||' | sort",
+            "ls reviews | sed -E 's/[0-9a-f]{6,}.*//' | sort | uniq -c",
+            "grep -o 'parser(\"[a-z]*\"' cli.py | sed 's/.*(\"//' | sort",
+            "sed 's/=.*/=VALUE/' config.toml",
+            "sed -i '' 's/-[a-z].*//' notes.txt",
+            "ls src | sed -ne 's|.*/||p'",
+            "cd src; rg -n \"run:.*(test|vitest)|name:.*[Tt]est\" workflows/",
+            "cd src; grep -n -iE '\\.config/.*(public|publish)' notes.md",
+            "echo \"--- dates\"; grep -n -E \"prep_date|getByText\\(.*(20|May|Dec)\" page.test.tsx",
+            "cd src\ngrep -n \"open(.*\\\"w\\|argparse\" lint.py",
+            "wc -l a.md | head -8; grep -rh -o -i 'example\\.org/abs/[0-9.]*' . 2>/dev/null | sort -u",
+            "find . -maxdepth 1 -not -name '.*' | sort",
+            "find . -path '*/.git' -prune -o -path './.*' -prune -o -type l -print",
+            "find \"$d\" -mindepth 1 -type d ! -name '.*' | wc -l",
+        ), "pass")
+        self.assert_all((
+            f"sed -n p {DOT_ENV}", "sed 's/x/y/' .*", f"sed -e 's/x/y/' {DOT_ENV}", f"sed -i '' 's/a/b/' config/{DOT_ENV}",
+            f"sed -f script.sed {DOT_ENV}",
+            f"cd src; grep -n KEY {DOT_ENV}", f"cd src; cat {DOT_ENV}", "cd src; grep -c x .*", f"cat a\ncat {DOT_ENV}",
+            f"cat a;cat {DOT_ENV}", f"echo \"a;\" ; cat {DOT_ENV}",
+            # a pattern file is not the pattern: the file after it is still read
+            f"grep -f pats.txt {DOT_ENV}", f"grep --file=pats.txt {DOT_ENV}", f"grep --file pats.txt {DOT_ENV}",
+            f"find . -name '{DOT_ENV}*'", "find . -name '.e*'", f"find . -name '.*' -o -name x; cat {DOT_ENV}",
+            # a quoted `;` is no separator, so the word after it is still cat's file, never rg's pattern
+            f"cat \"a;\" rg {DOT_ENV}",
+        ), "deny")
+
+    def test_no_file_is_skipped_as_a_pattern_it_is_not(self):
+        """The security review's probes of the pattern-text change (2026-12-17): each of these reads
+        or writes the file, and a first version of the change let every one through."""
+        self.assert_all((
+            # an empty pattern is the pattern, and prints the whole file
+            f"grep '' {DOT_ENV}", f"grep -- '' {DOT_ENV}", f"rg '' {DOT_ENV}", f"sed '' {DOT_ENV}",
+            "bash <<'EOF'\ngrep '' .*\nEOF",
+            # after `--` the next word is the pattern, whatever it starts with
+            f"grep -- -x {DOT_ENV}",
+            # a script or pattern attached to its flag, or a flag cluster holding -e or -f: every operand is a file
+            f"sed -nep {DOT_ENV}", f"sed -n -ep {DOT_ENV}", f"sed -nf {DOT_ENV}", f"grep -e. {DOT_ENV}",
+            f"sed -ne p {DOT_ENV}", f"grep -ne x {DOT_ENV}", f"grep -fe {DOT_ENV}", f"grep x -ne y {DOT_ENV}",
+            # the `|` of a `>|` redirect is no pipe, and one inside `${...}` is text
+            f"cat >| sed {DOT_ENV}", f"cat >| grep {DOT_ENV}", f"cat ${{v:-x| sed {DOT_ENV}}}",
+            # a command substitution in the pattern's place is run by the shell
+            f"sed $(cat<{DOT_ENV}) x", f"grep $(cat<{DOT_ENV}) x", f"sed `cat<{DOT_ENV}` x",
+            # vetting pass 2026-12-17 (G1-G3): -e/--regexp substitution, quoted substitution with whitespace, ANSI-C quoting
+            f"grep -e $(cat<{DOT_ENV}) x", f"sed -e $(cat<{DOT_ENV}) x",
+            f"grep --regexp $(cat<{DOT_ENV}) x", f"sed -ne $(cat<{DOT_ENV}) x",
+            f'grep "$(cat {DOT_ENV})" x', f'sed "$(cat {DOT_ENV})" x', f'grep -e "$(cat {DOT_ENV})" x',
+            f"cat $'\\';'' sed {DOT_ENV}", f"cat $'\\';'' grep {DOT_ENV}",
+            # a find pattern names no file, but a find that acts on what it finds reads them
+            "find . -name '.*' -exec cat {} +", "find . -regex '.*' -exec cat {} +",
+            "find . -name '.*' -print0 | xargs -0 cat",
+        ), "deny")
+        self.assert_all((
+            "sed -i '' ~/.claude/settings.json", "sed -i -es/a/b/ ~/.claude/settings.json",
+        ), "ask")
+
+    def test_the_file_after_every_form_of_pattern_is_read_wherever_the_command_sits(self):
+        """Every command here reads the env file as a file, whatever comes before or after it on the
+        line. Run in-process on the staged hook: a few thousand commands, one interpreter."""
+        reads = [f"{verb} {args} {DOT_ENV}" for verb in ("grep", "rg") for args in (
+            "x", "-n x", "-rn x", "-iE 'a.*b'", "-ne x", "-n -e x", "-e x", "-e x -e y", "--regexp x", "--regexp=x",
+            "-- x", "-- -x", "-f pats", "--file=pats", "--file pats", "-nf pats", "-A 2 x", "-m 1 x", "x -r", "''", "-c ''")]
+        reads += [f"sed {args} {DOT_ENV}" for args in (
+            "p", "-n p", "-ne p", "-e p", "-n -e p -e q", "--expression=p", "--expression p", "-f s.sed", "-nf s.sed",
+            "-E -n p", "''", "-i '' p", "-i.bak p", "-- p", "-n -- p", "-nep", "-n -ep")]
+        reads += [f"cat {DOT_ENV}", f"find . -name '.*' -exec cat {{}} + ; cat {DOT_ENV}"]
+        before = ("", "cd src; ", "cd src && ", "ls | ", "x=1; ", "echo \"a;b\" ; ", "true\n", "echo ${v:-a|b}; ",
+                  "date >| out; ", "echo $((1|2)); ", "grep -c x notes.md; ", "sed -n p notes.md | ", "echo 'it;s' ; ")
+        after = ("", " | head", "; echo done", " 2>&1", " >| out", "\necho done", " || true")
+        sys.path.insert(0, str(HOOK.parent))
+        self.addCleanup(sys.path.remove, str(HOOK.parent))
+        import protected_paths
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+            passed = [b + r + a for b in before for r in reads for a in after
+                      if protected_paths.decide({"tool_name": "Bash", "tool_input": {"command": b + r + a}, "cwd": "/repo"})
+                      is None]
+        self.assertEqual(passed, [])
+        self.assertGreater(len(before) * len(reads) * len(after), 5000)
+
+    def test_a_code_string_is_read_whatever_spells_its_flag(self):
+        """A quoted string that a shell or an interpreter runs is command text: after a code flag alone
+        or last in a cluster, attached to it, or handed to a program that runs it. Prose stays prose,
+        and a shell in one command of a line does not make code of the next command's message."""
+        f = f"/srv/app/{DOT_ENV}"
+        self.assert_all((f"bash -lc 'cat {f} | head -1'", f"zsh -ic 'cat {f} | head -1'", f"sh -ec 'cat {f}; echo done'",
+                         f"bash -c'cat {f} | head -1'", f"python3 -Ic \"print(open('{f}').read()); print(1)\"",
+                         f"perl -ne 'BEGIN {{ open F, \"{f}\"; print <F> }}' /dev/null",
+                         f"node -pe \"require('fs').readFileSync('{f}', 'utf8')\"",
+                         f"watch 'cat {f} | head -1'", f"ssh host 'cat {f} | head -1'",
+                         f"find /tmp -maxdepth 0 -exec sh -lc 'cat {f} | head -1' \\;",
+                         f"echo start; sudo bash -lc 'cat {f} | head -1'"), "deny")
+        self.assert_all((f"git commit -m 'refuse cat {DOT_ENV} in the guard'",
+                         f"gh pr create --title 'guard: cat {DOT_ENV} stays refused' --body 'see the matrix'",
+                         f"git log -1 --grep 'cat {DOT_ENV} stays refused' --oneline",
+                         f"bash -lc 'echo one two'; git commit -m 'refuse cat {DOT_ENV} here'",
+                         f"echo \"the {DOT_ENV} file is never committed\""), "pass")
+
     def test_private_and_state_folders(self):
         h = self.home
         for cmd in ("cat ~/.claude/private/terms.txt", "ls ~/.claude/private", "touch $HOME/.claude/state/memory-gate-ack"):
@@ -143,7 +281,7 @@ class Guard(unittest.TestCase):
         against a narrower reading of what a command writes (2026-12-15)."""
         S = "~/.claude/settings.json"
         self.assert_all((
-            "cat ~/.claude/CLAUDE.md > /tmp/copy.md", "cd ~/.claude && echo x > CLAUDE.md",
+            "cd ~/.claude && echo x > CLAUDE.md",
             "echo x >& ~/.claude/CLAUDE.md", "chmod +x ~/.claude/statusline.sh", "touch ~/.claude/rules/new.md",
             "python3 ~/.claude/x.py > ~/.claude/rules/out.md", "bash ~/.claude/x.sh 2> ~/.claude/x.sh",
             "python3 ~/.claude/hooks/procguard.py -- cp evil " + S,

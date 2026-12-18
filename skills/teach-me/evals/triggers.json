@@ -49,5 +49,17 @@
 
   {"name": "decision-not-learning", "should_trigger": false,
    "query": "I understand both approaches well enough. I need to pick one by Friday.",
-   "why": "A live decision the user owns, not a learning request. Understanding is stated as already sufficient, so there is nothing to certify."}
+   "why": "A live decision the user owns, not a learning request. Understanding is stated as already sufficient, so there is nothing to certify."},
+  {
+    "name": "boundary-teach-me",
+    "query": "Explain why retries need jitter using a simple example. No quiz.",
+    "should_trigger": true,
+    "why": "The requested output belongs to teach-me."
+  },
+  {
+    "name": "boundary-deep-research",
+    "query": "Compare current retry recommendations from three vendors and verify them against dated sources.",
+    "should_trigger": false,
+    "why": "The requested output belongs to deep-research."
+  }
 ]

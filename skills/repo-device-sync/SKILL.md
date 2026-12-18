@@ -54,15 +54,16 @@ Both machines committed. Never resolve it silently.
 2. Propose a strategy - normally `git pull --no-rebase`; flag files touched on
    both sides and run the Phase 2 pre-flight against both. Change no history until
    the user chooses.
-3. **Hard rules:** no `push --force` or `--force-with-lease`, no rebasing pushed
+3. **Hard rules while resolving a divergence:** no `push --force` or `--force-with-lease`, no rebasing pushed
    commits, no `reset --hard`, no stash-drop, no `git clean -f`, no branch
    deletion, no `checkout --`/`restore` over uncommitted work. History rewrites
-   and discarded work are the user's call, made explicitly.
+   and discarded work are the user's call, made explicitly. A merged branch is
+   deleted after its merge (Phase 4, branch parity); that is not this rule.
 
 ## Phase 3.5 - Commit
 
-**One commit by default.** Splitting is where commits get mixed up, and a tidy
-history is worth less than a correct one.
+**One commit by default (outside an active `build`).** Splitting is where commits get mixed up, and a tidy
+history is worth less than a correct one. During an active `build`, `build` owns its per-slice commits.
 
 **`git commit` writes the ENTIRE index, not the paths you just staged.** Anything
 staged earlier - a `git mv`, an abandoned `git add` - rides along under a message
@@ -114,13 +115,23 @@ the outcome, not the accounting.
    A block is fixed before the push, never worked around.
 0c. **Security review before every push that holds code.** When any path in the
    range (`git diff --name-only origin/<branch>..HEAD`) is outside `tasks/` and not
-   a `.md` file, run the `my-security-reviewer` subagent over it first, every time,
-   with no exception for a review run earlier in the session; where the subagent is
-   not available, apply `my-security-review-checklist` inline. Fix what it finds,
-   then push; the fix itself is not sent back for another review. A range of only
-   `tasks/` and `.md` files skips it. Commits never wait for it: it runs at push time
-   only. A branch with no upstream yet takes its range from
-   `git merge-base HEAD origin/develop`.
+   a `.md` file:
+   - First check whether an active or archived build ledger already records a passing
+     `security` gate at `HEAD` (or at an earlier commit with only `tasks/` and `.md`
+     changes since). If so, cite that build record and do not run a second review.
+   - Otherwise (including standalone work outside a build, which needs no build ledger),
+     run the `my-security-reviewer` subagent over the unreviewed code range once; where
+     the subagent is not available, apply `my-security-review-checklist` inline. Fix what
+     it finds, then push; the fix itself is not sent back for another review. A range of
+     only `tasks/` and `.md` files skips it. Commits never wait for it: it runs at push
+     time or build closeout only. A branch with no upstream yet takes its range from
+     `git merge-base HEAD origin/develop`.
+   - Hand over the changed paths, diff range, prior findings and existing check results together.
+     Resolve duplicate reports once per root cause. For each finding, record one line in the existing
+     closeout response in the form `Security outcome | Important | fixed | regression test passed`.
+     Use Critical, Important or Suggestion and fixed, confirmed, known, duplicate, false positive or
+     unverified. Name the actual test, prior finding or evidence. A label cannot waive a blocker.
+     No findings need no extra message. Do not start another review to fill a report.
 1. **Re-fetch immediately before pushing.** Phase 1's fetch is stale. If origin
    moved, loop back to Phase 2 or 3.
 2. Push, then verify: `git fetch origin && git status -sb` shows in-sync.
@@ -148,8 +159,9 @@ the outcome, not the accounting.
    ```
 
    - The title says what changed. In a repo with a version flow (a root `VERSION`, or a uv
-     tool), every pull request into `main` is a release: the user picks patch, minor or major,
-     the PR carries that version, and the title names it. Without a version flow, the title
+     tool), every pull request into `main` is a release, a patch by default; minor or major only on
+     the user's word or when the change's impact calls for it (`repo` skill, `references/standard.md`,
+     "The size of a release"). The PR carries that version, and the title names it. Without a version flow, the title
      carries no version number.
    - The title becomes line 3 of the merge commit's message, and `develop`'s fast-forward
      pushes that commit through the repo's message gate. Where the repo has one, check the
@@ -159,12 +171,16 @@ the outcome, not the accounting.
    - The merge is part of the push the user directed; a merge the checks block is reported,
      never forced, and `--admin` is never used.
    - Never delete `develop` on merge; protection blocks it, and the repo setting stays off.
+   - A feature or story branch is deleted, locally and on origin, as soon as its pull request
+     merges: `git fetch --prune`, `git branch -d <branch>` (which refuses an unmerged branch), then
+     `git push origin --delete <branch>`. Never `develop` or `main`, and never a branch whose pull
+     request is still open. This is a manual step because the repo setting stays off.
    - Never create or push a `v*` tag by hand; the repo's release workflow creates it.
    - After a release merge in a uv tool, `develop` moves to the next patch's `.dev` version
      (`uv version --bump patch --bump dev`: 0.4.1 to 0.4.2.dev1), committed on `develop`. A repo with a root
      `VERSION` runs `python3 .github/scripts/version.py next` instead (1.0.0 to 1.0.1.dev0, with a new
      `## Unreleased` changelog section). A minor
-     or major version is the user's call, set in the release PR that needs it.
+     or major version is set in the release PR that needs it, under the same rule.
    - A public copy of a repo takes rebase merges, through the publish tooling, never this route.
 
    **`false` or no protection (`develop == main` by fast-forward):** advance `main`

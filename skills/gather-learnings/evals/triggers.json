@@ -28,5 +28,17 @@
     "query": "Update this repo's todo and plan files with what we did today.",
     "should_trigger": false,
     "why": "A repo's own living docs are the notes skill, not a vault sweep."
+  },
+  {
+    "name": "boundary-compact-notes",
+    "query": "Condense just the pasted meeting transcript into decisions, open questions and actions.",
+    "should_trigger": false,
+    "why": "The requested output belongs to compact-notes."
+  },
+  {
+    "name": "boundary-gather-learnings",
+    "query": "Reconcile this week’s meetings with what we learned today and update the dated learnings log.",
+    "should_trigger": true,
+    "why": "The requested output belongs to gather-learnings."
   }
 ]

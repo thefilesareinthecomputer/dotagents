@@ -79,7 +79,7 @@ send goes through with a warning, and the rule still applies.
 |---|---|---|
 | 2 `REPO_NOT_FOUND` | path wrong | fix it or ask |
 | 6 `NOT_AGENT_REPO` | no `.claude`/`.agents`/`.cursor` | **stop, tell the user** |
-| 7 `AMBIGUOUS_ROOT` | several roots | **show the report, let them choose**, rerun with `--root` |
+| 7 `AMBIGUOUS_ROOT` | several roots, and none or more than one of them holds an inbox (one inbox among several roots is used without asking) | **show the report, let them choose**, rerun with `--root` |
 | 8 `ROOT_NOT_PRESENT` | `--root` absent | pick a present root |
 | 9 `SENSITIVE_CONTENT` | subject or body holds a secret, personal data or a station identifier term; nothing is written | **rewrite without the value, resend** |
 | 4 `NO_INBOX` | root has no `inbox/` | **ask** "start communicating with {repo} via `<root>/inbox/`?" and on yes, rerun with `--create-inbox` |

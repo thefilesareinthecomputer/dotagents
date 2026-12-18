@@ -363,8 +363,26 @@ def tree_digest(root: Path) -> str:
     return h.hexdigest()
 
 
-class SnapshotWithHistory(unittest.TestCase):
-    """A real repo as a corpus, with its history up to the pinned commit and nothing after it."""
+class HistoryFixture(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        root = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(root.cleanup)
+        cls.template = Path(root.name) / "source"
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+        def git(*a, cwd=cls.template):
+            return ae.procguard.run(["git", *a], cwd=cwd, env=env, timeout=30,
+                                                             capture_output=True, text=True, check=True).stdout
+        cls.template.mkdir()
+        git("init", "-q", "-b", "main")
+        cls.shas = []
+        for n in (1, 2, 3):
+            (cls.template / f"f{n}.md").write_text(f"note {n}\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", f"commit {n}")
+            cls.shas.append(git("rev-parse", "HEAD").strip())
+        cls.git = staticmethod(git)
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="answer-eval-history-"))
@@ -373,19 +391,12 @@ class SnapshotWithHistory(unittest.TestCase):
         ae.SNAPSHOTS = self.tmp / "snapshots"
         self.addCleanup(setattr, ae, "SNAPSHOTS", saved)
         self.src = self.tmp / "src"
-        env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
-        self.git = lambda *a, cwd=self.src: ae.procguard.run(["git", *a], cwd=cwd, env=env, timeout=30,
-                                                             capture_output=True, text=True, check=True).stdout
-        self.src.mkdir()
-        self.git("init", "-q", "-b", "main")
-        self.shas = []
-        for n in (1, 2, 3):
-            (self.src / f"f{n}.md").write_text(f"note {n}\n")
-            self.git("add", "-A")
-            self.git("commit", "-q", "-m", f"commit {n}")
-            self.shas.append(self.git("rev-parse", "HEAD").strip())
+        shutil.copytree(self.template, self.src)
         self.battery = self.tmp / "battery.json"
+
+
+class SnapshotWithHistory(HistoryFixture):
+    """A pinned history snapshot excludes later commits."""
 
     def test_history_up_to_the_pinned_commit_and_the_source_untouched(self):
         before = tree_digest(self.src)
@@ -418,13 +429,13 @@ class SnapshotWithHistory(unittest.TestCase):
         self.assertFalse((self.tmp / "plain-copy" / "sub" / ".git").exists())
 
 
-class SnapshotSafety(unittest.TestCase):
+class SnapshotSafety(HistoryFixture):
     """A history snapshot carries nothing that leads back to the source, builds from a shallow clone,
     and is scanned when the clone is shallow (its older commits were never scanned); a folder corpus
     never ships its own .git."""
 
     def setUp(self):
-        SnapshotWithHistory.setUp(self)   # the same three-commit source repo, without rerunning its tests
+        super().setUp()
         self.scanned = []
         saved = ae.scan_tree
         ae.scan_tree = lambda root: self.scanned.append(root) or ("clean", "")
@@ -624,6 +635,30 @@ class AgentConfig(unittest.TestCase):
 class OracleCovers(unittest.TestCase):
     """A `covers` key is surfaced when the tool or grep shows at least `min` of its items."""
 
+    def test_oracle_requires_real_hits_and_a_valid_negative(self):
+        positive = {"key": {"type": "one", "items": ["a.md"]}}
+        for output in ("a.md", '{"results": [], "skipped": [{"path":"a.md"}]}'):
+            self.assertFalse(ae.surfaced(positive, output)[0], output)
+        negative = {"key": {"type": "none", "items": []}}
+        for output in ('{"scope":{"searched":[{}]}}', '{"results":[{}],"scope":{"searched":[{}]}}'):
+            self.assertFalse(ae.surfaced(negative, output)[0], output)
+
+    def test_coverage_rank_is_first_prefix_that_meets_the_key(self):
+        t = {"key": {"type":"covers", "min":2, "items":["x/a.md","x/b.md","y/c.md"]}}
+        out = json.dumps({"results":[{"path":p} for p in ["x/a.md","x/b.md","noise.md","y/c.md"]]})
+        self.assertEqual(ae.key_rank(t, out), 2)
+        t["key"]["each"] = ["x", "y"]
+        self.assertEqual(ae.key_rank(t, out), 4)
+
+    def test_grep_names_match_whole_dates_and_story_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "log.md").write_text("match 2026-02-17 STORY-000105 Store.append\n")
+            for key, expected in (("2026-02-17", True), ("STORY-000105", True),
+                                  ("append", True), ("000105", False), ("STORY", False)):
+                task = {"oracle": {"grep": "match"}, "key": {"type": "one", "match": "name", "items": [key]}}
+                self.assertEqual(ae.grep_arm(task, root)[0], expected, key)
+
     def test_covers_needs_min_items_not_all(self):
         t = {"id": "t", "key": {"type": "covers", "min": 2, "items": ["a.md", "b.md", "c.md"]},
              "oracle": {"grep": "x"}}
@@ -668,6 +703,26 @@ class Verdict(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = ae.main(["verdict", "--passlines", str(self.tmp / "lines.json"), *argv])
         return code, out.getvalue() + err.getvalue()
+
+    def test_no_evidence_cannot_pass_and_missing_cost_is_not_free(self):
+        for rows in ([], [vrow("a", "without", "contaminated")]):
+            self.record("one", rows)
+            code, out = self.run_main("--require-all", str(self.tmp / "runs"))
+            self.assertEqual(code, 1, out)
+            self.assertIn("no eligible", out)
+        rows = [vrow("a", "without", "correct"), vrow("a", "skill", "correct")]
+        rows[1].pop("usage")
+        fig = ae.verdict(rows, LINES)["m"]["concept"]["skill"]
+        self.assertFalse(fig["pass"])
+        self.assertIsNone(fig["token_cut_pct"])
+
+    def test_unequal_trial_counts_do_not_reweight_tasks(self):
+        rows = [vrow("a", "without", "correct"), vrow("b", "without", "wrong"),
+                vrow("a", "skill", "correct"), vrow("b", "skill", "wrong"),
+                vrow("a", "skill", "correct")]
+        fig = ae.verdict(rows, LINES)["m"]["concept"]["skill"]
+        self.assertEqual(fig["correct_pct"], 50)
+        self.assertFalse(fig["pass"])
 
     def test_more_correct_passes_and_a_tie_at_the_same_cost_fails(self):
         rows = [vrow("a", "without", "wrong"), vrow("a", "with", "correct", used=True),

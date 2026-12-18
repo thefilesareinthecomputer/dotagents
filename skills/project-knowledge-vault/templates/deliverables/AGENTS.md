@@ -7,7 +7,7 @@ This folder holds the documents a project delivers to the people who build and r
 - Files at the top level ending in `-guide.md` or `-runbook.md` describe how the system works today and how to do tasks on it.
 - `solution-designs/` holds one design per feature or change, named `SD-NNN-<slug>.md`. A solution design says how the work will be built.
 - `adrs/` holds one decision per record, named `ADR-NNN-<slug>.md`. A decision record says what was decided, when and why, and which options were set aside.
-- `templates/` holds the starting points for a new solution design and a new decision record.
+- `templates/` holds the design approach, solution design and ADR templates. For a review, use `design-approach.md` in `solution-designs/` with the normal design number. Revise that draft after discussion. Expand it in place if more detail is needed. Keep its heading links valid.
 - `index.md` lists every document with one line on what it covers. Start there.
 - `log.md` lists what changed in this folder, newest first.
 
@@ -23,7 +23,7 @@ This folder holds the documents a project delivers to the people who build and r
 2. Start a solution design or a decision record from `templates/`, numbered one past the highest in its folder, and add its line to `index.md` in the same change.
 3. Add one line to `log.md` for every change, under a heading for that day's date, naming the file and what changed.
 4. A solution design stays current until its work ships. An accepted decision record is not rewritten: a change of decision is a new record that names the one it supersedes.
-5. Write settled content for the people who build and run the system. Working notes, open questions and evidence stay with the project's notes, not here.
+5. Mark proposals as drafts. Identify approved decisions separately. Working notes, open questions and evidence stay with the project's notes, not here.
 6. Keep secrets, credentials, hostnames, internal IDs and personal details out of every file.
 
 ## Conventions

@@ -124,5 +124,17 @@
         "query": "Implement the retry logic in the ingestion job",
         "should_trigger": false,
         "why": "Writing code, not planning work."
-    }
+    },
+  {
+    "name": "boundary-sprint-board",
+    "query": "Split this export milestone into stories with testable acceptance criteria.",
+    "should_trigger": true,
+    "why": "The requested output belongs to sprint-board."
+  },
+  {
+    "name": "boundary-get-ready",
+    "query": "For the three stories already selected, sequence my console steps and the work I hand back to the agent.",
+    "should_trigger": false,
+    "why": "The requested output belongs to get-ready."
+  }
 ]

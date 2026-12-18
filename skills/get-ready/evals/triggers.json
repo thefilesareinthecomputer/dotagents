@@ -28,5 +28,23 @@
     "query": "Research how connector rollback syncs work and write it up.",
     "should_trigger": false,
     "why": "Research with no event, deliverable or work item to be ready for."
+  },
+  {
+    "name": "boundary-sprint-board",
+    "query": "Split this export milestone into stories with testable acceptance criteria.",
+    "should_trigger": false,
+    "why": "The requested output belongs to sprint-board."
+  },
+  {
+    "name": "boundary-get-ready",
+    "query": "For the three stories already selected, sequence my console steps and the work I hand back to the agent.",
+    "should_trigger": true,
+    "why": "The requested output belongs to get-ready."
+  },
+  {
+    "name": "design-approach-for-review",
+    "query": "Draft a one-page design approach comparing ways to handle repeated ingestion failures for a review meeting.",
+    "should_trigger": false,
+    "why": "The deliverable is an options proposal. Impact lookup and meeting prep alone are separate requests."
   }
 ]

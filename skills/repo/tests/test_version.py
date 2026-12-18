@@ -30,6 +30,12 @@ class VersionScript(unittest.TestCase):
         (self.dir / "VERSION").write_text(version + "\n")
         (self.dir / "CHANGELOG.md").write_text(changelog)
 
+    def test_a_release_with_no_kind_is_a_patch(self):
+        self.files("1.2.4.dev0")
+        code, out, err = self.run_it("release")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.dir / "VERSION").read_text(), "1.2.4\n")
+
     def test_a_release_sets_the_number_the_user_chose_and_names_the_changelog_section(self):
         today = dt.date.today().isoformat()
         for kind, want in (("patch", "1.2.4"), ("minor", "1.3.0"), ("major", "2.0.0")):

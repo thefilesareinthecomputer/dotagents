@@ -10,7 +10,7 @@ updated: YYYY-MM-DD
 
 # QUESTIONS
 
-Questions rather than findings, so they sit here rather than in [[notes-learnings]], and rather than in [[user-runsheet]], which holds actions. This is the only place an open question is tracked. A question leaves this file when it is answered, and the answer goes to [[notes-learnings]] as a dated fact.
+Questions rather than findings, so they sit here rather than in [notes-learnings](notes-learnings.md), and rather than in [user-runsheet](user-runsheet.md), which holds actions. This is the only place an open question is tracked. A question leaves this file when it is answered, and the answer goes to [notes-learnings](notes-learnings.md) as a dated fact.
 
 Elsewhere in the vault a question is a closed record of what was asked on a date: a `### QUESTIONS` bullet under a dated section says the question was raised then, and does not track it.
 
@@ -20,7 +20,7 @@ Elsewhere in the vault a question is a closed record of what was asked on a date
 ```markdown
 ## <TOPIC>
 
-- **<the question?>** Raised YYYY-MM-DD in [[notes-meeting-notes#YYYY-MM-DD-STANDUP]]. Owner: <ROLE>, who must answer, not who wants to know. Blocks <STORY-id or nothing>. <what is actually unclear, and what has been ruled out>
+- **<the question?>** Raised YYYY-MM-DD in [YYYY-MM-DD-STANDUP](notes-meeting-notes.md#yyyy-mm-dd-standup). Owner: <ROLE>, who must answer, not who wants to know. Blocks <STORY-id or nothing>. <what is actually unclear, and what has been ruled out>
 ```
 
 ---

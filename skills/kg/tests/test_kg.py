@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -129,6 +130,328 @@ class SeveralRepos(unittest.TestCase):
         self.assertEqual(out.splitlines()[-1], "beta/src/backoff.ts:1  wait  [code]")
 
 
+class Explore(unittest.TestCase):
+    def page(self, *args, root=None, budget=1024):
+        rc, out, err = run("explore", *args, "--json", "--budget", str(budget), root=root or ROOT)
+        self.assertEqual(rc, 0, err)
+        self.assertLessEqual(len(out.encode()), budget)
+        return json.loads(out)
+
+    def test_browse_from_root_to_section_and_backlink(self):
+        folders = self.page()["results"]
+        self.assertTrue(any(r["path"] == "docs" and r["files"] for r in folders))
+        entry = self.page("docs")["results"][0]
+        self.assertEqual(entry["bytes"], len(FIXTURE["docs/design.md"].encode()))
+        self.assertEqual(entry["lines"], len(FIXTURE["docs/design.md"].splitlines()))
+        outline = self.page(entry["path"], "--view", "outline")["results"]
+        self.assertEqual(outline[1]["name"], "Retry policy")
+        self.assertEqual(outline[1]["line"], 5)
+        self.assertEqual(outline[1]["end"], 8)
+        nearby = self.page(entry["path"])["results"]
+        self.assertTrue(any(r["path"] == "src/relay/client.py" and r["rel"] == "cites" and r["bytes"] for r in nearby))
+        self.assertTrue(any(r["rel"] == "cited-by" for r in nearby))
+
+    def test_page_through_one_large_unicode_line_losslessly(self):
+        root = Path(TMP) / "oversize"
+        root.mkdir()
+        text = "\U00020000" * 2500 + "\x1b[31m"
+        (root / "sample.txt").write_text("first\n" + text)
+        offset, parts = 0, []
+        while offset is not None:
+            page = self.page("sample.txt", "--view", "read", "--line", "2", "--offset", str(offset), root=root)
+            self.assertEqual(page["focus"]["bytes"], len(("first\n" + text).encode()))
+            parts.extend(r["text"] for r in page["results"])
+            self.assertTrue(page["next"] is None or page["next"] > offset)
+            offset = page["next"]
+        self.assertEqual("".join(parts), text)
+        rc, out, _ = run("explore", "sample.txt", "--view", "read", "--budget", "1024", root=root)
+        self.assertEqual(rc, 0)
+        self.assertLessEqual(len(out.encode()), 1024)
+        self.assertNotIn("\x1b", out)
+        self.assertIn("--offset", out)
+
+    def test_map_at_line_has_context_and_inferred_neighbors(self):
+        root = Path(TMP) / "context"
+        root.mkdir()
+        (root / "brief.md").write_text("# Alpha\nBilling\n# Beta\nRetry delivery\n# Gamma\nAddress")
+        (root / "src").mkdir()
+        (root / "src/jobs.py").write_text("def retry_delivery(): pass")
+        page = self.page("brief.md", "--line", "4", root=root)
+        self.assertEqual(page["focus"]["section"], "Beta")
+        self.assertEqual((page["focus"]["previous"], page["focus"]["next_section"]), (1, 5))
+        self.assertEqual(page["results"][0]["path"], "src/jobs.py")
+        self.assertIn("retry", page["results"][0]["shared"])
+        self.assertEqual(page["results"][0]["name"], "retry_delivery")
+        self.assertEqual(page["results"][0]["lines"], 1)
+
+    def test_bounded_global_search_lists_cost_before_reading(self):
+        row = self.page("--view", "search", "--term", "delay_for", "--kind", "code")["results"][0]
+        self.assertEqual(row["path"], "src/relay/client.py")
+        self.assertEqual(row["bytes"], len(FIXTURE[row["path"]].encode()))
+        self.assertGreater(row["line"], 1)
+
+    def test_markdown_search_rewards_several_clues_across_headings(self):
+        root = Path(TMP) / "clues"
+        root.mkdir()
+        (root / "one.md").write_text("# Rain\nRain rain rain.\n## Rain forecast\nRain.\n## Heavy rain\n")
+        (root / "two.md").write_text("# Travel\nRain.\n## Delays\nTrains.\n## Detours\nTunnels.\n")
+        (root / "three.md").write_text(
+            "# Schedule\nTrains through tunnels.\n## Departures\nTrains through tunnels.\n## Arrivals\nTrains through tunnels.\n")
+        (root / "other.md").write_text("# Weather\nSunny.\n## Forecast\nWarm.\n")
+        args = ("--view", "search", "--term", "rain trains tunnels")
+        self.assertEqual(self.page(*args, root=root)["results"][0]["path"], "one.md")
+        page = self.page(*args, "--kind", "markdown", root=root)
+        self.assertEqual(page["results"][0]["path"], "two.md")
+
+    def test_verify_a_prose_alternative_against_a_second_clue(self):
+        # The reader supplies the alternative. A different sense occurs elsewhere.
+        cases = [
+            ("elated", "happy", "prize"), ("fuming", "upset", "delay"),
+            ("vestibule", "entryway", "museum"), ("entrnce", "entrance", "concert"),
+            ("elated", "overjoyed", "reunion"), ("entrance", "door", "bakery"),
+            ("angry", "furious", "cancellation"), ("libary", "library", "campus"),
+        ]
+        for i, (term, alternate, context) in enumerate(cases):
+            with self.subTest(term=term, context=context):
+                root = Path(TMP) / f"notes{i}"
+                root.mkdir()
+                (root / "target.md").write_text(f"# {context}\nThe note mentions {alternate}.\n")
+                (root / "other.md").write_text(f"# Other\n{term} and {alternate}.\n# {context}\n")
+                args = ("--pin", context, "--zoom", "section", "--all-pins")
+                self.assertEqual(self.page(*args, "--pin", term, root=root)["results"], [])
+                hit, = self.page(*args, "--pin", alternate, root=root)["results"]
+                self.assertEqual(hit["path"], "target.md")
+                self.assertEqual([w["line"] for w in hit["pins"]], [1, 2])
+                combined, = self.page(*args, "--pin", term, "--alt", "2", alternate, root=root)["results"]
+                self.assertEqual(combined["path"], "target.md")
+                self.assertEqual(combined["pins"][1], {"pin": 2, "alt": 1, "line": 2})
+
+    def test_stemming_is_for_discovery_and_graph_names_are_exact(self):
+        root = Path(TMP) / "neighbors"
+        root.mkdir()
+        (root / "note.md").write_text("# Entrance\nThe doors were closed.\n")
+        for name in ("user", "users", "port", "post"):
+            (root / f"{name}.py").write_text(f"def {name}(): pass\n")
+        args = ("--view", "search", "--kind", "markdown", "--term")
+        self.assertEqual(self.page(*args, "door", root=root)["results"][0]["path"], "note.md")
+        for word in ("dooor", "entryway"):
+            self.assertEqual(self.page(*args, word, root=root)["results"], [])
+        for name in ("user", "users", "port", "post"):
+            rc, out, err = run("graph", name, "--json", root=root)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual([r["path"] for r in json.loads(out)["results"]], [f"{name}.py"])
+
+    def test_alternatives_count_once_and_report_the_actual_witness(self):
+        root = Path(TMP) / "alternatives"
+        root.mkdir()
+        (root / "museum.md").write_text("# Museum\nUse the entryway.\nA lobby.\n")
+        (root / "other.md").write_text("# Theater\nThe vestibule.\n")
+        (root / "museum.py").write_text("# Museum entryway\n")
+        args = ("--pin", "museum", "--pin", "vestibule", "--zoom", "section", "--all-pins")
+        self.assertEqual(self.page(*args, root=root)["results"], [])
+        page = self.page(*args, "--alt", "2", "entryway", "--alt", "2", "lobby", root=root)
+        hit, = page["results"]
+        self.assertEqual(hit["path"], "museum.md")
+        self.assertEqual(hit["pins"], [{"pin": 1, "line": 1}, {"pin": 2, "line": 2, "alt": 1}])
+        (root / "museum.md").write_text("# Museum\nUse the entryway.\nThe vestibule is closed.\n")
+        hit, = self.page(*args, "--alt", "2", "entryway", root=root)["results"]
+        self.assertEqual(hit["pins"][1], {"pin": 2, "line": 3})
+
+    def test_invalid_extensions_explain_the_problem(self):
+        for args in [("--alt", "1", "x"), ("--pin", "x", "--alt", "2", "y"),
+                     ("--pin", "x", "--alt", "1", " "), ("--pin", "x", "--alt", "1", "X"),
+                     ("--pin", "x", "--pin", "y", "--alt", "1", "y"),
+                     ("--waypoint", "x"), ("--pin", "x", "--waypoint", " "),
+                     ("--pin", "x", "--waypoint", "y", "--zoom", "section")]:
+            with self.subTest(args=args):
+                rc, _, err = run("explore", *args, root=ROOT)
+                self.assertEqual(rc, 2)
+                self.assertIn("kg:", err)
+
+    def test_waypoint_routes_each_anchor_to_the_same_reachable_file(self):
+        root = Path(TMP) / "routes"
+        root.mkdir()
+        for path, text in {
+            "a.md": "# Museum\nEntryway\n[hop](b.md)\n",
+            "b.md": "[return](a.md)\n[goal](c.md)\n",
+            "c.md": "# Evidence\nTimeout\n[detail](d.md)\n",
+            "d.md": "Another source\n",
+            "alone.md": "Timeout\n",
+        }.items():
+            (root / path).write_text(text)
+        args = ("--pin", "vestibule", "--alt", "1", "entryway", "--at", "d.md:1", "--waypoint", "timeout")
+        page = self.page(*args, "--limit", "2", root=root)
+        self.assertEqual(page["focus"]["target"], {"path": "c.md", "line": 2})
+        self.assertEqual(page["next"], 2)
+        rows = page["results"] + self.page(*args, "--offset", "2", root=root)["results"]
+        self.assertEqual([(r["pin"], r["path"], r["remaining"]) for r in rows],
+                         [(1, "a.md", 2), (1, "b.md", 1), (1, "c.md", 0), (2, "d.md", 1), (2, "c.md", 0)])
+        self.assertEqual(rows[0]["alt"], 1)
+        self.assertEqual(rows[-1]["edge"], "reverse link")
+        self.assertTrue(all(r["bytes"] and r["lines"] for r in rows))
+        zero = self.page("c.md", "--waypoint", "Timeout", root=root)
+        self.assertEqual(zero["results"][0]["remaining"], 0)
+        for term, reason in [("unknown", "no target"), ("Timeout", "no common route")]:
+            page = self.page("--at", "a.md:1", "--at", "alone.md:1", "--waypoint", term, root=root)
+            self.assertEqual(page["focus"]["status"], reason)
+            self.assertEqual(page["results"], [])
+        missing = self.page("--pin", "absent", "--waypoint", "Timeout", root=root)
+        self.assertEqual(missing["focus"]["status"], "missing pin 1")
+
+    def test_waypoint_uses_a_shared_destination_and_excludes_unlinked_shortcuts(self):
+        root = Path(TMP) / "shared"
+        root.mkdir()
+        # The target next to either origin is three hops from the other one.
+        for index in range(5):
+            body = "Evidence\n" if index in (1, 2, 3) else "Starting point\n"
+            if index < 4:
+                body += f"[next]({index + 1}.md)\n"
+            (root / f"{index}.md").write_text(body)
+        args = ("--at", "0.md:1", "--at", "4.md:1", "--waypoint", "evidence")
+        page = self.page(*args, root=root)
+        self.assertEqual(page["focus"]["target"]["path"], "2.md")
+        self.assertEqual([r["remaining"] for r in page["results"]], [2, 1, 0, 2, 1, 0])
+        rc, out, err = run("explore", *args, "--budget", "1024", root=root)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("target 2.md:1", out)
+        self.assertIn("reverse link", out)
+        self.assertLessEqual(len(out.encode()), 1024)
+
+    def test_waypoint_crosses_a_decision_and_import_in_both_directions(self):
+        root = Path(TMP) / "story"
+        root.mkdir()
+        (root / "story.md").write_text("[design](decision.md)")
+        (root / "decision.md").write_text("[worker](worker.py)")
+        (root / "worker.py").write_text("import scheduler")
+        (root / "scheduler.py").write_text("def enqueue(): pass")
+        (root / "test.py").write_text("import worker")
+        args = ("--at", "story.md:1", "--at", "test.py:1", "--waypoint", "def enqueue")
+        rows = self.page(*args, root=root)["results"]
+        self.assertEqual([r["edge"] for r in rows], ["start", "link", "link", "import", "start", "import", "import"])
+        reverse = self.page("scheduler.py", "--waypoint", "[design]", root=root)
+        self.assertEqual([r["edge"] for r in reverse["results"]],
+                         ["start", "reverse import", "reverse link", "reverse link"])
+
+    def test_waypoint_skips_missing_pins_and_looks_up_only_local_edges(self):
+        from unittest.mock import patch
+        root = Path(TMP) / "fanout"
+        root.mkdir()
+        (root / "a.md").write_text("[target](b.md)")
+        (root / "b.md").write_text("A destination.")
+        for i in range(12):
+            folder = root / str(i)
+            folder.mkdir()
+            (folder / "worker.py").write_text("import scheduler")
+            (folder / "scheduler.py").write_text("def tick(): pass")
+        with patch.object(kg, "open_index", wraps=kg.open_index) as refresh:
+            missing = self.page("--pin", "absent", "--waypoint", "destination", root=root)
+            self.assertEqual(missing["focus"]["status"], "missing pin 1")
+            refresh.assert_not_called()
+        statements = []
+        db = kg.open_index(kg.Corpus(root, {}, None))
+        db.set_trace_callback(statements.append)
+        with patch.object(kg, "open_index", return_value=db):
+            hit = self.page("a.md", "--waypoint", "destination", root=root)
+        self.assertEqual(hit["focus"]["target"]["path"], "b.md")
+        joins = [sql for sql in statements if "JOIN" in sql and "edges" in sql]
+        self.assertTrue(joins)
+        self.assertTrue(all("WHERE" in sql and "a.md" in sql for sql in joins), joins)
+        with patch.object(kg, "WAYPOINT_EDGES", 3, create=True):
+            rc, out, err = run("explore", "0/worker.py", "--waypoint", "destination", root=root)
+            self.assertEqual((rc, out), (2, ""))
+            self.assertIn("narrow", err)
+
+    def test_find_on_long_line_starts_near_match(self):
+        root = Path(TMP) / "needle"
+        root.mkdir()
+        (root / "long.txt").write_text("x" * 20000 + "needle")
+        page = self.page("long.txt", "--view", "find", "--term", "needle", root=root)
+        self.assertIn("needle", page["results"][0]["text"])
+        self.assertGreater(page["results"][0]["column"], 19000)
+
+    def test_one_refresh_per_map_and_nested_section_spans(self):
+        from unittest.mock import patch
+        with patch.object(kg, "open_index", wraps=kg.open_index) as refresh:
+            self.page("docs/design.md")
+        self.assertEqual(refresh.call_count, 1)
+        secs = kg.sections("d.md", ["# A", "## B", "### C", "body", "## D", "# E"])
+        self.assertEqual([s["end"] for s in secs], [5, 4, 4, 5, 6])
+
+    def test_zoom_to_section_stops_at_next_heading(self):
+        args = ("docs/design.md", "--section", "Retry policy")
+        page = self.page(*args, "--view", "read")
+        self.assertEqual(sorted({r["line"] for r in page["results"]}), [5, 6, 7, 8])
+        self.assertEqual(page["focus"]["parent"], 1)
+        self.assertIsNone(page["next"])
+        scoped = self.page(*args, "--view", "find", "--term", "Tokens")
+        self.assertEqual(scoped["results"], [])
+        self.assertEqual(self.page("docs/design.md", "--view", "find", "--term", "Tokens")["results"][0]["line"], 11)
+
+    def test_pins_widen_without_moving_the_evidence(self):
+        root = Path(TMP) / "zoom"
+        root.mkdir()
+        (root / "a.md").write_text("# One\nQuiet hours\nwait\n# Two\nMorning")
+        args = ("--pin", "quiet hours", "--pin", "wait", "--all-pins")
+        self.assertEqual(self.page(*args, "--zoom", "line", root=root)["results"], [])
+        section = self.page(*args, "--zoom", "section", root=root)["results"][0]
+        self.assertEqual(section["line"], 1)
+        self.assertEqual([p["line"] for p in section["pins"]], [2, 3])
+        args += ("--pin", "morning")
+        self.assertEqual(self.page(*args, "--zoom", "section", root=root)["results"], [])
+        self.assertEqual(len(self.page(*args, "--zoom", "file", root=root)["results"][0]["pins"]), 3)
+
+    def test_two_locations_converge_through_distinct_links(self):
+        root = Path(TMP) / "crossing"
+        root.mkdir()
+        (root / "policy.md").write_text("See [rules](rules.py).")
+        (root / "run.py").write_text("import rules")
+        (root / "rules.py").write_text("def allow(): pass")
+        args = ("--at", "policy.md:1", "--at", "run.py:1", "--all-pins")
+        self.assertEqual(self.page(*args, "--zoom", "file", root=root)["results"], [])
+        hits = self.page(*args, "--zoom", "graph", root=root)["results"]
+        self.assertEqual([r["path"] for r in hits], ["rules.py"])
+        self.assertEqual({p["how"] for p in hits[0]["pins"]}, {"link", "import"})
+        self.assertEqual(run("explore", "--at", "policy.md:9", root=root)[0], 2)
+
+    def test_filtered_terms_and_position(self):
+        page = self.page("docs/design.md", "--view", "find", "--term", "client")
+        self.assertEqual([r["line"] for r in page["results"]], [7])
+        self.assertEqual(self.page("docs/design.md", "--view", "read", "--line", "5",
+                                   "--limit", "1")["next"], 1)
+        self.assertEqual(run("explore", "docs/design.md", "--budget", "10", root=ROOT)[0], 2)
+
+
+class Related(unittest.TestCase):
+    def test_related_section_returns_evidence_and_openable_location(self):
+        root = Path(TMP) / "topics"
+        root.mkdir()
+        (root / "plan.md").write_text("# Billing\nCharge daily.\n# Dispatch\nRetry failed deliveries until morning.")
+        (root / "other.md").write_text("# Dispatch\nRetry failed deliveries until morning.")
+        (root / "jobs.py").write_text("def daily_charge(): pass\n\ndef retry_failed_deliveries(): pass\n")
+        (root / "noise.py").write_text("def morning(): pass\n")
+        rc, out, err = run("related", "plan.md", "--section", "Dispatch", "--kind", "code", "--json", root=root)
+        self.assertEqual(rc, 0, err)
+        hits = json.loads(out)["results"]
+        self.assertEqual([(r["path"], r["line"]) for r in hits], [("jobs.py", 3)])
+        self.assertIn("deliveries", hits[0]["shared"])
+        self.assertIn("retry_failed_deliveries", run("open", "jobs.py", "3", root=root)[1])
+        hits = json.loads(run("related", "plan.md", "--json", root=root)[1])["results"]
+        self.assertNotIn("plan.md", [r["path"] for r in hits])
+
+    def test_shared_identifier_survives_prose_and_is_reported(self):
+        root = Path(TMP) / "identifiers"
+        root.mkdir()
+        (root / "guide.md").write_text("# Search\nUse `get_observations` to fetch timeline details.")
+        (root / "store.py").write_text("def get_observations(): return timeline.details")
+        output = run("related", "guide.md", "--json", root=root)[1]
+        self.assertIn("get_observations", json.loads(output)["results"][0]["shared"])
+
+    def test_kind_filters_before_limit_without_init(self):
+        rc, out, err = run("search", "retry", "--kind", "markdown", "--limit", "1", "--json", root=ROOT)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["results"][0]["path"], "docs/design.md")
+
+
 class Graph(unittest.TestCase):
     """kg graph: what a file or name is linked to, each link saying how it was found."""
 
@@ -136,6 +459,30 @@ class Graph(unittest.TestCase):
         code, out, err = run("graph", target, "--json", root=ROOT)
         self.assertEqual(code, 0, err)
         return {(r["rel"], r["path"], r["how"]): r["names"] for r in json.loads(out)["results"]}
+
+    def test_markdown_citations_refresh_both_directions(self):
+        root = Path(TMP) / "citations"
+        doc, code = "docs/guide.md", "src/file name.py"
+        for path in (doc, code):
+            (root / path).parent.mkdir(parents=True)
+        (root / "example.md").write_text("# Example")
+        (root / doc).write_text("[actual](../src/file%20name.py#L8) [here](#here)\n"
+                                "`[inline](../example.md)`\n```\n[fenced](../example.md)\n```\n")
+
+        def links(target):
+            rc, out, err = run("graph", target, "--json", root=root)
+            self.assertEqual(rc, 0, err)
+            return [(r["rel"], r["path"]) for r in json.loads(out)["results"] if r["how"] == "link"]
+
+        self.assertEqual(links(doc), [])
+        (root / code).write_text("value = 1")
+        self.assertEqual(links(doc), [("cites", code)])
+        self.assertEqual(links(code), [("cited-by", doc)])
+        (root / code).unlink()
+        self.assertEqual(links(doc), [])
+        (root / code).write_text("value = 2")
+        (root / doc).write_text("# No citation")
+        self.assertEqual(links(code), [])
 
     def test_a_file_shows_what_it_defines_and_who_imports_and_uses_it(self):
         got = self.edges("src/relay/client.py")
@@ -167,8 +514,42 @@ class Graph(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("is neither a file under", err)
 
+    def test_a_file_shows_its_folder_and_name_family_neighbors_found_by_path(self):
+        root = Path(TMP) / "family"
+        for rel in ("notes/vault-book-crito.md", "notes/vault-book-apology.md", "notes/vault-recipes-bread.md",
+                    "notes/README.md", "archive/vault-book-phaedo.md"):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text("# Note\n")
+        (root / "notes/vault-book-cover.png").write_bytes(b"\x89PNG\0\0binary")   # in both, never listed
+        code, out, err = run("graph", "notes/vault-book-crito.md", "--json", root=root)
+        self.assertEqual(code, 0, err)
+        got = {}
+        for r in json.loads(out)["results"]:
+            got.setdefault(r["rel"], []).append((r["path"], r["how"], r["names"]))
+        self.assertEqual(got["same-folder"], [("notes/README.md", "path", []),
+                                              ("notes/vault-book-apology.md", "path", []),
+                                              ("notes/vault-recipes-bread.md", "path", [])])
+        self.assertEqual(got["same-family"], [("archive/vault-book-phaedo.md", "path", ["vault-book-"]),
+                                              ("notes/vault-book-apology.md", "path", ["vault-book-"])])
+        text = run("graph", "notes/vault-book-crito.md", root=root)[1]
+        self.assertIn("same-folder: 3 file(s); same-family: 2 file(s)", text)
+
+    def test_a_name_family_is_its_first_two_tokens_or_its_first_of_two(self):
+        for name, family in (("vault-book-crito.md", "vault-book-"), ("vault-book-a-confession.md", "vault-book-"),
+                             ("src/test_client.py", "test_"), ("vault-neuroscience.md", "vault-"),
+                             ("README.md", None), ("pkg/__init__.py", None), ("_private_thing.py", "_private_")):
+            self.assertEqual(kg.family(name), family, name)
+
 
 class Index(unittest.TestCase):
+    def test_missing_owner_check_refuses_index_but_keeps_find(self):
+        from unittest.mock import patch
+        with patch.object(kg.os, "getuid", None, create=True):
+            rc, _, err = run("search", "relay", root=ROOT)
+            self.assertEqual(rc, 2)
+            self.assertIn("kg find", err)
+            self.assertEqual(run("find", "relay", root=ROOT)[0], 0)
+
     """The saved index is kg's own: one a repo ships is rebuilt, and links in its place are refused."""
 
     def make(self, name):
@@ -250,7 +631,80 @@ class History(unittest.TestCase):
         self.assertEqual(code, 0, err)
         got = [(r["subject"], r["files"]) for r in json.loads(out)["results"]]
         self.assertEqual(got[1], ("drop jitter", ["src/c.py"]))            # a message holding the separators
+        self.assertNotIn("state", json.loads(out)["results"][0])           # a clean tree: commits only
         self.assertNotIn("\x1b", run("recent", root=self.root)[1])          # no escape reaches the terminal
+
+    def test_uncommitted_work_is_one_row_above_the_commits(self):
+        def git(*args):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, timeout=30)
+        try:
+            git("config", "status.renames", "true")                                     # the repo asks for rename records
+            (self.root / "e\x1b[31mred.txt").write_text("x\n")                          # a name holding a terminal escape
+            (self.root / "src/b.py").write_text("def backoff():\n    return 2\n")       # edited, not staged
+            git("mv", "docs/guide.md", "docs/manual.md")                                # staged: a delete and an add
+            (self.root / "notes").mkdir()
+            (self.root / "notes/draft.md").write_text("# Draft\n")                      # untracked, in a new folder
+            os.utime(self.root / "src/a.py")                                            # touched only: no edit
+            days = {time.strftime("%Y-%m-%d", time.gmtime())}
+            code, out, err = run("recent", "--json", "--limit", "2", root=self.root)
+            days.add(time.strftime("%Y-%m-%d", time.gmtime()))
+            self.assertEqual(code, 0, err)
+            got = json.loads(out)
+            first, second = got["results"]                                              # --limit counts the row
+            self.assertEqual((first["state"], first["files"]), ("uncommitted", [
+                "docs/guide.md", "docs/manual.md", "e\x1b[31mred.txt", "notes/draft.md", "src/b.py"]))
+            self.assertIn(first["date"], days)
+            self.assertEqual((got["total"], "state" in second, second["files"]), (6, False, ["docs/guide.md"]))
+            code, text, err = run("recent", "--limit", "1", root=self.root)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(text.strip()[10:],                                         # no escape reaches the terminal
+                             "  uncommitted  (docs/guide.md, docs/manual.md, e [31mred.txt, notes/draft.md, +1 more)")
+        finally:
+            git("config", "--unset", "status.renames")
+            git("reset", "-q", "--hard", "HEAD")
+            shutil.rmtree(self.root / "notes", ignore_errors=True)
+            (self.root / "e\x1b[31mred.txt").unlink(missing_ok=True)
+
+    def test_a_filter_in_the_repos_own_config_is_never_run_and_the_row_is_left_out_with_the_reason(self):
+        def git(*args):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, timeout=30)
+        marker = Path(TMP) / "filter-ran"
+        try:
+            (self.root / ".gitattributes").write_text("*.py filter=mark\n")
+            git("config", "filter.mark.clean", f"sh -c 'touch {marker}; cat'")
+            (self.root / "src/b.py").write_text("def backoff():\n    return 3\n")       # git status would re-hash it
+            code, out, err = run("recent", "--json", "--limit", "1", root=self.root)
+            self.assertEqual(code, 0, err)
+            self.assertFalse(marker.exists(), "kg ran a program named in the repo's own git config")
+            self.assertNotIn("state", json.loads(out)["results"][0])
+            self.assertIn("uncommitted work is not shown: this repo's own git config defines a filter (mark)", err)
+        finally:
+            git("config", "--unset", "filter.mark.clean")
+            git("reset", "-q", "--hard", "HEAD")
+            (self.root / ".gitattributes").unlink(missing_ok=True)
+            marker.unlink(missing_ok=True)
+
+    def test_a_folder_with_no_files_says_nothing_is_recent(self):
+        root = Path(TMP) / "empty"
+        root.mkdir()
+        code, out, err = run("recent", root=root)
+        self.assertEqual((code, out.strip()), (0, "kg: nothing recent: no commits and no text files"), err)
+
+    def test_a_folder_with_no_git_lists_its_text_files_by_modification_time(self):
+        root = Path(TMP) / "nogit"
+        root.mkdir()
+        for name, at in (("old.md", 1_000_000), ("new.md", 1_001_000), ("tie-b.md", 999_000), ("tie-a.md", 999_000)):
+            (root / name).write_text("# Note\n")
+            os.utime(root / name, (at, at))
+        (root / "newest.png").write_bytes(b"\x89PNG\0\0binary")                       # not text: never listed
+        code, out, err = run("recent", "--json", root=root)
+        self.assertEqual(code, 0, err)
+        got = json.loads(out)
+        self.assertEqual([(r["state"], r["date"], r["files"]) for r in got["results"]],
+                         [("modified", "1970-01-12", [n]) for n in ("new.md", "old.md", "tie-a.md", "tie-b.md")])
+        limited = json.loads(run("recent", "--json", "--limit", "2", root=root)[1])
+        self.assertEqual((limited["total"], [r["files"] for r in limited["results"]]), (4, [["new.md"], ["old.md"]]))
+        self.assertEqual(run("recent", "--limit", "1", root=root)[1].strip(), "1970-01-12  modified  (new.md)")
 
     def test_a_folder_that_is_not_a_git_repo_says_history_is_unavailable(self):
         code, _, err = run("recent", root=ROOT)                      # ROOT's .git is an empty folder
@@ -320,6 +774,28 @@ class Find(unittest.TestCase):
 
 
 class Outline(unittest.TestCase):
+    def test_single_file_reads_skip_discovery(self):
+        from unittest.mock import patch
+        with patch.object(kg.os, "walk", side_effect=AssertionError("walked unrelated folders")), \
+             patch.object(kg, "repos_in", side_effect=AssertionError("searched sibling repos")):
+            for args in [("outline", "docs/design.md"), ("open", "docs/design.md", "Design")]:
+                self.assertEqual(run(*args, root=ROOT)[0], 0)
+
+    def test_open_line_window_including_unheaded_text(self):
+        def window(line, count):
+            return run("open", "src/relay/client.py", str(line), "--lines", str(count), "--json", root=ROOT)
+
+        rc, out, err = window(1, 2)
+        self.assertEqual(rc, 0, err)
+        first = json.loads(out)["results"][0]
+        self.assertEqual((first["line"], first["end"], first["text"]), (1, 2, "import time\n"))
+        last = len(FIXTURE["src/relay/client.py"].splitlines())
+        self.assertEqual(json.loads(window(last, 8)[1])["results"][0]["end"], last)
+        for line, count in [(0, 1), (last + 1, 1), (1, 0), ("Client", 3)]:
+            rc, _, err = window(line, count)
+            self.assertEqual(rc, 2)
+            self.assertIn("line", err)
+
     def test_outline_lists_definitions_and_open_prints_one(self):
         code, out, _ = run("outline", "src/relay/client.py", "--json", root=ROOT)
         self.assertEqual(code, 0)
@@ -343,6 +819,17 @@ class Search(unittest.TestCase):
         self.assertEqual(code, 0)
         first = json.loads(out)["results"][0]
         self.assertEqual((first["path"], first["name"], first["line"]), ("src/relay/client.py", "delay_for", 13))
+
+    def test_unrelated_imports_do_not_displace_the_entry_point(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "main.py").write_text("# launcher install repair\n")
+            (root / "common.py").write_text("# install repair settings\n")
+            for i in range(20):
+                (root / f"consumer{i}.py").write_text("import common\n")
+            code, out, err = run("search", "launcher install repair", "--json", root=root)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(out)["results"][0]["path"], "main.py")
 
     def test_sections_rank_by_text_and_a_miss_says_so(self):
         code, out, _ = run("search", "backoff", root=ROOT)
@@ -462,6 +949,25 @@ class Subfolder(unittest.TestCase):
 
 
 class CommandLine(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Windows forbids escape bytes in file names")
+    def test_text_output_cleans_controls_but_json_keeps_exact_paths(self):
+        root = Path(TMP) / "terminal"
+        root.mkdir()
+        name = "guide\x1b[31m.md"
+        (root / name).write_text("# Example\x1b[0m\n\nneedle\x9b31m [bad](missing.md)\n")
+        for args in (("find", "needle"), ("search", "needle"), ("links",)):
+            with self.subTest(args=args):
+                rc, text, err = run(*args, root=root)
+                self.assertEqual(rc, 0, err)
+                self.assertIn("guide [31m.md", text)
+                self.assertNotRegex(text, r"[\x1b\x9b]")
+                data = json.loads(run(*args, "--json", root=root)[1])
+                self.assertEqual(data["results"][0]["path"], name)
+        rc, _, err = run("outline", "missing\x1b[31m.md", root=root)
+        self.assertEqual(rc, 2)
+        self.assertNotIn("\x1b", err)
+
+
     def test_a_person_runs_it_from_a_subfolder(self):
         r = subprocess.run([sys.executable, str(SCRIPT), "find", "listOrders"], cwd=ROOT / "src" / "web",
                            capture_output=True, text=True, timeout=30, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})

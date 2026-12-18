@@ -79,10 +79,6 @@ class Tables(unittest.TestCase):
         self.assertEqual(m, "Bash")
         self.assertEqual(unmapped, ["file-read"])
 
-    def test_matcher_set_ignores_order(self):
-        self.assertEqual(hi.matcher_set("Read|Edit|Write"), hi.matcher_set("Write|Read|Edit"))
-        self.assertEqual(hi.matcher_set(None), frozenset())
-
     def test_multi_edit_paths_and_texts(self):
         ev = hi.parse_event({"hook_event_name": "PreToolUse", "tool_name": "MultiEdit",
                              "tool_input": {"file_path": "/a.md", "edits": [

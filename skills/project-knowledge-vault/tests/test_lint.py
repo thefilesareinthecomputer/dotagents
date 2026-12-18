@@ -106,7 +106,11 @@ class LintTest(unittest.TestCase):
         (self.v / "log.md").unlink()
         p = self.v / "index.md"
         p.write_text('---\nokf_version: "0.2"\n---\n\n' + p.read_text())
-        self.assertOnly("reserved", count=2)
+        code, findings = lint(self.v)
+        self.assertEqual(code, 1)
+        self.assertEqual(sum(row["check"] == "reserved" for row in findings), 2)
+        self.assertEqual(checks(findings), {"reserved", "link"})
+        self.assertTrue(any("log.md" in row["message"] for row in findings if row["check"] == "link"))
 
     def test_seeded_reserved_files_carry_no_frontmatter(self) -> None:
         for name in ("index.md", "log.md"):
@@ -120,6 +124,31 @@ class LintTest(unittest.TestCase):
         code, findings = lint(self.v)
         self.assertEqual(code, 1)
         self.assertIn("filename", checks(findings))
+
+    def test_markdown_section_links_and_legacy_wiki_links(self):
+        p = self.v / "notes-learnings.md"
+        with p.open("a") as f:
+            f.write("\n[local](#about-this-file) [self](./notes-learnings.md#About%20this%20file) "
+                    "[[notes-learnings#About this file]] [outside](../docs/adr/choice.md#decision) "
+                    "[web](https://example.org/a.md) `[sample](absent.md)`\n")
+        self.assertClean()
+        with p.open("a") as f:
+            f.write("[bad heading](notes-meeting-notes.md#missing) [bad file](gone.md)\n")
+        code, findings = lint(self.v)
+        self.assertEqual(code, 1)
+        self.assertEqual(checks(findings), {"anchor", "link"})
+        self.assertEqual({row["file"] for row in findings}, {p.name})
+
+    def test_inline_code_in_heading_keeps_its_visible_text(self):
+        p = self.v / "notes-learnings.md"
+        with p.open("a") as f:
+            f.write("\n### The `run_task` command\n[command](#the-run_task-command)\n")
+        self.assertClean()
+
+    def test_new_seed_uses_markdown_for_internal_references(self):
+        for note in self.v.glob("*.md"):
+            if note.name != "AGENTS.md":
+                self.assertNotIn("[[", note.read_text(), note.name)
 
     def test_wikilink_fires_on_a_dangling_target(self) -> None:
         with (self.v / "notes-updates.md").open("a") as f:

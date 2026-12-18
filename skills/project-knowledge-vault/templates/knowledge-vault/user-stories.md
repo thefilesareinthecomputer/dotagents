@@ -10,12 +10,9 @@ updated: YYYY-MM-DD
 
 # USER-STORIES
 
-The live board for this project, and the bottom rung of the ladder: every item here rolls up to something stated in [[00-brd]]. Work that is not on the board yet sits in [[user-stories-backlog]], the steps for work in flight are in [[user-runsheet]], and finished items move to [[user-stories-completed]] rather than being deleted.
+The live board for this project, and the bottom rung of the ladder: every item here rolls up to something stated in [00-brd](00-brd.md). Work that is not on the board yet sits in [user-stories-backlog](user-stories-backlog.md), the steps for work in flight are in [user-runsheet](user-runsheet.md), and finished items move to [user-stories-completed](user-stories-completed.md) rather than being deleted.
 
-**The `sprint-board` skill owns this file's structure.** Its `references/anatomy.md` is the specification for the heading hierarchy, the parent declaration and the epic, feature and story bodies; its `board_lint.py` is the check. Neither is restated here, so that there is only ever one copy to keep current.
-
-> [!note] Starting the board
-> The board starts empty. Write the spine as JSON and run sprint-board's `board_scaffold.py` to generate the items, appended below AGENT-NOTES; never hand-type a block. Run `board_lint.py` before handing the board to anyone.
+Start below AGENT-NOTES. Use sprint-board's scaffold and checks when available. Otherwise follow the local board format or start with a titled story, its parent, outcome, acceptance criteria and verification. Keep each story heading stable. Update incoming section links when moving a story to completed.
 
 ## AGENT-NOTES
 

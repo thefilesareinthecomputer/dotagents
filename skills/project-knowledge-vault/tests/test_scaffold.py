@@ -1,4 +1,4 @@
-"""Scaffolder: seeds 18 files, never overwrites, is byte-identical across runs, and writes no graph files."""
+"""Scaffolder: seeds 19 files, never overwrites, is byte-identical across runs, and writes no graph files."""
 from __future__ import annotations
 
 import filecmp
@@ -13,14 +13,16 @@ from pathlib import Path
 SKILL = Path(__file__).resolve().parent.parent
 SCAFFOLD = SKILL / "scripts" / "vault_scaffold.py"
 TEMPLATE = SKILL / "templates" / "knowledge-vault"
-BRD = SKILL / "templates" / "templates" / "brd.md"
+BRD = SKILL / "templates" / "brd.md"
 # The vault filename of every seed file, mapped to its one source copy.
-SEEDS = {**{p.name: p for p in TEMPLATE.iterdir() if not p.name.startswith(".")}, "00-brd.md": BRD}
+SEEDS = {**{p.name: p for p in TEMPLATE.iterdir() if not p.name.startswith(".")}, "00-brd.md": BRD,
+         "01-north-star.md": TEMPLATE.parent / "north-star.md",
+         "notes-pr-reviews.md": TEMPLATE.parent / "pr-review.md"}
 SEED_COUNT = 19
 DELIVERABLES = SKILL / "templates" / "deliverables"
 # The deliverables folder's path for every seed file, mapped to its source, and the folders it makes.
 DELIVERABLE_SEEDS = {**{p.name: p for p in DELIVERABLES.iterdir() if not p.name.startswith(".")},
-                     **{f"templates/{n}": SKILL / "templates" / "templates" / n for n in ("adr.md", "solution-design.md")}}
+                     **{f"templates/{n}": SKILL / "templates" / n for n in ("adr.md", "design-approach.md", "solution-design.md")}}
 DELIVERABLE_FOLDERS = ("adrs", "solution-designs")
 DELIVERABLE_COUNT = len(DELIVERABLE_SEEDS) + len(DELIVERABLE_FOLDERS)
 
@@ -37,6 +39,12 @@ class Base(unittest.TestCase):
 
 
 class TestSeed(Base):
+    def test_reusable_documents_have_one_source(self) -> None:
+        for name in ("north-star", "pr-review", "user-story", "adr"):
+            self.assertTrue((TEMPLATE.parent / f"{name}.md").is_file(), name)
+        self.assertEqual(SEEDS["01-north-star.md"], TEMPLATE.parent / "north-star.md")
+        self.assertEqual(SEEDS["notes-pr-reviews.md"], TEMPLATE.parent / "pr-review.md")
+
     def test_seed_writes_every_template_file(self) -> None:
         result = run("--target", str(self.tmp), "--name", "TEST")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -314,6 +322,27 @@ class TestRepoMode(Base):
 
 class TestDeliverables(Base):
     """Every vault gets a sibling <vault>-DELIVERABLES/ folder for the documents the project ships."""
+
+    def test_a_deliverables_folder_cannot_become_another_projects_vault(self):
+        first = run("--target", str(self.tmp), "--name", "Lake")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        out = self.tmp / "PROJECTS" / "Lake-DELIVERABLES"
+        for name in (out.name, "Lake-deliverables"):
+            attempt = run("--target", str(self.tmp), "--name", name)
+            self.assertEqual(attempt.returncode, 2)
+            self.assertIn("reserved", attempt.stderr)
+        self.assertFalse((out / "notes-learnings.md").exists())
+
+    def test_existing_vault_is_never_seeded_as_shared_deliverables(self):
+        projects = self.tmp / "PROJECTS"
+        occupied = projects / "Lake-DELIVERABLES"
+        occupied.mkdir(parents=True)
+        (occupied / "notes-learnings.md").write_text("private")
+        result = run("--target", str(self.tmp), "--name", "Lake")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("notes-learnings.md", result.stderr + result.stdout)
+        self.assertFalse((projects / "Lake").exists())
+        self.assertEqual(list(occupied.iterdir()), [occupied / "notes-learnings.md"])
 
     def test_seed_writes_the_deliverables_folder_beside_the_vault(self) -> None:
         result = run("--target", str(self.tmp), "--name", "TEST")

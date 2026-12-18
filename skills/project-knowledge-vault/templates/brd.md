@@ -15,13 +15,13 @@ updated: YYYY-MM-DD
 
 > ==One line on what this project delivers and why it matters.==
 
-The top of the ladder. Every story in [[user-stories]] rolls up to something stated here, and anything in flight that does not is either scope creep or a requirement nobody wrote down. Who the vault serves and who is who is in [[01-north-star]].
+The top of the ladder. Every story in [user-stories](user-stories.md) rolls up to something stated here, and anything in flight that does not is either scope creep or a requirement nobody wrote down. Who the vault serves and who is who is in [01-north-star](01-north-star.md).
 
 > [!tip]- How to fill this in (delete when intake is done)
 > - Fill the frontmatter's `skills:` list and every section above the two derived ones. A ==highlight== marks each spot that needs your answer, and intake is done when none is left.
 > - The derived sections stay on _Pending_ until an agent drafts them from the intake. Requirements come first and the technical design second, each written only after you approve it, and each approved pass gets one line in `log.md`.
-> - Derived content cites its sources: a vault note as a wikilink, and a file outside the vault, such as a knowledge base entry, in backticks with the date it was last checked. A claim from a source older than six months is re-verified or marked STALE.
-> - People go in the TEAM table in [[01-north-star]], and open questions and pending decisions go in [[notes-questions]], so neither has a section here.
+> - Derived content cites its sources: a vault note as a relative Markdown link to the supporting heading, and a file outside the vault, such as a knowledge base entry, in backticks with the date it was last checked. A claim from a source older than six months is re-verified or marked STALE.
+> - People go in the TEAM table in [01-north-star](01-north-star.md), and open questions and pending decisions go in [notes-questions](notes-questions.md), so neither has a section here.
 
 ## Project identity
 
@@ -94,7 +94,7 @@ Your own read of the known gaps and risks at intake. The derived risk register b
 
 ## Decisions
 
-Settled decisions that constrain the work, newest first. Anything still open belongs in [[notes-questions]], not here.
+Settled decisions that constrain the work, newest first. Anything still open belongs in [notes-questions](notes-questions.md), not here.
 
 - YYYY-MM-DD - <the decision> - <why>
 
@@ -129,7 +129,7 @@ Foundation, then a minimum viable product, then hardening, then scale. _Pending.
 
 ### Recommendations on pending decisions
 
-One recommendation per open decision in [[notes-questions]]. _Pending._
+One recommendation per open decision in [notes-questions](notes-questions.md). _Pending._
 
 ### Knowledge gaps
 
@@ -174,7 +174,7 @@ Observability, the cost model, CI/CD and the rollback path. _Pending._
 
 ### Delivery slices
 
-Vertical slices from foundation to scale, each with its acceptance criteria and how it is checked. Once approved they become the board in [[user-stories]]. _Pending._
+Vertical slices from foundation to scale, each with its acceptance criteria and how it is checked. Once approved they become the board in [user-stories](user-stories.md). _Pending._
 
 ### Named bottleneck and technical risks
 
@@ -182,6 +182,6 @@ The one constraint, whether skills, budget, timeline or technology, most likely 
 
 ## Related
 
-- [[user-stories]] - the work this document is the aggregate of
-- [[01-north-star]] - who the project serves, and the team
-- [[notes-questions]] - the open questions and pending decisions against these requirements
+- [user-stories](user-stories.md) - the work this document is the aggregate of
+- [01-north-star](01-north-star.md) - who the project serves, and the team
+- [notes-questions](notes-questions.md) - the open questions and pending decisions against these requirements

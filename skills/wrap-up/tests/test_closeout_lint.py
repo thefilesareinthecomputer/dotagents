@@ -65,6 +65,22 @@ class LintCase(unittest.TestCase):
         return [f["rule"] for f in json.loads(out)["findings"]]
 
 
+class TestDiscovery(LintCase):
+    def test_failed_git_is_not_a_clean_sweep(self):
+        result = subprocess.run([sys.executable, str(SCRIPT)], cwd=self.dir,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("pass explicit paths", result.stderr)
+
+    def test_unusual_names_reach_the_scanner(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.dir, check=True, timeout=10)
+        self.write("odd\nname.md", "hidden" + ZWSP)
+        result = subprocess.run([sys.executable, str(SCRIPT), "--json"], cwd=self.dir,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("invisible-unicode", result.stdout)
+
+
 class TestUndefinedShellVars(LintCase):
     def test_catches_variable_no_block_assigns(self) -> None:
         code, out = self.lint(

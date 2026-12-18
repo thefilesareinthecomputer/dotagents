@@ -104,6 +104,34 @@ def folder_suite(root: Path, rel: str) -> Suite:
                        "-p", "test*.py"], root)
 
 
+# Descending full-run timings for the long suites. Keep discovery, --list and
+# serial runs deterministic. Unmeasured suites keep their discovery order.
+LONG_SUITES = ("agent-review", "skill-design", "nuke", "agent-conference", "sanitize",
+               "build", "compress-media", "scan", "agent-harness-configs-sync",
+               "cli-design", "agent-team", "frontend-aesthetics")
+
+
+def worker_count(cpus: int, load: float | None) -> int:
+    """Use up to two extra workers on lightly loaded machines, capped at six."""
+    base = max(1, cpus // 2)
+    if cpus >= 8 and load is not None and load <= cpus / 4:
+        return max(base, min(6, base + 2))
+    return base
+
+
+def default_jobs() -> int:
+    try:
+        load = os.getloadavg()[0]
+    except (AttributeError, OSError):
+        load = None  # No load estimate, keep the half-CPU default.
+    return worker_count(os.cpu_count() or 2, load)
+
+
+def schedule(suites: list[Suite]) -> list[Suite]:
+    rank = {f"skills/{name}/tests": i for i, name in enumerate(LONG_SUITES)}
+    return sorted(suites, key=lambda s: rank.get(s.name, len(rank)))
+
+
 def select(suites: list[Suite], text: str) -> list[Suite]:
     """The suite named exactly `text`, else every suite whose name contains it."""
     exact = [s for s in suites if s.name == text.rstrip("/")]
@@ -118,9 +146,15 @@ def run_suite(s: Suite, timeout: float, skip_missing: bool) -> Suite:
     if s.missing:
         s.status, s.reason = ("SKIP" if skip_missing else "FAIL"), s.missing
         return s
+    # Shell hook cases start python3 repeatedly. Use the runner's interpreter
+    # directory ahead of version-manager shims only in these child suites.
+    env = None
+    if s.name.startswith(STATION_HOOKS + "/") and s.name.endswith(".sh"):
+        path = os.pathsep.join((str(Path(sys.executable).parent), os.environ.get("PATH", os.defpath)))
+        env = dict(os.environ, PATH=path)
     started = time.monotonic()
     try:
-        p = procguard.run(s.argv, timeout=timeout, cwd=str(s.cwd), text=True,
+        p = procguard.run(s.argv, env=env, timeout=timeout, cwd=str(s.cwd), text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         s.output, rc = p.stdout or "", p.returncode
     except subprocess.TimeoutExpired as e:
@@ -184,8 +218,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", action="append", default=[], metavar="TEXT",
                     help="run only suites whose name contains TEXT (repeatable)")
     ap.add_argument("--serial", action="store_true", help="run one suite at a time; marks suites over 60 s")
-    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2),
-                    help="suites run at once (default: half the CPUs)")
+    ap.add_argument("--jobs", type=int, default=default_jobs(),
+                    help="suites run at once (default: half the CPUs, up to six on lightly loaded hosts with 8+ CPUs)")
     ap.add_argument("--timeout", type=float, default=900.0, help="seconds before a suite is stopped (default 900)")
     ap.add_argument("--skip-missing", action="store_true",
                     help="report a suite whose runtime is missing (a uv project's .venv) as SKIP instead of FAIL")
@@ -222,6 +256,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     jobs = 1 if a.serial else a.jobs
+    if jobs > 1:
+        suites = schedule(suites)
     lock, done = threading.Lock(), []
 
     def one(s: Suite) -> Suite:

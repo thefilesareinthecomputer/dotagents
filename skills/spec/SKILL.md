@@ -46,7 +46,8 @@ approval of the written spec. Nothing else waits for the user.
    - A `Status:` line (and any header line the repo's own rules require), then the goal in two or
      three sentences.
    - `## The user's words`: verbatim quotes, nothing paraphrased.
-   - `## Requirements`: `R1`, `R2` and on, each quoting the words it traces to.
+   - `## Requirements`: `R1`, `R2` and on, each quoting the words it traces to. One the user did not
+     state is marked `(agent's own)` after its id; the checker lists those for the user's yes.
    - `## Non-goals`: only what the user said, or confirmed in the restate, is out. Ideas for later go under `## Deferred`.
    - `## Boundaries`: three short lists for whoever builds it. Always (run the tests before each
      commit), Ask first (a new dependency, a schema or CI change), Never (commit secrets, delete a

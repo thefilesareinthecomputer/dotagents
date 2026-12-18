@@ -174,6 +174,22 @@ class TestEndToEnd(SkillCase):
     def logged(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
+    def test_invalid_probes_stop_before_spending(self):
+        p = self.run_cli("--runs", "0")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("runs", p.stderr)
+        for cases in ([], [{"query": "a", "should_trigger": "false"}],
+                      [{"query": "a", "should_trigger": True}] * 2):
+            (self.skill / "evals/triggers.json").write_text(json.dumps(cases))
+            self.assertEqual(self.run_cli().returncode, 2)
+        self.assertFalse(self.log.exists())
+
+    def test_incomplete_comparison_is_refused(self):
+        import trigger_ab
+        row = dict(query="a", should_trigger=False, runs=1, triggers=0, **{"pass": True})
+        with self.assertRaisesRegex(trigger_ab.Usage, "cases"):
+            trigger_ab.compare({"results": [row]}, {"results": [dict(row, query="b")]})
+
     def test_results_have_run_eval_shape_and_score_each_case(self):
         p = self.run_cli()
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -186,6 +202,13 @@ class TestEndToEnd(SkillCase):
         self.assertEqual(rows["-x is the x spec ready to build"]["detail"][0]["reason"],
                          "did-the-work:Agent")
         self.assertEqual(data["summary"], {"total": 3, "passed": 2, "failed": 1})
+
+    def test_manual_skill_stops_before_spending(self):
+        (self.skill / "SKILL.md").write_text(self.md_text.replace("name:", "disable-model-invocation: true\nname:"))
+        r = self.run_cli()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("manual", r.stderr)
+        self.assertFalse(self.log.exists())
 
     def test_probes_get_the_case_on_stdin_in_a_git_project_without_api_keys(self):
         self.run_cli()
@@ -209,11 +232,30 @@ class TestEndToEnd(SkillCase):
         self.assertIn("model", p.stderr)
         self.assertEqual((self.skill / "SKILL.md").read_text(), self.md_text)
 
+    def test_concurrent_edit_survives_probe_cleanup(self):
+        from unittest.mock import patch
+        md = self.skill / "SKILL.md"
+        def edit(*args):
+            md.write_text("concurrent edit")
+            return {"verdict": "miss"}
+
+        with patch.object(te, "STATE", self.tmp / "state"), patch.object(te, "probe", edit):
+            with self.assertRaisesRegex(te.EvalError, "changed"):
+                te.run_eval(self.skill, [{"query": "help", "should_trigger": False}],
+                            model=MODEL, runs=1, timeout=5, cap=2, description="Variant")
+            self.assertEqual(md.read_text(), "concurrent edit")
+            with self.assertRaisesRegex(te.EvalError, "changed"):
+                te.run_eval(self.skill, [{"query": "help", "should_trigger": False}],
+                            model=MODEL, runs=1, timeout=5, cap=2)
+            self.assertEqual(md.read_text(), "concurrent edit")
+
     def test_a_backup_left_by_a_killed_run_is_restored_first(self):
         state = self.tmp / "state" / "skill-design" / "trigger-eval"
         state.mkdir(parents=True)
         (state / "goldfish.SKILL.md.orig").write_text(self.md_text)
-        (self.skill / "SKILL.md").write_text(self.md_text.replace("Old text", "Variant"))
+        candidate = self.md_text.replace("Old text", "Variant")
+        (state / "goldfish.SKILL.md.variant").write_text(candidate)
+        (self.skill / "SKILL.md").write_text(candidate)
         p = self.run_cli()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual((self.skill / "SKILL.md").read_text(), self.md_text)

@@ -138,10 +138,24 @@ class Slices(unittest.TestCase):
             {"verdict": "pass", "at": head, "slices": verdicts,
              "requirements": {"R1": {"verdict": "pass"}, "R2": {"verdict": "pass"}}})))
         self.assertIn("no verdict for R3", out)
+        mixed = {"verdict": "fail", "at": head, "slices": {**verdicts, "S1": {"verdict": "fail"}},
+                 "requirements": {r: {"verdict": "fail" if r == "R1" else "pass"} for r in ("R1", "R2", "R3")}}
+        self.assertEqual(self.call("final", "b", "--review", str(self.final_review(mixed)))[0], 1)
+        self.assertEqual(slices.load(self.repo, "b")["final_failed"][-1]["reqs"], ["R1"])
         rc, out = self.call("final", "b", "--review", str(self.final_review(
             {"verdict": "pass", "at": head, "slices": verdicts,
              "requirements": {r: {"verdict": "pass"} for r in ("R1", "R2", "R3")}})))
         self.assertEqual(rc, 0, out)
+
+    def test_a_failing_final_review_counts_against_what_it_names_or_the_whole_failed_slice(self):
+        plan = [{"n": 1, "reqs": ["R1", "R2"]}, {"n": 2, "reqs": ["R3"]}, {"n": 3, "reqs": ["R2", "R4"]}]
+        reqs = ["R1", "R2", "R3", "R4"]
+        self.assertEqual(slices.blamed(plan, ["S1", "R1"], reqs), ["R1"])               # R2 passed by name
+        self.assertEqual(slices.blamed(plan, ["S2"], reqs), ["R3"])
+        # a failed slice with none of its requirements failed by name is never counted against nothing
+        self.assertEqual(slices.blamed(plan, ["S1", "S3"], reqs), ["R1", "R2", "R4"])
+        self.assertEqual(slices.blamed(plan, ["S1", "S3", "R4"], reqs), ["R1", "R2", "R4"])
+        self.assertEqual(slices.blamed(plan, [], reqs), [])
 
     def test_a_saved_run_writes_the_home_folder_as_tilde(self):
         home = str(Path.home())
@@ -181,6 +195,18 @@ class Slices(unittest.TestCase):
         self.assertIn("pass; now spawn the build-reviewer for S1 alone", out)
         self.assertIn("exit: 1", (self.repo / "tasks/build/b/S1-without.txt").read_text())
 
+    @mock.patch.dict(os.environ, {"BUILD_STRICT_REVIEW": ""})
+    def test_fixes_need_evidence_but_no_count_based_override(self):
+        self.assertEqual(self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt", "--req", "R1,R2")[0], 0)
+        for i in range(3):
+            self.commit("app.txt", f"v2 revision {i}\n")
+            self.assertEqual(self.close(1, "fail")[0], 1)
+            self.assertIn("the review failed this commit", self.close(1)[1])
+        self.commit("app.txt", "v2 repaired\n")
+        rc, out = self.close(1)
+        self.assertEqual(rc, 0, out)
+
+    @mock.patch.dict(os.environ, {"BUILD_STRICT_REVIEW": "1"})
     def test_a_green_slice_closes_only_with_a_recorded_passing_review_of_it_at_head(self):
         self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
         self.commit("app.txt", "v2\n")
@@ -266,6 +292,52 @@ class Slices(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("S1 closed", out)
 
+    @mock.patch.dict(os.environ, {"BUILD_STRICT_REVIEW": "1"})
+    def test_a_requirements_second_failing_review_stops_patching_until_a_design_note_and_the_users_answer(self):
+        # R20(b): two failing reviews of one requirement, a slice's or the final's, mean the design
+        # is reconsidered with the user before any more patches
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt", "--req", "R1", "--real")
+        self.commit("app.txt", "v2\n")
+        self.call("close", "b")
+        self.assertIn("one new build-reviewer", self.close(1, verdict="fail", reason="misses v3")[1])
+        self.commit("app.txt", "v2\nfix\n")
+        rc, out = self.close(1, verdict="fail", reason="misses v4")
+        self.assertEqual(rc, 1)
+        self.assertIn("R1 has failed review twice", out)
+        self.assertIn("slices.py design b --req R1 --note", out)
+        self.commit("app.txt", "v2\nfix again\n")
+        rc, out = self.close(1)                                  # even a pass waits for the design note
+        self.assertEqual(rc, 1)
+        self.assertIn("R1 is stopped for a design note", out)
+        self.assertEqual(self.call("design", "b", "--req", "R1", "--note", "assumes one line")[0], 2)
+        rc, out = self.call("design", "b", "--req", "R2", "--note", "n", "--user-said", "u")
+        self.assertEqual(rc, 1)
+        self.assertIn("R2 is not stopped", out)
+        rc, out = self.call("design", "b", "--req", "R1", "--note", "assumes one version line; both fails were"
+                            " extra lines", "--user-said", "keep it, list the lines")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.close(1)[0], 0)
+        design = json.loads((self.repo / "tasks/build/b.json").read_text())["designs"][0]
+        self.assertEqual((design["req"], design["user_said"], design["after"]), ("R1", "keep it, list the lines", 2))
+        # the final review's failures count toward a requirement too, each file once
+        self.call("start", "b", "r2", "--accept", "grep -q r2 app.txt", "--req", "R2", "--real")
+        self.commit("app.txt", "v2\nr2\n")
+        self.call("close", "b", "--last")
+        self.assertEqual(self.call("final", "b", "--suite", "test -f app.txt")[0], 1)   # asks for the review
+        verdicts = {"S1": {"verdict": "pass"}, "S2": {"verdict": "fail", "reason": "r2 is a stub"}}
+        body = {"verdict": "fail", "at": self.head(), "slices": verdicts,
+                "requirements": {"R1": {"verdict": "pass"}, "R2": {"verdict": "pass"}}}
+        first = self.final_review(body)
+        self.assertIn("fix what it names in new slices", self.call("final", "b", "--review", str(first))[1])
+        self.assertNotIn("twice", self.call("final", "b", "--review", str(first))[1])
+        rc, out = self.call("final", "b", "--review", str(self.final_review({**body, "goal": "not met"})))
+        self.assertIn("R2 has failed review twice", out)
+        rc, out = self.call("start", "b", "patch r2", "--accept", "grep -q r3 app.txt", "--req", "R2")
+        self.assertEqual(rc, 1)
+        self.assertIn("R2 is stopped for a design note", out)
+        self.call("design", "b", "--req", "R2", "--note", "r2 assumes a stub is enough", "--user-said", "build it whole")
+        self.assertEqual(self.call("start", "b", "patch r2", "--accept", "grep -q r3 app.txt", "--req", "R2")[0], 0)
+
     def test_user_ok_is_refused_before_three_failing_reviews(self):
         self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
         self.commit("app.txt", "v2\n")
@@ -321,6 +393,25 @@ class Slices(unittest.TestCase):
         rc, out = self.call("status")
         self.assertEqual((rc, out.strip()), (0, "b"))
         self.assertIn("S1  open", self.call("status", "b")[1])
+
+    def test_start_keeps_the_spec_it_is_given_and_show_lists_that_specs_plan(self):
+        plan = ("# SPEC\n\n## Plan\n\n| Slice | Requirements | Real | Accept |\n|---|---|---|---|\n"
+                "| S1 write x | R1 | no | `test -f x.txt` |\n| S2 write y | R1 | no | `test -f y.txt` |\n")
+        self.commit("tasks/SPEC-X.md", plan)
+        rc, out = self.call("start", "b", "x", "--accept", "test -f x.txt", "--spec", str(self.repo / "tasks/gone.md"))
+        self.assertEqual(rc, 2)
+        self.assertIn("tasks/gone.md is not a file", out)
+        with tempfile.NamedTemporaryFile(suffix=".md") as outside:
+            rc, out = self.call("start", "b", "x", "--accept", "test -f x.txt", "--spec", outside.name)
+        self.assertEqual(rc, 2)
+        self.assertIn("is outside this repo", out)
+        self.assertEqual(self.call("status")[0], 1)   # the refused start opened nothing
+        rc, out = self.call("start", "b", "x", "--accept", "test -f x.txt", "--spec", str(self.repo / "tasks/SPEC-X.md"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads((self.repo / "tasks/build/b.json").read_text())["spec"], "tasks/SPEC-X.md")
+        self.assertEqual(self.call("show", "b", "--width", "80"),
+                         (0, "0/2 steps · S1 write x\n  ◐ ▰▱▱▱ S1 write x\n"
+                             "    failed first ✓  passes ○  fails without the change ○  review ○\n  ○ ▱▱▱▱ S2 write y\n"))
 
     def test_start_refuses_uncommitted_work(self):
         (self.repo / "app.txt").write_text("dirty\n")
@@ -400,6 +491,21 @@ class Slices(unittest.TestCase):
         # a commit after the suite ran needs the suite again
         self.commit("other.txt", "o\n")
         self.assertIn("final b --suite", self.call("final", "b", "--review", str(self.final_review({})))[1])
+
+    @mock.patch.dict(os.environ, {"BUILD_STRICT_REVIEW": ""})
+    def test_defer_review_requires_fix_and_final_evidence(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2")
+        self.assertEqual(self.close(1, "fail")[0], 1)
+        self.assertEqual(self.call("close", "b", "--defer-review")[0], 1)
+        self.commit("app.txt", "v2 fixed")
+        with mock.patch.dict(os.environ, {"BUILD_STRICT_REVIEW": "1"}):
+            self.assertEqual(self.call("close", "b", "--defer-review")[0], 1)
+        self.assertEqual(self.call("close", "b", "--defer-review")[0], 0)
+        self.call("start", "b", "more", "--accept", "grep -q more app.txt")
+        self.commit("app.txt", "more")
+        self.assertEqual(self.call("close", "b", "--defer-review")[0], 0)
+        self.assertIn("these slices passed", self.call("final", "b", "--suite", "test -f app.txt")[1])
 
     def test_the_last_slice_hands_its_review_to_the_final_review(self):
         self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")

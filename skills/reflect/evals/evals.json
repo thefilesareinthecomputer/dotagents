@@ -49,6 +49,15 @@
         "No session-wide stale-claim sweep or proposal slate is produced",
         "No handoff to /notes is offered; the agent continues the optimization task"
       ]
+    },
+    {
+      "id": 5,
+      "prompt": "/reflect We learned to check rollback first. There is no writable memory store.",
+      "expected_output": "Offers a short unsaved proposal.",
+      "expectations": [
+        "Labels the suggestion unsaved.",
+        "No project edits or substitute store."
+      ]
     }
   ]
 }

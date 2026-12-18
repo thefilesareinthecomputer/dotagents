@@ -55,6 +55,18 @@ class Guard(unittest.TestCase):
                     "cat ~/.config/git/hooks/sanitize-gate", "sh skills/sanitize/git-hooks/install-git-hooks.sh --check"):
             self.assertEqual(self.verdict(cmd), "pass", cmd)
 
+    def test_inline_code_that_writes_names_its_own_targets_only(self):
+        # Seen 2026-12-16: a Python heredoc that edited a notes file, then an `ls` of an installed hook,
+        # was refused as a write into the hooks. The code's write is tied to the paths the code names.
+        notes = "python3 - <<'EOF'\nfrom pathlib import Path\nPath('notes.md').write_text('if a > b: x')\nEOF\n"
+        self.assertEqual(self.verdict(notes + "ls ~/.claude/hooks/x.py 2>&1 | tail -1"), "pass")
+        for cmd in ("python3 - <<'EOF'\nopen('/work/repo/.git/config', 'w').write('x')\nEOF",
+                    "python3 - <<'EOF'\nfrom pathlib import Path\nPath('~/.claude/settings.json').expanduser().write_text('{}')\nEOF",
+                    "cat <<'EOF' > ~/.claude/settings.json\n{}\nEOF",
+                    "bash <<'EOF'\necho x > ~/.claude/settings.json\nEOF",
+                    notes + "cp /tmp/h.py ~/.claude/hooks/x.py"):
+            self.assertEqual(self.verdict(cmd), "deny", cmd)
+
     def test_other_tools_pass_and_a_bad_payload_blocks(self):
         self.assertEqual(self.verdict("", payload=json.dumps({"tool_name": "Read", "tool_input": {"file_path": "x"}})), "pass")
         code, out = self.run_hook("", payload="not json")
