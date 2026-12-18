@@ -23,14 +23,14 @@ A learning earns a place here by being mechanical and checkable: how a system ac
 
 | Kind | Notes | What it contributes |
 |---|---|---|
-| Work items | [[user-stories]], [[user-runsheet]], [[user-stories-backlog]], [[user-stories-completed]] | What was asked for, what is being done about it, what closed |
-| Narrative | the `notes-*` files: [[notes-meeting-notes]], [[notes-general-notes]], [[notes-email-notes]], [[notes-pr-reviews]], [[notes-updates]] | Where it was argued, decided or reviewed, and on what date |
+| Work items | [user-stories](user-stories.md), [user-runsheet](user-runsheet.md), [user-stories-backlog](user-stories-backlog.md), [user-stories-completed](user-stories-completed.md) | What was asked for, what is being done about it, what closed |
+| Narrative | the `notes-*` files: [notes-meeting-notes](notes-meeting-notes.md), [notes-general-notes](notes-general-notes.md), [notes-email-notes](notes-email-notes.md), [notes-pr-reviews](notes-pr-reviews.md), [notes-updates](notes-updates.md) | Where it was argued, decided or reviewed, and on what date |
 | Documents | the `docs-*` files | What was written down at the time, and what has since gone stale |
 | Code | the `code-*` files | What is actually true, which outranks every note |
 
-**Every entry names as many of the four as apply**, with the dated heading or the section it points at. A story with no code link is a claim about intent; a code fact with no story link is a finding nobody owns.
+Cite the strongest direct evidence for each finding. Add other sources when they clarify the history, uncertainty or impact. Distinguish proposed work from verified behavior.
 
-**Wikilink the bare note name.** Only notes in this vault are link targets. Anything else, such as a deliverable that lives outside the vault, is written as a backtick code span.
+Use relative Markdown links to the supporting headings. Choose the dated parent for repeated headings. Preserve the original evidence when a later finding supersedes it.
 
 > [!note] Entry format
 > One H2 per sweep, `## YYYY-MM-DD - <one line saying what the sweep found>`, newest first. Under it, one H3 per fact, so each can be cited and superseded on its own, and an optional `### DECISIONS` closing the sweep. Each month opens with a `# YYYY-MONTH` H1 and gets a jump link at the top of the file.
@@ -42,7 +42,7 @@ A learning earns a place here by being mechanical and checkable: how a system ac
 
 ### <the fact, stated flat>
 
-<the mechanism or the evidence>. Found via [[notes-meeting-notes#YYYY-MM-DD-STANDUP]], confirmed in `code-<repo>`.
+<the mechanism or the evidence>. Found via [YYYY-MM-DD-STANDUP](notes-meeting-notes.md#yyyy-mm-dd-standup), confirmed in `code-<repo>`.
 
 ### <a corrected belief>
 

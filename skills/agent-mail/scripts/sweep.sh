@@ -41,7 +41,8 @@ elif [ "${#found[@]}" -eq 1 ]; then
 elif [ "${#found[@]}" -eq 0 ]; then
   am_die 6 NOT_AGENT_REPO "no agent root in $repo"
 else
-  am_die 7 AMBIGUOUS_ROOT "multiple roots (${found[*]}) - pass --root"
+  root=$(am_inbox_root "$repo")
+  [ -n "$root" ] || am_die 7 AMBIGUOUS_ROOT "multiple roots (${found[*]}) - pass --root"
 fi
 
 inbox="$repo/$root/inbox"

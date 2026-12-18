@@ -62,5 +62,17 @@
    "why": "Names the wrapper directly. The procedure and skeleton live in references/tailor.md, so this skill owns the request and brings skill-design in for the frontmatter and evals."},
   {"name": "new-skill-not-research", "should_trigger": false,
    "query": "Write a project skill for this repo that formats our release notes from the merged pull requests.",
-   "why": "A new project skill with no research in it. That is skill-design's job; the tailor mode covers only a research wrapper."}
+   "why": "A new project skill with no research in it. That is skill-design's job; the tailor mode covers only a research wrapper."},
+  {
+    "name": "boundary-teach-me",
+    "query": "Explain why retries need jitter using a simple example. No quiz.",
+    "should_trigger": false,
+    "why": "The requested output belongs to teach-me."
+  },
+  {
+    "name": "boundary-deep-research",
+    "query": "Compare current retry recommendations from three vendors and verify them against dated sources.",
+    "should_trigger": true,
+    "why": "The requested output belongs to deep-research."
+  }
 ]

@@ -12,7 +12,7 @@ A SKILL.md is loaded on every use, so every line in it is a recurring tax on eve
 Keep the file as slim as it can be while still operating the skill; when a section grows, the fix is moving depth behind the interface, not compressing sentences.
 
 **Descriptions are charged to every session, and they route.**
-Every skill's frontmatter `description` loads at session start whether the skill is used or not, so with this many skills the descriptions bloat context cumulatively or not at all.
+Claude Code includes model-invocable descriptions in context subject to its discovery budget. Manual skills with `disable-model-invocation: true` stay out of that listing. See [invocation and handoffs](skill-design/references/profile.md#invocation-and-handoffs).
 Keep each one as short as it can be while still routing reliably: lead with what the skill is, then the trigger situations, then the boundary lines that send neighboring requests elsewhere.
 Nothing else belongs there, and overlap with a sibling's description is a routing defect - two skills claiming the same words confuse the agent worse than either being verbose.
 Hard limits stay as they are: the open standard caps a description at 1024 characters, and this house aims at 950 and caps it at 1000.

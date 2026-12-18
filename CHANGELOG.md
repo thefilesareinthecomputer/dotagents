@@ -2,6 +2,58 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.2.1 (2026-12-18)
+
+### Fixed
+
+- `kg`: the nonstandard eval corpus keeps its research notes in `intake/`. The folder's earlier name, `inbox/`, matched the publish exclude, so a published copy lacked the two notes and `test_explore_eval.py` failed there. The battery and the test name the new path.
+
+## 1.2.0 (2026-12-18)
+
+### Action needed
+
+- Run `bash ~/.agents/sync-hooks.sh --check`, read it, then `bash ~/.agents/sync-hooks.sh`: it removes the retired claude-mem hooks and `harness_version_check.py`, installs `guard_quoted_approval.py`, and updates the path guards, the download guard and `web_download.py`. Restart open sessions afterward.
+- Reseed the Claude Code settings and status line: `python3 ~/.agents/skills/agent-harness-configs-sync/scripts/seed.py plan --harness claude-code`, then apply each row it lists (the claude-mem plugin held as disabled, `statusLine.refreshInterval`). Back up `~/.claude-mem/claude-mem.db` before uninstalling the plugin on a station that still has it.
+- `python3 ~/.agents/skills/agent-harness-configs-sync/scripts/seed.py plan --harness all --check` must then print "nothing to do".
+
+### Changed
+
+- The kit includes paired routing examples and behavior cases for each skill. Skill design checks scoring criteria and excludes manual invocations from automatic probes. Previewing probe costs leaves skill links alone. Conflicting edits stop automatic restoration.
+
+- KG search drops the global importer bonus. Markdown search favors notes that cover several clues across headings. Explorer accepts supplied wording with `--alt` and traces routes from several origins to one shared `--waypoint` within the existing page budget. Verify the matching passage before treating terms as equivalent.
+- Kit skills can draft a single learning, plan stories, shorten a passage or prepare a handoff without running a full review. [Invocation guidance](docs/knowledge-management-kit.md#choose-how-to-invoke-a-skill) explains how to include manual skills in a longer request.
+- Project workspaces now include a one-page design approach template. The kit can use separate notes and code folders. Workspace setup checks for collisions with shared deliverables.
+- The [Knowledge Management Kit](docs/knowledge-management-kit.md) supports standalone handoffs, user and agent run sheets, technical PR reviews and scoped proofreading. New vaults use relative Markdown links. Local heading checks accept legacy wikilinks. The reusable North Star and PR review templates moved to the templates root. Seeded filenames are unchanged.
+
+- claude-mem is retired: the seeded settings hold `claude-mem@thedotmack` as disabled, and its three supervising hooks (`claude_mem_health.py`, `claude_mem_last_session.py`, `daemon_restart_storm.py`) moved to `hooks-archive/claude-mem-supervision/`. After pulling, run `bash sync-hooks.sh` to remove them from a station, and back up `~/.claude-mem/claude-mem.db` before uninstalling the plugin there. `AGENTS.md` and the `fast` skill no longer point at claude-mem's tools.
+- `AGENTS.md`: repo paths are written from `~/.agents/`, and the session-memory line names which harness has it.
+- `repo-device-sync`: a feature or story branch is deleted, locally and on origin, once its pull request merges (never `develop`, `main` or a branch with an open pull request); the no-deletion rule covers divergence only. The `repo` standard says the same beside its merge settings.
+- `protected_paths.py` and `shell_write_guard.py` (through the shared `_paths.py`): pattern text is no longer read as a path. The script operand of `sed`, a `grep` or `rg` pattern that follows `;`, `|`, `&&` or a newline, and a `find` pattern whose last part is wildcards only were being read as an env-file glob: 33 of 31,073 real commands in a 14-day replay change from refused to passed, and none from passed to refused. Only a word that is certainly the pattern is skipped: the file after a pattern file (`grep -f pats.txt FILE`), after `--`, or beside a command substitution is now read as a path, where it was taken for the pattern and passed. Reaches a station when its hooks are next synced.
+- Claude Code status line: beside the branch, `+N` for the files not committed and `↑N` for the commits not pushed (`↑?` with no upstream), from one git call. During a `build`, the build's step list prints above the two lines; outside one, nothing is added. The seed now sets `statusLine.refreshInterval` to 3, so the line reruns every 3 seconds as well as on session events. Reaches a station when its status line and settings are next seeded.
+- `build`: `slices.py show SLUG` (or `show --ledger PATH` for an archived build) prints the build as a step list: a header with the count of validated slices and the current activity, then a row per slice with its mark (not started, being worked on, completed and waiting for its review, validated, failed), a cell per gate and its title, one line of gates by name under the open slice (failed first, passes, fails without the change, review) and one line of closing gates (full suite, final review) once every slice is closed. A gate's failure is read from the saved runs, which the ledger does not record. `start --spec PATH` keeps the spec in the ledger, and `show` then lists that spec's plan rows, the ones not started included. The ledger and each saved run are written through a temporary file and a rename, so a reader never sees one half written. `show` reads only regular files of at most 1 MiB, and a spec only inside the repo, since a ledger arrives with a cloned repo. An archived build whose spec has since moved lists its slices by the ledger's own titles and says so on stderr.
+- `build`: the second failing review of one spec requirement, a slice's or the final's, stops new slices and reviews until `slices.py design` records what the design assumes, what the failures share, and the user's answer.
+- `spec`: a requirement the user did not state is marked `(agent's own)`; `spec_check.py` passes it without a quote and lists it for the user's yes.
+- `auditor_verdict_record.py` (SubagentStop): any subagent's first-person claim to have written a file is checked against its own transcript and the disk, and an unbacked claim is shown to the user; it never blocks.
+- `guard_quoted_approval.py` (PreToolUse on Agent and SendMessage, new, record-only): logs each brief or message that claims the user's approval without quoting what the user typed in the session. SendMessage joins the hook matcher classes as `message`.
+- Releases are a patch by default: `version.py release` with no size is a patch, minor or major only on the user's word or when the change's impact calls for it, and the `repo` audit warns when a `.dev` on `develop` already presets a minor or major release.
+- `build`: a failing final review that fails a requirement by name counts against that requirement, not against every requirement of the failed slice; a failed slice with none of its requirements failed by name still counts against all of them. `/build` uses only the active rows of a plan, and `close` no longer reports every earlier slice as passing when the `--real` ones were left for `final`.
+- `notes`: a handoff note's Next item holds the steps in order, the code they touch and what the session learned about them; rulings and gotchas recorded elsewhere are left out.
+- `kg`: `recent` shows one `uncommitted` row above the commits (the files `git status` reports) and, in a folder with no git, each text file by modification time; `graph` on a file adds `same-folder` and `same-family` rows, labeled `path`. In a repo whose own git config defines a filter, the `uncommitted` row is left out with the reason, and `git status` is not run.
+- `docs/harnesses/SPEC-CODEX.md`: a Hooks section records, from a live probe on codex-cli 0.178.0, what a `PreToolUse` hook's answer does to a tool call. Exit 2 with a reason on stderr and a deny JSON on exit 0 both deny the call and pass the reason to the model; `additionalContext` reaches the model; exit 1 and a decision of `ask` each let the call run with no notice. No hook is wired into Codex by this change.
+- `build`: streamlined. `slices.py close SLUG --defer-review` checks a slice by its command now and leaves its review to the final review of all slices together. The count-based review stops named above apply only with `BUILD_STRICT_REVIEW=1`. `SKILL.md` is cut to the steps an operator runs, and the two build reviewer definitions are shortened to match.
+- `protected_paths.py` and `shell_write_guard.py` (through the shared `_paths.py`): a quoted command string is read as commands whatever spells its flag. It counted as code only after the exact words `-c`, `-e` or `eval`, so a read inside `bash -lc '...'`, `python3 -Ic`, `perl -ne`, `watch '...'` or `ssh host '...'` passed. Now a flag that ends in c or e, alone or last in a cluster, marks code, and so does a command that names a shell or a program that runs one. A replay of 31,294 real commands changes no verdict. Stations get it at their next `bash sync-hooks.sh`.
+
+### Removed
+
+- `harness_version_check.py` (a station_check.py check): it ran the task skill's bench, removed earlier, and failed at every session start.
+
+### Fixed
+
+- `protected_paths.py` (with `_paths.py`): regex text in a here-document fed to a program (`.*?`, `[0-9.]*`) no longer reads as an env-file glob, and a command that runs or reads a `~/.claude` file while redirecting its output elsewhere (`> /tmp/run.log`) no longer asks as a write into `~/.claude`. Real reads, writes and uses of env files and writes into `~/.claude` still refuse.
+- `shell_write_guard.py`: inline code in a here-document that writes counts only the paths that code names, so a Python edit of a notes file followed by an `ls` of an installed hook is not refused as a write into the hooks.
+- `auditor_verdict_record.py`: a build reviewer's file written after `cd /tmp` or from a Python heredoc is recorded; before, only a literal `> /tmp/<name>.json` redirect counted, so such final reviews were refused. The refusal now says how the reviewer writes its file.
+- `agent-mail`: in a repo with several agent roots, the one that holds an `inbox/` is used without asking; `AMBIGUOUS_ROOT` is left for none or more than one. A harness seed folder named `.cursor/` at a repo root no longer blocks mail to that repo.
+
 ## 1.1.1 (2026-12-16)
 
 ### Fixed

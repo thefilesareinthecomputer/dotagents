@@ -4,7 +4,7 @@
     vault_scaffold.py --target <path> --name <NAME> [--dry-run]
     vault_scaffold.py --into <folder> [--dry-run]
 
-Copies every file in templates/knowledge-vault/, plus templates/templates/brd.md as 00-brd.md,
+Copies every file in templates/knowledge-vault/, plus the BRD, North Star and PR review templates,
 to <target>/PROJECTS/<NAME>/ beside a <NAME>-DELIVERABLES/ folder, or with --into to <folder> itself,
 such as a repo's kb/ (a folder whose own AGENTS.md or CLAUDE.md is not the vault contract is refused,
 and so is a folder that is not a vault yet and holds subfolders, since a vault is flat). A file that
@@ -37,14 +37,16 @@ TEMPLATE_DIR = SKILL_DIR / "templates" / "knowledge-vault"
 REPO_TEMPLATE_DIR = SKILL_DIR / "templates" / "knowledge-vault-repo"
 REPO_OWNED_ROLES = ("00-brd.md", "01-north-star.md")
 REPO_SPECS = ("docs/SPEC.md", "SPEC.md")
-# Document templates that are also vault notes: each keeps its one copy in templates/templates/
+# Document templates that are also vault notes: each keeps its one copy in templates/
 # and is seeded under its vault filename.
-DOCUMENT_SEEDS = {"00-brd.md": SKILL_DIR / "templates" / "templates" / "brd.md"}
+DOCUMENT_SEEDS = {"00-brd.md": SKILL_DIR / "templates" / "brd.md",
+                  "01-north-star.md": SKILL_DIR / "templates" / "north-star.md",
+                  "notes-pr-reviews.md": SKILL_DIR / "templates" / "pr-review.md"}
 # The deliverables folder beside every vault: its own seed, a copy of the templates its documents
 # start from, and the two folders those documents go in.
 DELIVERABLES_DIR = SKILL_DIR / "templates" / "deliverables"
-DELIVERABLE_DOCS = {f"templates/{n}": SKILL_DIR / "templates" / "templates" / n
-                    for n in ("adr.md", "solution-design.md")}
+DELIVERABLE_DOCS = {f"templates/{n}": SKILL_DIR / "templates" / n
+                    for n in ("adr.md", "design-approach.md", "solution-design.md")}
 DELIVERABLE_FOLDERS = ("adrs", "solution-designs")
 # Folders a graph tool may have left in a vault; they are not notes, so the flat check ignores them.
 TOOL_DIRS = ("markdown-kg", "vault-kg")
@@ -95,7 +97,16 @@ def deliverables_for(vault: Path) -> Path:
 
 def scaffold(target: Path, name: str, dry_run: bool = False) -> tuple[list[str], list[str], list[str]]:
     """Copy the seed into target/PROJECTS/name. Returns (written, skipped, failed)."""
-    return seed(target / "PROJECTS" / name, (target / "PROJECTS", target / "PROJECTS" / name), dry_run)
+    vault = target / "PROJECTS" / name
+    shared = deliverables_for(vault)
+    for folder in (vault.parent, shared):
+        if folder.is_symlink():
+            return [], [], [f"{folder}: symlink, choose a real workspace folder"]
+    if shared.is_dir():
+        for filename, _ in template_files():
+            if filename not in ("index.md", "log.md", "AGENTS.md", "CLAUDE.md") and (shared / filename).exists():
+                return [], [], [f"{shared / filename} is a vault note. Choose a separate project name"]
+    return seed(vault, (vault.parent, vault), dry_run)
 
 
 def is_contract(path: Path) -> bool:
@@ -215,24 +226,6 @@ def seed(dest: Path, guards: tuple[Path, ...], dry_run: bool, files: list[tuple[
     return written, skipped, failed
 
 
-def replace_file(path: Path, text: str) -> None:
-    """Write beside the target and swap it in, so a crash mid-write never truncates the original."""
-    tmp = path.with_name(f".{path.name}.tmp")
-    try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
-    except FileExistsError:
-        raise OSError(f"a previous run left {tmp}; delete it and re-run") from None
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
 def pointer_steps(vault: Path, root: Path, repo_mode: bool = False) -> str:
     """The lines that tell a host repo, and the next session's memory, where this vault lives.
     Paths are relative to the nearest git root above the vault, else to the root given."""
@@ -244,11 +237,8 @@ def pointer_steps(vault: Path, root: Path, repo_mode: bool = False) -> str:
     else:
         line = (f"Project knowledge vault: `{rel}/` - its `AGENTS.md` is the contract, "
                 f"its deliverables are in `{rel}-DELIVERABLES/`.")
-    steps = ("next: record where this vault lives, so later sessions find it without searching:\n"
-             "  1. add this line to the host repo's root AGENTS.md (CLAUDE.md where it has no AGENTS.md), unless it is there:\n"
-             f"     {line}\n"
-             "  2. save the same line to your harness's persistent memory for this project, where it has one")
-    return steps
+    return (f"next: use this project pointer when resuming work:\n  {line}\n"
+            "  Optional: save it with permission in a project index or project-specific persistent memory.")
 
 
 def report_seed(dest: Path, verb: str, written: list[str], skipped: list[str], failed: list[str]) -> None:
@@ -278,6 +268,8 @@ def main(argv: list[str] | None = None) -> int:
         bad = {os.sep, os.altsep or os.sep}
         if any(c in args.name for c in bad) or args.name in ("", ".", "..") or args.name.startswith(".") or not args.name.isprintable():
             parser.error("--name is a single, visible folder name")
+        if args.name.casefold().endswith("-deliverables"):
+            parser.error("the -DELIVERABLES suffix is reserved for shared documents. Use the project name")
     if not TEMPLATE_DIR.is_dir():
         parser.error(f"template folder missing: {TEMPLATE_DIR}")
 

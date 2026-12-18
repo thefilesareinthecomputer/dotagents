@@ -6,8 +6,9 @@ release whose changelog section names it.
 Radius: reads and writes VERSION and CHANGELOG.md in the current folder (or the paths given); no
 network, no git, stdlib only. `show` and the checks only read.
 
-develop carries the next patch as a dev version (1.4.2.dev0). A release PR runs `release patch`,
-`release minor` or `release major`, which sets the final number (1.4.2, 1.5.0 or 2.0.0) and turns
+develop carries the next patch as a dev version (1.4.2.dev0). A release PR runs `release`, a patch
+by default, or `release minor` or `release major` when the user asks for more or the change's impact
+calls for it, which sets the final number (1.4.2, 1.5.0 or 2.0.0) and turns
 the changelog's `## Unreleased` section into `## <version> (<date>)`. After the merge, develop runs
 `next`, which opens the next patch as a dev version under a new `## Unreleased` section.
 
@@ -17,7 +18,7 @@ Commands:
   version.py check BASE HEAD [--changelog FILE]
                                           exit 1 unless HEAD is final, higher than BASE, and named
                                           by a changelog section (a release PR's rule)
-  version.py release {patch,minor,major} [--file FILE] [--changelog FILE]
+  version.py release [patch|minor|major] [--file FILE] [--changelog FILE]   (default: patch)
   version.py next [--file FILE] [--changelog FILE]
 
 Exit codes: 0 done or the check holds; 1 the check fails (stderr says why and what to run);
@@ -123,7 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("release", "next"):
         r = sub.add_parser(name)
         if name == "release":
-            r.add_argument("kind", choices=("patch", "minor", "major"))
+            r.add_argument("kind", nargs="?", default="patch", choices=("patch", "minor", "major"),
+                           help="patch unless the user asks for more, or the change's impact calls for it")
         r.add_argument("--file", type=Path, default=Path("VERSION"))
         r.add_argument("--changelog", type=Path, default=Path("CHANGELOG.md"))
     a = ap.parse_args(argv)

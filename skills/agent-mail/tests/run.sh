@@ -35,6 +35,16 @@ rep=$(bash "$SEND" --to-repo "$R2" --subject x --body-file "$B" 2>&1)
 { printf '%s' "$rep" | grep -q '.claude' && printf '%s' "$rep" | grep -q '.cursor'; } && ok "report names both roots" || no "report names both roots"
 bash "$SEND" --to-repo "$R2" --root .claude --subject x --body-file "$B" >/dev/null 2>&1; rc_is "explicit root -> no inbox" 4 $?
 bash "$SEND" --to-repo "$R2" --root .agents --subject x --body-file "$B" >/dev/null 2>&1; rc_is "explicit absent root" 8 $?
+# several roots, one inbox: the root that holds the inbox is the mail root (a harness folder
+# beside it, such as a seed folder named .cursor, is some other tool's)
+R2b=$(mkrepo oneinbox .claude/inbox .cursor)
+out2=$(bash "$SEND" --to-repo "$R2b" --from A --to B --subject "one inbox" --body-file "$B" 2>/dev/null); rc_is "several roots, one inbox -> delivered" 0 $?
+{ [ -n "$out2" ] && [ -f "$R2b/.claude/inbox/$(basename "$out2")" ] && [ ! -d "$R2b/.cursor/inbox" ]; } && ok "delivered into the root that has the inbox" || no "delivered into the root that has the inbox"
+bash "$(dirname "$SEND")/inbox.sh" --repo "$R2b" >/dev/null 2>&1; rc_is "inbox.sh picks the root with the inbox" 0 $?
+bash "$(dirname "$SEND")/sweep.sh" --repo "$R2b" >/dev/null 2>&1; rc=$?; [ "$rc" -ne 7 ] && ok "sweep.sh picks the root with the inbox (rc=$rc)" || no "sweep.sh picks the root with the inbox"
+R2c=$(mkrepo twoinboxes .claude/inbox .cursor/inbox)
+bash "$SEND" --to-repo "$R2c" --subject x --body-file "$B" >/dev/null 2>&1; rc_is "two inboxes stay ambiguous" 7 $?
+bash "$(dirname "$SEND")/inbox.sh" --repo "$R2c" >/dev/null 2>&1; rc_is "inbox.sh: two inboxes stay ambiguous" 7 $?
 
 echo "== path safety =="
 R3=$(mkrepo symre); ln -s "$TMP" "$R3/.claude"

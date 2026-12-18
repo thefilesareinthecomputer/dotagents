@@ -38,6 +38,7 @@ TOOL_CLASSES: dict[str, dict[str, list[str]]] = {
         "agent": ["Agent", "Workflow"],
         "mcp": ["mcp__.*"],
         "dialog": ["AskUserQuestion", "ExitPlanMode"],
+        "message": ["SendMessage"],
         "web": ["WebFetch"],
         "web-search": ["WebSearch"],
     },
@@ -61,7 +62,7 @@ TOOL_CLASSES: dict[str, dict[str, list[str]]] = {
     },
 }
 
-CLASSES = ("shell", "file-write", "file-read", "search", "agent", "mcp", "dialog", "web", "web-search")
+CLASSES = ("shell", "file-write", "file-read", "search", "agent", "mcp", "dialog", "message", "web", "web-search")
 
 # Events a binding may name per harness. Claude Code's list is its documented
 # set (the home harness), plus PostToolUseFailure and PostToolBatch, captured on
@@ -193,13 +194,6 @@ def expand_matcher(harness: str, classes: list[str]) -> tuple[str, list[str]]:
         else:
             unmapped.append(cls)
     return "|".join(names), unmapped
-
-
-def matcher_set(matcher: str | None) -> frozenset[str]:
-    """A matcher compared as the set of its alternatives, since order is not behavior."""
-    if not matcher:
-        return frozenset()
-    return frozenset(matcher.split("|"))
 
 
 def _paths(ti: dict) -> list[str]:

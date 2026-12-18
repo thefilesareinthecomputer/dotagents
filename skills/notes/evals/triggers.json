@@ -94,5 +94,17 @@
     "query": "add an entry to CHANGELOG.md for the release",
     "should_trigger": false,
     "why": "A plain Edit. The skill states explicitly that a published CHANGELOG is a release artifact and out of scope, distinct from tasks/completed/."
+  },
+  {
+    "name": "boundary-reflect",
+    "query": "Propose permanent agent memory updates from this session. Leave project files alone.",
+    "should_trigger": false,
+    "why": "The requested output belongs to reflect."
+  },
+  {
+    "name": "boundary-notes",
+    "query": "Leave a short handoff for the next session in the repo. Leave personal memory alone.",
+    "should_trigger": true,
+    "why": "The requested output belongs to notes."
   }
 ]

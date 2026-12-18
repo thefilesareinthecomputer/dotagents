@@ -21,7 +21,7 @@ A round that may outlast the screen staying on runs under `caffeinate -i` (macOS
 
 Usage: KG_STATE=DIR loop.py BATTERY --base DIR [--split tune|holdout|all] [--sample N] [--repos NAME ...]
                             [--save RANKS.json] [--against RANKS.json [--require-gain]] [--misses N]
-                            [--workers N] [--deadline SECONDS]
+                            [--workers N] [--deadline SECONDS] [--kind code|markdown]
 
 Exit codes: 0 the round ran (and, with --require-gain, gained); 1 no gain under --require-gain, or the
 deadline passed (finished repos are printed and saved); 2 usage, an unreadable or mismatched file,
@@ -93,8 +93,8 @@ def impact_task(db, corpus, indexed: set, t: dict) -> dict | None:
             "sources": {**{how: recall(r) for how, r in by_source.items()}, "search": recall(search)}}
 
 
-def score_repo(base: str, repo: str, tasks: list[dict], deadline: float, mode: str = "search") -> dict:
-    """Search one repo's tasks with one walk, one index refresh and one importer cache; runs in a worker."""
+def score_repo(base: str, repo: str, tasks: list[dict], deadline: float, mode: str = "search", kind: str | None = None) -> dict:
+    """Search one repo's tasks with one walk and one index refresh; runs in a worker."""
     root = (Path(base) / repo).resolve()
     t0 = time.time()   # wall clock, as the deadline is: a laptop that sleeps shows up as time, not a mystery
     # The searches run here, so the watchdog does too: a query stuck in SQLite never returns to Python,
@@ -120,7 +120,7 @@ def score_repo(base: str, repo: str, tasks: list[dict], deadline: float, mode: s
                 else:
                     out[t["id"]] = rec
                 continue
-            results = kg.cmd_search(corpus, argparse.Namespace(words=[t["question"]], limit=DEPTH + 1), ctx)
+            results = kg.cmd_search(corpus, argparse.Namespace(words=[t["question"]], limit=DEPTH + 1, kind=kind), ctx)
             slowest = max(slowest, time.perf_counter() - s0)
             paths = [r["path"] for r in results if r["path"] != t.get("source")][:DEPTH]
             items = t["key"]["items"]
@@ -196,11 +196,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--against", type=Path, help="a saved round to compare with, task by task")
     ap.add_argument("--require-gain", action="store_true", help="exit 1 unless the round beats --against")
     ap.add_argument("--misses", type=int, default=0, help="print this many misses from each of the largest buckets")
+    ap.add_argument("--kind", choices=("code", "markdown"), help="restrict search results by extension")
     ap.add_argument("--mode", choices=("search", "impact"), default="search",
                     help="impact: one file of a multi-file commit given, the others predicted from earlier history")
     ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1), help="repos scored at once")
     ap.add_argument("--deadline", type=int, default=600, help="seconds before the round stops itself")
     a = ap.parse_args(argv)
+    if a.kind and a.mode != "search":
+        ap.error("--kind applies only to search, omit it for impact")
     if not os.environ.get("KG_STATE"):
         print("loop: set KG_STATE to a folder outside the repos, so no index is written into them", file=sys.stderr)
         return 2
@@ -268,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.time()
     print(f"loop: {len(tasks)} task(s) in {len(by_repo)} repo(s), {a.workers} at once", file=sys.stderr, flush=True)
     with concurrent.futures.ProcessPoolExecutor(max_workers=a.workers) as pool:
-        futures = {pool.submit(score_repo, str(a.base), repo, mine, deadline, a.mode): repo
+        futures = {pool.submit(score_repo, str(a.base), repo, mine, deadline, a.mode, a.kind): repo
                    for repo, mine in by_repo.items()}
         for fut in concurrent.futures.as_completed(futures):
             repo, out = futures[fut], fut.result()
@@ -311,7 +314,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"   [{b}] {clean(t['question'][:140])}\n         want {clean(', '.join(t['key']['items'][:3]))} "
                   f"(rank {r['rank'] or '-'})\n         got  {clean(', '.join(r['top']))}")
     if a.save:
-        a.save.write_text(json.dumps({"battery": battery_hash, "results": results}, indent=0) + "\n", encoding="utf-8")
+        a.save.write_text(json.dumps({"battery": battery_hash, "mode": a.mode, "kind": a.kind,
+                                      "split": a.split, "results": results}, indent=0) + "\n", encoding="utf-8")
     if timed_out:
         print(f"loop: stopped at the {a.deadline}s deadline; the totals cover only finished tasks", file=sys.stderr)
         return 1

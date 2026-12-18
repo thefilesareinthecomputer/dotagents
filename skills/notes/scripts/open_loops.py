@@ -10,7 +10,7 @@ Reports, for the repo at PATH (default: the current folder):
   mail         unprocessed agent mail: top-level *.md in .claude/, .agents/ or .cursor/ inbox/,
                apart from HOW-TO-AGENT-MAIL.md
   handoff      tasks/handoff.md handing over a chore: a Next section missing or holding more than
-               one item, the spec it names missing, failing spec_check or not yet approved, or a
+               one item, the spec it names missing or not yet approved, or a
                State line that names no command
 
 It reads the local tracking ref and does not fetch; run `git fetch` first for a current answer.
@@ -29,7 +29,6 @@ import sys
 from pathlib import Path
 
 AGENT_ROOTS = (".claude", ".agents", ".cursor")
-SPEC_CHECK = Path(__file__).resolve().parents[2] / "spec" / "scripts" / "spec_check.py"
 SPEC_NAMED = re.compile(r"tasks/SPEC-[A-Z0-9-]+\.md")
 ITEM = re.compile(r"^(?:- )?\*\*")
 # A Status line that approves only part of the spec, or holds a proposal, is not an approval.
@@ -106,7 +105,7 @@ def sections(text: str) -> dict[str, list[str]]:
 
 def handoff_loops(repo: Path) -> list[str]:
     """What the handoff note hands over that the session should have closed: the next session
-    starts on one item, from a spec that checks clean and is approved, with state shown by command."""
+    starts on one item, from an approved spec when named, with state shown by command."""
     note = repo / "tasks" / "handoff.md"
     if not note.is_file():
         return []
@@ -130,18 +129,8 @@ def spec_loops(repo: Path, rel: str) -> list[str]:
     spec = repo / rel
     if not spec.is_file():
         return [f"handoff: Next names {rel}, which does not exist: fix the pointer"]
-    if not SPEC_CHECK.is_file():
-        raise CheckError(f"spec_check.py is not at {SPEC_CHECK}, so {rel} cannot be checked")
-    try:
-        run = subprocess.run([sys.executable, str(SPEC_CHECK), str(spec)], capture_output=True, text=True, timeout=60)
-    except subprocess.TimeoutExpired as exc:
-        raise CheckError(f"spec_check.py timed out after 60 seconds on {rel}") from exc
-    if run.returncode == 2:
-        raise CheckError(f"spec_check.py could not read {rel}: {run.stderr.strip()}")
+    # The authoring tool owns requirement checks. Handoff reads the recorded decision.
     loops = []
-    if run.returncode != 0:
-        first = (run.stdout.strip().splitlines() or [run.stderr.strip()])[0].replace(str(spec), rel)
-        loops.append(f"handoff: {rel} fails spec_check: fix it now ({first})")
     status = next((ln.strip() for ln in spec.read_text(encoding="utf-8").splitlines() if ln.startswith("Status:")), "")
     if not status.lower().startswith("status: approved") or NOT_ALL_APPROVED.search(status):
         loops.append(f"handoff: {rel} is not approved ({status or 'no Status line'}): ask the user now, "
@@ -160,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"open_loops: {repo} is not a git work tree; pass --repo with a repo's path", file=sys.stderr)
             return 2
         loops = find_loops(Path(git_ok(repo, "rev-parse", "--show-toplevel").strip()))
-    except (CheckError, subprocess.TimeoutExpired, OSError) as exc:
+    except (CheckError, subprocess.TimeoutExpired, OSError, UnicodeError) as exc:
         print(f"open_loops: could not verify: {exc}; fix that and run it again", file=sys.stderr)
         return 2
     if not loops:
@@ -171,4 +160,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

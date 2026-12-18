@@ -13,7 +13,7 @@ updated: YYYY-MM-DD
 [BACKLOG](#BACKLOG)
 [PARKED](#PARKED)
 
-The working backlog behind [[user-stories]]: follow-ups a closed story left behind, work nobody has opened an item for yet, and items set aside on purpose. An item moves to the live board when someone opens it there, and the entry here is removed in the same edit.
+The working backlog behind [user-stories](user-stories.md): follow-ups a closed story left behind, work nobody has opened an item for yet, and items set aside on purpose. An item moves to the live board when someone opens it there, and the entry here is removed in the same edit.
 
 > [!note] Entry format
 > One H3 per item, under the section that says why it is not on the board. Name the story it came from, what it is waiting for, and since when. A parked item says until when, or what would bring it back.

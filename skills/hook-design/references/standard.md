@@ -54,7 +54,7 @@ Each manifest entry carries a `contract` object, the one place the hook's behavi
 2. A hook whose work does not apply to a call (another tool, no match) exits 0 in silence. That is documented behavior, not a failure.
 3. A hook on Stop or SubagentStop never blocks when `stop_hook_active` is true; past that point it reports to the user instead (T3.7). A PreToolUse guard needs no such cap: each refusal answers a new call the agent chose, and the refusal's remedy (H4) is what ends the sequence.
 4. A hook that cannot load its own helper still refuses (a guard) or still reports (any other kind), with its own message.
-5. A module with a `str | None` annotation starts with `from __future__ import annotations`, and a 3.11 module such as `tomllib` is imported inside a `try` that degrades. On stock macOS a hook that crashes on import exits 1, which the harness treats as a pass unless the handler is wired with `onFailure: block`, as `sync-hooks.sh` wires every PreToolUse handler; `tests/test_python_floor.py` catches the import-time cases, and a hook's fail-closed test covers the run-time ones. Stock 3.9's `compile()` segfaults on deeply nested source where `ast.parse` survives, so a hook that reads untrusted source walks the syntax tree and never compiles it.
+5. A module with a `str | None` annotation starts with `from __future__ import annotations` (T7.2), and a 3.11 module such as `tomllib` is imported inside a `try` that degrades. On stock macOS a hook that crashes on import exits 1, which the harness treats as a pass unless the handler is wired with `onFailure: block`, as `sync-hooks.sh` wires every PreToolUse handler; `tests/test_python_floor.py` catches the import-time cases, and a hook's fail-closed test covers the run-time ones. Stock 3.9's `compile()` segfaults on deeply nested source where `ast.parse` survives, so a hook that reads untrusted source walks the syntax tree and never compiles it.
 
 ## H4. Messages and remedies
 
@@ -89,7 +89,7 @@ Each manifest entry carries a `contract` object, the one place the hook's behavi
 1. Tests run a hook as a station holds it: staged flat with `skills/` beside it by `tests/hook_stage.py`, from `tests/station-hooks/test-<name>.py` or `.sh`.
 2. Each reason has its refused fixture and its passing remedy as cases; the fail-closed case forces the hook's own error and asserts the block or the visible message; a 300 KB payload runs under 2 seconds.
 3. A shell guard is replayed against a corpus of real commands from session transcripts (`hook_replay.py`), with expected verdicts, once per change to what it matches: on the final diff, after the review's fixes are in, against the seeded version with `--compare`. Its output is read before anything else runs, and it is not run again because a later edit touched the guard; that edit's own cases go in the suite. A replay of 14 days holds a laptop's CPU for about 15 minutes, so the user is told before it starts. The corpus stays in the station's state folder.
-4. Suites pass on `/usr/bin/python3` (3.9) and stock bash 3.2.
+4. Suites pass on `/usr/bin/python3` (3.9) and stock bash 3.2 (T7.2, T9.4).
 
 ## H9. Shipping and health
 

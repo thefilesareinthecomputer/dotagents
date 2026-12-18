@@ -14,7 +14,7 @@ updated: YYYY-MM-DD
 
 One section per release, newest first, written for someone who has seen none of the work: what changed, and what they must do about it. A changelog lists every change; this file carries the ones a reader acts on, and says who has acted.
 
-A release note is a record of what shipped on a date. Never edit an old one to match a later release; write a new section. A fact that outlives its release belongs in [[notes-learnings]], and progress between releases belongs in [[notes-updates]].
+A release note is a record of what shipped on a date. Never edit an old one to match a later release; write a new section. A fact that outlives its release belongs in [notes-learnings](notes-learnings.md), and progress between releases belongs in [notes-updates](notes-updates.md).
 
 > [!note] Entry format
 > One H2 per release, `## YYYY-MM-DD-<VERSION>`, with the version written as it is tagged and dots as hyphens (`## 2026-01-15-V1-4-0`). Each month opens with a `# YYYY-MONTH` H1 and gets a jump link at the top of the file. ACTION NEEDED lists only steps a reader must take, each as a command or a short instruction; leave the subsection out when a release needs none. Every other subsection is optional.

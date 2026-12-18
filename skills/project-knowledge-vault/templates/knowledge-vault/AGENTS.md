@@ -19,7 +19,7 @@ A vault grows by appending. Within a few months a `notes-*` file runs to thousan
 - **Search first.** Search the notes for the question's own words and identifiers (`grep -rn`, or the harness's search tool), newest entry first. Open a file whole only while it is short enough to read in one pass, and never read a long `notes-*` file top to bottom.
 - **Map before reading.** List a note's headings with line numbers (`grep -n '^#' <note>`), then read just the range of the dated entry that matters.
 - **History is in the dates.** Every dated heading carries its date, so the latest entry on a topic is the one with the latest date, and an entry marked `**SUPERSEDED**` is read only for how the answer changed.
-- **Check links after writing.** Every `[[note#Heading]]` anchor must resolve to a real heading; the linter reports the ones that do not.
+- **Check links after writing.** Open the exact heading cited. After a move, update inbound links in the same edit.
 - **A graph tool is optional.** Where the user has one, it can index this folder and answer the same questions faster. Nothing in the vault requires it, and nothing here is written for one tool.
 
 Everything in the header grammar below exists so that this works: one idea per heading, a date in every dated heading, and a marker on every superseded section.
@@ -131,7 +131,7 @@ Four exceptions, each fixed by file:
 - **`notes-meeting-notes.md`** has a `# UPCOMING` block above the months, holding `## PREP: <event>` sections for things that have not happened yet. A PREP section is current and undated; it moves into the dated history once the meeting happens.
 - Any dated file may close with `## Related`.
 
-**Backlog** (`user-stories.md`, `user-stories-completed.md`). The `sprint-board` skill owns the shape: its anatomy reference is the specification, its scaffolder writes the structure and its linter checks it. An item keeps that shape when it graduates to the completed file, so the same linter reads both. The completed file groups items under `# SWEEP-IN` as they arrive and `# SORTED` once filed.
+**Backlog** (`user-stories.md`, `user-stories-completed.md`). Preserve the existing board format and stable story headings. When using sprint-board, its anatomy defines the board format. On graduation update inbound references to the completed section. The completed file groups incoming items under `# SWEEP-IN` and filed items under `# SORTED`.
 
 **Working files** (`user-runsheet.md`, `user-stories-backlog.md`, `user-stories-research.md`). Each has fixed top-level sections, stated in the file: the run sheet's `# START HERE` and `# FOR THE AGENTS`, the backlog's `# BLOCKED`, `# BACKLOG` and `# PARKED`.
 
@@ -139,12 +139,11 @@ Four exceptions, each fixed by file:
 
 ## Links
 
-- Internal references are `[[wikilinks]]` to the bare note name. Markdown links are for external URLs and in-file jump links.
-- `index.md` is the exception: its listing uses markdown links, because OKF §8 defines it that way.
-- A `[[note#Heading]]` anchor must resolve to a real heading in that note.
-- `## Related` is the semantic edge block: `- [[target]] - why this edge exists`. Structural mentions stay inline.
+- For a specific claim, use a relative Markdown link such as `[decision](notes-meeting-notes.md#yyyy-mm-dd-standup)`. Link to the dated meeting when the subheading repeats. Prefer unique, stable headings for individual findings.
+- Link to a whole file for a directory entry or a reference to that entire document. Read older `[[note#Heading]]` links as written. Preserve unrelated content.
+- In `## Related`, explain what each linked section contributes. Keep source citations next to the fact they support.
 - Filenames are lowercase-kebab and **stable**. A rename breaks every inbound link, so rename deliberately and repoint in the same commit.
-- A link to a note that does not exist yet, or to a file outside the vault, is written as a backtick code span, never a wikilink. Upgrade it when the target lands.
+- For a repo ADR, link from the dated decision to its actual relative path and `#decision`. Verify links outside this flat folder separately. If a source is private or unavailable, describe the source and date without inventing a link.
 
 ## Where things go
 
@@ -196,7 +195,7 @@ Both are reserved filenames under [Google's Open Knowledge Format v0.2](https://
 
 `log.md` is a flat chronological history, **newest first**, grouped under ISO `YYYY-MM-DD` H2s. One line per note added, removed, renamed or materially changed.
 
-Because every other note already carries a non-empty `type`, this vault sits one step from full OKF bundle conformance. The remaining gap is link form: OKF specifies markdown links throughout, and this vault uses wikilinks so that Obsidian renders the link graph. Convert the links at handoff if the receiving consumer requires conformance.
+Keep relative links valid in the intended destination. Check any links leaving the bundle before sharing it.
 
 ## Supersession, not deletion
 

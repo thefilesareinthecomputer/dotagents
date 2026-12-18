@@ -15,6 +15,8 @@ import unittest
 import uuid
 from pathlib import Path
 
+from ready_child import start_child
+
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 NUKE = SCRIPTS / "nuke.py"
 sys.path.insert(0, str(SCRIPTS))
@@ -194,14 +196,10 @@ class CLI(unittest.TestCase):
             p.wait(timeout=5)
         self.tmp.cleanup()
 
-    def dummy(self, code="import time; time.sleep(60)"):
+    def dummy(self, code="import time; print('R', flush=True); time.sleep(60)"):
         # the catalog matches the script an interpreter runs, so the token is the script's name
         script = Path(self.tmp.name) / f"{self.token}-{len(self.started)}.py"
-        script.write_text(code + "\n")
-        p = subprocess.Popen([sys.executable, str(script)], start_new_session=True)
-        self.started.append(p)
-        time.sleep(0.3)
-        return p
+        return start_child(script, code, self.started)
 
     def nuke(self, *args):
         p = subprocess.run([sys.executable, str(NUKE), *args, "--catalog", str(self.catalog), "--no-unload",
@@ -244,7 +242,7 @@ class CLI(unittest.TestCase):
         code = ("import signal, subprocess, sys, time\n"
                 "def h(*a):\n"
                 "    subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-                "signal.signal(signal.SIGTERM, h)\n"
+                "signal.signal(signal.SIGTERM, h)\nprint('R', flush=True)\n"
                 "time.sleep(60)\n")
         d = self.dummy(code)
         rc, out, err = self.nuke("--json", "--grace", "2")
@@ -256,7 +254,7 @@ class CLI(unittest.TestCase):
             self.assertTrue(self.gone(s["pid"]), s)
 
     def test_freeze_kills_without_grace(self):
-        d = self.dummy("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)")
+        d = self.dummy("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('R', flush=True); time.sleep(60)")
         rc, out, err = self.nuke("--freeze", "--json")
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out)["mode"], "freeze")
@@ -267,7 +265,7 @@ class CLI(unittest.TestCase):
         child = Path(self.tmp.name) / f"{self.token}-child.py"
         child.write_text("import time; time.sleep(1)\n")
         keep = self.dummy("import subprocess, sys, time\n"
-                          "for _ in range(40):\n"
+                          "print('R', flush=True)\nfor _ in range(40):\n"
                           f"    subprocess.Popen([sys.executable, {str(child)!r}])\n"
                           "    time.sleep(0.15)\n")
         drop = self.dummy()

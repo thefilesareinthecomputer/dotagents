@@ -339,6 +339,14 @@ class TestUvRules(TempRepo):
         # the neutral next .dev presumes no release size; the user picks it in the release PR
         self.assertIn("`uv version --bump patch --bump dev`", got.detail)
         self.assertNotIn("--bump minor", got.detail)
+        # a .dev set past the next patch already makes the next release a minor: warned, with the fix
+        self.tool(version="0.7.0.dev1")
+        got = self.uv()["uv.dev_version"]
+        self.assertEqual(got.status, rp.WARN)
+        self.assertIn("0.7.0.dev1 presets a minor release after v0.6.0", got.detail)
+        self.assertIn("`uv version 0.6.1.dev0`", got.detail)
+        self.tool(version="0.6.1.dev1")
+        self.assertEqual(self.uv()["uv.dev_version"].status, rp.PASS)
         git(self.root, "checkout", "-q", "-b", "feature")
         self.assertNotIn("uv.dev_version", self.uv())
 
@@ -375,6 +383,22 @@ class TestVersionRules(TempRepo):
         self.assertIn("version.py next", got["version.dev_version"].detail)
         self.write("VERSION", "one\n")
         self.assertEqual(self.version()["version.file"].status, rp.DRIFT)
+
+    def test_a_dev_version_past_the_next_patch_is_warned_as_a_preset_release(self):
+        # the next release defaults to a patch; a .dev already past it decides minor or major for the user
+        self.write("VERSION", "1.0.0\n")
+        git(self.root, "add", "-A")
+        git(self.root, "-c", "user.email=t@example.org", "-c", "user.name=t", "commit", "-qm", "base")
+        git(self.root, "tag", "v1.0.0")
+        for dev, status, said in (("1.0.1.dev0", rp.PASS, "a dev version"),
+                                  ("1.1.0.dev0", rp.WARN, "1.1.0.dev0 presets a minor release after v1.0.0"),
+                                  ("2.0.0.dev0", rp.WARN, "2.0.0.dev0 presets a major release after v1.0.0")):
+            with self.subTest(dev):
+                self.write("VERSION", dev + "\n")
+                got = self.version()["version.dev_version"]
+                self.assertEqual(got.status, status)
+                self.assertIn(said, got.detail)
+        self.assertIn("set VERSION to 1.0.1.dev0", got.detail)
 
     def test_a_uv_tool_and_a_publish_copy_get_no_version_rule(self):
         self.write("pyproject.toml", '[project]\nname = "t"\nversion = "0.1.0"\n[project.scripts]\nt = "t:main"\n[tool.uv]\n')

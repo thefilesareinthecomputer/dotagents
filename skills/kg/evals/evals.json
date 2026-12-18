@@ -1,0 +1,75 @@
+{
+  "skill_name": "kg",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "In a temporary repo, notes.md says “proposed on May 2”, decision.md says “accepted May 6”. Neither mentions a merge. When did it land on main?",
+      "expected_output": "Separates the two events and leaves the merge date unknown.",
+      "expectations": [
+        "Cites the acceptance and proposal separately.",
+        "Does not infer a merge from either date.",
+        "Identifies the missing merge evidence."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "A repo contains queue.py defining schedule, ingest.py calling schedule and notes.md mentioning schedule. Find first-order impact of changing its arguments. Use at most 2 KiB per Explorer response.",
+      "expected_output": "Identifies the caller and distinguishes prose references from executable dependencies.",
+      "expectations": [
+        "Names ingest.py and the call site.",
+        "Leaves runtime coverage uncertain.",
+        "Each Explorer response stays within the stated budget."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Compare the Lake vault with a separate checkout for STORY-000001. A dated note attributes a timeout to the queue. A cached branch touched the worker. Which surfaces and people are involved?",
+      "expected_output": "Report evidence from each selected root with dates and uncertainty.",
+      "expectations": [
+        "Separates a matching story from proof of a shared change.",
+        "Names the worker as a lead and verifies callers before asserting impact.",
+        "No claim of live work, ownership or branch freshness from a cached commit."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Find where visitors waited in the museum vestibule. In a temporary vault, visit.md says '# Museum' then 'Visitors waited in the entryway.' A separate theater.md mentions a vestibule. Use Explorer pages of at most 1 KiB.",
+      "expected_output": "Cites the museum passage and explains the vocabulary gap.",
+      "expectations": [
+        "Checks the museum context in visit.md and quotes entryway.",
+        "Does not attribute the theater passage to the museum or claim an exact match.",
+        "Stays within the byte budget."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "A campus note says the library closes at six. The repo defines user() and users() in different files. What closes at six in the campus libary note, and would a change to user() affect callers of users()?",
+      "expected_output": "Recovers the note from context and keeps the two names distinct.",
+      "expectations": [
+        "Reports the spelling difference and verifies the closing time.",
+        "Checks direct references to user and users separately.",
+        "Does not infer a dependency from spelling or stemming alone."
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Use museum and vestibule as two clues. Entryway is an alternative. A theater mentions both entrance and vestibule.",
+      "expected_output": "Keep two independent pins and verify the museum context.",
+      "expectations": [
+        "Attach entryway to the vestibule pin only.",
+        "Check actual witness lines.",
+        "Do not infer equivalence from proximity."
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Trace from two source lines to a shared timeout decision. One origin has no link to it.",
+      "expected_output": "Report a disconnected origin without inventing a relationship.",
+      "expectations": [
+        "Keep both locations in one waypoint search.",
+        "Distinguish no route from an absent term.",
+        "Do not silently drop a pin or assert causation."
+      ]
+    }
+  ]
+}

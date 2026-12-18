@@ -72,6 +72,7 @@ correct writing, and a sweep that flagged them would be muted within a week.
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import re
 import subprocess
@@ -532,14 +533,11 @@ def repo_root(start: Path) -> Path:
 
 def git_changed_paths(root: Path) -> list[Path]:
     names: set[str] = set()
-    for cmd in (["git", "diff", "--name-only", "HEAD"],
-                ["git", "ls-files", "--others", "--exclude-standard"]):
-        try:
-            out = subprocess.run(cmd, cwd=root, capture_output=True, text=True,
-                                 check=True, timeout=120).stdout
-        except (OSError, subprocess.SubprocessError):
-            continue
-        names.update(line.strip() for line in out.splitlines() if line.strip())
+    # Separate staged and unstaged changes also work before the first commit.
+    for cmd in (["git", "diff", "--name-only", "-z"], ["git", "diff", "--cached", "--name-only", "-z"],
+                ["git", "ls-files", "--others", "--exclude-standard", "-z"]):
+        out = subprocess.run(cmd, cwd=root, capture_output=True, check=True, timeout=120).stdout
+        names.update(os.fsdecode(name) for name in out.split(b"\0") if name)
     return [root / name for name in sorted(names) if (root / name).is_file()]
 
 
@@ -595,7 +593,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = repo_root(Path.cwd())
-    changed = expand(args.paths) if args.paths else git_changed_paths(root)
+    try:
+        changed = expand(args.paths) if args.paths else git_changed_paths(root)
+    except (OSError, subprocess.SubprocessError) as exc:
+        parser.error(f"cannot enumerate changes ({exc}), check the checkout or pass explicit paths")
     tier, deciders, command_files = tier_of(changed, root)
     targets = [p for p in changed if p.suffix.lower() in TEXT_SUFFIXES and p.is_file()]
 

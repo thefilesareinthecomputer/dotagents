@@ -12,15 +12,16 @@
 |---|---|
 | **Status** | Proposed, Accepted, Superseded or Rejected |
 | **Date** | YYYY-MM-DD |
-| **Decision owner** | [Names] |
-| **Contributors** | [Names] |
+| **Decision owner** | [Role or documented attribution] |
+| **Contributors** | [Role or documented attribution] |
 | **Type** | New functionality, or a design change to [the module or ADR it changes] |
 
 **Related work**
 
-- [Work item ID, what the work item is]
-    - [Child work item ID, what it delivers]
-- [Related ADR, as a link]
+- [Story and heading that this decision supports]
+- [Design approach and review outcome, when shareable]
+- [Prior decision and section it supersedes, when applicable]
+- [Replacement decision and link, when superseded]
 
 ---
 
@@ -40,7 +41,7 @@ Proposed: [what we will do and what stays as it is].
 
 ## decision
 
-**We will [state the decision in one or two sentences].**
+[State the decision, scope and effective date. Label proposals clearly. Preserve the accepted wording when a later record supersedes this one.]
 
 [The selected approach and its boundaries, in a paragraph or two. Where the decision needs code changes, one table of them: what changes, the current behavior and the enhancement.]
 
@@ -60,17 +61,18 @@ Proposed: [what we will do and what stays as it is].
 
 ## references
 
-- [Guide section, as a link]
+- [Dated conversation or research section that informed the choice, where shareable]
+- [Guide or implementation section that verifies the outcome]
 - [Vendor documentation, as a link, with the date it was checked]
 
 ---
 
 ## alternate-options-considered
 
-### Option 1: [Option name] (selected)
+### [Chosen option]
 
 Advantages: [what it gets us]. Disadvantages: [what it costs].
 
-### Option 2: [Option name]
+### [Alternative considered]
 
 Advantages: [what it gets us]. Disadvantages: [what it costs].

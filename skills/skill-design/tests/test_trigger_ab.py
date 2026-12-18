@@ -135,6 +135,15 @@ class TriggerABTest(unittest.TestCase):
         self.assertIn("description unchanged since HEAD; skipped", r.stdout)
         self.assertFalse(self.log.exists())
 
+    def test_manual_skill_spends_nothing(self):
+        self.change_description()
+        path = self.repo / "skills" / "demo" / "SKILL.md"
+        path.write_text(path.read_text().replace("name: demo", "name: demo\ndisable-model-invocation: true"))
+        r = self.ab()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("manual", r.stdout)
+        self.assertFalse(self.log.exists())
+
     def test_dry_run_prints_the_call_count(self):
         self.change_description()
         r = self.ab("--dry-run", "--runs", "3")
@@ -175,6 +184,9 @@ class TriggerABTest(unittest.TestCase):
         stand_in.mkdir()
         (stand_in / ".trigger-ab-hidden").write_text(original)
         (stand_in / "evals").symlink_to(self.repo / "skills" / "demo" / "evals")
+        preview = self.ab("--dry-run")
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertTrue((stand_in / ".trigger-ab-hidden").exists())
         r = self.ab()
         self.assertIn("restored", r.stdout)
         self.assertTrue((self.links / "demo").is_symlink())
@@ -209,7 +221,8 @@ class TriggerABTest(unittest.TestCase):
         try:
             r = self.ab("--timeout", "2", env=dict(self.env, FAKE_SLEEP="60", FAKE_TOKEN=token))
             self.assertLess(time.monotonic() - started, 45, "the run waited out hung probes")
-            self.assertEqual(r.returncode, 0, r.stderr)   # every probe missed, so old and new agree
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("before a decision", r.stderr)
             time.sleep(0.5)
             self.assertEqual(tokened(), [], "a tokened probe outlived the run")
         finally:

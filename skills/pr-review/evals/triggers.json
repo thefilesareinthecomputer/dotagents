@@ -20,13 +20,25 @@
   {
     "name": "review-the-code-itself",
     "query": "Review this diff for bugs in the join logic. I'm not replying to anyone yet.",
-    "should_trigger": false,
-    "why": "Reviewing code is separate; no comment is being written back."
+    "should_trigger": true,
+    "why": "The user requested technical findings without a draft."
   },
   {
     "name": "pr-description",
     "query": "Write the PR description for my branch before I open it.",
     "should_trigger": false,
     "why": "A description is not a comment in a thread."
+  },
+  {
+    "name": "boundary-hi",
+    "query": "Get me oriented from the handoff and tell me where to start.",
+    "should_trigger": false,
+    "why": "The requested output belongs to hi."
+  },
+  {
+    "name": "boundary-pr-review",
+    "query": "Review this branch against main for missing acceptance tests and draft feedback.",
+    "should_trigger": true,
+    "why": "The requested output belongs to pr-review."
   }
 ]

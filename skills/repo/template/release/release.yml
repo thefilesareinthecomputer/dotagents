@@ -3,7 +3,7 @@ name: release
 # Releases for a repo that keeps its version in a root VERSION file (copied from the repo skill's
 # template/release/; version.py goes to .github/scripts/). develop carries the next version as a
 # dev release (X.Y.Z.devN); every pull request into develop is held to that. main changes only by
-# a release PR from develop, which runs `version.py release patch|minor|major`: the version job
+# a release PR from develop, which runs `version.py release` (a patch unless more is called for): the version job
 # holds it to a final version higher than main's, named by a CHANGELOG section. After the merge,
 # decide reads the version and release tags v<version> and publishes it. A repo whose tests run in
 # CI adds its test job to decide's `needs:`.

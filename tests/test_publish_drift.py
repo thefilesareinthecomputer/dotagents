@@ -1,8 +1,10 @@
 """publish-mirror.sh starts with drift: every file the target tracks that the copy no longer
 publishes is listed first, and --prune removes it, even where an exclude pattern shields its path.
 
-Run: python3 -m unittest tests/test_publish_drift.py   (the real script against a throwaway
-target, with a stub `gh` that reports no open alerts, so no network is used)
+Run: python3 -m unittest tests/test_publish_drift.py   (the real script, copied into a small
+fixture source repo, against throwaway targets, with a stub `gh` that reports no open alerts, so
+no network is used; the fixture keeps each run to the files these cases need, so the publish scan
+reads a few dozen files instead of the whole repo, and the repo's own uncommitted work is not read)
 """
 from __future__ import annotations
 
@@ -39,7 +41,31 @@ class PublishDrift(unittest.TestCase):
         (stub / "gh").write_text("#!/bin/sh\necho 0\n")   # no open Dependabot alerts
         (stub / "gh").chmod(0o755)
         cls.env = {**CLEAN_ENV, "PATH": f"{stub}{os.pathsep}{os.environ['PATH']}"}
+        cls.src = cls.source()
         cls.chains()
+
+    @classmethod
+    def source(cls) -> Path:
+        """A source repo holding what the script reads from its own folder (AGENTS.md, skills/, the
+        sanitize gate it scans with, an origin) and the shapes these cases publish or hold back."""
+        src = cls.tmp / "source"
+        listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "skills/sanitize"], check=True,
+                                capture_output=True, text=True, timeout=60, env=CLEAN_ENV).stdout.split()
+        for rel in ["publish-mirror.sh", *listed]:
+            (src / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, src / rel)
+        files = {"AGENTS.md": "# Rules\n", "README.md": "new\n", "tasks/plan.md": "held back\n",
+                 ".claude/seed.json": "{}\n", ".claude/README.md": "seed\n", ".claude/sources/settings.json": "{}\n",
+                 ".claude/rules/local.md": "held back\n", ".cursor/seed.json": "{}\n", ".cursor/README.md": "seed\n",
+                 ".cursor/sources/rules.mdc": "rule\n", "docs/.claude/settings.json": "{}\n"}
+        for rel, text in files.items():
+            (src / rel).parent.mkdir(parents=True, exist_ok=True)
+            (src / rel).write_text(text)
+        git(src, "init", "-q", "-b", "develop")
+        git(src, "remote", "add", "origin", "https://github.com/example/example.git")
+        git(src, "add", "-A")
+        git(src, "commit", "-qm", "source")
+        return src
 
     @classmethod
     def tearDownClass(cls):
@@ -62,13 +88,13 @@ class PublishDrift(unittest.TestCase):
 
     @classmethod
     def run_script(cls, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, timeout=600,
-                              env=cls.env, cwd=ROOT)
+        return subprocess.run(["bash", str(cls.src / SCRIPT.name), *args], capture_output=True, text=True,
+                              timeout=600, env=cls.env, cwd=cls.src)
 
     @classmethod
     def chains(cls):
-        """Each publish run stages and scans the whole published tree (about 25 s), so the two
-        targets' runs go side by side, once, and the tests read the results."""
+        """Each publish run stages and scans the fixture's published tree, so the targets' runs go
+        side by side, once, and the tests read the results."""
         cls.plain = cls.target()
         cls.stale = cls.target("/tasks/\n/.claude/\n!/docs/keep/\n")   # the seeded rule, and a harmless un-ignore
         cls.both = cls.target("/tasks/\n/.claude/\n/.cursor/\n")   # and one it never wrote

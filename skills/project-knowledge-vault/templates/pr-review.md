@@ -15,7 +15,7 @@ updated: YYYY-MM-DD
 Newest first, one section per pull request. The value here is not the verdict but the reasoning: why a change was asked for, what it turned out to depend on, and what the reviewer found that the author had not. Draft comments live here in fenced blocks until they are posted.
 
 > [!note] Entry format
-> One H2 per pull request, `## PR-STORY-<id>-<INITIALS>-YYYY-MM-DD`, where the initials are the author's and the date is when the review opened. Each month opens with a `# YYYY-MONTH` H1 and gets a jump link at the top of the file. A review that settles a convention larger than the change records it under DECISIONS, and it moves to [[notes-learnings]] once it proves durable.
+> One H2 per pull request, `## PR-STORY-<id>-<INITIALS>-YYYY-MM-DD`, where the initials are the author's and the date is when the review opened. Each month opens with a `# YYYY-MONTH` H1 and gets a jump link at the top of the file. A review that settles a convention larger than the change records it under DECISIONS, and it moves to [notes-learnings](notes-learnings.md) once it proves durable.
 
 `````markdown
 ## PR-STORY-<id>-<INITIALS>-YYYY-MM-DD

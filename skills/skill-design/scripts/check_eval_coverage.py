@@ -34,6 +34,7 @@ Stdlib only. Offline. Read-only: nothing here writes or deletes.
 from __future__ import annotations
 
 import argparse
+from trigger_cases import is_exempt, validate_cases
 import json
 import sys
 from dataclasses import asdict, dataclass
@@ -87,9 +88,29 @@ def detect_shape(data: object) -> tuple[str, str]:
         ]
         if missing:
             return "unknown", f"list of objects, but {' and '.join(missing)} is absent from some case"
+        try:
+            validate_cases(data)
+        except ValueError as exc:
+            return "unknown", str(exc)
         return "triggers", f"flat list of {len(data)} query/should_trigger cases"
     if isinstance(data, dict):
         if "skill_name" in data and isinstance(data.get("evals"), list):
+            if not data["evals"]:
+                return "unknown", "empty behavior battery, supply a scored case"
+            seen = set()
+            for i, case in enumerate(data["evals"], 1):
+                if not isinstance(case, dict):
+                    return "unknown", f"case {i} must be an object"
+                key = case.get("id")
+                if type(key) not in (str, int) or not str(key).strip() or str(key) in seen:
+                    return "unknown", f"case {i} needs a unique nonblank id"
+                seen.add(str(key))
+                checks = case.get("expectations")
+                if not isinstance(checks, list) or not checks:
+                    return "unknown", f"case {i} needs a nonempty expectations list"
+                fields = [case.get("prompt"), case.get("expected_output"), *checks]
+                if not all(isinstance(field, str) and field.strip() for field in fields):
+                    return "unknown", f"case {i} needs text for prompt, expected_output and each expectation"
             return "evals", f"skill_name plus {len(data['evals'])} benchmark cases"
         absent = [key for key in ("skill_name", "evals") if key not in data]
         if absent:
@@ -116,24 +137,6 @@ def read_eval_file(path: Path, name: str) -> FileReport:
     return FileReport(name, MISMATCH, f"{shape} cases in a file named {name} - {detail}")
 
 
-def is_exempt(skill_md: Path) -> bool:
-    """True when frontmatter sets disable-model-invocation: true at the top level."""
-    try:
-        text = skill_md.read_text(encoding="utf-8")
-    except OSError:
-        return False
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return False
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        key, sep, value = line.partition(":")
-        if sep and key == "disable-model-invocation" and value.strip().lower() == "true":
-            return True
-    return False
-
-
 def check_skill(skill_dir: Path) -> SkillReport:
     exempt = is_exempt(skill_dir / "SKILL.md")
     evals_dir = skill_dir / "evals"
@@ -141,7 +144,10 @@ def check_skill(skill_dir: Path) -> SkillReport:
     for name in (TRIGGERS, EVALS):
         path = evals_dir / name
         if path.is_file():
-            files.append(read_eval_file(path, name))
+            report = read_eval_file(path, name)
+            if name == TRIGGERS and exempt and report.status == OK:
+                report = FileReport(name, EXEMPT, "manual intent examples only")
+            files.append(report)
         elif name == TRIGGERS and exempt:
             files.append(FileReport(name, EXEMPT, "disable-model-invocation: true - the skill never auto-fires"))
         else:

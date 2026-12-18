@@ -2,6 +2,7 @@
 name: frontend-aesthetics
 description: Guides visual and interaction craft for frontend UI (direction, layout, type, color, motion, responsiveness, states) within the product's design system, audits generic patterns with a deterministic linter, and verifies the rendered result in a browser. Use before writing the first markup of any new user-facing web surface (page, screen, dashboard, settings view), even with no aesthetic ask; when redesigning, refining, or reviewing one; when a UI looks generic, templated, or AI-generated; or when asked to make it look better or less default, or more modern, premium, high-end, refined, snappy, or immersive. Chart encoding, diagrams, design-canvas operations, pure layout bugs, performance debugging, and prose-only edits belong to their own skills.
 license: MIT
+disable-model-invocation: true
 ---
 
 # frontend-aesthetics

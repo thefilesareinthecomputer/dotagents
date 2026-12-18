@@ -10,3 +10,5 @@ Once four fifths of the seats on a sailing are sold, every further seat costs a 
 
 ## Consequences
 The booking form shows the higher fare before the passenger confirms.
+
+See [fare calculation](../../src/ferryline/pricing.py#L8).

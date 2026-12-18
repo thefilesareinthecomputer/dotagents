@@ -124,6 +124,13 @@ class TestShapeNameMismatch(CoverageTestCase):
         self.assertEqual(code, 1)
         self.assertEqual(self.status(payload, "inverted", "triggers.json")["status"], "mismatch")
 
+    def test_unscorable_cases_are_rejected(self):
+        self.make_skill("invalid", files={
+            "triggers.json": json.dumps([{"query": "use it", "should_trigger": "false"}]),
+            "evals.json": json.dumps({"skill_name": "invalid", "evals": []})})
+        code, payload = self.report()
+        self.assertEqual((code, payload["summary"]["mismatches"]), (1, 2))
+
     def test_list_without_should_trigger_is_a_mismatch(self) -> None:
         self.make_skill("half-shaped", files={
             "triggers.json": json.dumps([{"query": "do a thing"}]),
@@ -180,6 +187,23 @@ class TestExemption(CoverageTestCase):
         code, payload = self.report()
         self.assertEqual(code, 1)
         self.assertEqual(self.status(payload, "explicit-only", "triggers.json")["status"], "mismatch")
+
+    def test_valid_manual_examples_do_not_count_as_auto_routing(self):
+        self.make_skill("manual", exempt=True, files={"triggers.json": json.dumps(TRIGGER_CASES)})
+        code, payload = self.report()
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["summary"]["triggers_exempt"], 1)
+        self.assertEqual(payload["summary"]["triggers_ok"], 0)
+
+    def test_unusable_behavior_scores_fail(self):
+        for i, bad in enumerate(({"expectations": "yes"}, {"prompt": " "},
+                                 {"expectations": [" "]}, {"expectations": [False]}, {})):
+            case = dict(EVAL_CASES["evals"][0], **bad)
+            cases = [case] if bad else [case, case]
+            self.make_skill(f"bad-{i}", files={"evals.json": json.dumps(dict(EVAL_CASES, evals=cases))})
+        code, payload = self.report()
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["summary"]["mismatches"], 5)
 
     def test_false_value_does_not_exempt(self) -> None:
         skill = self.make_skill("normal")

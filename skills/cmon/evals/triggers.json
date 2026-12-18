@@ -34,5 +34,17 @@
     "query": "ugh just tell me the next step",
     "should_trigger": true,
     "why": "verbosity complaint asking for the action-first shape"
+  },
+  {
+    "name": "boundary-ai-slop-magic-eraser",
+    "query": "Fix typos in this paragraph only. Keep the numbers and Markdown links.",
+    "should_trigger": false,
+    "why": "The requested output belongs to ai-slop-magic-eraser."
+  },
+  {
+    "name": "boundary-cmon",
+    "query": "Your last answer was too long. Give me just the decision and the blocker.",
+    "should_trigger": true,
+    "why": "The requested output belongs to cmon."
   }
 ]

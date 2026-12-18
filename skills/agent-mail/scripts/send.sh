@@ -4,7 +4,7 @@
 # Guard flow (writes NOTHING until all checks pass):
 #   repo missing            -> REPO_NOT_FOUND   (2)
 #   no recognized root       -> NOT_AGENT_REPO   (6)   .claude/.agents/.cursor
-#   >1 root, no --root       -> AMBIGUOUS_ROOT   (7)   + report
+#   >1 root, no --root       -> the one root that holds an inbox; else AMBIGUOUS_ROOT (7) + report
 #   --root names absent dir  -> ROOT_NOT_PRESENT (8)
 #   sensitive subject/body    -> SENSITIVE_CONTENT (9)  secrets, personal data, station terms
 #   root present, no inbox/   -> NO_INBOX         (4)   unless --create-inbox
@@ -53,9 +53,12 @@ if [ -n "$root" ]; then
 elif [ "${#found[@]}" -eq 0 ]; then
   am_die 6 NOT_AGENT_REPO "none of ${AM_ROOTS[*]} exist in $repo - back off and ask the user"
 elif [ "${#found[@]}" -gt 1 ]; then
-  { echo "AMBIGUOUS_ROOT: multiple agent roots in $repo - ask the user which to use (--root):"
-    am_root_report "$repo"; } >&2
-  exit 7
+  root=$(am_inbox_root "$repo")
+  if [ -z "$root" ]; then
+    { echo "AMBIGUOUS_ROOT: multiple agent roots in $repo - ask the user which to use (--root):"
+      am_root_report "$repo"; } >&2
+    exit 7
+  fi
 else
   root="${found[0]}"
 fi

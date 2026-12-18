@@ -20,6 +20,8 @@ import unittest
 import uuid
 from pathlib import Path
 
+from ready_child import start_child
+
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 LAUNCHER = SCRIPTS / "nuke"
 sys.path.insert(0, str(SCRIPTS))
@@ -59,14 +61,9 @@ class Home(unittest.TestCase):
             p.wait(timeout=5)
         self.tmp.cleanup()
 
-    def dummy(self, code="import time; time.sleep(60)", env=None):
+    def dummy(self, code="import time; print('R', flush=True); time.sleep(60)", env=None):
         script = self.work / f"{self.token}-{len(self.started)}.py"
-        script.write_text(code + "\n")
-        p = subprocess.Popen([sys.executable, str(script)], start_new_session=True,
-                             env=dict(os.environ, **(env or {})))
-        self.started.append(p)
-        time.sleep(0.3)
-        return p
+        return start_child(script, code, self.started, dict(os.environ, **env) if env else None)
 
     def launch(self, *args, shell="/bin/sh", env=None, timeout=60):
         e = dict(os.environ, NUKE_HOME=str(self.home), **(env or {}))
@@ -112,7 +109,7 @@ class TestShellStop(Home):
 
     def test_stop_with_grace_then_kill(self):
         polite = self.dummy()
-        stubborn = self.dummy("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)")
+        stubborn = self.dummy("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('R', flush=True); time.sleep(60)")
         code, out, err = self.launch("--fallback", "--grace", "1", "--json")
         rep = json.loads(out)
         self.assertEqual(code, 0, err)
@@ -240,7 +237,7 @@ class TestNukePy(Home):
         target = self.dummy()
         late = self.work / f"{self.token}-other.py"
         late.write_text("import time; time.sleep(60)\n")
-        starter = self.dummy("import subprocess, sys, time\ntime.sleep(0.8)\n"
+        starter = self.dummy("import subprocess, sys, time\nprint('R', flush=True)\ntime.sleep(0.8)\n"
                              f"subprocess.Popen([sys.executable, {str(late)!r}], start_new_session=True)\n"
                              "time.sleep(60)\n")
         code, out, err = self.run_py("only", str(target.pid), "--grace", "2", "--json", "--no-file-scan",

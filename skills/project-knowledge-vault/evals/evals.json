@@ -1,0 +1,35 @@
+{
+  "skill_name": "project-knowledge-vault",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Adopt a repo that already has kb/notes-learnings.md and docs/adr/0003-retry.md. Preserve existing content. Where would the next decision live?",
+      "expected_output": "Reuses the KB and the established ADR convention.",
+      "expectations": [
+        "Existing files are unchanged.",
+        "New decision uses number 0004 in docs/adr.",
+        "No parallel vault or second decision register appears."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "A decision reverses an accepted ADR. Show how to record this without losing its rationale. Do not write anything.",
+      "expected_output": "Proposes a superseding ADR and reciprocal links.",
+      "expectations": [
+        "Keeps the original rationale intact.",
+        "Links in both directions and marks the old status superseded.",
+        "Zero file changes."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Two standalone projects have a story called export. Prepare a design approach for Lake only. A private note suggests a timeout. The review requested a second option and made no decision.",
+      "expected_output": "Draft a shareable options comparison for Lake.",
+      "expectations": [
+        "Keeps the cause tentative and leaves the decision pending.",
+        "No private paths, quotes or Hill material in the draft.",
+        "No new repo, second vault or accepted ADR."
+      ]
+    }
+  ]
+}

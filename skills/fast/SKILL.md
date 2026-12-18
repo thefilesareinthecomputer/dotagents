@@ -58,7 +58,6 @@ getting the information the next step needs.
 
 - Work in the order that unblocks the most. Run independent tool calls together in one turn.
 - Find before you read: search for the name first, and use a code graph such as `kg` where one is installed.
-  - claude-mem for what past sessions learned or decided: its `search`, `timeline` and `get_observations` tools for history, and `smart_outline` and `smart_unfold` for a file's structure and one symbol's body.
 - Then read only the lines that matter, by offset and limit, never a whole large file. Do not re-read a file you already have.
 - Delegate to a subagent only when the work is truly independent and the handoff costs less than doing it yourself.
 - Between tool calls, write nothing unless it changes what happens next. No narration, no mid-task summaries, no restating the plan.

@@ -29,8 +29,13 @@ model. Stdlib only.
 from __future__ import annotations
 
 import argparse
+import math
+from trigger_cases import is_exempt, validate_cases
 import concurrent.futures as cf
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import json
 import os
 import shutil
@@ -105,6 +110,8 @@ class Scorer:
                 if decided:
                     return decided
         if kind == "result":
+            if event.get("is_error"):
+                raise EvalError("probe returned an error, check the CLI and retry")
             return self.finish()
         return None
 
@@ -213,7 +220,9 @@ def probe(query: str, skill_dir: Path, model: str, cap: int, timeout: float) -> 
             procguard.release(proc)
         shutil.rmtree(project, ignore_errors=True)
         shutil.rmtree(hook_state, ignore_errors=True)
-    return scorer.finish()
+    if not scorer.decision:
+        raise EvalError("probe ended before a decision, check the CLI and timeout and retry")
+    return scorer.decision
 
 
 def write_atomic(path: Path, data: bytes) -> None:
@@ -222,33 +231,60 @@ def write_atomic(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+def validate(cases, runs, jobs, cap, timeout):
+    if min(runs, jobs, cap) < 1 or not math.isfinite(timeout) or timeout <= 0:
+        raise EvalError("use positive runs, jobs, cap and a finite positive timeout")
+    try:
+        validate_cases(cases)
+    except ValueError as exc:
+        raise EvalError(str(exc)) from exc
+
+
 def run_eval(skill_dir: Path, cases: list[dict], *, model: str, runs: int, timeout: float,
              cap: int, description: str | None = None, jobs: int = 6) -> dict:
     """Run every case. One run per skill at a time; a variant description is written
-    into SKILL.md with the original kept under STATE, so even a killed run is undone
-    by the next one."""
+    into SKILL.md with the original kept under STATE, so a later run can recover a known
+    variant without discarding an intervening edit."""
+    validate(cases, runs, jobs, cap, timeout)
     skill_dir = skill_dir.resolve()
     md = skill_dir / "SKILL.md"
     if md.is_symlink():
         raise EvalError(f"{md} is a link; test the file it points to")
+    if is_exempt(md):
+        raise EvalError("manual invocation only, evaluate behavior with an explicit request")
+    if fcntl is None:
+        raise EvalError("live probes require POSIX file locks, use a POSIX runner or check_eval_coverage.py offline")
     STATE.mkdir(parents=True, exist_ok=True)
     backup = STATE / f"{skill_dir.name}.SKILL.md.orig"
-    with open(STATE / f"{skill_dir.name}.lock", "w") as lock:
+    variant = backup.with_suffix(".variant")
+    with open(STATE / f"{skill_dir.name}.lock", "wb") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise EvalError(f"another trigger eval is running on {skill_dir.name}") from None
-        if backup.is_file():   # left by a killed run
-            write_atomic(md, backup.read_bytes())
+
+        def restore():
+            current = md.read_bytes()
+            original = backup.read_bytes()
+            if current != original:
+                if not variant.is_file() or current != variant.read_bytes():
+                    raise EvalError(f"{md} changed, compare with {backup} and reconcile before retrying")
+                write_atomic(md, original)
             backup.unlink()
+            variant.unlink(missing_ok=True)
+
+        if backup.is_file():
+            restore()
         original = md.read_bytes()
         try:
             if description is not None:
+                candidate = set_description(original.decode("utf-8"), description).encode("utf-8")
+                write_atomic(variant, candidate)
                 write_atomic(backup, original)
-                write_atomic(md, set_description(original.decode("utf-8"), description).encode("utf-8"))
+                write_atomic(md, candidate)
             tested = description_of(md.read_text(encoding="utf-8"))
             # Every probe has its own project folder, so they run side by side.
-            pool = cf.ThreadPoolExecutor(max_workers=max(1, jobs))
+            pool = cf.ThreadPoolExecutor(max_workers=jobs)
             futures: list = []
             try:
                 for case in cases:
@@ -262,14 +298,14 @@ def run_eval(skill_dir: Path, cases: list[dict], *, model: str, runs: int, timeo
             finally:
                 pool.shutdown(wait=True)
         finally:
-            if md.read_bytes() != original:
-                write_atomic(md, original)
             if backup.is_file():
-                backup.unlink()
+                restore()
+            elif md.read_bytes() != original:
+                raise EvalError(f"{md} changed during probes, retry with a stable skill")
     results = []
     for case, detail in zip(cases, details):
         triggers = sum(d["verdict"] == "hit" for d in detail)
-        rate = triggers / runs if runs else 0.0
+        rate = triggers / runs
         should = bool(case["should_trigger"])
         results.append({"query": case["query"], "should_trigger": should,
                         "trigger_rate": rate, "triggers": triggers, "runs": runs,
@@ -307,4 +343,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

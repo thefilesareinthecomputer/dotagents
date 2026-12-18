@@ -1,16 +1,10 @@
 ---
 name: deep-research
 description: >-
-  Expanded, multi-angle web research - an upgrade over a single WebSearch. Decomposes a
-  topic into angles, runs parallel researcher subagents (one per angle, source-cited and
-  dated), cross-validates their findings for contradictions and source authority, then
-  synthesizes one confidence-rated, source-cited brief. Questions about AI or agent
-  tooling start in ai-engineering. Use for "deep research", "research X
-  thoroughly", "multi-angle", "what's the current state of X", "is X still true", any request for an answer
-  that is "verified, not guessed" (--inline covers quick verified lookups), or any
-  question where a single search is too shallow and accuracy matters. Also use when a repo
-  wants its own research skill shaped by its state, goals and constraints (--tailor builds
-  a project skill, research-project, that wraps this one).
+  Verifies external claims and reconciles conflicting sources into a dated, cited brief. Use for
+  deep research, current evidence across sources, checking whether a claim still holds, a focused
+  verification with --inline or a project research skill with --tailor. Use local project evidence
+  for repo questions.
 ---
 
 # deep-research
@@ -62,6 +56,10 @@ This mode runs only when the user passes `--tailor` or asks for a project resear
 A normal research request never enters it, and nothing in it applies to the pipeline below.
 When it does run, read and follow **`references/tailor.md`**, which holds the whole procedure.
 
+## Standalone use
+
+Without the specialist agent types, default to the existing inline procedure for ordinary requests. Disclose the reduced scope. If independent review was explicitly requested, flag the missing capability before substituting. Preserve source checks and download safeguards. Keep raw material in scratch or an authorized research directory. Return dated findings with citations that a project can reference directly.
+
 ## Phase 1 - PLAN (main agent)
 
 Decompose the topic into 2-5 distinct angles (up to 6 for `--deep`, the hard ceiling on
@@ -79,7 +77,7 @@ Spawn `researcher` subagents one per angle - the `researcher` agent definition
 so the spawn cannot inherit the session tier, and holds the rules every researcher follows
 (hosts, refusals, downloads, writes). If the `researcher` or `reader` agent type is
 unavailable, do not substitute `general-purpose`: it would run without those rules, with a
-shell, and with an unchecked brief. Stop, tell the user, and offer `--inline`.
+shell, and with an unchecked brief. Use the standalone procedure above.
 
 **The run folder.** Before spawning, create one folder for the run: the scratchpad folder the
 session names when it has one, otherwise a new folder from `mktemp -d` (the system temp

@@ -2,7 +2,8 @@
 """spec_check.py - check a spec's requirements and slice plan before it is built.
 
 A spec passes when:
-  - every requirement R<n> quotes the user's words, verbatim, from "The user's words" section;
+  - every requirement R<n> quotes the user's words, verbatim, from "The user's words" section, or
+    is marked "(agent's own)" when the user did not state it; those are listed for the user's yes;
   - every slice in the Plan table names at least one defined requirement, says whether it runs on
     the real target (yes or no) and has an acceptance command in backticks that is not trivial;
   - every requirement has at least one slice marked real.
@@ -28,6 +29,7 @@ HEADING = re.compile(r"^(#{1,2})\s+(.*?)\s*$")
 REQ_ITEM = re.compile(r"^\s*[-*]\s+\**(R\d+)\b\**\.?")
 LIST_OR_HEADING = re.compile(r"^\s*(?:[-*]\s|#)")
 QUOTE = re.compile(r'"([^"]+)"')
+AGENT_OWN = re.compile(r"\(agent's own\)", re.I)   # read after normalize(), so a curly apostrophe matches
 REQ_ID = re.compile(r"\bR\d+\b")
 CODE = re.compile(r"`([^`]+)`")
 CELL_SPLIT = re.compile(r"(?<!\\)\|")
@@ -136,9 +138,10 @@ def check(text: str) -> list[Finding]:
             continue
         defined[rid] = line
         quotes = QUOTE.findall(normalize(item))
-        if not quotes:
-            findings.append(Finding(line, "unquoted", f"{rid} quotes none of the user's words; "
-                                    "put the words it traces to in double quotes"))
+        if not quotes and not AGENT_OWN.search(normalize(item)):
+            findings.append(Finding(line, "unquoted", f"{rid} quotes none of the user's words; put the words"
+                                    " it traces to in double quotes, or, when the user did not ask for it,"
+                                    " mark it (agent's own) so the user sees it is not theirs"))
         for q in quotes:
             if words_span is not None and normalize(q) not in words:
                 findings.append(Finding(line, "unquoted", f'{rid} quotes "{q}", which is not verbatim in '
@@ -186,6 +189,13 @@ def check(text: str) -> list[Finding]:
     return sorted(findings, key=lambda f: (f.line, f.rule))
 
 
+def agents_own(text: str) -> list[str]:
+    """The requirements marked as the agent's own: the user did not state them."""
+    lines = text.splitlines()
+    span = find_section(sections(lines), "requirements")
+    return [rid for rid, _, item in requirements(lines, span) if AGENT_OWN.search(normalize(item))] if span else []
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="spec_check.py",
@@ -214,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
             "requirements": len(requirements(lines, req_span)) if req_span else 0,
             "slices": max(len(table_rows(lines, plan_span)) - 1, 0) if plan_span else 0,
             "findings": check(text),
+            "agents_own": agents_own(text),
         })
 
     ok = not any(r["findings"] for r in results)
@@ -226,6 +237,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"ok  {r['path']} ({r['requirements']} requirements, {r['slices']} slices)")
             for f in r["findings"]:
                 print(f"{r['path']}:{f.line}: {f.rule}: {f.message}")
+            if r["agents_own"]:
+                print(f"agent's own: {r['path']}: {', '.join(r['agents_own'])} - the user did not state these;"
+                      " they need the user's yes with the spec")
     return 0 if ok else 1
 
 

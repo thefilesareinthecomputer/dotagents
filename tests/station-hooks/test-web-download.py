@@ -251,7 +251,15 @@ class WebDownload(unittest.TestCase):
         self.assertEqual(os.listdir(self.out), ["download-log.jsonl"])
 
     def test_the_batch_folder_must_be_under_a_temp_root(self):
-        target = REPO / "tests" / "never-created"
+        self.assert_refused_target(REPO / "tests" / "never-created")
+
+    def test_a_worktree_inside_scratch_is_still_a_repo(self):
+        checkout = Path(self.tmp.name) / "worktree"
+        checkout.mkdir()
+        (checkout / ".git").touch()
+        self.assert_refused_target(checkout / "batch")
+
+    def assert_refused_target(self, target):
         manifest = Path(self.tmp.name) / "m.jsonl"
         manifest.write_text(json.dumps({"url": self.base + "/ok/1"}) + "\n")
         p = subprocess.run([sys.executable, str(self.target), str(manifest), "--out", str(target)],

@@ -247,6 +247,20 @@ class CheckDocUnits(unittest.TestCase):
         self.assertIn("never closes", got[0]["detail"])
         self.assertEqual(got[0]["status"], "warn")
 
+    def test_flags_inside_quoted_option_values_are_ignored(self):
+        got = self.check(
+            '`tool.py --suite "python3 run_all.py --failures-only"`\n'
+            "`tool.py --cmd 'pytest --tb=short'`\n",
+            ["usage: tool.py [--suite CMD] [--cmd CMD]"],
+        )
+        self.assertEqual([r["status"] for r in got], ["pass"], got)
+        bad = self.check(
+            '`tool.py --suite "python3 run_all.py --failures-only" --bogus`\n',
+            ["usage: tool.py [--suite CMD]"],
+        )
+        self.assertEqual([r["status"] for r in bad], ["fail"], bad)
+        self.assertIn("--bogus", bad[0]["detail"])
+
 
 class SubListedUnit(unittest.TestCase):
     def test_a_name_with_a_description_is_listed(self):

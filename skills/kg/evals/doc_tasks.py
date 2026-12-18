@@ -4,8 +4,8 @@
 A markdown passage that links to a source file in the same repo, or names its path in backticks, is a description of what that file
 does, written by the repo's authors. Each such passage, with its links and code spans removed,
 becomes a question; the linked file is its key. A passage that names the file (its stem, or all of
-its words) gives the answer away and is dropped. Tasks split into `tune` and `holdout` by a hash of
-their id, so the split never depends on kg's results.
+its words) gives the answer away and is dropped. Tasks split into `tune` and `holdout` by source document.
+Within a repo, identical questions with conflicting answers go into the excluded list for review.
 
 Usage: doc_tasks.py REPO [REPO ...] --out BATTERY.json [--min-words N]
 
@@ -55,7 +55,8 @@ def passages(lines: list[str]):
             buf.append(line.strip())
 
 
-def tasks_for(repo: Path, min_words: int) -> list[dict]:
+def tasks_for(repo: Path, min_words: int, excluded: list | None = None) -> list[dict]:
+    repo = repo.resolve()
     out, seen = [], set()
     for folder, dirs, names in os.walk(repo):
         dirs[:] = sorted(d for d in dirs if d not in SKIP and not d.startswith("."))
@@ -70,6 +71,9 @@ def tasks_for(repo: Path, min_words: int) -> list[dict]:
             except OSError as exc:
                 print(f"doc_tasks: skipped {doc}: {exc.strerror}", file=sys.stderr)
                 continue
+            source = doc.relative_to(repo).as_posix()
+            group = hashlib.sha256(f"{repo.name}/{source}".encode()).digest()
+            split = "holdout" if int.from_bytes(group, "big") % 3 == 0 else "tune"
             for heading, text in passages(lines):
                 if text.lstrip().startswith("|"):
                     continue   # a table row is a cell list, not a description a person would search with
@@ -115,12 +119,21 @@ def tasks_for(repo: Path, min_words: int) -> list[dict]:
                         continue
                     seen.add(key)
                     tid = f"{repo.name}:{hashlib.sha1(f'{rel}|{question}'.encode()).hexdigest()[:10]}"
-                    split = "holdout" if int(hashlib.sha1(tid.encode()).hexdigest(), 16) % 3 == 0 else "tune"
                     out.append({"id": tid, "repo": repo.name, "split": split, "question": question,
-                                "source": f"{doc.relative_to(repo).as_posix()}",
+                                "source": source,
                                 "key": {"type": "covers", "match": "path", "items": [rel]},
                                 "oracle": {"tool": ["search", question]}})
-    return out
+    # Questions already have normalized whitespace. A single-answer key cannot
+    # fairly score multiple different files for the same question in one repo.
+    answers = {}
+    for task in out:
+        answers.setdefault(task["question"], set()).add(task["key"]["items"][0])
+    conflicts = [t for t in out if len(answers[t["question"]]) > 1]
+    if excluded is not None:
+        excluded.extend(conflicts)
+    if conflicts:
+        print(f"{repo.name}: excluded {len(conflicts)} cases with conflicting keys", file=sys.stderr)
+    return [t for t in out if len(answers[t["question"]]) == 1]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -133,16 +146,18 @@ def main(argv: list[str] | None = None) -> int:
     if bad:
         print(f"doc_tasks: {bad[0]} is not a folder; name repo folders", file=sys.stderr)
         return 2
-    tasks = []
+    if len({r.resolve().name for r in a.repos}) != len(a.repos):
+        ap.error("repo folder names must be unique, pass each repo once")
+    tasks, excluded = [], []
     for repo in a.repos:
-        mine = tasks_for(repo.resolve(), a.min_words)
+        mine = tasks_for(repo, a.min_words, excluded)
         print(f"{repo.name}: {len(mine)} task(s), {sum(t['split'] == 'holdout' for t in mine)} holdout")
         tasks += mine
     if not tasks:
-        print("doc_tasks: no doc passage links to a source file in these repos", file=sys.stderr)
+        print("doc_tasks: no unambiguous doc questions, check the passages and source links", file=sys.stderr)
         return 1
     a.out.parent.mkdir(parents=True, exist_ok=True)
-    a.out.write_text(json.dumps({"name": "doc-links", "tasks": tasks}, indent=1) + "\n", encoding="utf-8")
+    a.out.write_text(json.dumps({"name": "doc-links", "tasks": tasks, "excluded_conflicts": excluded}, indent=1) + "\n", encoding="utf-8")
     print(f"wrote {len(tasks)} task(s) to {a.out}")
     return 0
 

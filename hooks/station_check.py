@@ -21,8 +21,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 CHECKS = (
-    "agent-mail-check.sh", "reaper.py", "daemon_restart_storm.py", "claude_mem_health.py",
-    "ollama_exposure_check.py", "harness_version_check.py", "plugin_update_check.py",
+    "agent-mail-check.sh", "reaper.py",
+    "ollama_exposure_check.py", "plugin_update_check.py",
     "seed_drift_check.py", "daily_scan_check.py",
 )
 TIMEOUT = 20

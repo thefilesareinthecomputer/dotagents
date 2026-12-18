@@ -12,5 +12,23 @@
  {"name": "edit-request", "query": "change delay_for to cap at 60 seconds", "should_trigger": false,
   "why": "an edit, not a lookup"},
  {"name": "git-history", "query": "what changed in the last commit?", "should_trigger": false,
-  "why": "git, not a search of the tree"}
+  "why": "git, not a search of the tree"},
+  {
+    "name": "boundary-kg",
+    "query": "Which meeting led to the scheduling decision, and what callers would changing that function affect?",
+    "should_trigger": true,
+    "why": "The requested output belongs to kg."
+  },
+  {
+    "name": "boundary-project-knowledge-vault",
+    "query": "Adopt our existing notes as a project vault and show where a new ADR belongs.",
+    "should_trigger": false,
+    "why": "The requested output belongs to project-knowledge-vault."
+  },
+  {
+    "name": "design-approach-for-review",
+    "query": "Draft a one-page design approach comparing ways to handle repeated ingestion failures for a review meeting.",
+    "should_trigger": false,
+    "why": "The deliverable is an options proposal. Impact lookup and meeting prep alone are separate requests."
+  }
 ]

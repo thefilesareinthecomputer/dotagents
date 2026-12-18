@@ -4,6 +4,7 @@
  "tool": {
   "script": "../../scripts/kg.py",
   "name": "kg",
+  "state_env": ["KG_STATE"],
   "setup": [
    [
     "init"
@@ -21,7 +22,7 @@
   "sequencing",
   "impact"
  ],
- "about": "An invented tide-gauge repo that follows no layout convention: code in lib/ and services/, docs in documentation/, a notebook in _LOGBOOK/, a board in PLANNING/, research in inbox/. Every key was found by a plain read of the files its evidence names, never by running kg.",
+ "about": "An invented tide-gauge repo that follows no layout convention: code in lib/ and services/, docs in documentation/, a notebook in _LOGBOOK/, a board in PLANNING/, research in intake/. Every key was found by a plain read of the files its evidence names, never by running kg.",
  "tasks": [
   {
    "id": "one-bad-reading",
@@ -234,9 +235,10 @@
    ],
    "oracle": {
     "tool": [
-     "search",
-     "quiet",
-     "hours"
+     "related",
+     "documentation/decisions/DR-1-quiet-hours.md",
+     "--kind",
+     "code"
     ],
     "grep": null
    }
@@ -245,7 +247,7 @@
    "id": "tide-tables-bear-on",
    "kind": "structural",
    "phrasing": "paraphrase",
-   "question": "Which existing files does the research note inbox/2026-04-20-tide-tables-api.md bear on? List the files.",
+   "question": "Which existing files does the research note intake/2026-04-20-tide-tables-api.md bear on? List the files.",
    "purpose": "research",
    "key": {
     "type": "covers",
@@ -279,10 +281,8 @@
    ],
    "oracle": {
     "tool": [
-     "search",
-     "predicted",
-     "level",
-     "surge"
+     "related",
+     "intake/2026-04-20-tide-tables-api.md"
     ],
     "grep": null
    }
@@ -291,7 +291,7 @@
    "id": "coffee-bears-on-nothing",
    "kind": "none",
    "phrasing": "paraphrase",
-   "question": "Which existing code, decision or board item does the note inbox/2026-04-21-office-coffee.md bear on? Answer none if it bears on nothing.",
+   "question": "Which existing code, decision or board item does the note intake/2026-04-21-office-coffee.md bear on? Answer none if it bears on nothing.",
    "purpose": "research",
    "key": {
     "type": "none",
@@ -301,8 +301,8 @@
    "evidence": [],
    "oracle": {
     "tool": [
-     "search",
-     "coffee"
+     "related",
+     "intake/2026-04-21-office-coffee.md"
     ],
     "grep": "coffee"
    }

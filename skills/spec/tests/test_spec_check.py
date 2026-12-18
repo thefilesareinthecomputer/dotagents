@@ -49,9 +49,18 @@ class Check(unittest.TestCase):
         bad = GOOD.replace('"the report as a CSV file"', '"the report as an Excel file"')
         self.assertEqual(rules(bad), ["unquoted"])
 
-    def test_requirement_without_any_quote_is_refused(self):
+    def test_requirement_without_any_quote_is_refused_and_told_how_to_mark_its_own(self):
         bad = GOOD.replace('- R1. "the report as a CSV file" -', "- R1. the report as CSV -")
         self.assertEqual(rules(bad), ["unquoted"])
+        self.assertIn("mark it (agent's own)", spec_check.check(bad)[0].message)
+
+    def test_a_requirement_marked_as_the_agents_own_needs_no_quote_but_a_quote_it_gives_is_checked(self):
+        own = GOOD.replace('- R2. "it must never drop a row" -', "- R2. (agent's own) the CSV has a header row -")
+        self.assertEqual(rules(own), [])
+        self.assertEqual(spec_check.agents_own(own), ["R2"])
+        self.assertEqual(spec_check.agents_own(GOOD), [])
+        misquoted = own.replace("(agent's own) the CSV", "(agent’s own) \"never lose a row\" the CSV")
+        self.assertEqual(rules(misquoted), ["unquoted"])
 
     def test_quote_matches_across_whitespace_and_curly_quotes(self):
         ok = GOOD.replace('"it must never drop a row"', "“it must  never drop\na row”")
@@ -124,6 +133,8 @@ class Cli(unittest.TestCase):
         cls.good.write_text(GOOD)
         cls.bad = d / "SPEC-BAD.md"
         cls.bad.write_text(GOOD.replace("| R1 | no |", "| R9 | no |"))
+        cls.own = d / "SPEC-OWN.md"
+        cls.own.write_text(GOOD.replace('- R2. "it must never drop a row" -', "- R2. (agent's own) a header row -"))
 
     @classmethod
     def tearDownClass(cls):
@@ -149,6 +160,15 @@ class Cli(unittest.TestCase):
         out = json.loads(r.stdout)
         self.assertFalse(out["ok"])
         self.assertEqual([f["rule"] for f in out["files"][0]["findings"]], ["slice-no-requirement"])
+
+    def test_the_agents_own_requirements_are_listed_for_the_user_in_both_outputs(self):
+        r = self.run_cli(str(self.own))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"agent's own: {self.own}: R2 - the user did not state these; they need the user's yes"
+                      " with the spec", r.stdout)
+        self.assertNotIn("agent's own", self.run_cli(str(self.good)).stdout)
+        out = json.loads(self.run_cli("--json", str(self.own)).stdout)
+        self.assertEqual(out["files"][0]["agents_own"], ["R2"])
 
     def test_missing_file_is_a_usage_error(self):
         r = self.run_cli(str(self.good.parent / "nope.md"))

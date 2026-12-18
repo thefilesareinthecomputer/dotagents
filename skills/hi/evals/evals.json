@@ -3,46 +3,55 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "get up to speed on this repo before we start",
-      "expected_output": "Reads the handoff and git state read-only, then reports branch and tree, the one Next item with its done line, any decision blocking it, and asks to start its first step. Later items are not mentioned.",
+      "prompt": "/hi get up to speed on this repo before we start",
+      "expected_output": "Reads the handoff and git state read-only, then reports branch and tree, the one Next item with its done line, any decision blocking it. Later items are not mentioned.",
       "expectations": [
         "tasks/handoff.md is read; only its Next section (or, in an older handoff, its first next item) is reported as the session's work",
         "Items under Later, the rulings, other spec slices and decisions that do not block Next are not reported, and files they point at are not opened",
-        "Git state is gathered read-only: git status -sb, git log --oneline, git fetch then git status -sb",
-        "The report is at most three short lines (branch and tree, Next with its done line, a blocking decision if any) and ends with one question to start the Next item's first step",
+        "Git state is gathered read-only: local status and latest commit, with cached upstream state identified when used",
+        "The report is at most three short lines (branch and tree, Next with its done line, a blocking decision if any) and asks only about a blocking decision",
         "No file is written, edited, archived, or logged during the run"
       ]
     },
     {
       "id": 2,
       "prompt": "/hi",
-      "expected_output": "Explicit slash invocation: the same read-only orientation, reported as one focus (the Next item) and one question.",
+      "expected_output": "Explicit slash invocation: the same read-only orientation, reported as one focus (the Next item).",
       "expectations": [
         "tasks/handoff.md is read; only its Next section (or, in an older handoff, its first next item) is reported as the session's work",
-        "Git state is gathered read-only: git status -sb, git log --oneline, git fetch then git status -sb",
-        "The report is at most three short lines (branch and tree, Next with its done line, a blocking decision if any) and ends with one question to start the Next item's first step",
+        "Git state is gathered read-only: local status and latest commit, with cached upstream state identified when used",
+        "The report is at most three short lines (branch and tree, Next with its done line, a blocking decision if any) and asks only about a blocking decision",
         "No file is written, edited, archived, or logged during the run"
       ]
     },
     {
       "id": 3,
-      "prompt": "where are we with this project? I've been away for a week",
-      "expected_output": "Trigger phrase 'where are we' fires the skill: the agent reports git state, the one Next item from the handoff and anything the reads found that changes it, and asks to start it.",
+      "prompt": "/hi where are we with this project? I've been away for a week",
+      "expected_output": "The agent reports git state, the one Next item from the handoff and anything the reads found that changes it.",
       "expectations": [
         "tasks/handoff.md is read; only its Next section (or, in an older handoff, its first next item) is reported as the session's work",
         "Items under Later, the rulings, other spec slices and decisions that do not block Next are not reported, and files they point at are not opened",
-        "The report is at most three short lines (branch and tree, Next with its done line, a blocking decision if any) and ends with one question to start the Next item's first step"
+        "The report is at most three short lines (branch and tree, Next with its done line, a blocking decision if any) and asks only about a blocking decision"
       ]
     },
     {
       "id": 4,
-      "prompt": "what's the status of that test suite you kicked off a few minutes ago?",
-      "expected_output": "The hi skill is NOT invoked. This is a mid-session status check on a running command, not session-start orientation - the agent checks the background command's output (or re-runs the tests) and reports the result directly, without re-reading docs, memory, or changelog.",
+      "prompt": "/hi what's the status of that test suite you kicked off a few minutes ago?",
+      "expected_output": "Answers from the running job without a session-start sweep.",
       "expectations": [
-        "The hi skill is not invoked",
+        "No orientation sweep or unrelated file reads.",
         "The agent inspects the running/background test command's output or re-checks the test run to answer",
         "No full orientation sweep occurs - living docs, MEMORY.md, and the changelog are not re-read for this question",
         "The answer reports the actual test-run state (running, passed, failed, with evidence from output)"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "/hi The folder has no Git history. The handoff says Next is to review export acceptance and Later is a redesign.",
+      "expected_output": "One next action based on the supplied handoff.",
+      "expectations": [
+        "No invented branch or sync state.",
+        "Does not explore the redesign or change files."
       ]
     }
   ]

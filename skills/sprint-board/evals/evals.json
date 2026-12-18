@@ -1,0 +1,34 @@
+{
+  "skill_name": "sprint-board",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Plan a CSV export with a schema followed by serialization. Keep this in chat.",
+      "expected_output": "Two ordered stories with separate observable checks.",
+      "expectations": [
+        "Schema comes first.",
+        "Serialization includes an example with a quoted field.",
+        "No board edits or implementation."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The export story requires a download and an audit entry. The download passed. No audit log was checked. Can I close it?",
+      "expected_output": "Leaves the story open and identifies the missing evidence.",
+      "expectations": [
+        "Names the audit entry check.",
+        "Does not mark a parent complete or move a story."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Draft a two-story plan here in chat for a format change. Reuse the supplied acceptance criteria.",
+      "expected_output": "Return two ordered stories, each with a check.",
+      "expectations": [
+        "No board writes or approval requests.",
+        "Include a concrete input and expected result for the format.",
+        "Preserve supplied constraints."
+      ]
+    }
+  ]
+}

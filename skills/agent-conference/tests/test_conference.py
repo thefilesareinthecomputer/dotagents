@@ -97,11 +97,9 @@ def run_cli(args, env=None, timeout=None, auto_checks=True, as_typed=False, **_)
     A CLI start costs an interpreter and the two modules' imports, about 0.15 s of every case. The
     script's main() runs here instead, with the case's environment, its stdout and stderr captured,
     its per-process caches cleared, and no signal handlers installed in the test runner. The fake
-    members are still real processes. TestProcessLifecycle and the record-on-disk case in
+    members and sanitizer run here too. TestProcessLifecycle and the record-on-disk case in
     TestProgress keep the real entry point, as subprocesses."""
     import contextlib
-    import importlib.util
-    import io
     from unittest import mock
     assert list(args[:len(RUN)]) == RUN, args
     # Every chair fact-checks before finalize. A case about something else gets one default
@@ -127,6 +125,9 @@ def run_cli(args, env=None, timeout=None, auto_checks=True, as_typed=False, **_)
     out, err = io.StringIO(), io.StringIO()
     fake = fake_module()
 
+    with mock.patch.object(sys, "path", [str(HERE.parents[1] / "agent-review" / "tests"), *sys.path]):
+        from stage_fixture import local_copies
+
     def fake_in_process(cfg, brief_path, stage):
         # the fake member's reply without a process start; agent-review's own mapping reads it
         return conf.ar.fake_result(fake.respond(cfg.get("member") or cfg["harness"], str(brief_path), str(stage),
@@ -134,6 +135,7 @@ def run_cli(args, env=None, timeout=None, auto_checks=True, as_typed=False, **_)
 
     with mock.patch.dict(os.environ, env if env is not None else os.environ, clear=True), \
             mock.patch.object(conf.staging.procguard, "install_signal_handlers", lambda: None), \
+            local_copies(conf.staging, TERMS), \
             mock.patch.object(conf.ar, "_run_fake", fake_in_process), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:

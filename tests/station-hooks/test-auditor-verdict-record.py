@@ -158,9 +158,40 @@ class Record(unittest.TestCase):
         self.log.unlink()
         # a report that names only a file the auditor read
         self.told(self.run_hook(None, agent_transcript_path=self.write_rows(self.audit_rows(f"See {listed}.", str(self.file)))),
-                  "names no file under /tmp that its own commands wrote")
+                  "none of its own commands wrote")
         # with no transcript there is no way to tell which of two files is the auditor's
         self.told(self.run_hook(report), "names 2 verdict files under /tmp, not one")
+
+    def test_a_final_reviewer_that_writes_its_file_another_way_is_recorded(self) -> None:
+        # Two real final reviews were refused: one wrote after `cd /tmp` with a relative name, one
+        # wrote from a Python heredoc with open(); both named the full path on the report's last line.
+        name = self.file.name
+        for command in (f"cd /tmp; cat > {name} <<'EOF'\n{{}}\nEOF\nsed -i '' \"s/@HEAD@/abc/\" {name}",
+                        f"cd /example/repo; python3 - <<'E'\nimport json\njson.dump({{}}, open('{self.file}', 'w'))\nE"):
+            with self.subTest(command=command[:30]):
+                self.log.unlink() if self.log.exists() else None
+                rows = self.audit_rows(f"Review file:\n{self.file}", "/tmp/unused-other.json")
+                rows[2] = self.said({"type": "tool_use", "name": "Bash", "input": {"command": command}})
+                p = self.run_hook(None, agent="build-reviewer-final", agent_transcript_path=self.write_rows(rows))
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+                (row,) = self.rows()
+                self.assertEqual((row["agent"], row["sha256"]), ("build-reviewer-final", hashlib.sha256(VERDICTS).hexdigest()))
+        # a command that only reads the file it names, or writes another file, is no write of it
+        self.log.unlink()
+        for command in (f"cat {self.file}", f"cat {self.file} 2>/dev/null", f"jq . {self.file} >/dev/null",
+                        f"python3 -c 'import json;print(json.load(open(\"{self.file}\")))'",
+                        f"cp {self.file} /tmp/mine.json", f"cat > /tmp/data-{name} <<'EOF'\n{{}}\nEOF"):
+            with self.subTest(read_only=command[:40]):
+                rows = self.audit_rows(f"Review file:\n{self.file}", "/tmp/unused-other.json")
+                rows[2] = self.said({"type": "tool_use", "name": "Bash", "input": {"command": command}})
+                p = self.run_hook(None, agent="build-reviewer-final", agent_transcript_path=self.write_rows(rows))
+                self.told(p, "none of its own commands wrote")
+                self.assertIn("cat > /tmp/<name>.json", json.loads(p.stdout)["systemMessage"])
+        # an Edit changes a file someone else made; only the Write tool creates one
+        rows = self.audit_rows(f"Review file:\n{self.file}", "/tmp/unused-other.json")
+        rows[2] = self.said({"type": "tool_use", "name": "Edit", "input": {"file_path": str(self.file)}})
+        self.told(self.run_hook(None, agent="build-reviewer-final", agent_transcript_path=self.write_rows(rows)),
+                  "none of its own commands wrote")
 
     def test_a_file_the_auditor_wrote_that_cannot_be_read_is_said_beside_one_that_was_recorded(self) -> None:
         gone = "/tmp/claims-audit-test-removed.json"

@@ -25,11 +25,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _fail import block  # noqa: E402
-from _paths import norm, shell_paths  # noqa: E402
+from _paths import REDIRECT, heredocs, norm, shell_paths  # noqa: E402
 
 NAME = "shell_write_guard.py"
 SEGMENT = re.compile(r"\|\||&&|[;|\n]")
-REDIRECT = re.compile(r"(?:^|[^0-9&<>])(?:[0-9]?>>?|&>>?)\s*(['\"]?)([^\s'\"<>|;&]+)\1")
 LAST_ARG_VERBS = {"cp", "mv", "install", "ln", "rsync"}
 INPLACE = {"sed", "perl", "gsed"}
 CODE_WRITE = re.compile(r"\.write_(text|bytes)\(|(writeFile|appendFile)(Sync)?\s*\(|open\([^)]*,\s*(mode\s*=\s*)?['\"][rbt]*[wax+]")
@@ -56,6 +55,10 @@ def protected(path: str) -> str | None:
 
 
 def targets(command: str) -> list[str]:
+    """The write targets the command names. A here-document body fed to a program is that program's
+    data (H6.2): no redirect or verb is read in it, and code in it that writes counts the paths that
+    code names, not every path in the command."""
+    command, bodies = heredocs(command)
     out = [m.group(2) for m in REDIRECT.finditer(command)]
     for seg in SEGMENT.split(command):
         try:
@@ -75,6 +78,9 @@ def targets(command: str) -> list[str]:
             out += [w[3:] for w in words[1:] if w.startswith("of=")]
     if CODE_WRITE.search(command):
         out += shell_paths(command)
+    for body in bodies:
+        if CODE_WRITE.search(body):
+            out += shell_paths(body)
     return out
 
 

@@ -10,9 +10,9 @@ updated: YYYY-MM-DD
 
 # USER-RUNSHEET
 
-One paragraph on what is in flight right now, naming each story on [[user-stories]] that this sheet covers.
+One paragraph on what is in flight right now, naming each story on [user-stories](user-stories.md) that this sheet covers.
 
-Every step is executable: the command, the query, the file to open. A step that states an outcome rather than an action cannot be handed to anyone. A step is drained once it is done, and anything durable it produced goes to the note that owns it: a fact to [[notes-learnings]], a decision to the dated section where it landed, an open question to [[notes-questions]]. Nothing is archived from here.
+Every step is executable: the command, the query, the file to open. A step that states an outcome rather than an action cannot be handed to anyone. A step is drained once it is done, and anything durable it produced goes to the note that owns it: a fact to [notes-learnings](notes-learnings.md), a decision to the dated section where it landed, an open question to [notes-questions](notes-questions.md). Nothing is archived from here.
 
 # START HERE
 
@@ -23,9 +23,17 @@ The one ordered list to work from, across every story, in execution order. A ste
 Where things stand, YYYY-MM-DD:
 - <the state a reader needs before step 1>
 
-1. [ ] <the action> - `<the command or the path>`
-2. [ ] <the action>, blocked by 1
-3. [ ] <the action>, blocked by <ROLE> granting <what>
+### 1. User - <action only the user can take>
+
+<exact control or command>
+
+Pass: <observable result>
+
+### 2. Agent - <handoff after step 1>
+
+<short instruction to pass on, with the story and expected evidence>
+
+Pass: <result that lets the user continue>
 
 ## STORY-<id>
 

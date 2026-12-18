@@ -1,6 +1,9 @@
 ---
 name: hi
-description: Session-start orientation. Reads the repo's handoff and its git state, and any file the handoff points at, then gives a short briefing that ends in the single next action. Read-only, writes nothing, portable across repos. Triggers on "/hi", "get up to speed", "orient", "where are we", "catch up", "repo status" - but NOT for the status of an in-flight command, background task or test run in the current session (answer those from the session itself).
+description: >-
+  Orients a new session from the handoff, available Git state and one next-work pointer. Use /hi to
+  get up to speed and identify the next action. Read-only. For a running command, check that command
+  directly.
 disable-model-invocation: true
 ---
 
@@ -8,23 +11,25 @@ disable-model-invocation: true
 
 Get up to speed in a few reads, then start work. **Read-only: it never writes, edits or logs.** Mid-task, to save state, use `/notes` or `/reflect` instead.
 
+If the user asks about a job already running, check that job directly and skip orientation.
+
 ## Read
 
-From the repo root (`git rev-parse --show-toplevel`, else the current folder), in one parallel batch:
+Use only the requested project. In a folder of projects, resolve the name from the supplied path or index. If it is ambiguous, ask which project to resume. Read the handoff and local state together, then follow its one pointer.
 
-1. **The handoff:** `tasks/handoff.md`. Its **Next** section is the session's work; its **Later** section is not, so nothing in it is reported or opened. A handoff without those sections: its first next item is Next, the rest is Later. No handoff: `tasks/plan.md`, else the root `README.md`.
-2. **Git:** `git status -sb`, `git log --oneline -10`, and `git fetch` then `git status -sb` again, so commits pushed from another station show.
-3. **The Next item's pointer, and only that:** the spec section or story it names. No other file in `tasks/` is opened.
+1. **The handoff:** `tasks/handoff.md`. Its **Next** section is the session's work; its **Later** section is not, so nothing in it is reported or opened. A handoff without those sections: its first next item is Next, the rest is Later. No handoff: `tasks/plan.md`, else the selected vault's `index.md` or project `README.md`.
+2. **Git when present.** Check local status, upstream and latest commit. Refresh remote refs only if needed and authorized. Say when using cached refs. Outside Git use the handoff or the supplied project index.
+3. **The Next item's pointer, and only that:** the single spec section or story it names. Stop there: do not open `tasks/plan.md` (when `tasks/handoff.md` exists), source files, tests, or `gh pr view` during `/hi` unless the user also requested that work.
 
-Memory index and recent activity are already in context from the session start; do not re-read them. A file that is missing is said, never guessed at.
+A missing pointer is a finding. Name it and use the nearest available source. No memory store is required.
 
 ## Report
 
-Three short lines and one question. One focus, not a survey:
+If asked only for the next action, give it once in the requested format and stop. Include a missing pointer only if it blocks that action. Otherwise give up to three short lines.
 
-- **Branch and tree:** clean or dirty, ahead or behind.
+- **Project.** Give the selected project and, where Git is available, branch and tree status.
 - **Next:** the one item, its done line, and any fact the reads found that changes it (work the handoff calls done that never landed, a path it names that does not exist).
 - **Needs your word:** only a decision that blocks the Next item; omit the line when there is none.
-- **End with:** "Start <the Next item's first step>?"
+- If the user already requested the work, proceed. Ask only when a decision blocks progress.
 
 Later items, rulings, other slices and other open decisions are not reported: they are in the handoff for when they become Next.

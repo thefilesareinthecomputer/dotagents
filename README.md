@@ -55,7 +55,7 @@ An agent runs most of these for you, and each one also runs by hand from the rep
 | Audit a repo against the house standard | `python3 skills/repo/scripts/repo.py audit <path>` | one line per rule; it changes nothing |
 | Find where something lives in code or notes | `python3 skills/kg/scripts/kg.py find '<name>'` (or `search <words>`) | every hit under its function or heading, with the total |
 | Check every skill description | `python3 skills/skill-design/scripts/check_descriptions.py` | exit 1 when a description is over the length cap or will not parse |
-| Cut a release (upstream only) | `python3 .github/scripts/version.py release patch` (or `minor`, `major`) | sets `VERSION` and names the changelog's `## Unreleased` section after it; the steps are in [CONTRIBUTING](CONTRIBUTING.md) |
+| Cut a release (upstream only) | `python3 .github/scripts/version.py release` (a patch, or `minor`, `major`) | sets `VERSION` and names the changelog's `## Unreleased` section after it; the steps are in [CONTRIBUTING](CONTRIBUTING.md) |
 | Record a version's numbers | `python3 .github/scripts/measure.py --suite` | a markdown table of script, test and skill-body lines at `HEAD`, then the full suite's serial time; exit 1 when the suite failed |
 
 Each skill's own commands are in its `SKILL.md`; the skills are listed under [What's inside](#whats-inside).
@@ -103,10 +103,10 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 
 | Skill | What it does |
 |---|---|
-| `hi` | Session-start orientation: reads the living docs, memory and git state, then names the next action. Read-only. |
+| `hi` | Reads the handoff, relevant Git state and one next-work pointer. |
 | `cmon` | Restates the last verbose reply in as few words as possible, then holds that register. |
 | `fast` | Re-reads the global rules and the session's instructions, then finishes the work heads-down at full speed with no shortcuts, speaking only for blockers. Fires on `/fast` or when the user urges speed; the `worker` subagent preloads it. |
-| `notes` | End-of-session docs sweep that also corrects any repo text the session made false. |
+| `notes` | Updates a named document, writes a focused handoff or reconciles session documentation. |
 | `reflect` | End-of-session memory reconciliation, applied only after the user approves it. |
 | `wrap-up` | Closes a session: file review, docs and handoff, commit and push, then memory. |
 | `repo-device-sync` | Multi-device git ritual: fetch and diff before work, re-fetch before every push. |
@@ -117,7 +117,7 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 | Skill | What it does |
 |---|---|
 | `spec` | Writes a spec before code: an interview one question at a time, the user's words verbatim, requirements that each quote them, and a plan of slices each with an acceptance command and a real-target flag, checked by `spec_check.py` and approved once. |
-| `build` | Builds a plan in slices, each one behavior, through `slices.py`: each slice opens with a command that fails, and closes when its work is committed, that command and every earlier slice's pass and a fresh `build-reviewer` passes the slice; later slices may be adjusted as each one closes, and a significant slice may be pushed to `develop`; the build ends when the repo's full test suite passes once at HEAD and a `build-reviewer-final` review of all slices passes. |
+| `build` | Implements an approved spec, plan or task list: a focused failing test, the smallest complete change, the relevant suite once at the end, self-review by default and one independent review for a security-sensitive change. A tracked build runs through `slices.py`: each slice opens with a command that fails and closes on that command with its review deferred to the final, which needs the full test suite passing at HEAD and a `build-reviewer-final` pass; `BUILD_STRICT_REVIEW=1` restores a `build-reviewer` per slice and the count-based stops. `slices.py show` prints the build as a step list with each gate's state, which the Claude Code status line shows during a build. |
 | `agent-team` | `/agent-team lead` runs live sessions in other repos by direct message: seats own their boards and commits, the lead checks each delivery with `packet_check.py` and a scratch clone, and the user approves every push in the seat. |
 | `deep-research` | Multi-angle web research with parallel researchers, cross-validated and cited. |
 | `agent-review` | One outside model reviews a user-approved file set in a single headless call with no tools. |
@@ -127,12 +127,12 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 
 | Skill | What it does |
 |---|---|
-| `kg` | Finds things in a repo's code and notes and checks its links, offline and stdlib-only, from an index kept outside the repo: `search` (files ranked by the words and the graph), `graph` (what a file or name defines, uses, imports and changed with, each link saying how it was found), `recent`, `find`, `outline`, `open` and `links`. |
-| `project-knowledge-vault` | Seeds, finds and lints a flat project vault (in a repo's `kb/`, or a workspace vault with its deliverables folder): the contract, a scaffolder, a linter, the BRD, solution design, ADR and knowledge-base entry templates, and `references/vault-in-a-repo.md`, how the skills that write `kb/` notes and a multi-project workspace use the vault. |
+| `kg` | Finds evidence across code and notes offline. Start with `explore` for bounded pages, zoom, multiple clues and [routes to a shared destination](docs/knowledge-management-kit.md#trace-a-shared-destination). Use `search` or `related` for ranked matches, `graph` and `recent` for relationships and changes, and `find`, `outline`, `open` and `links` for direct checks. |
+| `project-knowledge-vault` | Seeds and checks a flat project vault. See the [Knowledge Management Kit guide](docs/knowledge-management-kit.md) for templates, evidence and companion skills. |
 | `gather-learnings` | Sweeps a vault's dated notes and the running session into its learnings file, and keeps its question register current. |
 | `compact-notes` | Rewrites one meeting-note section into a fixed summary format, with a backup and a verify. |
-| `get-ready` | Claims audit before a meeting or a piece of work, written into the vault's run sheet. |
-| `pr-review` | Drafts PR comments and replies in the user's voice, in both directions. |
+| `get-ready` | Orders user actions and agent handoffs for selected stories, or verifies a briefing. |
+| `pr-review` | Checks a diff against requirements and tests. Drafts PR comments and replies on request. |
 | `sprint-board` | Plans, writes and audits agile backlogs as markdown, with a scaffolder and a linter. A story's State field is read by the linter and queries, each story keeps an append-only COMMENTS record, and `board_state.py` sets a State and stamps that record in one checked write. |
 | `goldfish` | Before a spec is built, a fresh-context `reader` reads it, its plan files and the code they name, and lists every guess, dangling reference and contradiction; the session fixes the docs. |
 | `teach-me` | Teaches a topic and certifies understanding with a scored retrieval check. |
@@ -142,7 +142,7 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 
 | Skill | What it does |
 |---|---|
-| `ai-slop-magic-eraser` | Rewrites prose to the user's voice with the meaning fixed, and flags what looks invented. |
+| `ai-slop-magic-eraser` | Proofreads a passage or reviews a full document while preserving meaning and uncertainty. |
 | `frontend-aesthetics` | Raises UI past the defaults that read as AI-generated, and verifies the rendered result in a browser. |
 | `cli-design` | Designs and audits command-line programs against a sourced standard, with a probe that tests a built program from outside. |
 | `compress-media` | `/compress-media` shrinks or converts video, audio and images with ffmpeg into a `_small` copy beside each original. |
@@ -189,7 +189,8 @@ Each entry's own file is authoritative: a skill's frontmatter `description` is i
 The development stages are skills: `/spec` writes the spec and its slice plan, `/build` builds it slice by slice with its tests and reviews, and `repo` holds the release standard. They adapt parts of Addy Osmani's [`agent-skills`](https://github.com/addyosmani/agent-skills) (MIT).
 Upstream skills come from installed plugins, never from this tree; [`SPEC-CLAUDE-CODE.md`](docs/harnesses/SPEC-CLAUDE-CODE.md) section 3 lists them.
 
-The status line shows the model, folder, branch, reasoning effort, context, session cost and rate-limit use on every prompt.
+The status line shows the model, folder, branch with the counts of files not committed and commits not pushed, reasoning effort, context, session cost and rate-limit use.
+During a `build` it prints the build's step list above those two lines, read from the build's own record: a title per slice with its state and a cell per gate.
 Both scripts and what each field means are in [`SPEC-CLAUDE-CODE.md`](docs/harnesses/SPEC-CLAUDE-CODE.md), section 9.
 
 ![Status line on a Sonnet 5 session at medium effort: 42k of context, $0.43 spent, neither rate limit registering yet.](images/statusline-cheap.png)

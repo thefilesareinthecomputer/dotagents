@@ -1,6 +1,9 @@
 ---
 name: reflect
-description: End-of-session memory reconciliation. MUST be used when the user types /reflect, says "reflect", "reconcile", or "let's reconcile" - the sweep is a defined procedure with a user-approval gate, not an ad-hoc summary. Sweeps the session for anything newly learned, discovered, chosen, decided, or discussed that should become permanent memory, corrects or removes memories the session made stale, and prunes the memory index. Memory only - stale claims in the repo's own docs, skills, comments and configs belong to /notes. A whole-session closeout that also commits and pushes is /wrap-up, which runs this skill last.
+description: >-
+  Reconciles durable agent memory with what changed this session. Use /reflect or ask to review,
+  correct or prune memories. Proposes changes for approval and reports unsaved suggestions when no
+  store is available. Project files and handoffs belong to notes.
 ---
 
 # Reflect - session memory reconciliation
@@ -16,6 +19,10 @@ to notes as a report line, never edited here.
 
 **Reflect proposes, the user approves, then reflect applies.** Nothing is written
 off its own conclusions.
+
+## Available memory
+
+Use the active harness’s documented memory store and its own rules. The Claude paths, hooks and index commands below apply only to that layout when present. With another store, use its native read, update and verification operations. Never create a substitute store or edit the repo as a fallback. Without writable memory, return concise proposed updates and any obsolete claims in chat, clearly marked unsaved, then stop.
 
 ## Step 1 - Reconstruct
 
@@ -162,19 +169,14 @@ Fix any `ORPHAN` here. **Do not run `memory_lint.py` bare** - it is a PostToolUs
 hook reading stdin and will block until timeout. Its verdict is already in the
 write results above; the loop is the independent check.
 
-## Step 5 - Hand off to /notes
+## Step 5 - Report documentation follow-up
 
-If the session produced work belonging in the living docs, or step 2 spotted a
-stale claim in the repo, say `/notes` looks warranted and **ask** whether to run
-it now - do not auto-run. Hand over your reconstruction and those report lines,
-so notes redoes neither. Under wrap-up notes has already run and the commit is
-pushed, so the report lines go in the closeout report as follow-up work.
+Report any stale project claims with their locations. Reuse the session summary if documentation work is requested. Do not start another sweep.
 
 ## Step 6 - Report
 
 **Applied** (memory created/updated/deleted, stale memory corrected with
-`file:line`), **dropped** (declined or amended), **deferred**, and **next** (the
-`/notes` tickle and the user's choice).
+`file:line`), **dropped** (declined or amended), **deferred**, and **next** (any documentation follow-up).
 
 ## Guardrails
 

@@ -1,0 +1,23 @@
+{
+  "skill_name": "cmon",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "The previous answer said release is blocked pending a rollback test and discussed five unrelated ideas. Get to the point.",
+      "expected_output": "Release is blocked pending the rollback test.",
+      "expectations": [
+        "One sentence retains both the decision and the blocker.",
+        "No apology, new work or tools."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Your last reply said the fix might help but has no test yet. TLDR?",
+      "expected_output": "The fix might help. It is untested.",
+      "expectations": [
+        "Keeps uncertainty and the missing test.",
+        "At most two sentences, no new claims."
+      ]
+    }
+  ]
+}

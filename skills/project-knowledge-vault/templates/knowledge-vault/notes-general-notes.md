@@ -12,7 +12,7 @@ updated: YYYY-MM-DD
 # GENERAL-NOTES
 [YYYY-MONTH](#YYYY-MONTH)
 
-Chat with anyone on the project, and scratch or journal notes that fit no other log, newest first. Meetings go to [[notes-meeting-notes]], email to [[notes-email-notes]], and status write-ups to [[notes-updates]].
+Chat with anyone on the project, and scratch or journal notes that fit no other log, newest first. Meetings go to [notes-meeting-notes](notes-meeting-notes.md), email to [notes-email-notes](notes-email-notes.md), and status write-ups to [notes-updates](notes-updates.md).
 
 Record what a conversation or note settled, not the whole of it. Paraphrase to the point, and quote verbatim only where the exact wording is the thing that matters. A thread that produced nothing durable does not need an entry.
 

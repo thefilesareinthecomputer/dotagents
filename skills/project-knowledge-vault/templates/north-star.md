@@ -13,9 +13,9 @@ updated: YYYY-MM-DD
 
 # NORTH-STAR
 
-The operator's own steering for this vault. [[00-brd]] says what the project delivers; this says who the vault serves, what they need it for, and who is who. An agent reads it before deciding what to weight, and anything that resolves an alias reads the TEAM table.
+The operator's own steering for this vault. [00-brd](00-brd.md) says what the project delivers; this says who the vault serves, what they need it for, and who is who. An agent reads it before deciding what to weight, and anything that resolves an alias reads the TEAM table.
 
-This is steering input, not a status page. Status lives in [[notes-updates]], decisions in the dated sections where they landed, and open questions in [[notes-questions]].
+This is steering input, not a status page. Status lives in [notes-updates](notes-updates.md), decisions in the dated sections where they landed, and open questions in [notes-questions](notes-questions.md).
 
 ## AUDIENCE
 
@@ -49,5 +49,5 @@ Facts that hold for the whole project and that every note can assume: environmen
 
 ## Related
 
-- [[00-brd]] - what the project is accountable for delivering
-- [[user-stories]] - the work these priorities steer
+- [00-brd](00-brd.md) - what the project is accountable for delivering
+- [user-stories](user-stories.md) - the work these priorities steer

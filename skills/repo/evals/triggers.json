@@ -1,0 +1,8 @@
+[
+  {"query": "Check whether this project meets our repo layout and branch protection standards.", "should_trigger": true},
+  {"query": "Show me what our standard baseline would add to a new repository without changing anything.", "should_trigger": true},
+  {"query": "Which security checks are missing from this public repository setup?", "should_trigger": true},
+  {"query": "Sync my local branch and push the reviewed changes.", "should_trigger": false},
+  {"query": "Scan the archive I just downloaded for malware.", "should_trigger": false},
+  {"query": "Review this function for an off-by-one error.", "should_trigger": false}
+]

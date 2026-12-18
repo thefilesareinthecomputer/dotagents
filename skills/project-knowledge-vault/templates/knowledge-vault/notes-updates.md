@@ -14,7 +14,7 @@ updated: YYYY-MM-DD
 
 Authored status, newest first: the write-ups that go out to a stakeholder, and the per-topic summaries that pull a scattered subject into one place on one date. An update is written rather than transcribed, and it is addressed to someone.
 
-An update is a snapshot on a date and goes stale by design. Never edit an old one to make it current; write a new one. A fact that outlives its update belongs in [[notes-learnings]].
+An update is a snapshot on a date and goes stale by design. Never edit an old one to make it current; write a new one. A fact that outlives its update belongs in [notes-learnings](notes-learnings.md).
 
 > [!note] Entry format
 > One H2 per update, `## YYYY-MM-DD-<TOPIC>`. Each month opens with a `# YYYY-MONTH` H1 and gets a jump link at the top of the file. Every subsection is optional.

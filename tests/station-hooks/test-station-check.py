@@ -53,11 +53,11 @@ class StationCheck(unittest.TestCase):
     def test_notes_are_merged_into_one_message_each_way(self):
         self.stub("reaper.py", 'import json,sys; sys.stdin.read(); print(json.dumps({"systemMessage": "2 orphans"}))\n')
         self.stub("agent-mail-check.sh", "cat >/dev/null; echo '{\"systemMessage\": \"1 message waiting\"}'\n")
-        self.stub("claude_mem_health.py", 'import json,sys; sys.stdin.read(); print(json.dumps({"hookSpecificOutput": '
-                                          '{"hookEventName": "SessionStart", "additionalContext": "worker down"}}))\n')
+        self.stub("ollama_exposure_check.py", 'import json,sys; sys.stdin.read(); print(json.dumps({"hookSpecificOutput": '
+                                               '{"hookEventName": "SessionStart", "additionalContext": "port open"}}))\n')
         out = self.run_hook()
         self.assertEqual(sorted(out["systemMessage"].split("\n\n")), ["1 message waiting", "2 orphans"])
-        self.assertEqual(out["hookSpecificOutput"], {"hookEventName": "SessionStart", "additionalContext": "worker down"})
+        self.assertEqual(out["hookSpecificOutput"], {"hookEventName": "SessionStart", "additionalContext": "port open"})
 
     def test_a_broken_check_is_named_not_dropped(self):
         self.stub("seed_drift_check.py", "import sys; sys.stdin.read(); sys.exit(3)\n")
@@ -69,7 +69,7 @@ class StationCheck(unittest.TestCase):
         self.assertIn("station check daily_scan_check.py did not run cleanly: exited 2", msg)
 
     def test_checks_run_in_parallel(self):
-        for name in ("reaper.py", "claude_mem_health.py", "ollama_exposure_check.py"):
+        for name in ("reaper.py", "seed_drift_check.py", "ollama_exposure_check.py"):
             self.stub(name, "import sys, time; sys.stdin.read(); time.sleep(1)\n")
         start = time.monotonic()
         self.assertIsNone(self.run_hook())

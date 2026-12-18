@@ -135,6 +135,25 @@ class Result:
         self.detail = "".join(ch if ch.isprintable() else "?" for ch in self.detail)
 
 
+def preset_release(root: Path, version: str, fix: str) -> str:
+    """Why a dev version already decides the next release's size, or "": the next release defaults
+    to a patch, so a .dev past the next patch of the latest v-tag makes it a minor or major unasked.
+    `fix` names how to set a version, with {v} for it."""
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)\.dev", version)
+    _, tags, _ = run(["git", "-C", str(root), "tag", "-l", "v*", "--sort=-v:refname"])
+    last = next((t for t in (re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", x.strip()) for x in tags.splitlines()) if t), None)
+    if not m or not last:
+        return ""
+    have, was = tuple(map(int, m.groups())), tuple(map(int, last.groups()))
+    nxt = (was[0], was[1], was[2] + 1)
+    if have <= nxt:
+        return ""
+    after = ".".join(map(str, nxt)) + ".dev0"
+    return (f"{version} presets a {'major' if have[0] > was[0] else 'minor'} release after {last.group(0)}; a"
+            f" release defaults to a patch, so {fix.format(v=after)} and raise it in the release PR only on"
+            " the user's word or a change whose impact calls for it")
+
+
 def res(rule: str, ok: bool, detail: str, soft: bool = False) -> Result:
     return Result(rule, PASS if ok else (WARN if soft else DRIFT), detail)
 
@@ -390,8 +409,10 @@ def check_version(repo: Repo, std: dict) -> list[Result]:
         out.append(Result("version.dev_version", SKIP, "checked only with develop checked out and a VERSION file"))
     else:
         dev = ".dev" in text
-        out.append(res("version.dev_version", dev, f"{text}, a dev version" if dev else
-                       f"develop carries {text}, a final version; run `version.py next` after each release"))
+        preset = preset_release(root, text, "set VERSION to {v}") if dev else ""
+        out.append(res("version.dev_version", dev and not preset, preset or (f"{text}, a dev version" if dev else
+                       f"develop carries {text}, a final version; run `version.py next` after each release"),
+                       soft=bool(preset)))
     flows = [f for f in sorted((root / ".github" / "workflows").glob("*.y*ml")) if f.is_file()]
     released = [f for f in flows if re.search(std["release"]["marker"], f.read_text(encoding="utf-8", errors="replace"))]
     blind = [f.name for f in released if re.search(r"^\s*paths-ignore\s*:", f.read_text(encoding="utf-8", errors="replace"), re.M)]
@@ -489,13 +510,14 @@ def check_uv(repo: Repo, std: dict) -> list[Result]:
         # develop should have moved on to the next .dev release.
         _, tagged, _ = run(["git", "-C", str(root), "tag", "-l", f"v{version}"]) if version else (0, "", "")
         drift = bool(version) and ".dev" not in version and bool(tagged.strip())
-        out.append(res("uv.dev_version", bool(version) and not drift,
-                       f"{version} on develop" if ".dev" in version else
+        preset = preset_release(root, version, "set it with `uv version {v}`") if ".dev" in version else ""
+        out.append(res("uv.dev_version", bool(version) and not drift and not preset,
+                       preset or f"{version} on develop" if ".dev" in version else
                        "pyproject.toml has no [project] version" if not version else
                        f"develop still carries {version}, released as v{version}; move it to the next "
                        ".dev with `uv version --bump patch --bump dev` (the release PR sets the real "
                        "number)" if drift else
-                       f"{version} on develop: a release in progress (no v{version} tag yet)"))
+                       f"{version} on develop: a release in progress (no v{version} tag yet)", soft=bool(preset)))
     readme = root / "README.md"
     body = readme.read_text(encoding="utf-8", errors="replace") if readme.is_file() else ""
     lanes = "uv tool install" in body and pins in body and not re.search(r"uv tool install\s+(-e|--editable)\b", body)
