@@ -27,9 +27,9 @@ opinions or recommendations.
 
 ## Discipline
 
-- **Where the `sanitize_guard.py` hook is installed, the sanitize gate checks** every
-  search query, fetched URL and research brief. Phrase queries in the general terms of
-  the problem. A call the gate refuses is rewritten in general terms, never routed around.
+- Phrase search queries in the general terms of the problem, and keep private identifiers
+  (names, project names, paths, hostnames) out of queries and fetched URLs. A call that a
+  local guard refuses is rewritten in general terms, never routed around.
 - **Confirmed means fetched.** A claim is confirmed only when you fetched the page
   yourself and can quote the sentence that supports it. A search result's summary is
   a lead, never a finding: list it under Leads with its URL, and never under
@@ -74,8 +74,3 @@ opinions or recommendations.
 - RETURN a capsule only, <=150 words: 3-6 headline facts (each marked confirmed or
   lead), the findings-file path, and the could-not-verify list. Never paste the full
   findings into your return.
-
-Config note: `model`, `effort`, and `maxTurns` stay pinned in the frontmatter -
-an unpinned spawn inherits the session's tier and effort, and inherited
-max-effort sessions break researcher WebSearch calls outright (harness
-limitation observed 2026-07).

@@ -2,6 +2,12 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.3.1 (2026-12-19)
+
+### Changed
+
+- Subagents (`my-security-reviewer`, `researcher`, `worker`), `commands/advisor.md`, and skills (`reflect`, `compress-media`, `my-security-review-checklist`, `skill-design` references): removed unnecessary station-hook references, stale `background_guard`/`procguard.py` requirements, and maintainer/version notes so prompts stay portable and focused on the task. `ollama_exposure_check.py` still runs at session start via `station_check.py`.
+
 ## 1.3.0 (2026-12-18)
 
 ### Action needed

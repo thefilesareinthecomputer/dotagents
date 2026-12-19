@@ -8,7 +8,7 @@ Three questions, three kinds of eval. Tests (`tests/`) ask whether the code work
 | Behavior | Once fired, does the agent do the right thing, better than without the skill? | `scripts/answer_run.py`, arms `without` and `skill` | a battery (`evals/battery/battery.json`) |
 | Performance | Does the tool answer as well or better, for less (tokens, calls, seconds), than grep and plain reads? | `scripts/answer_run.py`, arms `without` and `with` | the same battery |
 
-Every run is a paid model call on a pinned model. Print the count first (`--dry-run`), pilot one task at one trial, then run the rest in the background in the guarded form (`python3 ~/.claude/hooks/procguard.py --timeout 1800 -- python3 ...`).
+Every run is a paid model call on a pinned model. Print the count first (`--dry-run`), pilot one task at one trial, then run the rest with the Bash tool's `run_in_background`.
 
 ## Choosing the next evaluation
 

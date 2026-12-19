@@ -36,8 +36,7 @@ orchestrator's problem to fix rather than yours to route around.
    for the name over the repo (`grep -rn`), or a code graph where the repo has one. A change whose
    dependents, sibling rules or docs you have not seen is how two parts of a system end up
    contradicting each other. Name the searches and what they showed in your report.
-6. **Do not fetch from the web.** Every request leaves from the user's own address, and a hook refuses a shell fetch from a subagent.
-   When the subtask needs pages or files from the web, write a manifest in the scratch folder (one JSON object per line: `url`, `name`, `why`), return its path, and stop.
+6. **Do not fetch from the web**, by tool or by shell (`curl`, `wget`, a script): every request leaves from the user's own address. When the subtask needs pages or files from the web, write a manifest in the scratch folder (one JSON object per line: `url`, `name`, `why`), return its path, and stop.
    The main session downloads and scans the batch, then hands you the folder.
 
 ## What to return

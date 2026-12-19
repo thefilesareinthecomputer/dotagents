@@ -9,7 +9,6 @@ Spawn the **`advisor`** subagent and hand it a brief that stands on its own.
 `haiku`, pass it as the Agent call's `model` and drop it from the focus text.
 Otherwise pass no `model`: the definition says `inherit`, so the advisor runs on
 the session's own model. State in one line which model the advisor ran on.
-(`haiku` is the harness alias and resolved to Haiku 4.5 on Claude Code 2.1.280.)
 
 **Brief**, in this order:
 
