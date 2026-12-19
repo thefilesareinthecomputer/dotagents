@@ -1,7 +1,7 @@
 # A vault in a repo, and workspaces of several projects
 
-The repo's folders and what goes in each are the repo layout in the `repo` skill's
-`references/layout.md`. This file covers only what is particular to the vault.
+This file covers how a knowledge vault fits inside a repo and how multi-project
+workspaces are laid out.
 
 ## Skills that write `kb/` notes
 

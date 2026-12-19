@@ -29,10 +29,9 @@ does not substitute for the other.
 
 ## The root docs
 
-The README rules (what it is, the reading order, the "How to drive this repo's
-CLI" section, form) and the README/SPEC split are in
-`../../../lib/standards/readme-rules.md` (R1 to R4); read them there. Rationale,
-gotchas, internals and status belong in `tasks/plan.md`.
+**`README.md` is the entry point for users and contributors**: what the project
+does, how to install and run it, and where to look next. Rationale, gotchas,
+internals and status belong in `tasks/plan.md`.
 
 **`SPEC.md` is the architectural spec**, written for whoever maintains or extends
 it: what it is, what it deliberately is not, invariants, boundaries, constraining
