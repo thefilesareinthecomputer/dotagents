@@ -40,8 +40,7 @@ Usage, from the repo root:
 `--description` writes a variant into the skill's `SKILL.md` for the run and restores
 the file afterwards; `trigger_ab.py` uses it for the old and new variants, and skips a
 skill whose description matches the committed one. A run takes minutes, so start it
-with the Bash tool's `run_in_background` in the guarded form the `background_guard`
-hook requires: `python3 ~/.claude/hooks/procguard.py --timeout 1800 -- python3 ...`.
+with the Bash tool's `run_in_background`.
 
 The plugin's `run_eval.py` registered a renamed command copy and scored only the
 first tool call, so a model that looked around first, or saw the real skill
@@ -69,14 +68,14 @@ installed beside the copy, scored a miss. Results recorded with it before
   It lists every case whose verdict flipped, and a regression exits 1.
   `--dry-run` prints the call count (cases x runs x 2), and `--runs 3` settles a flip
   seen at the default of one run.
-  Run it in the background, in the guarded form above.
+  Run it with the Bash tool's `run_in_background`.
 - `tests/` (does the code work) sits alongside `evals/` (does the skill fire and
   behave). Report them separately. Follow the [completion gate](completion.md) for deferred live trials. See the test
   convention below for what a skill shipping executable code owes.
 - **A new skill has no committed description to compare**, so run
   `trigger_eval.py` on it directly. Each case costs one `claude -p` per run, stopped
   as soon as the case is decided: a 20-case set at 3 runs is 60 short probes. Run
-  it in the background, in the guarded form above.
+  it with the Bash tool's `run_in_background`.
 - **A recall waiver needs evidence from this runner.** Read each failing run's tool
   sequence first: a fixture the case needs, or a description gap, explains most
   misses. Only a precondition no fixture can stand in for (a live database, a

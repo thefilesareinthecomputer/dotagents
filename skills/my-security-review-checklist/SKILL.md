@@ -25,9 +25,9 @@ or destructive file ops as Critical until proven otherwise.
 - [ ] No secrets (API keys, tokens, passwords) in any committed file - skills, hooks, scripts, configs
 - [ ] `.gitignore` covers `.env`, `.env.*`, `*.pem`, `*.key`, and any local secret stores
 - [ ] No secrets echoed into logs, command output, or agent messages
-- [ ] Staged content checked before commit: the station's git hooks run `sanitize gate` on every commit and push. On demand, run `python3 skills/sanitize/scripts/sanitize.py gate --staged` (or `--range origin/<branch>..HEAD` for committed work) and judge each finding it reports
+- [ ] Staged content checked before commit: run `python3 skills/sanitize/scripts/sanitize.py gate --staged` (or `--range origin/<branch>..HEAD` for committed work) and judge each finding it reports
 - [ ] Secrets read from environment, never hardcoded - and missing-secret paths fail loudly, not silently
-- [ ] **Secrets on disk cannot reach agent context.** A clean `.gitignore` does not stop a tool call from reading `.env`, `~/.aws/credentials`, or a private key. The only hard controls are deny rules (`permissions.deny` in `settings.json`, the `protected_paths.py` hook); ignore files are best-effort. Confirm the deny rule exists for the agents this repo uses (`AGENTS.md`, Secrets out of agent context).
+- [ ] **Secrets on disk cannot reach agent context.** A clean `.gitignore` does not stop a tool call from reading `.env`, `~/.aws/credentials`, or a private key. The only hard controls are deny rules (`permissions.deny` in `settings.json` or a path-guard hook); ignore files are best-effort. Confirm the deny rule exists for the agents this repo uses (`AGENTS.md`, Secrets out of agent context).
 
 ### 2. Shell & script safety
 

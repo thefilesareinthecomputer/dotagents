@@ -36,16 +36,16 @@ Every such resource has an owner and a bounded life, and it ends with its owner 
 7. **Anything left running on purpose is registered.**
    - A daemon, server or proxy writes a pid file, has a stop command, and detects its own stale pid file.
    - Its stop command signals the whole group even when the leader has already died.
-8. **Agent sessions run background commands under the watchdog.**
-   - A `run_in_background` Bash command runs as `python3 ~/.claude/hooks/procguard.py --timeout <s> -- <command>`. The `background_guard` hook refuses any other form.
-   - A local Claude Code session puts no time limit of its own on background commands.
+8. **Agent sessions do not detach shell commands, and cap the background ones.**
+   - Never detach with `&`, `nohup`, `setsid`, `disown`, or `daemonize`; use the harness's background task runner (`run_in_background`) instead.
+   - A background command with no cap of its own (a test suite, an encode) runs as `python3 skills/skill-design/scripts/procguard.py --timeout <s> -- <command>`, per rule 2. No hook enforces this.
 9. **Safety.**
    - Signal only process groups you created. Never kill by name or pattern outside a test's own uniquely tokened processes.
    - The `reaper` hook only reports orphans. Stopping one is the user's call.
 10. **Tests replay the exits.**
     - A spawner's tests use fake CLIs and real processes. They cover a timeout, the parent SIGKILLed, SIGTERM and SIGHUP, and assert that no tokened descendant survives.
     - Tests never start a real agent CLI or load a real model.
-    - Test files may use `Popen` and omit timeouts: a hung test blocks the suite in the foreground, where it is seen, and an agent's background run of a suite is already under the watchdog.
+    - Test files may use `Popen` and omit timeouts: a hung test blocks the suite in the foreground, where it is seen, and an agent's background run of a suite is capped per rule 8.
 
 ## Checks
 
@@ -53,9 +53,8 @@ Every such resource has an owner and a bounded life, and it ends with its owner 
 |---|---|---|
 | `check_spawns.py` | `tests/test_spawn_lint.py`, skill-design audits, wrap-up | every suite run, every new skill, every closeout |
 | `test_procguard_copies.py` | repo `tests/` | every suite run |
-| `background_guard` hook | PreToolUse on shell commands | every background command |
-| `reaper` hook | SessionStart and prompts; `reaper.py --report` in wrap-up | every session start, every 30 minutes of prompts, and closeout |
-| resource step | wrap-up, beside the security review | every closeout |
+| `background_guard` hook | PreToolUse on shell commands | every shell command (blocks detached processes) |
+| `reaper` hook | SessionStart | every session start |
 
 ## Known limit
 

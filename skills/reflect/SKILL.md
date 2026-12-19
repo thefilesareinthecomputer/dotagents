@@ -22,7 +22,7 @@ off its own conclusions.
 
 ## Available memory
 
-Use the active harness’s documented memory store and its own rules. The Claude paths, hooks and index commands below apply only to that layout when present. With another store, use its native read, update and verification operations. Never create a substitute store or edit the repo as a fallback. Without writable memory, return concise proposed updates and any obsolete claims in chat, clearly marked unsaved, then stop.
+Use the active harness’s documented memory store and its own rules. The Claude paths and index commands below apply only to that layout when present. With another store, use its native read, update and verification operations. Never create a substitute store or edit the repo as a fallback. Without writable memory, return concise proposed updates and any obsolete claims in chat, clearly marked unsaved, then stop.
 
 ## Step 1 - Reconstruct
 
@@ -63,12 +63,10 @@ normal, and a slate of one is more often right than a slate of three: when
 the third item is the weakest, drop it before presenting rather than letting
 the user do the pruning.
 
-**Route before proposing.** The `memory-routing.sh` hook, where installed, fires on every write and
-`memory_lint.py` fails one lacking a `MEMORY.md` pointer or valid frontmatter.
-Only a belief specific to THIS repo becomes a memory: universal principles go to
-global `~/.claude/CLAUDE.md`, invariants to a hook, procedures to a skill, and
-client/project facts to that project's own docs - never here, since a copy has no
-staleness detection and will silently contradict its source.
+**Route before proposing.** Only a belief specific to THIS repo becomes a memory:
+universal principles go to global `~/.claude/CLAUDE.md`, invariants to a hook,
+procedures to a skill, and client/project facts to that project's own docs - never
+here, since a copy has no staleness detection and will silently contradict its source.
 
 Draft per the memory rules in `~/.claude/CLAUDE.md`, already loaded and not
 restated here.
@@ -91,14 +89,14 @@ missing is first sought as a sharper wording of a rule already there.
 cd ~/.claude/projects/<slug>/memory && ls *.md | grep -vc '^MEMORY.md$'
 ```
 
-The tiers match the ones the `memory-routing.sh` hook enforces, where installed, on every new memory file:
+Memory index size tiers:
 
 | Count after the addition | Rule |
 |---|---|
 | under 50 | Propose a removal when you see one. |
 | 50-74 | **MUST consider a trade** per addition; if you propose none, say what you considered. |
 | 75-100 | **Every addition is paired with at least one removal or merge.** If nothing is stale enough to trade, the addition has not cleared the bar in A - drop it. |
-| 101+ | The hook blocks new files. Propose removals that bring the folder under the cap before any addition. |
+| 101+ | Over the cap of 100. Propose removals that bring the folder under the cap before any addition. |
 
 **Start at the oldest, but age is not the criterion** - it is the cheapest place
 to begin: `ls -t *.md | tail -15`. Look for **superseded** entries (delete, do not
@@ -165,9 +163,7 @@ cd ~/.claude/projects/<slug>/memory
 for f in *.md; do [ "$f" = MEMORY.md ] || grep -q "($f)" MEMORY.md || echo "ORPHAN: $f"; done
 ```
 
-Fix any `ORPHAN` here. **Do not run `memory_lint.py` bare** - it is a PostToolUse
-hook reading stdin and will block until timeout. Its verdict is already in the
-write results above; the loop is the independent check.
+Fix any `ORPHAN` here.
 
 ## Step 5 - Report documentation follow-up
 
