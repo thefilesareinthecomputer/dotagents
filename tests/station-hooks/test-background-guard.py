@@ -121,6 +121,20 @@ class DetachCase(unittest.TestCase):
         "sh -c 'setsid sleep 99999'",
         "(sleep 1000 &)",
         "sleep 1000 &;echo x",
+        "(sleep 1000 &); wait",                      # a subshell's job is not the outer shell's to wait for
+        "sleep 1000 & echo wait",                    # the word as an argument is no wait
+        "wait; sleep 1000 &",                        # a wait before the job waits for nothing
+        "bash <<'EOF'\nsleep 1000 &\nEOF",          # a here-document a shell runs is commands
+        # found by the security review of 2026-12-18: a wait that does not wait for every job
+        "sleep 100 & sleep 1 & wait -n",             # one job only
+        "sleep 100 & sleep 1 & wait $!",             # the last job only
+        "(sleep 100 & ) ; wait",                     # the job is the subshell's
+        "sleep 100 & true | wait",                   # wait in a pipeline runs in a subshell
+        "sleep 100 & (wait)",
+        "sleep 100 & false && wait",                 # wait never runs
+        "echo $(sleep 100 >/dev/null 2>&1 & ) ; wait",
+        "echo `sleep 100 >/dev/null 2>&1 &` ; wait",
+        "sleep 100 & exit 0; wait",
     ]
     ALLOWED = [
         "make && make test",
@@ -133,6 +147,11 @@ class DetachCase(unittest.TestCase):
         "grep -n 'nohup' file.sh",
         "cat <<'EOF' > notes.txt\nrun it with nohup &\nEOF",
         "curl -s 'https://example.com/?a=1&b=2'",
+        # the command waits for its own jobs, so nothing outlives it (seen 2026-12-18 in a replay)
+        "for s in a b; do (run-tests $s > /tmp/$s.log 2>&1) & done; wait",   # the subshell itself is the job
+        "{ sleep 2 & } ; wait",
+        "/bin/sleep 2 & ps -o pid,nice -p $!; wait",
+        "a.sh > a.log 2>&1 &\nb.sh > b.log 2>&1 &\nwait\ncat a.log b.log",
     ]
 
     def test_blocked_foreground_and_background(self):

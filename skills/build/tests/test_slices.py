@@ -4,7 +4,6 @@ pass. Each case runs in a throwaway git repo."""
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import json
 import os
@@ -48,10 +47,6 @@ class Slices(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         self.repo = Path(tmp) / "repo"
         shutil.copytree(Path(self.template_dir) / "repo", self.repo)
-        (Path(tmp) / "build-reviewer.log").write_text("")   # the seeded hook's log, empty so far
-        log = mock.patch.object(slices, "REVIEW_LOG", Path(tmp) / "build-reviewer.log")
-        log.start()
-        self.addCleanup(log.stop)
         # the harness config the Bash guards are read from: empty unless a test writes one
         self.config = Path(tmp) / "config"
         self.config.mkdir()
@@ -74,10 +69,10 @@ class Slices(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True,
                               text=True, check=True).stdout.strip()[:12]
 
-    def close(self, n: int, verdict: str = "pass", recorded: bool = True, **over) -> tuple[int, str]:
+    def close(self, n: int, verdict: str = "pass", **over) -> tuple[int, str]:
         """close with a per-slice review of S<n> at HEAD, as the build-reviewer writes it."""
         body = {"slice": f"S{n}", "at": self.head(), "verdict": verdict, "reason": "r", **over}
-        return self.call("close", "b", "--review", str(self.review(body, recorded)))
+        return self.call("close", "b", "--review", str(self.review(body)))
 
     def test_a_slice_closes_only_when_committed_and_its_command_passes(self):
         self.assertEqual(self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")[0], 0)
@@ -207,13 +202,12 @@ class Slices(unittest.TestCase):
         self.assertEqual(rc, 0, out)
 
     @mock.patch.dict(os.environ, {"BUILD_STRICT_REVIEW": "1"})
-    def test_a_green_slice_closes_only_with_a_recorded_passing_review_of_it_at_head(self):
+    def test_a_green_slice_closes_only_with_a_passing_review_of_it_at_head(self):
         self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
         self.commit("app.txt", "v2\n")
         rc, out = self.call("close", "b")
         self.assertEqual(rc, 1)
         self.assertIn("pass; now spawn the build-reviewer for S1 alone", out)
-        self.assertIn("no record of the build-reviewer subagent writing it", self.close(1, recorded=False)[1])
         self.assertIn("is about S2, not S1", self.close(2)[1])
         self.assertIn("about another commit", self.close(1, at="000000000000")[1])
         self.assertIn("no `verdict` of pass or fail", self.close(1, verdict="maybe")[1])
@@ -345,16 +339,6 @@ class Slices(unittest.TestCase):
         rc, out = self.call("close", "b", "--review", str(self.review(body)), "--user-ok")
         self.assertEqual(rc, 1)
         self.assertIn("--user-ok is only for a slice stopped after three failing reviews", out)
-
-    def test_a_missing_review_log_says_the_hook_is_not_seeded(self):
-        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
-        self.commit("app.txt", "v2\n")
-        slices.REVIEW_LOG.unlink()
-        path = self.repo.parent / "unlogged.json"
-        path.write_text(json.dumps({"slice": "S1", "at": self.head(), "verdict": "pass"}))
-        rc, out = self.call("close", "b", "--review", str(path))
-        self.assertEqual(rc, 1)
-        self.assertIn("auditor_verdict_record.py hook is not seeded here", out)
 
     def test_a_status_line_in_the_notes_never_holds_a_slice_open(self):
         # the slice is proven by its own command; notes are not audited (the claims audit is retired)
@@ -542,32 +526,14 @@ class Slices(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("failed its own review", out)
 
-    def test_each_review_is_accepted_only_from_its_own_reviewer(self):
-        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
-        self.commit("app.txt", "v2\n")
-        body = {"slice": "S1", "at": self.head(), "verdict": "pass", "reason": "r"}
-        rc, out = self.call("close", "b", "--review", str(self.final_review(body)))
-        self.assertEqual(rc, 1)
-        self.assertIn("no record of the build-reviewer subagent writing it", out)
-        self.assertEqual(self.close(1)[0], 0)
-        self.call("final", "b", "--suite", "test -f app.txt")
-        good = {"verdict": "pass", "at": self.head(), "slices": {"S1": {"verdict": "pass", "reason": "r"}}}
-        rc, out = self.call("final", "b", "--review", str(self.review(good)))
-        self.assertEqual(rc, 1)
-        self.assertIn("no record of the build-reviewer-final subagent writing it", out)
-
-    def review(self, body: dict, recorded: bool = True, agent: str = "build-reviewer") -> Path:
-        """A review file as a reviewer writes it, recorded in a test copy of the hook's log the way
-        auditor_verdict_record.py records it at SubagentStop, with the agent that wrote it."""
+    def review(self, body: dict) -> Path:
+        """A review file as a reviewer writes it; it is accepted on its own content."""
         path = self.repo.parent / f"review-{len(list(self.repo.parent.glob('review-*')))}.json"
         path.write_bytes(json.dumps(body).encode())
-        if recorded:
-            with slices.REVIEW_LOG.open("a") as fh:
-                fh.write(json.dumps({"agent": agent, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}) + "\n")
         return path
 
-    def final_review(self, body: dict, recorded: bool = True, agent: str = "build-reviewer-final") -> Path:
-        return self.review(body, recorded, agent)
+    def final_review(self, body: dict) -> Path:
+        return self.review(body)
 
     def test_a_plan_only_commit_needs_no_new_suite_run_or_review(self):
         """Commits that touch only tasks/ (plan text, notes) after the suite or the review leave
@@ -609,7 +575,7 @@ class Slices(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("final b --suite", out)
 
-    def test_final_needs_a_recorded_passing_review_of_head_then_archives(self):
+    def test_final_needs_a_passing_review_of_head_then_archives(self):
         self.build_two_slices()
         head = self.head()
         good = {"verdict": "pass", "at": head, "slices": {"S1": {"verdict": "pass", "reason": "sets v2"},
@@ -617,12 +583,8 @@ class Slices(unittest.TestCase):
 
         self.call("final", "b", "--suite", "test -f app.txt")
 
-        def final(body, recorded=True):
-            return self.call("final", "b", "--review", str(self.final_review(body, recorded)))
-        # the session writing a perfect review itself is not enough: the harness never recorded it
-        rc, out = final(good, recorded=False)
-        self.assertEqual(rc, 1)
-        self.assertIn("no record of the build-reviewer-final subagent writing it", out)
+        def final(body):
+            return self.call("final", "b", "--review", str(self.final_review(body)))
         self.assertIn("no verdict for S2", final({**good, "slices": {"S1": good["slices"]["S1"]}})[1])
         self.assertIn("about another commit", final({**good, "at": "000000000000"})[1])
         self.assertIn("about another commit", final({**good, "at": head[:1]})[1])
@@ -705,7 +667,7 @@ class Slices(unittest.TestCase):
         self.assertFalse(slices._is_non_code_doc("docs/conf.py"))
         self.assertTrue(slices._is_non_code_doc("docs/SPEC.md"))
 
-    def test_antigravity_user_hooks_json_guards_commands_and_no_subagent_hook_refused_in_claude(self):
+    def test_antigravity_user_hooks_json_guards_commands(self):
         deny = self.config / "agy_deny.py"
         deny.write_text("import json, os, sys\n"
                         "p = json.load(sys.stdin)\n"
@@ -723,26 +685,47 @@ class Slices(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("blocked by agy", out)
             self.assertEqual(self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")[0], 0)
+
+    def test_a_review_is_accepted_with_no_log_anywhere(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        with mock.patch.dict("os.environ", {"XDG_STATE_HOME": str(self.repo.parent / "no-state")}):
+            rc, out = self.close(1)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("S1 closed", out)
+        self.assertNotIn("unrecorded", out)
+        self.assertFalse((self.repo.parent / "no-state").exists())
+
+    def test_no_subagent_hook_is_accepted_and_changes_nothing(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
         self.commit("app.txt", "v2\n")
         body = {"slice": "S1", "at": self.head(), "verdict": "pass", "reason": "ok"}
-        rev = self.review(body, recorded=False)
-        # Inside Claude Code, --no-subagent-hook is refused.
-        with mock.patch.dict("os.environ", {"CLAUDECODE": "1"}):
-            rc, out = self.call("close", "b", "--review", str(rev), "--no-subagent-hook")
-            self.assertEqual(rc, 1)
-            self.assertIn("refused inside Claude Code", out)
-        # Outside Claude Code (e.g. Antigravity), --no-subagent-hook works and is audited.
-        clean_env = {k: v for k, v in os.environ.items() if k not in slices.CLAUDE_ENV_VARS}
-        with mock.patch.dict("os.environ", clean_env, clear=True):
-            rc, out = self.call("close", "b", "--review", str(rev), "--no-subagent-hook")
-            self.assertEqual(rc, 0, out)
-            self.assertIn("--no-subagent-hook", out)
-            self.assertEqual(self.call("final", "b", "--suite", "test -f app.txt")[0], 1)
-            fbody = {"verdict": "pass", "at": self.head(), "slices": {"S1": {"verdict": "pass", "reason": "ok"}}}
-            frev = self.final_review(fbody, recorded=False)
-            rc, out = self.call("final", "b", "--review", str(frev), "--no-subagent-hook")
-            self.assertEqual(rc, 0, out)
-            self.assertIn("unrecorded review: S1, final", out)
+        rc, out = self.call("close", "b", "--review", str(self.review(body)), "--no-subagent-hook")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("unrecorded", out)
+        self.assertEqual(self.call("final", "b", "--suite", "test -f app.txt")[0], 1)
+        fbody = {"verdict": "pass", "at": self.head(), "slices": {"S1": {"verdict": "pass", "reason": "ok"}}}
+        rc, out = self.call("final", "b", "--review", str(self.final_review(fbody)), "--no-subagent-hook")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("unrecorded", out)
+        self.assertNotIn("review_unrecorded", json.dumps(json.loads(
+            next((self.repo / "tasks/reviews").glob("*-build-b/ledger.json")).read_text())))
+
+    def test_an_archived_ledger_with_review_unrecorded_still_shows(self):
+        self.call("start", "b", "v2", "--accept", "grep -q v2 app.txt")
+        self.commit("app.txt", "v2\n")
+        self.assertEqual(self.close(1)[0], 0)
+        self.call("final", "b", "--suite", "test -f app.txt")
+        fbody = {"verdict": "pass", "at": self.head(), "slices": {"S1": {"verdict": "pass", "reason": "ok"}}}
+        self.assertEqual(self.call("final", "b", "--review", str(self.final_review(fbody)))[0], 0)
+        path = next((self.repo / "tasks/reviews").glob("*-build-b/ledger.json"))
+        ledger = json.loads(path.read_text())
+        ledger["slices"][0]["review_unrecorded"] = True
+        ledger["final"]["review_unrecorded"] = True
+        path.write_text(json.dumps(ledger))
+        rc, out = self.call("show", "--ledger", str(path))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1/1", out)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ databases they have). That line, cleaned and capped, is shown once a day.
 
 Two things hold a start back, and the user is told each once a day:
   - Memory. The scan loads a large signature set, so it is not started while the memory gate
-    (memory_pressure_gate.py, the one judge of memory here) reads warn or critical. The next session
+    (its own reading of the kernel's pressure level and swap) says warn or critical. The next session
     start tries again.
   - A start that died. When the answer is still "not yet today" after this hook started a scan
     today, that scan ended without a result (a crash, the time limit). The user is told, and the
@@ -48,13 +48,14 @@ the failure and logs it.
 
 Test inputs are flags, never environment variables: --bin PATH names the command to ask, and
 --deadline SECONDS shortens the wait (at most 5). The installed binding passes neither. The memory
-gate's own MEMGATE_* overrides apply to the memory reading.
+MEMGATE_* overrides apply to the memory reading.
 """
 from __future__ import annotations
 
 import argparse
 import os
 import json
+import platform
 import re
 import shutil
 import subprocess
@@ -115,12 +116,39 @@ def save_state(state: dict) -> None:
     os.replace(part, STATE)
 
 
+MEMORY_KEYS = ("kern.memorystatus_vm_pressure_level", "kern.memorystatus_level", "vm.swapusage", "hw.memsize")
+
+
 def memory_reason() -> str:
-    """Why the scan is not started now, in the memory gate's own words; empty when there is room, or
-    on a machine the gate does not cover. A reading that fails raises, so the scan is not started."""
-    import memory_pressure_gate as gate
-    signals = gate.read_signals(os.environ)
-    return gate.severity(signals, gate.Config())[1] if signals is not None else ""
+    """Why the scan is not started now; empty when there is room, or off macOS. A reading that fails
+    raises, so the scan is not started. Short of memory means the kernel's pressure level at 4, at 2
+    with 35 percent or less free, or swap in use at half of physical memory."""
+    if platform.system() != "Darwin":
+        return ""                   # the kernel keys are macOS's; elsewhere there is no reading
+    try:
+        lines = subprocess.run(["/usr/sbin/sysctl", "-n", *MEMORY_KEYS], capture_output=True, text=True,
+                               timeout=1, check=True).stdout.splitlines()
+    except FileNotFoundError:
+        return ""                   # no sysctl on this machine
+    used = re.search(r"used\s*=\s*([\d.]+)([MG])", lines[2])
+    swap = int(float(used.group(1)) * (1024 if used.group(2) == "G" else 1)) if used else 0
+    level = _reading("MEMGATE_PRESSURE_LEVEL", int(lines[0]))
+    free_pct = _reading("MEMGATE_FREE_PCT", int(lines[1]))
+    swap_mb = _reading("MEMGATE_SWAP_MB", swap)
+    if level >= 4:
+        return f"kernel memory pressure level {level} (critical)"
+    if level >= 2 and free_pct <= 35:
+        return f"kernel memory pressure level {level} (warn)"
+    if swap_mb >= max(int(lines[3]) // (1024 * 1024) // 2, 1):
+        return f"swap in use {swap_mb} MB (warn)"
+    return ""
+
+
+def _reading(name: str, default: int) -> int:
+    try:
+        return max(0, int(os.environ.get(name, default)))
+    except ValueError:
+        raise ValueError(f"{name} is not a whole number: {os.environ.get(name)!r}") from None
 
 
 def regular_log() -> bool:

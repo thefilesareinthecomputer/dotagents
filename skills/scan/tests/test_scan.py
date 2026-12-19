@@ -231,7 +231,8 @@ class ScanTest(unittest.TestCase):
         rc, _, proc = self.scan(self.target, {"clam_version": FRESH})
         cfg_file = self.tmp / "cfg.json"
         proc = subprocess.run([sys.executable, str(SCRIPT), str(self.target)], capture_output=True, text=True,
-                              env=dict(env, PATH=str(self.bin), STUB_CONFIG=str(cfg_file), STUB_LOG=str(self.log)))
+                              env=dict(env, PATH=str(self.bin), STUB_CONFIG=str(cfg_file), STUB_LOG=str(self.log),
+                                       LOCAL_SECURITY_HOME=str(self.tmp / "ls-home")))
         self.assertNotIn("\x1b", proc.stdout)
         self.assertIn("\\x1b", proc.stdout)
 
@@ -447,8 +448,10 @@ class ScanTest(unittest.TestCase):
         eicar = self.target / "eicar.com"
         # the EICAR test string, assembled at run time so this file is never itself flagged
         eicar.write_text("X5O!P%@AP[4\\PZX54(P^)7CC)7}" + "$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+        # its own scan lock, so the test never queues behind a real scan running on the machine
         proc = subprocess.run([sys.executable, str(SCRIPT), str(eicar), "--json", "--no-update"],
-                              capture_output=True, text=True, timeout=300)
+                              capture_output=True, text=True, timeout=300,
+                              env=dict(os.environ, LOCAL_SECURITY_HOME=str(self.tmp / "ls-home")))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertEqual(len(json.loads(proc.stdout)["clamav"]["found"]), 1)
         self.assertTrue(eicar.exists())

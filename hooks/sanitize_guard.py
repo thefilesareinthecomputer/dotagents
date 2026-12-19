@@ -18,7 +18,7 @@ shapes, hidden characters, and private host names and MAC addresses, which name 
 A brief may name local files, so home paths count only in
 queries and URLs. The gate is aimed at accidental disclosure, not deliberate exfiltration.
 
-Not checked: shell fetches (download_guard.py governs those), MCP tools, other subagent
+Not checked: shell fetches (the settings ask before a shell download), MCP tools, other subagent
 types, and the fetch tool's prompt, which stays with the model.
 
 The gate does not go quiet when broken or slow: when detect.py cannot load, the term list is

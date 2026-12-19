@@ -2,6 +2,37 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.3.0 (2026-12-18)
+
+### Action needed
+
+- On a station that still has the claude-mem plugin: back up `~/.claude-mem/claude-mem.db`, then run `claude plugin uninstall claude-mem@thedotmack --scope user` and `claude plugin marketplace remove thedotmack` before reseeding the Claude Code settings. The seed no longer holds the plugin as disabled.
+- Run `bash ~/.agents/sync-hooks.sh --check`, read it, then `bash ~/.agents/sync-hooks.sh`: seven hooks are retired and their wiring goes with them. Then reseed the Claude Code settings (`seed.py plan --harness claude-code`, then `apply`), which adds the permission rules that replace four of them. Restart open sessions.
+
+### Changed
+
+- Hooks: 14 are wired, down from 21, and 4 run on a shell command, down from 10.
+- `protected_paths.py` takes over `shell_write_guard.py`: a shell write aimed at the harness settings, the installed hooks, the installed git hooks or a repo's `.git/config` and `.git/hooks` is denied by `aimed` rules in `protected-paths.json`. The reader is `write_targets` in `_paths.py`.
+- `protected_paths.py`: the question before a shell write into `~/.claude` no longer fires for the script an interpreter runs (`python3 ~/.claude/skills/x/y.py`), nor for a path that only sits in the text a here-document's code writes; that code counts the paths it names as whole literals, and a relative write after a `cd` into the folder. In a replay of 31,122 real commands the hook's stops fall from 782 to 364.
+- `background_guard.py`: a job the same command waits for (`a & b & wait`) passes; a `&` inside a subshell is still refused.
+- `guard-rm.sh`: a variable the same command sets exactly once, from `mktemp -d` or to a literal temp path, is read as that folder when the bare variable is the target.
+- Seeded settings: deny rules for `lldb`, `gdb`, `debugserver` and `DevToolsSecurity`, for a `--no-verify` commit or push, for a write or unset of the global `core.hooksPath` and for the git hooks installer's `--uninstall` and `--force`; ask rules for a clipboard read, `wget`, `curl -O` and `curl --remote-name`. The ask rule for `slices.py --no-subagent-hook` is gone.
+- `build`: `slices.py close` and `final` read a review file on its own content; no harness record is needed, and `--no-subagent-hook` is kept as a flag that changes nothing.
+- `_paths.py`: a bare `.` argument no longer marks a here-document as shell code; `.` counts only as the command word.
+- `deep-research`: the house rules and anti-patterns keep to research method. The text about this repo's outbound check and downloader is gone, and so are the repeats of the concurrency ceilings, model pinning and per-researcher budgets that Phase 2 and the prompt templates already state. The skill names no hook and stands on its own.
+- `deep-research`: the house rules no longer name this repo's outbound check or its downloader, so the skill stands on its own: a brief is written in general terms, and a download is scanned before use with whatever the station has.
+
+### Removed
+
+- `shell_write_guard.py`, `guard_git_bypass.py`, `deny_debugger_attach.py`, `download_guard.py`, `memory_pressure_gate.py`, `auditor_verdict_record.py` and `ask-clipboard-reads.sh`, with their tests, to `hooks-archive/`. Not carried over: the refusal of `curl -o FILE` and the per-host pacing of shell fetches, `git -c core.hooksPath=...` on one command, the memory gate on tool calls, and the check of a subagent's claim to have written a file.
+- claude-mem leaves the Claude Code seed: its `enabledPlugins` entry, its marketplace, `CLAUDE_MEM_TELEMETRY`, its two seed rows and the local API token prerequisite. `SPEC-CLAUDE-CODE.md` section 3.1 and the `update` profile for it are removed. The path guard's rule for the plugin's launcher folder and the matching deny rule stay.
+
+### Fixed
+
+- `scan` tests: two tests took the machine's scan lock and queued behind a real scan; each now uses its own.
+- `sanitize` tests: the git hook tests put the running interpreter first on `PATH`.
+- `guard-rm.sh`: a quoted or escaped target beside a literal temp path (`rm -rf /tmp/x "/somewhere/else"`) passed unread; a quote or backslash in an rm's arguments now keeps the call out of the temp pass, so it is asked about, and refused for a subagent.
+
 ## 1.2.1 (2026-12-18)
 
 ### Fixed

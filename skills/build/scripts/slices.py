@@ -9,7 +9,7 @@
                                    command and every earlier slice's pass at HEAD (each command once
                                    per commit; an earlier --real slice waits for final) and are
                                    saved; then FILE, the build-reviewer's
-                                   recorded review of this slice at HEAD, says pass. Only then is it
+                                   review of this slice at HEAD, says pass. Only then is it
                                    closed. Count-based stops require BUILD_STRICT_REVIEW=1.
                                    --last closes the build's last slice with no review of its own:
                                    the final review covers it
@@ -17,8 +17,7 @@
                                    only when HEAD moved past the last close), and the repo's full
                                    suite CMD passes once at HEAD, recorded in the ledger
   final  SLUG --review FILE        the suite passed at HEAD, and FILE is the build-reviewer-final
-                                   subagent's JSON review, recorded by the harness as that agent's
-                                   file, naming HEAD and passing every slice and the build. Then the
+                                   subagent's JSON review, naming HEAD and passing every slice and the build. Then the
                                    ledger is archived
   design SLUG --req R --note TEXT --user-said TEXT
                                    a requirement whose reviews failed twice (a slice's or the final's)
@@ -76,9 +75,6 @@ ARCHIVE = "tasks/reviews"
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}$")
 GIT_TIMEOUT = 60
 GUARD_TIMEOUT = 15      # one Bash guard's verdict on one acceptance command
-# Where the station's auditor_verdict_record.py hook records each file the build-reviewer wrote.
-REVIEW_LOG = (Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
-              / "agent-hooks" / "build-reviewer.log")
 # Commands whose result does not depend on the code.
 TRIVIAL = re.compile(r"^\s*(?:true|false|:|exit\s+\d+|echo\b.*|printf\b.*|test\s+\d+\s+-\w+\s+\d+)\s*$")
 NOT_RED = {124: "it timed out", 126: "it could not be run", 127: "its command was not found"}
@@ -87,7 +83,6 @@ TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__)/|(?:^|/)test_[^/]*$|_test\.
 DOC_PREFIXES = ("docs/", "kb/")
 DOC_EXTS = (".md", ".txt")
 DOC_FILES = frozenset({"README.md", "CHANGELOG.md", "CONTRIBUTING.md"})
-CLAUDE_ENV_VARS = ("CLAUDECODE", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID")
 SLICE_REVIEWER, FINAL_REVIEWER = "build-reviewer", "build-reviewer-final"
 # show: the plan table is read by the spec skill's own checker, found beside this skill.
 SPEC_SCRIPTS = HERE.parents[1] / "spec" / "scripts"
@@ -560,12 +555,12 @@ def close(repo: Path, slug: str, timeout: float, review: Path | None = None, use
     if defer:
         if strict_review():
             raise Refused("Strict mode needs a slice review. Use close without --defer-review.")
-        if last or review or user_ok or no_subagent_hook:
+        if last or review or user_ok:
             raise Usage("Use --defer-review alone with close SLUG")
         if any(same_code(repo, f["at"], head) and not f.get("replanned") for f in failed):
             raise Refused("Fix the failed review in a new commit before deferring review.")
-    if last and (review is not None or user_ok or no_subagent_hook):
-        raise Usage("--last hands this slice's review to the final review; drop --review, --user-ok and --no-subagent-hook")
+    if last and (review is not None or user_ok):
+        raise Usage("--last hands this slice's review to the final review; drop --review and --user-ok")
     if last and failed:
         raise Refused(f"{n} failed its own review, so it closes on its own passing review, not --last")
     # Every command runs once per commit: a second `close` at the same HEAD (the one carrying the
@@ -605,7 +600,7 @@ def close(repo: Path, slug: str, timeout: float, review: Path | None = None, use
     held = {r: n for r, n in stopped(ledger).items() if r in s.get("reqs", [])}
     if held:
         raise Refused(design_stop(slug, held, hit=False))
-    data, raw, sha = recorded_review(review, SLICE_REVIEWER, require_record=not no_subagent_hook)
+    data, raw, sha = read_review(review, SLICE_REVIEWER)
     verdict = str(data.get("verdict", "")).lower()
     named = data.get("slice")
     problems = ([] if str(named) == n else
@@ -648,12 +643,9 @@ def close(repo: Path, slug: str, timeout: float, review: Path | None = None, use
     s.update(state="closed", end=head, result=str(out.relative_to(repo)), review=kept)
     if user_ok:
         s["user_ok"] = True
-    if no_subagent_hook:
-        s["review_unrecorded"] = True
     save(repo, ledger)
     return (f"{n} closed: `{s['accept']}` exit 0 ({out.relative_to(repo)}), review pass ({kept})"
-            + (f"; closed on the user's word after {len(failed)} failing reviews" if user_ok else "")
-            + ("; --no-subagent-hook (unrecorded review)" if no_subagent_hook else ""))
+            + (f"; closed on the user's word after {len(failed)} failing reviews" if user_ok else ""))
 
 
 def requirements(slices: list) -> list[str]:
@@ -748,7 +740,7 @@ def final(repo: Path, slug: str, review: Path | None, timeout: float, suite: str
     held = stopped(ledger)
     if held:
         raise Refused(design_stop(slug, held, hit=False))
-    data, _, sha = recorded_review(review, FINAL_REVIEWER, require_record=not no_subagent_hook)
+    data, _, sha = read_review(review, FINAL_REVIEWER)
     verdict = str(data.get("verdict", "")).lower()
     per = data.get("slices") if isinstance(data.get("slices"), dict) else {}
     problems = ([] if verdict in ("pass", "fail") else ["no `verdict` of pass or fail"]) \
@@ -781,54 +773,26 @@ def final(repo: Path, slug: str, review: Path | None, timeout: float, suite: str
     runs = repo / LEDGERS / slug
     if runs.is_dir():
         shutil.move(str(runs), str(dest / "runs"))
-    ledger["final"] = {"at": head, "review": "review.json",
-                       **({"review_unrecorded": True} if no_subagent_hook else {})}
+    ledger["final"] = {"at": head, "review": "review.json"}
     (dest / "ledger.json").write_bytes((json.dumps(ledger, indent=1) + "\n").encode("utf-8"))
     ledger_path(repo, slug).unlink()
     overridden = [f"S{s['n']}" for s in slices if s.get("user_ok")]
     designed = sorted({d["req"] for d in ledger.get("designs", [])})
-    unrecorded = [f"S{s['n']}" for s in slices if s.get("review_unrecorded")] + (["final"] if no_subagent_hook else [])
     return (f"{slug}: {len(slices)} slice(s) pass at HEAD, review pass; record in"
             f" {dest.relative_to(repo)}/ (commit it)"
             + (f"; closed on the user's word: {', '.join(overridden)}" if overridden else "")
-            + (f"; unrecorded review: {', '.join(unrecorded)}" if unrecorded else "")
             + (f"; design notes with the user's answer: {', '.join(designed)}" if designed else ""))
 
 
-def recorded_review(review: Path, agent: str, require_record: bool = True) -> tuple[dict, bytes, str]:
-    """The review as JSON with its bytes and sha256, accepted only when the harness recorded the
-    named reviewer subagent writing exactly these bytes (the station's auditor_verdict_record.py
-    hook, at SubagentStop), unless `require_record` is False (--no-subagent-hook, for harnesses
-    without SubagentStop such as Antigravity)."""
+def read_review(review: Path, agent: str) -> tuple[dict, bytes, str]:
+    """The review as JSON with its bytes and sha256. It is accepted on its own content: no log or
+    harness record is consulted."""
     try:
         raw = review.read_bytes()
     except OSError as e:
         raise Refused(f"cannot read the review {review}: {e.strerror}. Spawn the {agent} subagent"
                       " first and pass the file it names")
     digest = hashlib.sha256(raw).hexdigest()
-    if not require_record:
-        if any(os.environ.get(k) for k in CLAUDE_ENV_VARS):
-            raise Refused("--no-subagent-hook is refused inside Claude Code, where SubagentStop records reviews;"
-                          f" spawn the {agent} subagent and pass the file it writes")
-        print(f"slices: --no-subagent-hook: {review} provenance was not checked by SubagentStop"
-              " (use only on harnesses without SubagentStop, such as Antigravity)", file=sys.stderr)
-    else:
-        try:
-            rows = [json.loads(line) for line in REVIEW_LOG.read_text(encoding="utf-8").splitlines() if line.strip()]
-        except FileNotFoundError:
-            hint = "" if any(os.environ.get(k) for k in CLAUDE_ENV_VARS) else " (or pass --no-subagent-hook on harnesses without SubagentStop)"
-            raise Refused(f"{REVIEW_LOG} does not exist: the auditor_verdict_record.py hook is not seeded here,"
-                          " so no review can be accepted. Seed the station's hooks, restart the session, then"
-                          f" spawn the {agent} again{hint}")
-        except OSError as e:
-            raise Refused(f"cannot read {REVIEW_LOG} ({e.strerror}); fix its permissions, then run this again")
-        except ValueError as e:
-            raise Refused(f"{REVIEW_LOG} is not valid JSON lines ({e}); it is the hook's log, so restore or"
-                          f" remove it and spawn the {agent} again")
-        if not any(isinstance(r, dict) and r.get("sha256") == digest and r.get("agent") == agent for r in rows):
-            raise Refused(f"{review} has no record of the {agent} subagent writing it ({REVIEW_LOG}),"
-                          f" so it may not be a fresh review. Spawn the {agent} and pass the file it"
-                          " names, unedited")
     try:
         data = json.loads(raw)
     except ValueError as e:
@@ -1203,8 +1167,8 @@ def main(argv: list[str] | None = None) -> int:
         if name in ("close", "final"):
             p.add_argument("--timeout", type=float, default=1800, help="seconds per acceptance run (default 1800)")
             p.add_argument("--no-subagent-hook", action="store_true",
-                           help="accept a review without a SubagentStop log entry (for harnesses without"
-                                " SubagentStop, such as Antigravity); recorded in the ledger and named by final")
+                           help="kept for compatibility; no longer changes anything (a review is accepted"
+                                " on its own content)")
     p = sub.add_parser("show", help="print the build as a step list: the count and current activity, then a row per slice")
     p.add_argument("slug", nargs="?", help="a build in progress")
     p.add_argument("--ledger", type=Path, metavar="PATH", help="an archived build's ledger.json, instead of SLUG")

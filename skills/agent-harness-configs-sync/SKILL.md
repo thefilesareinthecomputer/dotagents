@@ -68,7 +68,7 @@ Pass `--harness <name>` (or `all`) to scope Phase 1 and the follow-up checks:
 
 | Mode / harness | Source folder | What `seed.py` manages | Harness-specific checks after apply |
 |---|---|---|---|
-| `claude-code` | `.claude/` | `sync-skills.sh`, `CLAUDE.md` pointer, `settings.json` fragment, `sync-hooks.sh`, statuslines, keybindings, `rules/tests.md`, `claude-mem` fragments | Phases 2 to 5 below (plugins, `jq`/`node`/`python3`, `claude-mem` daemon) |
+| `claude-code` | `.claude/` | `sync-skills.sh`, `CLAUDE.md` pointer, `settings.json` fragment, `sync-hooks.sh`, statuslines, keybindings, `rules/tests.md` | Phases 2 to 5 below (plugins, `jq`/`node`/`python3`) |
 | `antigravity` | `.antigravity/` | `~/.gemini/config/skills.json` pointer, `~/.gemini/config/AGENTS.md` pointer, shared `statusline.sh` (`0755`), `statusLine` + `permissions` fragment in `~/.gemini/antigravity-cli/settings.json` | Report only: `agy --version`, `agy remote-control status` (must be off, invariant 7), `agy mcp list`, `agy plugin list`, `jq --version` |
 | `codex` | `.codex/` | native `~/.agents/skills/`, `~/.codex/AGENTS.md` pointer, six-key privacy/daemon fragment in `~/.codex/config.toml` | Report only: `codex exec --strict-config -s read-only --ephemeral --json 'Reply with exactly OK' </dev/null`, `codex mcp list` |
 | `copilot` | `.copilot/` | native `~/.agents/skills/`, `~/.copilot/copilot-instructions.md` pointer, four-key `~/.copilot/settings.json` fragment | Report only: `copilot instruction list`, `copilot skill list`; `harness_probe.py` remote-control column reads `off` |
@@ -79,7 +79,7 @@ Pass `--harness <name>` (or `all`) to scope Phase 1 and the follow-up checks:
 | `LINK` | runs `sync-skills.sh` |
 | `POINTER` | writes a file only when absent (Claude Code's `CLAUDE.md`, Codex and Antigravity's `AGENTS.md`, Copilot's `copilot-instructions.md`), or merges an entry into `entries` (Antigravity's `skills.json`) |
 | `COPY` | shows the diff and, on apply, replaces the station file; it also sets and checks a row's `mode` |
-| `FRAGMENT` | merges only the named keys into a station-owned file (`settings.json`, claude-mem's `settings.json`, Codex's `config.toml`, goose's `config.yaml`, the shell profile for pi) and re-reads the result before writing it; a `~/...` value is written as the station's absolute path |
+| `FRAGMENT` | merges only the named keys into a station-owned file (`settings.json`, Codex's `config.toml`, goose's `config.yaml`, the shell profile for pi) and re-reads the result before writing it; a `~/...` value is written as the station's absolute path |
 | `NATIVE`, `N/A` | reports only |
 
 A harness with no binary on PATH and no config home is skipped as not
@@ -107,7 +107,7 @@ clobbers a real local entry. If it errors on a parent-level symlink, follow the
 message it prints. Hooks go through the repo's `sync-hooks.sh`, which the `Hooks` row runs.
 
 With Claude Code in scope and no `--element` or `--key`, `plan` and `apply` end with `prerequisites outside the
-seed: N of M in place`: the station git hooks, the claude-mem API token, the
+seed: N of M in place`: the station git hooks, the
 private term list and, where local-security is installed, its nightly signature
 updates. The seeder applies none of them. Report the station as set up only when
 every row reads `ok`; a `missing` row names the step the user takes.
@@ -181,10 +181,9 @@ Check and report; install nothing in this phase:
 claude plugin list
 command -v rtk && echo "rtk still installed: removed from the station 2026-11-01, see spec section 6"
 jq --version; node --version; python3 --version
-curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://localhost:$(jq -r '.CLAUDE_MEM_WORKER_PORT // empty' ~/.claude-mem/settings.json 2>/dev/null | grep -E '^[0-9]+$' || echo $((37700 + $(id -u) % 100)))" || true
 ```
 
-Compare against the spec's sections 2 and 3 (four plugins, jq, node, python3, claude-mem daemon on its worker port).
+Compare against the spec's sections 2 and 3 (two plugins, jq, node, python3).
 Report what is missing or disabled.
 
 ## Phase 5 - External installs (opt-in only)
@@ -194,8 +193,6 @@ Only on the user's explicit go-ahead, item by item:
 - `brew install jq`.
 - `/plugin` marketplaces and installs per section 3 - these run inside Claude
   Code, so name the steps for the user rather than pretending to run them.
-- Seed `~/.claude-mem/settings.json` per section 3.1 - required after every
-  claude-mem install or reinstall; the default config intercepts Read.
 
 ## Verify and report
 

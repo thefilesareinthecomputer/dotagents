@@ -45,7 +45,7 @@ Commit the implementation and close SLUG --defer-review. This runs the acceptanc
 checks and sends review to final. Fix any earlier failed review in a new commit before deferring.
 At completion run final SLUG --suite CMD once. Give build-reviewer-final the goal, status,
 runs folder, first start through HEAD and HEAD id. Run final SLUG --review FILE with its
-unchanged verdict. Use --no-subagent-hook only on harnesses without SubagentStop.
+unchanged verdict.
 Fix material failures before retrying. Preserve required external gates.
 
 Only if explicitly requested, BUILD_STRICT_REVIEW=1 restores count-based stops and per-slice

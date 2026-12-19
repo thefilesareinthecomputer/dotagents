@@ -71,9 +71,6 @@ class Prerequisites(unittest.TestCase):
         subprocess.run(["sh", str(INSTALLER)], env=env, check=True, timeout=30, capture_output=True)
         subprocess.run(["git", "config", "--global", "safe.bareRepository", "explicit"],
                        env=env, check=True, timeout=30)
-        (self.home / ".claude-mem").mkdir()
-        (self.home / ".claude-mem" / "settings.json").write_text(
-            json.dumps({"CLAUDE_MEM_LOCAL_API_TOKEN": "x" * 8}))
         (self.home / ".claude" / "private").mkdir(parents=True)
         (self.home / ".claude" / "private" / "identifier-terms.txt").write_text("zorbulate\n")
         self.assertEqual(set(self.states().values()), {True})
@@ -105,7 +102,9 @@ class Prerequisites(unittest.TestCase):
     def test_plan_prints_the_count(self):
         out = subprocess.run([sys.executable, str(SCRIPT), "plan", "--home", str(self.home), "--repo", str(REPO)],
                              text=True, capture_output=True, timeout=120).stdout
-        self.assertIn("prerequisites outside the seed:", out)
+        self.assertRegex(out, r"prerequisites outside the seed: \d of 4 in place")
+        # claude-mem is retired: no seed row and no prerequisite names it
+        self.assertNotRegex(out, r"(?m)^\s+(fragment|missing|ok)\s+claude-mem")
 
 
 class TableValidation(unittest.TestCase):
@@ -400,8 +399,6 @@ class PlanCheck(unittest.TestCase):
         env = dict(os.environ, HOME=str(h))
         subprocess.run(["sh", str(INSTALLER)], env=env, check=True, timeout=30, capture_output=True)
         subprocess.run(["git", "config", "--global", "safe.bareRepository", "explicit"], env=env, check=True, timeout=30)
-        (h / ".claude-mem").mkdir()
-        (h / ".claude-mem" / "settings.json").write_text(json.dumps({"CLAUDE_MEM_LOCAL_API_TOKEN": "x" * 8}))
         (h / ".claude" / "private").mkdir()
         (h / ".claude" / "private" / "identifier-terms.txt").write_text("zorbulate\n")
         cls.which = seed.shutil.which

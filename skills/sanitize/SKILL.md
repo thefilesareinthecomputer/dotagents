@@ -187,7 +187,7 @@ A staged file under `.claude/inbox/` or `.agents/inbox/` blocks the commit by pa
 agent-mail stays out of history. To commit inbox files on purpose, run that one commit
 as `AGENT_MAIL_COMMIT_INBOX=1 git commit ...`, which lifts the inbox rule and nothing else.
 The only full escape hatch is the user's: `--no-verify` on commit and push from their own
-terminal. `hooks/guard_git_bypass.py` refuses the same flag when an agent passes it.
+terminal. The seeded settings deny the same flag when an agent passes it.
 
 ## What gets replaced, in order
 
