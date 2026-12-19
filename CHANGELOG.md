@@ -2,6 +2,12 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.3.2 (2026-12-19)
+
+### Changed
+
+- Removed cross-repo and missing-skill pointers from `notes` (`doc-roles.md`, `open_loops.py`, `test_open_loops.py`), `project-knowledge-vault` (`vault-in-a-repo.md`), `sprint-board` (`board_query.py`), and `procguard.py` (synced across all copies) so standalone kit skills carry no dangling references.
+
 ## 1.3.1 (2026-12-19)
 
 ### Changed

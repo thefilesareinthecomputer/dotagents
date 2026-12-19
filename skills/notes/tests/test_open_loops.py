@@ -100,7 +100,7 @@ class OpenLoops(unittest.TestCase):
         self.addCleanup(mail.unlink)
         code, out, _ = self.run_main("--repo", str(self.repo))
         self.assertEqual(code, 1)
-        self.assertIn("mail: 1 unprocessed message in .claude/inbox: read, act, resolve with agent-mail", out)
+        self.assertIn("mail: 1 unprocessed message in .claude/inbox: read each one, act on it, then delete it", out)
 
     def test_a_folder_that_is_not_a_git_repo_is_refused_with_the_fix(self):
         code, _, err = self.run_main("--repo", str(self.tmp))

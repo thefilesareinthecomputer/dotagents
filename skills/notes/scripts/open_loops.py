@@ -86,7 +86,7 @@ def find_loops(repo: Path) -> list[str]:
             unread = [p for p in inbox.glob("*.md") if p.is_file() and p.name != MAIL_GUIDE]
             if unread:
                 loops.append(f"mail: {plural(len(unread), 'unprocessed message')} in {root}/inbox: "
-                             "read, act, resolve with agent-mail")
+                             "read each one, act on it, then delete it")
     return loops + handoff_loops(repo)
 
 

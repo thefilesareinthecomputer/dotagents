@@ -210,8 +210,8 @@ def story_detail(items, ref):
         if box and label in STORY_LISTS:
             out[STORY_LISTS[label]].append({"line": lineno, "text": box.group(1).strip(),
                                             "checked": bool(CHECKED_RE.match(text))})
-    # The COMMENTS record, verbatim and in order: a log for agent-team's packet_check,
-    # never a criterion, so its boxes count for nothing.
+    # The COMMENTS record, verbatim and in order: a log, never a criterion,
+    # so its boxes count for nothing.
     out["comments"] = [{"line": lineno, "text": text}
                        for lineno, text in it.blocks.get("COMMENTS", {}).get("body", [])]
     return out
