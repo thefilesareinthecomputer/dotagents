@@ -12,7 +12,8 @@ No command, foreground or background, may detach work from the session itself: a
    inside the string an `sh`, `bash` or `zsh` runs with `-c`. A command shlex cannot parse
    falls back to a plain scan for a lone `&`.
 
-Quoted text, `&&`, `2>&1`, `&>` and here-document bodies never count. A command longer than
+Quoted text, `&&`, `2>&1`, `&>` and a here-document fed to a program never count, and a job the same
+command waits for (`a & b & wait`) is not detached. A command longer than
 MAX_COMMAND characters is not parsed but scanned for a lone `&` and the detacher names. Exit 2 with the reason on stderr
 to refuse; exit 0 otherwise. An error of its own (unreadable input, a missing companion file) refuses the call through
 _fail.block, since a guard that cannot check must not let the call through. This guards the honest case: an alias, a
@@ -72,6 +73,37 @@ def tokens(command: str) -> list[str]:
     return list(lex)
 
 
+def waited_for(toks: list[str], lone: list[int]) -> bool:
+    """Whether the command itself waits for every job it put in the background. It does when each
+    lone `&` sits outside any parentheses (a job started inside a subshell or a `$(...)` is not this
+    shell's to wait for), no backtick is used, and a bare `wait` (no argument: `wait -n` and
+    `wait $!` wait for one job) follows the last `&` as a command of its own at the top level:
+    after `;`, `&` or a newline, never behind `&&`, `||` or a pipe, and with no exit, exec or
+    return before it. Such a command detaches nothing: it ends when its jobs do."""
+    if any("`" in t for t in toks):
+        return False
+    depth, amp_depths, wait_ok = 0, [], False
+    punct = [not t.strip(";&|()<>\n") for t in toks]
+    for j, t in enumerate(toks):
+        if punct[j]:
+            for k, ch in enumerate(t):
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                elif ch == "&" and j in lone and LONE_AMP.search(t[max(0, k - 1):k + 2] if len(t) > 1 else t):
+                    amp_depths.append(depth)
+            continue
+        if j > lone[-1]:
+            if t in ("exit", "exec", "return") and not wait_ok:
+                return False
+            bare = j + 1 == len(toks) or punct[j + 1]
+            starts = punct[j - 1] and set(toks[j - 1]) <= set(";&\n") and "&&" not in toks[j - 1]
+            if t == "wait" and bare and starts and depth == 0:
+                wait_ok = True
+    return wait_ok and bool(amp_depths) and all(d == 0 for d in amp_depths)
+
+
 def detacher(text: str, segments, depth: int = 0) -> str:
     """The first token that detaches work, or ''. A command shlex cannot parse
     (bash's $'...' quoting, say) falls back to a plain scan for a lone `&`,
@@ -80,7 +112,9 @@ def detacher(text: str, segments, depth: int = 0) -> str:
     try:
         # shlex keeps runs of punctuation together, so `(cmd &)` yields `&)`: test each
         # punctuation token for a lone `&` rather than the bare token only.
-        if any(LONE_AMP.search(t) for t in tokens(text) if not t.strip(";&|()<>\n")):
+        toks = tokens(text)
+        lone = [i for i, t in enumerate(toks) if not t.strip(";&|()<>\n") and LONE_AMP.search(t)]
+        if lone and not waited_for(toks, lone):
             return "&"
     except ValueError:
         if LONE_AMP.search(text):
@@ -107,8 +141,9 @@ def check(command: str) -> str:
         if named or LONE_AMP.search(command):
             return REASON_DETACH.format(what=named.group(1) if named else "&")
         return ""
-    text = sibling("deny_debugger_attach").without_heredocs(command)
-    segments = sibling("guard_git_bypass").segments
+    paths = sibling("_paths")
+    text = paths.heredocs(command)[0]       # a here-document fed to a program is data; one a shell runs stays
+    segments = paths.segments
     what = detacher(text, segments)
     return REASON_DETACH.format(what=what) if what else ""
 

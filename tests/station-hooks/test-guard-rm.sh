@@ -148,6 +148,59 @@ done
 out=$(jq -cn --arg c 'rm -rf tasks/wip' '{tool_name:"Bash",tool_input:{command:$c},agent_id:"a1",session_id:"s"}' | bash "$HOOK" | jq -r '.hookSpecificOutput.permissionDecisionReason')
 case "$out" in *scratchpad*) pass=$((pass+1));; *) fail=$((fail+1)); echo "FAIL [sub-reason-names-lane] $out";; esac
 
+# ---- a variable the same command sets once to a temp folder is that folder ----
+# Seen 2026-12-18 in 14 days of commands: 243 recursive deletes named a variable, 222 of them one
+# the command itself had just set from `mktemp -d` or to a literal temp path.
+varcheck() {
+  local expected="$1" label="$2" cmd="$3" agent="${4:-}"
+  local payload decision
+  payload=$(jq -cn --arg c "$cmd" --arg s "$SID" --arg a "$agent" '{tool_name:"Bash",tool_input:{command:$c},session_id:$s,cwd:"/work/repo"} + (if $a == "" then {} else {agent_id:$a} end)')
+  decision=$(printf '%s' "$payload" | hook_decision)
+  if [ "$decision" = "$expected" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [var-$label] expected=$expected got=$decision :: $cmd"; fi
+}
+varcheck pass "mktemp-quoted"    'd=$(mktemp -d); cp a.txt "$d/"; rm -rf "$d"'
+varcheck pass "mktemp-braces"    'd="$(mktemp -d)" && cd "$d" && ls; rm -rf ${d}'
+varcheck pass "literal-temp"     'R=/tmp/rmprobe; mkdir -p $R; rm -rf $R'
+varcheck pass "sub-mktemp"       'd=$(mktemp -d); rm -rf "$d"' a1b2c3
+varcheck ask  "not-set-here"     'rm -rf "$d"'
+varcheck ask  "set-twice"        'd=$(mktemp -d); d=$HOME; rm -rf "$d"'
+varcheck ask  "set-by-read"      'd=$(mktemp -d); read d; rm -rf "$d"'
+varcheck ask  "set-by-for"       'for d in a b; do x=1; done; d=$(mktemp -d); rm -rf "$d"'
+varcheck ask  "with-suffix"      'd=$(mktemp -d); rm -rf "$d/sub"'
+varcheck ask  "with-glob"        'd=$(mktemp -d); rm -rf "$d"/*'
+varcheck ask  "with-dotdot"      'd=$(mktemp -d); rm -rf "$d/../x"'
+varcheck ask  "claude-tree"      "R=/tmp/claude-$UIDN/x; rm -rf \$R"
+varcheck ask  "outside-temp"     'R=/srv/data/proj; rm -rf $R'
+varcheck ask  "other-var-beside" 'd=$(mktemp -d); rm -rf "$d" "$other"'
+# a quoted target beside a temp path is still a target (found 2026-12-18: it passed unread)
+varcheck ask  "quoted-beside"    'rm -rf /tmp/arbase "/srv/data/proj"'
+varcheck ask  "quoted-var-beside" 'rm -rf /tmp/arbase "$other"'
+varcheck deny "sub-quoted-beside" 'rm -rf /tmp/arbase "/srv/data/proj"' a1b2c3
+varcheck ask  "escaped-beside"   'rm -rf /tmp/arbase /srv/some\ data/proj'
+varcheck deny "home-beside"      'd=$(mktemp -d); rm -rf "$d" $HOME'
+varcheck deny "sub-not-set"      'rm -rf "$d"' a1b2c3
+# found by the security review of 2026-12-18: an assignment that does not set the shell's variable
+varcheck deny "prefix-home"      'HOME=/tmp/x true; rm -rf "$HOME"'
+varcheck ask  "prefix-pwd"       'PWD=/tmp/x true; rm -rf "$PWD"'
+varcheck ask  "prefix-plain"     'd=/tmp/x true; rm -rf "$d"'
+varcheck ask  "conditional"      '[ -n "$CI" ] && d=/tmp/x; rm -rf "$d"'
+varcheck ask  "after-then"       'if true; then d=/tmp/x; fi; rm -rf "$d"'
+varcheck ask  "in-subshell"      '(d=/tmp/x); rm -rf "$d"'
+varcheck ask  "eval-resets"      'd=/tmp/x; n=d; eval "$n=$HOME"; rm -rf "$d"'
+varcheck ask  "source-resets"    'd=/tmp/x; . ./env.sh; rm -rf "$d"'
+varcheck ask  "exported"         'export d=/tmp/x; rm -rf "$d"'
+varcheck pass "and-then-rm"      'd=$(mktemp -d) && cd "$d" && rm -rf "$d"'
+varcheck pass "template"         'T=$(mktemp -d /tmp/secrev.XXXXXX); cd "$T"; git init -q up; rm -rf "$T"'
+varcheck pass "dash-t"           'T=$(mktemp -d -t probe); touch "$T/a"; rm -rf "$T"'
+varcheck pass "printf-uses-it"   'tmp=$(mktemp -d); printf "x\n" > "$tmp/a.txt"; rm -rf "$tmp"'
+varcheck pass "dot-argument"     'd=$(mktemp -d); cd $d && git init -q && git add . ; rm -rf $d'
+varcheck pass "read-from-it"     'd=$(mktemp -d); read -r line < "$d/x" || true; rm -rf "$d"'
+varcheck ask  "template-in-cwd"  'T=$(mktemp -d ./probe.XXXX); rm -rf "$T"'
+varcheck ask  "printf-sets-it"   'd=$(mktemp -d); printf -v d "%s" "$HOME"; rm -rf "$d"'
+varcheck ask  "for-resets"       'd=$(mktemp -d); for d in a b; do :; done; rm -rf "$d"'
+varcheck ask  "dot-after-then"   'd=/tmp/x; if true; then . ./env.sh; fi; rm -rf "$d"'
+varcheck ask  "dot-after-and"    'd=/tmp/x; true && . ./env.sh; rm -rf "$d"'
+
 # ---- non-Bash tools pass through untouched ----------------------------------
 out=$(printf '{"tool_name":"Read","tool_input":{"file_path":"/tmp/x"}}' | bash "$HOOK")
 if [ -z "$out" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [non-bash-passthrough] got: $out"; fi

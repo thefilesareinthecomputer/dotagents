@@ -48,7 +48,7 @@ bindings:
 
 | Harness | Config home | Sees `~/.agents/skills/` | Sandboxing & permissions | Hooks / extensibility | Invariant 7 (remote / telemetry) | Source folder |
 |---|---|---|---|---|---|---|
-| **Claude Code** | `~/.claude/` | No (`LINK` via `sync-skills.sh`) | `settings.json` Deny > Ask > Allow rules + PreToolUse hook guards; Bash sandbox currently off on station (**observed**) | Shell hooks on 4+ events wired by `sync-hooks.sh` from `hooks/manifest.json` (**observed**) | `disableRemoteControl`, telemetry env vars, `claude-mem` telemetry off (**observed**) | [`SPEC-CLAUDE-CODE`](harnesses/SPEC-CLAUDE-CODE.md) |
+| **Claude Code** | `~/.claude/` | No (`LINK` via `sync-skills.sh`) | `settings.json` Deny > Ask > Allow rules + PreToolUse hook guards; Bash sandbox currently off on station (**observed**) | Shell hooks on 4+ events wired by `sync-hooks.sh` from `hooks/manifest.json` (**observed**) | `disableRemoteControl`, telemetry env vars (**observed**) | [`SPEC-CLAUDE-CODE`](harnesses/SPEC-CLAUDE-CODE.md) |
 | **Codex CLI** | `~/.codex/` | Yes, native (**observed**) | Approval policy + OS sandbox (`read-only`, `workspace-write`, `danger-full-access`); **bounds writes, not reads** (**observed**); no per-command allowlist | `~/.codex/hooks.json` in Claude-like shape with per-definition sha256 trust in `config.toml`; PreToolUse `ask` documented unsupported (**doc-derived**, **observed** capture) | Six-key `config.toml` fragment (`daemon_auto_start = false`, `analytics.enabled = false`, `otel.metrics_exporter = "none"`, `feedback.enabled = false`, etc.) (**observed**) | [`SPEC-CODEX`](harnesses/SPEC-CODEX.md) |
 | **Antigravity CLI (`agy`)** | `~/.gemini/config/` (customizations), `~/.gemini/antigravity-cli/` (state) | No globally (`POINTER` in `~/.gemini/config/skills.json`, **observed**); yes per project (`.agents/`, **doc-derived**) | `settings.json` Deny > Ask > Allow rules (unprobed) + terminal Seatbelt sandbox on macOS by default (**doc-derived**) | Six events in `hooks.json`; camelCase protojson; user/workspace `PreToolUse` and `Stop` hooks fail open on malformed JSON (**doc-derived**) | `agy remote-control` daemon never started; telemetry opt-out key unverified (**observed**) | [`SPEC-ANTIGRAVITY`](harnesses/SPEC-ANTIGRAVITY.md) |
 | **GitHub Copilot** | `~/.copilot/` (shared by CLI + VS Code) | Yes, native; strictest `SKILL.md` parser (**observed**) | Per-session / editor controls; content exclusion is GitHub org/enterprise web UI only (**doc-derived**) | `~/.copilot/hooks/` and `.github/hooks/` (**doc-derived**, not seeded) | Per-session `--no-remote-export`; no persistent telemetry off switch at 1.0.81 (**observed**) | [`SPEC-COPILOT`](harnesses/SPEC-COPILOT.md) |
@@ -60,7 +60,7 @@ bindings:
 
 ### Claude Code
 The primary station and the only harness currently using every tree (`skills/`,
-`agents/`, `commands/`, `hooks/`, plugins, and `claude-mem`). It does not read
+`agents/`, `commands/`, `hooks/`, and plugins). It does not read
 `~/.agents/` natively, so `sync-skills.sh` plants per-entry symlinks into
 `~/.claude/` and `sync-hooks.sh` copies `hooks/` and writes the `hooks` wiring
 into `~/.claude/settings.json`. Safety enforcement is a combination of

@@ -23,8 +23,8 @@ What this harness is for on this station. Each claim is marked **observed**
 documentation) or **ruling** (a decision in `docs/SPEC.md`, not a measurement).
 
 - **The whole station - observed.** It is the only harness here with every tree
-  in use: skills, subagents, slash commands, hooks on four events, plugins and
-  the claude-mem memory daemon. Everything in this spec seeds it; every other
+  in use: skills, subagents, slash commands, hooks on four events, and
+  plugins. Everything in this spec seeds it; every other
   harness seeds a subset.
 - **The delegating end of every task harness - observed.** `/task codex`,
   `/task cursor` and `/task antigravity` run from a Claude Code session and hand
@@ -60,7 +60,6 @@ Every file this spec seeds lives in `.claude/` at the repo root (`seed.json` and
 | [`hooks`](../../hooks) | `~/.claude/hooks/`, flat | [8](#8-hook-scripts-claudehooks) |
 | [`statusline.sh`](../../.claude/sources/statusline.sh) | `~/.claude/statusline.sh` | [9](#9-status-lines-claudestatuslinesh--subagent-statuslinesh) |
 | [`keybindings.json`](../../.claude/sources/keybindings.json) | `~/.claude/keybindings.json` | [10](#10-keybindings-claudekeybindingsjson--terminal-setup) |
-| claude-mem's keys in [`seed.json`](../../.claude/seed.json) | `~/.claude-mem/` | [3.1](#31-claude-mem---disable-its-file-read-interception-required) |
 
 **The rules live in [`AGENTS.md`](../../AGENTS.md)**, once, for every
 harness. [`CLAUDE.md.example`](../../.claude/sources/CLAUDE.md.example) is the one-line pointer that
@@ -94,8 +93,6 @@ this table uses no others.
 | Status lines | `COPY` | `~/.claude/statusline.sh`, `subagent-statusline.sh` | parity |
 | Keybindings | `COPY` | `~/.claude/keybindings.json` | parity |
 | Path-scoped rules | `COPY` | `~/.claude/rules/tests.md` | from `rules/tests.md`, parity; a user-level rule applies in every project, its `paths:` globs matched from the session's working folder (memory doc, checked 2026-12-01); loads when a matching test file is read or edited |
-| claude-mem settings | `FRAGMENT` | `~/.claude-mem/settings.json` | only when the file exists (claude-mem's first run writes it); keys per §3.1: runtime, provider `claude` on the subscription, empty Gemini and OpenRouter keys (a key that reappears shows as drift), the skip list, the model pins |
-| claude-mem telemetry | `FRAGMENT` | `~/.claude-mem/telemetry.json` | only when the file exists; one key, `enabled: false`, the second layer behind `env.CLAUDE_MEM_TELEMETRY` (§3.1) |
 | MCP servers | `N/A` | `~/.claude.json` | not seeded: `seed.json` has no row for it. The pinned Playwright entry from §3.2 is added by hand with `claude mcp add` (§11). Never a `COPY` - the same file carries the OAuth account, per-project history and feature caches. Account-level connectors list in every session while being declared nowhere in this file, so the inventory is taken with `claude mcp list` rather than by reading the key. Placement rules: [`MCP-PLACEMENT.md`](MCP-PLACEMENT.md) |
 
 This is the only harness carrying every seed file in the repo, and the reason a
@@ -139,8 +136,7 @@ which are per-machine state rather than seeded config.
 | Status line | `~/.claude/statusline.sh` | [`statusline.sh`](../../.claude/sources/statusline.sh), §9 |
 | Subagent status line | `~/.claude/subagent-statusline.sh` | [`subagent-statusline.sh`](../../.claude/sources/subagent-statusline.sh), §9 |
 | Keybindings | `~/.claude/keybindings.json` | [`keybindings.json`](../../.claude/sources/keybindings.json), §10 |
-| Plugins (4) | installed + enabled in Claude Code | §3 |
-| claude-mem daemon | loopback, the worker port, per machine (`CLAUDE_MEM_WORKER_PORT`, else 37700 plus the uid mod 100; the command that prints it is in `AGENTS.md`) | comes with the claude-mem plugin |
+| Plugins (2) | installed + enabled in Claude Code | §3 |
 
 ## 2. CLI dependencies
 
@@ -149,9 +145,7 @@ which are per-machine state rather than seeded config.
 - **jq** - **required**: the shell hooks in §8 parse tool-call JSON with it.
   Without it the guards deny every call they cover. `brew install jq`.
 - **perl** - **required** by `guard-rm.sh`.
-- **node / npx** - claude-mem's daemon.
-- **python3** - **required** by the python hooks, `guard-rm.sh`,
-  `protected_paths.py` and `shell_write_guard.py`; several skills also bundle python scripts/tests.
+- **python3** - **required** by the python hooks and `guard-rm.sh`; several skills also bundle python scripts/tests.
 
 ## 3. Plugins & marketplaces
 
@@ -159,119 +153,14 @@ Add marketplaces, then install, inside Claude Code (`/plugin`):
 
 | Plugin | Marketplace (GitHub) | Purpose |
 |---|---|---|
-| `claude-mem@thedotmack` | `thedotmack/claude-mem` | **retired 2026-12-17, seeded disabled (§3.1)**; was the persistent memory daemon: semantic search, timeline, observation capture; web UI at `http://localhost:<worker port>`; config `~/.claude-mem/settings.json` |
 | `skill-creator@claude-plugins-official` | `anthropics/claude-plugins-official` | scaffolding + evals when authoring new skills (pairs with this repo's `skill-design` skill) |
 | `mcp-server-dev@claude-plugins-official` | `anthropics/claude-plugins-official` | first-party (Anthropic) skills for building MCP servers/apps (`build-mcp-server`, `build-mcp-app`, `build-mcpb`) - the deferral target named by this repo's `ai-engineering` skill; pure knowledge plugin, zero deps/hooks/runtime |
 
 Enablement lives in `settings.json → enabledPlugins` (§7). Its
-`extraKnownMarketplaces` declares only `thedotmack`;
-`claude-plugins-official` is not seeded. Keep
-`thedotmack` on auto-update; pin/refresh the others deliberately.
+`extraKnownMarketplaces` is seeded empty, so no extra marketplace is declared
+and `claude-plugins-official` is not seeded. Pin and refresh plugins deliberately.
 
-### 3.1 claude-mem - disable its file-read interception (REQUIRED)
-
-**Retired 2026-12-17 on the user's word.** The plugin is disabled, not uninstalled: `enabledPlugins` holds `claude-mem@thedotmack` as `false` in the seeded settings (§7), so a seed run keeps it off.
-Its three supervising hooks (`claude_mem_health.py`, `claude_mem_last_session.py`, `daemon_restart_storm.py`) were retired with it; see `hooks-archive/RETIRED.md`.
-The two claude-mem seed rows stay: they apply only where `~/.claude-mem/settings.json` exists, and they keep its telemetry and file-read interception off if the plugin is ever enabled again.
-The measurement behind the ruling: 8 claude-mem tool calls across 44 sessions in 14 days in this repo, against an observer that ran 695 sessions in 7 days.
-The rest of this section is the record of how the plugin was configured while it ran, and applies again only if the user re-enables it.
-
-**The gotcha:** out of the box, claude-mem registers a `PreToolUse` hook on
-`Read` (and processes `Grep`/`Glob`/web tools) that intercepts the call and
-feeds the agent a *summary* instead of the actual file. An agent that cannot
-read a file verbatim is a broken agent - this silently blinds it. It is on by
-default the moment you install the plugin.
-
-**The fix** is claude-mem's own `CLAUDE_MEM_SKIP_TOOLS` - the list of tools it
-must leave alone, with **Read/Glob/Grep and the retrieval tools added**. It
-lives in `~/.claude-mem/settings.json` (claude-mem's config, NOT the plugin
-cache - so it survives auto-update), and the `claude-mem settings` row of
-[`seed.json`](../../.claude/seed.json) holds the seeded keys, so `seed.py` writes and checks
-them like any other fragment. The row applies only once claude-mem's first run
-has created the file.
-
-This keeps everything worth keeping - SessionStart context injection, the MCP
-search (`smart_search`/`smart_outline`/`smart_unfold`), PostToolUse observation
-capture on the tools that stay in scope - while stopping claude-mem from
-intercepting the agent's file reads. Add more `mcp__*` entries if a future
-claude-mem version starts intercepting other read-shaped tools.
-
-**Model pins.** The model keys pin the summarizers to current models, and each
-value is passed verbatim to `claude --model`. The plugin's own defaults are the
-dated `claude-haiku-4-5-20251001` for `CLAUDE_MEM_MODEL` and the bare aliases
-`haiku` and `sonnet` for the tiers, which resolve to the 4.5 and 4.6
-generation (`skills/support-local/SKILL.md` records the same alias lag for its
-worker). Models from the 4.6 generation on have dateless IDs that are
-themselves the pinned snapshot, so the full IDs in the row are the pin. The
-daemon reads this file once at start and caches it, so a change takes effect at
-its next restart (`bun scripts/worker-service.cjs restart` in the plugin's
-cache folder, or `POST /api/admin/restart` on its loopback port).
-
-**Hardening keys** (reviewed against claude-mem 17.0.0 source, 2026-11-26).
-Since 13.32 the read interception is also a separate default-on File Read Gate, so `CLAUDE_MEM_FILE_READ_GATE_ENABLED` is `false` beside the skip list.
-`CLAUDE_MEM_AUTO_UPDATE` is `false`: from 15.14 the worker otherwise installs new releases by itself, and every update is reviewed first (`plugin_update_check.py` gives the notice, and `/update plugins` compares the incoming version's defaults with this row).
-`CLAUDE_MEM_WELCOME_HINT_ENABLED` is `false`: from 16.1 it otherwise injects a product promotion into the agent's context at session start, with an instruction to relay it.
-`CLAUDE_MEM_WORK_STATE_ENABLED` and `CLAUDE_MEM_MEMORY_INSTRUCTIONS_ENABLED` are `false`: together they gate the MCP server's `instructions`, which otherwise tell the agent to use claude-mem's to-do store in place of its own and to attach deliverables, and name the hosted CMEM Pro service. With both off the server sends no instructions, the work-state tools answer "turned off", and the search tools are unchanged.
-`CLAUDE_MEM_MEMORY_SEARCH_HOOK_ENABLED` is `false`: its PreToolUse hook otherwise runs a local search when a Read, Bash, Grep or Glob call touches a memory folder and appends the result index with next-step instructions. The per-file prior-observations note on Read is a separate hook and stays on.
-`CLAUDE_MEM_DELIVERABLES_ENABLED` is `false`: on Stop and SubagentStop it otherwise copies every file a session wrote with an image, video, PDF, `.docx`, `.pptx`, `.key`, `.xlsx`, `.csv` or `.html` extension, when the file sits outside a git repo or is gitignored, into `~/.claude-mem/deliverables/<project>/`.
-`CLAUDE_MEM_MEDIA_CAPTURE_ENABLED` is `false`: it otherwise stores images and screenshots from tool output in the memory database. A one-time 17.x migration rewrites a saved `false` to `true` on a station whose `~/.claude-mem/.settings.json.media-capture-default-on-v1` marker is missing, so a station that has not yet started 17.x needs the seed re-applied after that first start.
-`CLAUDE_MEM_WORK_VIEW_AUTO_REFRESH` is `false`: it otherwise runs Claude passes every 10 to 20 minutes after new work to rewrite the "My Work" dashboard's story and preferences profile, outside the observer's transcripts. With it off the dashboard goes stale until it is refreshed by hand.
-`CLAUDE_MEM_TELEGRAM_ENABLED`, `CLAUDE_MEM_TELEGRAM_WRAPUPS_ENABLED`, `CLAUDE_MEM_GROK_BOT_INJECT_ENABLED` and `CLAUDE_MEM_CLOUD_SYNC_WS` are `false`. Each is inert without a token or an installed app, and the pins keep them inert if one appears.
-`CLAUDE_MEM_AUTO_CLEAR_ENABLED` is `false` and `CLAUDE_MEM_WORKER_HOST` is `127.0.0.1`, both pinned at their current defaults.
-Not settable: the session-start terminal banner advertises the hosted Pro plan on every station that has no Pro plan. Only `CLAUDE_MEM_CONTEXT_SHOW_TERMINAL_OUTPUT=false` hides it, and that also hides the terminal observation recap, so the setting is left on.
-`CLAUDE_MEM_IDLE_EXIT_SEC` is `300`: the worker stops itself after 5 idle minutes, once the backstop for `claude_mem_last_session.py` (retired 2026-12-17).
-Telemetry is switched off by the environment, not this file: `CLAUDE_MEM_TELEMETRY=false` and `DO_NOT_TRACK=1` in settings.json `env`. The `TELEMETRY` keys here are inert copies.
-From 13.38 a Setup step builds a `claude-mem` launcher, which every plugin hook then runs from PATH, and may add a PATH line to the shell rc file. After an upgrade, check where `command -v claude-mem` resolves and diff the rc file.
-Before an upgrade, back up the database, since a new version migrates it in place: `sqlite3 ~/.claude-mem/claude-mem.db ".backup '<backup dir>/claude-mem.db'"`, then `PRAGMA quick_check` on the copy. `.backup` is safe while the worker runs.
-
-**Tuning keys.** Secret redaction is opt-in upstream, so `CLAUDE_MEM_REDACT_ENABLED` and `CLAUDE_MEM_REDACT_GENERIC_ENABLED` are `true`; it narrows what secrets in tool output reach the database and the summarizer, and is not a guarantee.
-Growth: observations and summaries have no retention setting and grow for good (about 80 MB a month across the database and Chroma at heavy use). `CLAUDE_MEM_TOOL_USES_RETENTION_DAYS` at `90` and `CLAUDE_MEM_LOG_RETENTION_DAYS` at `30` bound the raw tool-use rows and the logs.
-Chroma, the local vector search, runs as a `chroma-mcp` child of the worker over a pipe, with no network port. `CLAUDE_MEM_CHROMA_PROCESS_NICE` at `10` keeps it below interactive work and `CLAUDE_MEM_CHROMA_MAX_THREADS` at `4` caps its embedding threads, which bounds the CPU of a bulk re-index; live indexing embeds a few short texts at a time.
-
-**Local API token (REQUIRED; per machine, never seeded).** Unset, any local process or a browser page can call the worker's API on loopback, settings writes included. The worker reads `CLAUDE_MEM_LOCAL_API_TOKEN` from `~/.claude-mem/settings.json` only (not from the environment) once at start, then refuses every route but `/api/health` without the `X-Claude-Mem-Token` header. claude-mem's own hooks, MCP search and CLI read it from the same file; `claude_mem_health.py` and `claude_mem_last_session.py` send it, and the health hook reports a station without one. Set it per station:
-
-1. The user runs this in their own terminal or with `!`; an agent never mints it, since tool output lands in transcripts and memory. It prints only `token set`:
-   `python3 -c 'import json,os,secrets;p=os.path.expanduser("~/.claude-mem/settings.json");d=json.load(open(p));d["CLAUDE_MEM_LOCAL_API_TOKEN"]=secrets.token_urlsafe(32);t=p+".tmp";open(t,"w").write(json.dumps(d,indent=2));os.chmod(t,0o600);os.replace(t,p);print("token set")'`
-2. Restart the worker so it reads the token: close every session (the SessionEnd hook stops it), or `curl -X POST -H "X-Claude-Mem-Token: $(jq -r .CLAUDE_MEM_LOCAL_API_TOKEN ~/.claude-mem/settings.json)" 127.0.0.1:<port>/api/admin/restart`; the next claude-mem hook starts it again.
-3. Verify: `/api/processing-status` answers `401` without the header and `200` with it.
-4. The web viewer opens once per browser as `/?token=<value>`: `open "http://127.0.0.1:<port>/?token=$(jq -r .CLAUDE_MEM_LOCAL_API_TOKEN ~/.claude-mem/settings.json)"`.
-
-A session started before the upgrade still runs the old plugin's hooks, which do not send the token; its own capture is refused until it is restarted.
-
-**Excluding projects.** `CLAUDE_MEM_EXCLUDED_PROJECTS` takes comma-separated globs (`*`, `**`, `?`, leading `~`), each matched against both the session's full working directory and its last folder name; `dir/**` also covers `dir` itself. A match stops capture and context injection for that project. Inside a prompt, text wrapped in `<private>...</private>` is stripped before storage (per claude-mem's docs, not tested here).
-
-**Durability note:** this file is per-machine and unversioned by claude-mem, so
-a fresh install or reinstall reverts to the default that intercepts reads.
-Re-run the station sync after any claude-mem install or reinstall; the plan
-shows every reverted key.
-
-**Provider: the Claude subscription only, no third-party keys.** The row seeds
-`CLAUDE_MEM_PROVIDER` `claude` with `CLAUDE_MEM_CLAUDE_AUTH_METHOD`
-`subscription`, and the Gemini and OpenRouter key fields empty, so a key that
-reappears shows as drift in the plan. No `~/.claude-mem/.env` exists. The worker
-strips `ANTHROPIC_API_KEY` and its siblings from the environment before it
-spawns `claude`, so summaries run on the signed-in subscription.
-
-**Telemetry off (`docs/SPEC.md` invariant 7).** claude-mem's telemetry resolves to enabled
-when nothing opts out. Its resolver reads `DO_NOT_TRACK`, then
-`CLAUDE_MEM_TELEMETRY`, then `telemetry.json`. Setting `env.CLAUDE_MEM_TELEMETRY`
-to `"false"` in [`settings.json`](../../.claude/sources/settings.json) therefore reaches every worker
-the plugin's hooks spawn. The `claude-mem telemetry` row writes
-`"enabled": false` into `telemetry.json` as the second layer, for a worker
-started by hand.
-
-**chroma-mcp dependency cap (claude-mem 17.0.0 or later required).**
-chroma-mcp 0.2.6, which claude-mem pins, imports `mcp` 1.6.0, which breaks on
-`pydantic` 2.14 or later; chroma-mcp then exits at start and search silently
-degrades to keyword matching. claude-mem 17.0.0 applies the cap itself: its
-worker launches `uvx --with 'pydantic<2.14'` (plus pins for `chromadb`,
-`protobuf` and `onnxruntime`), observed 2026-12-01 with a deep
-`/api/chroma/status?deep=1` round trip passing on a worker started without any
-station override. The station's earlier workaround, a `uvx` wrapper in
-`~/.claude-mem/bin` put first on `PATH` through `CLAUDE_MEM_CHROMA_UVX_PATH`,
-is retired: neither the folder nor the key is seeded, and a station that still
-has either removes both. `claude_mem_health.py` (retired 2026-12-17) said so at session start,
-and tells a station on an older claude-mem to update.
+claude-mem was retired on 2026-12-17 and is no longer seeded; its section, 3.1, was removed, and 3.2 keeps its number.
 
 ### 3.2 MCP servers - Playwright (standard, user scope)
 
@@ -412,8 +301,8 @@ The principles each block enforces:
    purged there by hand. No command-rewriting hook sits on the Bash matcher:
    rtk was removed on 2026-11-01 after its issue tracker recorded its hook
    auto-allowing commands past permission prompts.
-5. **The shell does not write the harness's own config** - `shell_write_guard.py` denies a
-   shell write into `~/.claude/settings.json`, the installed hooks or a repo's `.git/config` and
+5. **The shell does not write the harness's own config** - `protected_paths.py` denies a
+   shell write aimed at `~/.claude/settings.json`, the installed hooks or a repo's `.git/config` and
    `.git/hooks` (other shell writes pass; the push check catches what they leave) and `guard-rm.sh` denies/asks on destructive deletes
    (`rm`, and `find -delete`, `git clean -f`, `rsync --delete`, interpreter
    tree-deletes), both on the Bash matcher (§8). Deletes inside the session's
@@ -446,7 +335,7 @@ The principles each block enforces:
     deliberate `claude update` is expected to follow it (not probed).
 11. **Agents are good citizens of the web** - a page fetch or a download goes out from the station's own address, so the station governs it.
     A host's refusal (401 or 403) is final for the session, a 429 or 503 blocks the host until its Retry-After time or for one hour, requests to one host are spaced and capped, and no agent disguises a request or routes it around a site's filtering.
-    Three hooks hold that (§8): `web_fetch_guard.py` on the fetch tool, `download_guard.py` on shell fetches, and `web_session_end.py` at session end.
+    Two hooks and a set of permission rules hold that (§8): `web_fetch_guard.py` on the fetch tool and `web_session_end.py` at session end, and the seed's `ask` rules for `wget`, `curl -O` and `curl --remote-name` on shell fetches.
     Subagents read pages with the fetch tool and never download; the main session downloads a batch from a manifest with `web_download.py`, which paces, stops at a refusal, honors robots rules and scans the batch once.
     A government or military host, in the country forms too, is `ask` for the main session and `deny` for a subagent.
     No permission rule repeats that; the hooks are the one place it lives, and a hook that does not run (hooks disabled, no `python3`, a timeout) lets the fetch through.
@@ -489,6 +378,12 @@ invocation from a session keeps prompting too. Facts and boundaries in
 including the `-c <key>=<value>` and `--git-dir=<dir>` forms. The cost is a prompt
 when another git command's arguments mention `push`. Agents still push only in the
 plain form. A repo does not need its own copy of these rules; the global set covers it.
+
+**Shell commands the seed denies or asks about.** The seed's `deny` list holds `Bash` rules for `git commit` and `git push` with `--no-verify`, `git config --global core.hooksPath <value>`, `git config ... --unset ... core.hooksPath`, `install-git-hooks.sh` with `--uninstall` or `--force`, and the debuggers `lldb`, `gdb`, `debugserver` and `DevToolsSecurity` (also after `sudo`, and `xcrun lldb`).
+No rule covers `git -c core.hooksPath=...` or a `GIT_CONFIG_*` override.
+The `ask` list holds `Bash(*pbpaste*)` and `Bash(*the clipboard*)` for clipboard reads, and rules for `wget`, `curl -O` and `curl --remote-name` for downloads.
+A `curl -o FILE` or a redirect is not stopped by a rule; downloads go through `hooks/web_download.py`, which scans them.
+Rules match command text, so they catch the plain routes, not a deliberately hidden one.
 
 ### Secrets out of agent context (extends §7 principle 3)
 
@@ -592,49 +487,13 @@ folder and the sanitize engine at `../skills/`.
 
 The wired scripts, their bindings and which are advisory are in `hooks/manifest.json`
 (`bash sync-hooks.sh --render` prints the wiring); this section does not restate them.
-Every script here is wired; retired hooks live under the repo's `__archive/`
-with their tests, and station elements still earning their place live under
-`hooks-archive/`, not here.
+Every script here is wired.
 All shell hooks require
 `jq`; `guard-rm.sh` also requires `perl` and `python3`; the python hooks are
 stdlib python3 (all §2 deps). `_require.sh` is not a hook - it is the
 preamble the shell guards source to fail closed on a missing dependency, and
 it must be seeded alongside them or every guard that sources it denies
 every call it covers. Seed verbatim.
-
-### `ask-clipboard-reads.sh`
-
-PreToolUse guard on Bash. The clipboard often holds what the user copied last,
-such as a password from a password manager, and a shell command can read it
-without the user knowing. A command whose text names a clipboard reader
-(`pbpaste`, AppleScript's `the clipboard` and `clipboard info`, `NSPasteboard`,
-`pyperclip`, `clipboardy`, `xclip`, `xsel`, `wl-paste`, `Get-Clipboard`) gets
-**ask**, because the text may be a mention rather than a read. Writing the clipboard (`pbcopy`) is silent. It matches by
-text, so it catches the plain routes, not a deliberately hidden one; the
-OS-level control is **System Settings > Privacy & Security > Paste from Other
-Apps**, set per app, which covers every program a terminal starts (the
-`kTCCServicePasteboard` service, present on macOS 26.6). Verified live
-2026-11-07: a fresh headless session's `type pbpaste` came back as a permission
-denial with this hook's reason. Requires `jq` via `_require.sh`. Tests:
-`tests/station-hooks/test-ask-clipboard-reads.sh` (19 cases, ugrep and BSD grep).
-
-Script: [`hooks/ask-clipboard-reads.sh`](../../hooks/ask-clipboard-reads.sh).
-
-### `shell_write_guard.py`
-
-PreToolUse guard on Bash. It **denies** a shell write into the files no other guard sees from the
-shell: `~/.claude/settings.json` and `settings.local.json`, the installed hooks in
-`~/.claude/hooks`, the installed git hooks in `~/.config/git/hooks` (which run the push check),
-and a repo's `.git/config` and `.git/hooks`. It reads the write targets a
-command names (a redirect target, `tee`'s files, `sed -i` and `perl -i` files, the destination of
-`cp`, `mv`, `install`, `ln`, `rsync`, `dd of=`) and inline interpreter code that writes, which counts the paths
-that code names; a here-document body fed to a program other than a shell is that program's data. Every
-other shell write passes (the user, 2026-12-13: only the dangerous writes); what a shell write
-leaves is checked before it leaves the machine by the push check. The hooks change through
-`bash sync-hooks.sh`, settings through the Edit tool, git config through `git config`.
-Tests: `tests/station-hooks/test-shell-write-guard.py`.
-
-Script: [`hooks/shell_write_guard.py`](../../hooks/shell_write_guard.py).
 
 ### `protected_paths.py`
 
@@ -647,8 +506,9 @@ commit message, unless it follows `-c`, `-e` or `eval`). Pattern text is no path
 pass), anything in `~/.claude/private` (the station term list) or `~/.claude/state` (the gate
 ack files), and a command that places or changes a file in `~/.claude-mem/bin`, which claude-mem
 puts first on `PATH` for its worker (reading and removal pass), and a file-tool edit of the installed
-git hooks in `~/.config/git/hooks` (`install-git-hooks.sh` changes them). It **asks** before an edit inside
-`~/.claude` or to a repo's `.claude/settings.json` or `.claude/settings.local.json`; a headless
+git hooks in `~/.config/git/hooks` (`install-git-hooks.sh` changes them). It **denies** a shell command whose write is aimed at `~/.claude/settings.json`, `~/.claude/settings.local.json`, `~/.claude/hooks`, `~/.config/git/hooks`, or a repo's `.git/config` or `.git/hooks`, by its `aimed` rules (names starting `shell-`). Aimed means the target the command names: a redirect target, `tee`'s files, a `sed -i` or `perl -i` file, the destination of `cp`, `mv`, `install`, `ln`, `rsync` and `dd of=`, and the paths inline code names as whole quoted literals.
+It **asks** before an edit inside
+`~/.claude` or to a repo's `.claude/settings.json` or `.claude/settings.local.json`; the ask before a shell write into `~/.claude` does not count the script a simple command runs with an interpreter (`python3 ~/.claude/skills/x/y.py`), nor a path that appears only in the text a here-document's code writes (such code counts the paths it names as whole literals), and a relative write after a `cd` into the folder still counts; a headless
 seat (`AGENTS_APP_SEAT` or `BRAIN_SEAT`) cannot answer, so there the ask is a deny with the
 parseable prefix `brain-gate: claude-folder:`. Paths are normalized lexically (`..` collapsed,
 links not followed), and letter case is ignored. It matches text, so a path built in a variable
@@ -698,7 +558,7 @@ Script: [`hooks/agent-mail-check.sh`](../../hooks/agent-mail-check.sh).
 ### `guard-rm.sh`
 
 PreToolUse guard (matcher `Bash`, wired in §7): the delete-side companion to
-`shell_write_guard.py`. Shell `rm` bypasses `/rewind` checkpointing and
+the shell-write rules of `protected_paths.py`. Shell `rm` bypasses `/rewind` checkpointing and
 diff review exactly as shell writes do, and a recursive `rm` of the wrong root
 is unrecoverable. Two tiers. **DENY** (catastrophic, agent cannot self-approve):
 a recursive `rm` targeting a filesystem/home root, the current or parent dir,
@@ -710,8 +570,10 @@ steering toward `mv` into an `__archive/` folder): any recursive dir removal
 `find -exec rm` / `xargs rm` (unbounded target set). Routine low-blast
 removals - a single named file, no `-r`, no glob (`rm foo.txt`, `rm -f
 stale.lock`) - **PASS**; the guard targets the dangerous habit, not every rm.
+A bare variable that the same command sets exactly once, from `mktemp -d` or to a literal temp path, is read as that temp folder when it is the target.
+A quote or a backslash anywhere in an rm's arguments keeps the call out of the temp pass, so a quoted path beside a temp path is asked about.
 
-Quote-aware via the same shell state machine as its sibling, so `echo "rm -rf
+Quote-aware via a shell state machine, so `echo "rm -rf
 /"` and a commit message mentioning `rm` are inert; the `rm` command word is
 recognized after separators and after wrappers (`sudo`, `command`, `env`,
 `xargs`, `time`, `nice`, find's `-exec`/`-execdir`), while `rm-stuff`,
@@ -723,11 +585,10 @@ arithmetic** that resolves to home/root (`rm -rf $HOME/../..`, `rm -rf
 leaves a genuine subdir reached through `..` (`rm -rf $HOME/projects/../old`)
 at ASK, not a false wipe. Accepted gaps (documented): `find -delete` and `git
 clean -fdx` are not `rm` and are out of scope; a fully quoted command
-(`bash -c 'rm -rf ~'`) is inert like its sibling's equivalent; relative
+(`bash -c 'rm -rf ~'`) is inert; relative
 climbs without a trusted cwd resolve lexically only; if jq, perl or python3 is
 absent the hook denies every call it covers (`_require.sh`; all are §2 deps). Table-driven tests live at
-`tests/station-hooks/test-guard-rm.sh` (48 cases: 24 deny, 11 ask, 11 pass, 2
-structural); run after any edit.
+`tests/station-hooks/test-guard-rm.sh` (108 cases); run after any edit.
 
 Script: [`hooks/guard-rm.sh`](../../hooks/guard-rm.sh).
 
@@ -894,74 +755,13 @@ Tests: `tests/station-hooks/test-reject-published-copy-edits.py`.
 Script: [`hooks/reject_published_copy_edits.py`](../../hooks/reject_published_copy_edits.py),
 seed list [`hooks/published-copy-paths.example.txt`](../../hooks/published-copy-paths.example.txt).
 
-### `memory_pressure_gate.py`
-
-PreToolUse, UserPromptSubmit and SessionStart (matcher `startup|resume|clear|compact`) - **blocking at critical**.
-Reads the kernel's own memory verdict (the level behind Activity Monitor's
-pressure graph) plus swap in use, and stops the agent adding load when the
-machine is already struggling, whatever the cause. Critical is the kernel's
-critical level; warn is the kernel's warn level with free memory at or below
-35%, or swap at or above half of physical memory, which can raise a question
-but never a lockout because swap is sticky on macOS and never shrinks on its
-own. The free-memory floor exists because the kernel reports warn while half
-the memory is still free, and asking on every call there was noise.
-
-Warn is information only: one short heads-up per episode, at whichever prompt
-or session start comes first in any session (the record in
-`~/.claude/state/memory-gate-warned` is shared), and no tool call is held.
-Critical holds work: load-adding tools (Bash, Agent, Workflow, any MCP tool) are
-denied, or asked when the ack is fresh, and UserPromptSubmit blocks the prompt
-unless the ack is fresh; SessionStart only warns. A normal reading or a machine
-without `sysctl` exits silently. The hook takes no containment action and tells
-the model to leave other processes alone: the user-facing text names the
-heaviest processes, the model-facing text carries the numbers in one or two
-plain sentences. A resource guard, not a security control - the environment
-overrides can switch it off and that is accepted.
-
-Overrides: `MEMGATE_PRESSURE_LEVEL`, `MEMGATE_SWAP_MB`, `MEMGATE_FREE_PCT`,
-`MEMGATE_SWAP_ASK_MB`, `MEMGATE_WARN_FREE_PCT`,
-`MEMGATE_ACK_FILE` (default `~/.claude/state/memory-gate-ack`). Touching the
-ack eases the gate for an hour and is the user's call from their own shell,
-which is why `protected_paths.py` refuses shell access to `~/.claude/state`.
-`AGENTS_APP_SEAT` (or `BRAIN_SEAT` from the standalone second-brain app), set
-by a headless spawner, turns the critical-level ask into a deny with the
-attributable reason prefix `brain-gate: memory-pressure`, because no prompt is
-possible headless.
-
-Script: [`hooks/memory_pressure_gate.py`](../../hooks/memory_pressure_gate.py).
-
-### `guard_git_bypass.py`
-
-PreToolUse guard (matcher `Bash`) - **blocking** (exit 2).
-It refuses an agent's bypass of the station git hooks: `--no-verify` (or an unambiguous abbreviation) on commit, push or merge, a short-flag cluster holding `n` on commit, a `-c core.hooksPath=`, `include.path` or `--config-env=` override on any git command, `GIT_CONFIG_*`, `HOME` or `XDG_CONFIG_HOME` set, exported or cleared (`env -i`, `env -u`) on a commit, push or merge, a `git config` write to `core.hooksPath` (reads pass), and `install-git-hooks.sh --uninstall` or `--force` (by any path, including a relative call; the old `hooks/git/install.sh` path stays refused).
-It tokenizes the command with quotes respected, cuts it at shell control tokens, and unwraps groups, `!`, shell keywords, `env`, `command`, `exec`, `sudo`, `nice`, `time`, `nohup` and `xargs`, so a command that only mentions these strings passes.
-The user runs the same commands from their own terminal, where no PreToolUse hook exists.
-That terminal is the whole escape hatch, and it needs no state file.
-The hook does not see an alias, a variable, `bash -c`, `$(...)` or backticks: it guards the honest case.
-Tests: `tests/station-hooks/test-guard-git-bypass.py`.
-
-Script: [`hooks/guard_git_bypass.py`](../../hooks/guard_git_bypass.py).
-
-### `deny_debugger_attach.py`
-
-PreToolUse guard (matcher `Bash`) - **blocking** (exit 2).
-It refuses an agent's command whose program is `lldb`, `gdb`, `debugserver` or `DevToolsSecurity`.
-Attaching a debugger pauses the target process and can end it, and on macOS it raises the developer-tools permission prompt over whatever the user is doing.
-The program is read in each simple command after unwrapping `sudo`, `env`, `xcrun`, `arch`, `xargs`, `timeout`, `nice`, `nohup`, `time`, `command`, `exec`, `caffeinate` and leading `VAR=value` assignments.
-Commands are split by `guard_git_bypass.py`'s tokenizer, which keeps quoted text whole, and here-document bodies are left out, so a grep pattern, a commit message or a here-document that only mentions these words passes.
-The user runs the same commands from their own terminal, where no PreToolUse hook exists.
-The hook does not see an alias, a variable, backticks, a `bash -c` string or a here-document fed to a shell, and it does not read a command over 32,000 characters: it guards the honest case.
-It exits 0 on any error of its own, a missing sibling module included.
-Tests: `tests/station-hooks/test-deny-debugger-attach.py`.
-
-Script: [`hooks/deny_debugger_attach.py`](../../hooks/deny_debugger_attach.py).
-
 ### `background_guard.py`
 
 PreToolUse guard (matcher `Bash`) - **blocking** (exit 2).
 Any command that detaches work from the session (a lone `&`, `nohup`, `setsid`, `disown`), foreground or background, is refused.
 A `run_in_background` command passes in any form: the harness tracks it as a task, wrapping it in the companion `procguard.py` is optional, and `reaper.py` reports anything left running.
-Quoted text, `&&`, `2>&1`, `&>` and here-document bodies never count, through the same tokenizer as `deny_debugger_attach.py`.
+Quoted text, `&&`, `2>&1`, `&>` and here-document bodies never count.
+A job the same command waits for (`a & b & wait`) is not refused; a `&` inside a subshell still is.
 A command over 32,000 characters is scanned for a lone `&` rather than parsed. An error of its own refuses the call.
 Tests: `tests/station-hooks/test-background-guard.py`.
 
@@ -1015,7 +815,7 @@ Loopback hosts are not tracked.
 The state is one JSON file per session, `<system temp>/web-guard-<uid>/<session id>/state.json`, written under a file lock by [`_web_guard.py`](../../hooks/_web_guard.py), so a session's subagents share it and two sessions share nothing.
 The state folders are used only when they are private folders this user owns; otherwise the hooks do nothing.
 That a refused fetch returns its status as `code` in an ordinary result was read from session transcripts on 2.1.310; the hook payload is assumed to match and falls back to a status named in the error text.
-The hook does not see a fetch made another way: the shell is `download_guard.py`'s, and a browser tool is not covered.
+The hook does not see a fetch made another way: shell fetches are the seed's `ask` rules, and a browser tool is not covered.
 An error of its own blocks the fetch through `_fail.block` before the call, and shows the user a systemMessage through `_fail.report` after it.
 Tests: `tests/station-hooks/test-web-fetch-guard.py`.
 
@@ -1032,41 +832,10 @@ Queries and URLs are also checked after each round of percent-decoding, up to th
 A hit is `deny` for a subagent (the payload carries `agent_id`) and `ask` for the main session; the reason names the classes found, never a value, and says to rewrite the text in general terms.
 It does not go quiet when broken or slow. The call is refused the same way, with the reason, when `detect.py` cannot load, the term list is missing or empty, the text is over its ceiling (2,000 characters for a query, 8,192 for a URL, 100,000 for a brief), or the check runs past its 8-second deadline (POSIX only; the hook timeout is 10 seconds). An unexpected input shape or an internal error refuses too. A crash before the hook runs, or a run past the harness timeout, lets the call through.
 The detectors load from `../skills/sanitize/scripts/` beside the hook's folder, so the installed hook needs the sanitize skill at `~/.claude/skills/sanitize/`; no environment variable redirects them. The term list follows the rule in `content_guard.py` above.
-Not checked: shell fetches (`download_guard.py` governs those), MCP tools, other subagent types, and the fetch tool's prompt, which stays with the model. `Workflow` is in the matcher (the shared `agent` class) and passes; the agents it starts are gated call by call.
+Not checked: shell fetches (the seed's `ask` rules for `wget`, `curl -O` and `curl --remote-name` govern those), MCP tools, other subagent types, and the fetch tool's prompt, which stays with the model. `Workflow` is in the matcher (the shared `agent` class) and passes; the agents it starts are gated call by call.
 Tests: `tests/station-hooks/test-sanitize-guard.py`.
 
 Script: [`hooks/sanitize_guard.py`](../../hooks/sanitize_guard.py).
-
-### `download_guard.py`
-
-PreToolUse guard (matcher `Bash`) - **blocking** (a JSON `deny` or `ask`).
-It reads each simple command whose program is `curl` or `wget`, a Python one-liner that fetches an address, or a run of `web_download.py`.
-A subagent is refused any such fetch from a host that is not loopback: it reads pages with the fetch tool, and for files it writes a manifest and ends its report with the manifest's path; the main session writes the `web_download.py` command itself, so a subagent never supplies a command line, and a run with `--no-scan` gets `ask`.
-The main session gets `ask` when the fetch sends a browser's User-Agent, uses an impersonation tool, names a proxy or is piped straight into a shell; when the host is a government or military one; and when the host refused a request earlier in the session.
-An identifying User-Agent and an auth header are honest access and pass.
-A download from a host that is not loopback, whether by an output option or by a redirect of the output into a file, is refused in the main session as well, and the refusal names the `web_download.py` line to run, since only the batch downloader paces, stops at a refusal and scans; a target under the user's Downloads, Desktop or Documents folder or inside a git repository gets that reason instead.
-The program is read as `deny_debugger_attach.py` reads it, also inside a loop or branch body, so a command that only mentions these words passes.
-A Python program fed on a here-document is read from its body.
-It does not see an address held in a variable, a fetch inside a script file, a `bash -c` string, where a Python fetch writes its file, or a fetch piped into `tar`, and it does not read a command over 32,000 characters.
-A command with none of the fetch words exits before any other module is loaded.
-An error of its own blocks the command through `_fail.block`, which names the hook.
-Tests: `tests/station-hooks/test-download-guard.py`.
-
-Script: [`hooks/download_guard.py`](../../hooks/download_guard.py).
-
-### `auditor_verdict_record.py`
-
-SubagentStop hook - never blocks.
-When a `build-reviewer` or `build-reviewer-final` subagent stops, it reads the reviewer's report and appends the reviewer's name and the sha256, size and path of each file the report names that the reviewer itself wrote to `agent-hooks/build-reviewer.log` under the state folder; `slices.py close` accepts only a `build-reviewer` record and `final` only a `build-reviewer-final` one.
-A file counts as the reviewer's when its transcript shows it writing that file: a shell command that writes that file itself (a redirect or `tee` into it, `cp` or `mv` onto it, a Python `open` of it for writing), or its Write tool creating it; a file it only read or edited gets no record, and the refusal names the file and how the reviewer writes it. With no transcript the report must name exactly one file.
-The report is the closing reply in the payload, or, when the reviewer ended on a hand-back tool call and the payload carries no reply, the last assistant row of the subagent's own transcript.
-Only a regular file directly in the temp folder, named `*.json` and no larger than 2 MiB, is recorded, up to five files; the report itself is never logged.
-`skills/build/scripts/slices.py final` refuses a review whose sha256 has no record there, so a file edited after the reviewer stopped does not pass. A report that names no file the hook can record writes no record and shows the user a systemMessage.
-For every subagent, a report sentence that claims a write in the first person ("I wrote", "I've written", "I created", "I saved") has each file it names checked: it needs a write in the agent's transcript (a file tool on that path or name, or a shell command naming it), and an absolute or home path must be on disk. Claims that fail are shown in one systemMessage and counted by reason id, with no path text, in `agent-hooks/claimed-artifacts.log`; with no transcript on disk the claim is said to be unchecked. Prose about what code writes is not a claim.
-Past 256 KiB each log is cut to its last 500 lines.
-Tests: `tests/station-hooks/test-auditor-verdict-record.py`, `tests/station-hooks/test-claimed-artifacts.py`.
-
-Script: [`hooks/auditor_verdict_record.py`](../../hooks/auditor_verdict_record.py).
 
 ### `guard_quoted_approval.py`
 
@@ -1125,7 +894,7 @@ Each session start asks `local-security signatures scan --check` with a 5 second
 When today's scan has finished or is running it prints nothing.
 When it has not run, the hook starts `local-security signatures scan --update` and prints nothing: the scan runs under `procguard.py --detached`, in its own process group, and is stopped with everything it started after 6600 seconds. It fetches the day's signatures and advisory databases, then reads and reports.
 Two sessions starting together are safe, since the job takes local-security's lock and the second ends having done nothing.
-The start is held while the memory gate (`memory_pressure_gate.py`) reads warn or critical, and the next session start tries again.
+The start is held while the kernel's memory pressure reads warn or critical (the hook reads it itself), and the next session start tries again.
 The user is told, once a day each and always with a pointer to `local-security status`, when: today's scan ran but did not finish whole (the tool's own line); a scan the hook started ended without a result (it is then started again, at most twice a day, and the user is told when the second also fails and no more are started); the newest fetch of the signatures or advisory databases failed (the tool's own second line, starting "signatures update: failed"); the start was held for memory.
 What was started and said today is in `agent-hooks/daily-scan.json` under the state folder, and what the scan and its watchdog printed in `agent-hooks/daily-scan.log`, cut to its last 500 lines past 256 KiB.
 A `local-security` that PATH resolves to a relative path is not run, and that is said.
@@ -1150,7 +919,6 @@ Files land in a batch folder that must be under a temp root, and each item gets 
 The batch is then scanned once with the `scan` skill's script, the download gate: ClamAV after refreshing signatures over a day old, plus Apple's checks on apps, installers and programs.
 The fallback runs only when that command is missing or exits 2; a timeout behind another scan or a tool failure is reported as not scanned, so a second scanner never starts beside one already running.
 The summary is counts plus every refusal, skip and failed scan; exit 0 means every item fetched and the scan clean.
-`download_guard.py` asks the user when a run names `--allow-host`.
 Tests: `tests/station-hooks/test-web-download.py`, against a loopback server.
 
 Script: [`hooks/web_download.py`](../../hooks/web_download.py).
@@ -1317,24 +1085,20 @@ not layer 1.
 7. Seed `~/.claude/keybindings.json` (§10); if the terminal is one that needs
    it (VS Code, Cursor, Alacritty, Zed), run `/terminal-setup` once from the
    host terminal, outside tmux.
-8. In Claude Code: `/plugin` → add the three marketplaces (§3) → install the
-   four plugins. **Then seed `~/.claude-mem/settings.json` (§3.1)** so claude-mem
-   does not intercept the Read tool - a default install blinds the agent from
-   reading files. Restart the session.
+8. In Claude Code: `/plugin` → add the marketplace (§3) → install the
+   two plugins. Restart the session.
 8a. Register the standard MCP servers (§3.2) by hand with `claude mcp add`: the
    pinned Playwright entry, exactly as written there. `seed.py` does not seed it.
 8b. Set the prerequisites outside the seed, which `seed.py plan` lists until each
    is in place: the station git hooks (`sh ~/.agents/skills/sanitize/git-hooks/install-git-hooks.sh`);
-   `git config --global safe.bareRepository explicit`; the claude-mem local API
-   token (§3.1); the private term list at `~/.claude/private/identifier-terms.txt`,
+   `git config --global safe.bareRepository explicit`; the private term list at `~/.claude/private/identifier-terms.txt`,
    copied by hand (without it `sanitize_guard.py` refuses every web call); and,
    where `local-security` is installed, its nightly signature updates
    (`local-security schedule install --lane signatures`).
 9. **Verify:** trying to `Read` a `.env` is denied with the stop-and-ask message; editing a file
    under `~/.claude` triggers the ask prompt; a whole-file `Read` of a file over
    200KB surfaces the size-advisory nudge (and still returns the file - it does
-   NOT block); `claude-mem` does not summarize-in-place a `Read` (§3.1);
-   `/mem-search test` answers; skills from
+   NOT block); skills from
    `~/.agents/skills/` appear in the available-skills list; **Shift+Enter inserts
    a newline in the prompt instead of submitting** (§10.4).
 
@@ -1350,8 +1114,6 @@ not layer 1.
   and its config file is not ours to seed. The spec states the *requirement*
   (Shift+Enter → newline) and the verify step; the emulator half is satisfied
   per machine.
-- **claude-mem data** - observation history is per-user runtime state, not
-  seedable config.
 
 ## Architecture
 

@@ -680,14 +680,6 @@ def prerequisites(home: Path, repo: Path) -> list[tuple[str, bool, str]]:
     out.append(("git opens a bare repository only when named (--git-dir or GIT_DIR)", bare == "explicit",
                 f"safe.bareRepository is {bare or 'unset'}; "
                 "run git config --global safe.bareRepository explicit"))
-    token_ok = False
-    try:
-        mem = json.loads((home / ".claude-mem" / "settings.json").read_text(encoding="utf-8"))
-        token_ok = bool(str(mem.get("CLAUDE_MEM_LOCAL_API_TOKEN") or "").strip())
-    except (OSError, ValueError):
-        pass
-    out.append(("claude-mem local API token", token_ok,
-                "set it with the steps in SPEC-CLAUDE-CODE section 3.1 (the user runs them)"))
     terms = home / ".claude" / "private" / "identifier-terms.txt"
     terms_ok = terms.is_file() and terms.stat().st_size > 0
     out.append(("private identifier term list", terms_ok,

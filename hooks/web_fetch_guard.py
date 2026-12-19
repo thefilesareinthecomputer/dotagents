@@ -22,7 +22,7 @@ asked again. This script is wired on three events of the fetch tool:
 An approved `ask` does not clear a block: the next call to that host asks again until the
 block lifts. Loopback hosts are not tracked. State and its lock are in
 `_web_guard.py`. The hook cannot see a fetch made another way (a shell command, a browser
-tool); download_guard.py covers the shell.
+tool); the settings ask before a shell download.
 
 An error of its own (garbage input, a payload with no url, session state that cannot be used)
 blocks the call through _fail.block; after the fetch, on PostToolUse and PostToolUseFailure, it

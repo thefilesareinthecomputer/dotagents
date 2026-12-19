@@ -296,8 +296,8 @@ def main(argv: list[str] | None = None) -> int:
     global REPO, TESTS                  # --repo points every helper at another checkout
     ap = argparse.ArgumentParser(
         description="Check hooks against the hook standard (skills/hook-design/references/standard.md).",
-        epilog="examples:\n  check_hooks.py check\n  check_hooks.py check --hook download_guard.py\n"
-               "  check_hooks.py neighbors shell_write_guard.py\n\n"
+        epilog="examples:\n  check_hooks.py check\n  check_hooks.py check --hook protected_paths.py\n"
+               "  check_hooks.py neighbors protected_paths.py\n\n"
                "exit codes: 0 nothing fails, 1 a hook fails, 2 usage error",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Session web state shared by web_fetch_guard.py, download_guard.py, web_session_end.py
+"""Session web state shared by web_fetch_guard.py, web_session_end.py
 and web_download.py. Not a hook itself: it is copied beside them and loaded by path.
 
 One small JSON file per session records, per host, whether the host refused a request,

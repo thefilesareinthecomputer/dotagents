@@ -1,6 +1,6 @@
 ---
 name: build-reviewer-final
-description: Fresh-context reviewer for a whole build from the build skill, once every slice is closed and the repo's full test suite passed at HEAD. Writes one JSON review that `slices.py final` accepts only because the harness recorded this agent writing it. Spawned by the build skill with the ledger, the saved runs, the range and the plan's goal, never with the session's own account. Read-only by instruction apart from its one review file. Not a general code review; one slice is build-reviewer.
+description: Fresh-context reviewer for a whole build from the build skill, once every slice is closed and the repo's full test suite passed at HEAD. Writes one JSON review file that `slices.py final` reads. Spawned by the build skill with the ledger, the saved runs, the range and the plan's goal, never with the session's own account. Read-only by instruction apart from its one review file. Not a general code review; one slice is build-reviewer.
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---
@@ -40,5 +40,4 @@ requirement passes and the goal is met.
 
 Write exactly one file, directly under `/tmp`, with a shell redirect as shown, then fill `at` with
 the `sed` line, which copies HEAD's id from git: never type the commit id by hand. End your reply with
-the file's full path on its own line; the harness records the file from that line and your shell
-command.
+the file's full path on its own line, so the caller can pass it to `slices.py final`.

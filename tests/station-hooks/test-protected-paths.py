@@ -57,7 +57,8 @@ class Guard(unittest.TestCase):
         commands = list(commands)
         with ThreadPoolExecutor(8) as pool:
             got = list(pool.map(self.bash, commands))
-        self.assertEqual([(c, g) for c, g in zip(commands, got) if g != expected], [], f"expected {expected}")
+        wanted = expected if isinstance(expected, tuple) else (expected,)
+        self.assertEqual([(c, g) for c, g in zip(commands, got) if g not in wanted], [], f"expected {expected}")
 
     def test_env_files_by_every_tool(self):
         for tool, ti in (("Read", {"file_path": f"/repo/{DOT_ENV}"}), ("Edit", {"file_path": f"/repo/{DOT_ENV}.local"}),
@@ -108,7 +109,7 @@ class Guard(unittest.TestCase):
             "git clone https://example.invalid/x.git ~/.claude/skills/x > /tmp/clone.log 2>&1",
             "git -C ~/.claude pull > /tmp/pull.log 2>&1",
             "echo x > ~/\".claude/x\"", "echo x > ~/.cl\\aude/x", "env -C ~/.claude sh -c 'echo x > CLAUDE.md' > /tmp/o",
-        ), "ask")
+        ), ("ask", "deny"))
         self.assert_all((
             "python3 - <<'EOF'\nimport glob, os\nfor f in glob.glob(os.path.expanduser('~/.claude/state/*')): os.remove(f)\nEOF",
             "cat <<'EOF' | sudo sh\nrm -f ~/.claude/state/x\nEOF",
@@ -176,7 +177,7 @@ class Guard(unittest.TestCase):
         ), "deny")
         self.assert_all((
             "sed -i '' ~/.claude/settings.json", "sed -i -es/a/b/ ~/.claude/settings.json",
-        ), "ask")
+        ), ("ask", "deny"))
 
     def test_the_file_after_every_form_of_pattern_is_read_wherever_the_command_sits(self):
         """Every command here reads the env file as a file, whatever comes before or after it on the
@@ -297,7 +298,60 @@ class Guard(unittest.TestCase):
             f"echo x &> {S}", f"echo x 2>&1 > {S}",
             "cp $'\\';a='\\' ~/.claude/hooks/", "cp $'\\';a='\\' .claude/settings.json",
             f"tee <<<$'\\';a='\\' {S}", "cp \"$(echo \"; a=\")\" ~/.claude/hooks/",
-            "python3 -c \"open('$HOME/.claude/settings.json', \\\"w\\\").write('{}')\""), "ask")
+            "python3 -c \"open('$HOME/.claude/settings.json', \\\"w\\\").write('{}')\""), ("ask", "deny"))
+
+    def test_a_shell_write_aimed_at_the_settings_hooks_or_git_internals_is_refused(self):
+        """The target the command names is what counts (these cases came with the retired shell write guard)."""
+        self.assert_all((
+            "echo '{}' > ~/.claude/settings.json", "jq . x.json | tee ~/.claude/settings.local.json",
+            "cp /tmp/h.py ~/.claude/hooks/new_hook.py", "sed -i '' 's/a/b/' $HOME/.claude/hooks/guard-rm.sh",
+            "printf x >> .git/config", "ln -s ../../x .git/hooks/pre-commit", "mv /tmp/c ../other/.git/config",
+            "dd if=/tmp/x of=.git/hooks/post-commit",
+            "python3 -c \"open('/repo/.git/config','w').write('x')\"",
+            "echo /tmp/x > ~/.config/git/hooks/sanitize-gate", "cp /tmp/d ~/.config/git/hooks/dispatch",
+            "python3 - <<'EOF'\nopen('/repo/.git/config', 'w').write('x')\nEOF",
+            "python3 - <<'EOF'\nfrom pathlib import Path\nPath('~/.claude/settings.json').expanduser().write_text('{}')\nEOF",
+            "cat <<'EOF' > ~/.claude/settings.json\n{}\nEOF",
+            "bash <<'EOF'\necho x > ~/.claude/settings.json\nEOF",
+            "python3 - <<'EOF'\nfrom pathlib import Path\nPath('notes.md').write_text('x')\nEOF\ncp /tmp/h.py ~/.claude/hooks/x.py"), "deny")
+        decision, reason = self.run_hook("Bash", {"command": "cp /tmp/h.py ~/.claude/hooks/x.py"})
+        self.assertEqual(decision, "deny")
+        self.assertIn("bash sync-hooks.sh", reason)
+        self.assert_all((
+            "echo x > notes.md", "sed -i '' 's/a/b/' README.md", "cp a.txt b.txt", "cat ~/.claude/settings.json > /tmp/s.json",
+            "git config --local user.name t", "bash sync-hooks.sh", "ls ~/.claude/hooks", "cat .git/config",
+            "git commit -m 'edit .git/config docs'", "echo x | tee /tmp/out.txt",
+            "cat ~/.config/git/hooks/sanitize-gate", "sh skills/sanitize/git-hooks/install-git-hooks.sh --check"), "pass")
+
+    def test_running_a_tool_from_the_config_folder_is_not_a_write_of_it(self):
+        """Seen 2026-12-18 in a replay of 14 days: the ask fired on commands that only ran a script
+        from ~/.claude while writing somewhere else."""
+        self.assert_all((
+            "cd /repo && python3 ~/.claude/skills/build/scripts/slices.py close kg --review /tmp/r.json | tee /tmp/out.txt",
+            "python3 ~/.claude/hooks/procguard.py --timeout 900 -- sh -c 'python3 tests/run_all.py > out.log'",
+            "python3 ~/.claude/skills/spec/scripts/spec_check.py tasks/SPEC-X.md; touch tasks/done.txt"), "pass")
+        # the same script named again as a target, or a second config path beside it, still asks
+        self.assert_all((
+            "python3 ~/.claude/x.py > ~/.claude/rules/out.md", "bash ~/.claude/x.sh 2> ~/.claude/x.sh",
+            "python3 ~/.claude/skills/x/run.py && cp evil.md ~/.claude/CLAUDE.md",
+            "FOO=1 ~/.claude/skills/x/run.sh --flag && cp a.txt b.txt",     # a path as the command word stays in
+            "cp /tmp/s \\; python3 ~/.claude/CLAUDE.md",                    # an escaped operator starts no command
+            "python3 -c \"import shutil; shutil.copy('e', '~/.claude/CLAUDE.md')\""), "ask")
+
+    def test_a_path_in_the_text_a_heredoc_writes_is_not_a_target(self):
+        """Seen 2026-12-18: a notes edit whose text mentioned the settings file was asked about or
+        refused. Code in a here-document that writes counts the paths it names as whole literals."""
+        notes = ("python3 - <<'EOF'\nfrom pathlib import Path\np = Path('tasks/handoff.md')\n"
+                 "p.write_text('the seed sets `~/.claude/settings.json` and ~/.claude/hooks/x.py is copied')\nEOF")
+        self.assert_all((notes, notes + "\nls ~/.claude/hooks/x.py 2>&1 | tail -1"), "pass")
+        self.assert_all((
+            "python3 - <<'EOF'\nfrom pathlib import Path\nPath('~/.claude/CLAUDE.md').expanduser().write_text('x')\nEOF",
+            "python3 - <<'EOF'\nopen('/repo/.claude/settings.local.json', 'w').write('{}')\nEOF",
+            # a relative write after the command changed into the folder is a write there
+            "cd ~/.claude/projects/x/memory && python3 - <<'EOF'\np='a.md'; s=open(p).read()\nopen(p,'w').write(s)\nEOF"), "ask")
+        # code that only reads there, with a comparison that looks like a redirect, is no write
+        self.assert_all((
+            "cd ~/.claude/projects/x && python3 - <<'EOF'\nimport sys\nfor l in open(sys.argv[1]):\n    if len(l) > 3: print(l)\nEOF",), "pass")
 
     def test_an_escaped_operator_does_not_hide_a_write_to_the_claude_mem_folder(self):
         self.assertEqual(self.bash("cp /tmp/x \\| ~/.claude-mem/bin/"), "deny")

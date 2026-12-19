@@ -31,7 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from _fail import block  # noqa: E402
-from _paths import REDIRECT, norm, shell_paths  # noqa: E402
+from _paths import CODE_WRITE, REDIRECT, SPLIT, code_paths, heredocs, norm, run_paths, shell_paths, write_targets  # noqa: E402
 
 NAME = "protected_paths.py"
 FILE_TOOLS = {"Read", "Write", "Edit", "MultiEdit", "NotebookEdit"}
@@ -100,6 +100,8 @@ def hit(rule: dict, raw: str, path: str) -> bool:
 
 
 CHANGES_DIR = re.compile(r"(^|[;&|(\s])(cd|pushd)\s|\s-C\s")
+CHANGED_INTO = re.compile(r"(?:^|[;&|(\s])(?:cd|pushd)\s+(['\"]?)([^\s'\";&|)]+)\1")
+CODE_WRITES = re.compile(CODE_WRITE.pattern + r"|shutil\.(copy|move)")
 
 
 def without_redirects_elsewhere(rule: dict, command: str, cwd: str) -> str:
@@ -119,14 +121,25 @@ def without_redirects_elsewhere(rule: dict, command: str, cwd: str) -> str:
     return REDIRECT.sub(keep_or_cut, command)
 
 
-def applies(rule: dict, tool: str, command: str, cwd: str = "") -> bool:
-    tools = rule.get("tools", "all")
-    if tools != "all" and tool not in tools:
-        return False
-    if tool == "Bash" and rule.get("bash_writes") \
-            and not re.search(rule["bash_writes"], without_redirects_elsewhere(rule, command, cwd)):
-        return False
-    return True
+def written(rule: dict, command: str, cwd: str) -> list[str]:
+    """The paths of a shell command that a write rule judges. When the command's own text writes
+    (the rule's `bash_writes`), every path it names counts except the script a simple command runs,
+    since running a file is not writing it. A here-document fed to a program is that program's
+    data: when its code writes, the paths it names as whole literals count, and a path that only
+    sits in the text it writes does not (H6.2)."""
+    shell, bodies = heredocs(command)
+    out: list[str] = []
+    if re.search(rule["bash_writes"], without_redirects_elsewhere(rule, shell, cwd)):
+        out = shell_paths(shell)
+        for ran in run_paths(command):
+            for part in (x for x in SPLIT.split(ran) if x):
+                if part in out:
+                    out.remove(part)        # one occurrence: the same path as a redirect target stays
+    for body in bodies:
+        if CODE_WRITES.search(body):
+            # code is not shell: only a write call counts, and it may write under a folder the command changed into
+            out += code_paths(body) + [m.group(2) for m in CHANGED_INTO.finditer(shell)]
+    return out
 
 
 def decide(payload: dict) -> tuple[str, str] | None:
@@ -138,11 +151,16 @@ def decide(payload: dict) -> tuple[str, str] | None:
     command = str(ti.get("command") or "")
     cwd = str(payload.get("cwd") or "")
     for rule in load_rules():
-        # a write the command aims at one target (`-o`, a clone's destination, `git -C dir pull`)
-        # counts for that target only, so `grep -o` near a ~/.claude path is no write of it
-        aimed = named_write_targets(command) if tool == "Bash" and rule.get("bash_writes") else []
-        if not applies(rule, tool, command, cwd):
-            found_here = aimed
+        tools = rule.get("tools", "all")
+        if tools != "all" and tool not in tools:
+            continue
+        if tool == "Bash" and rule.get("aimed"):
+            # a deny for a write aimed at this exact place: the target the command names, nothing looser
+            found_here = write_targets(command)
+        elif tool == "Bash" and rule.get("bash_writes"):
+            # a write named by its own flag (`-o`, a clone's destination, `git -C dir pull`) counts for
+            # that target, so `grep -o` near a ~/.claude path is no write of it
+            found_here = written(rule, command, cwd) + named_write_targets(command)
         else:
             found_here = found
         for raw in found_here:

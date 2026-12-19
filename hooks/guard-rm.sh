@@ -22,7 +22,7 @@
 #   SUBAGENT - a payload with agent_id gets no ASK tier: anything destructive,
 #          or any rmdir, outside the lane is DENIED, so it never becomes a
 #          prompt to the user. The subagent reports what to delete instead. Companion to
-# protected_paths.py / shell_write_guard.py.
+# protected_paths.py.
 # Needs jq (payload parsing), perl (the shell-quote state machine) and python3
 # (the normpath climb check). A missing dependency denies the call instead of
 # allowing it; see _require.sh.
@@ -43,6 +43,47 @@ cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null) || h
 # user as a prompt. The session id anchors the scratchpad lane (see scratch_lane below).
 agent_id=$(printf '%s' "$input" | jq -r '.agent_id // ""' 2>/dev/null) || hook_fail "jq could not read the agent id"
 session_id=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null) || hook_fail "jq could not read the session id"
+
+# A variable this same command sets exactly once, from `mktemp -d` or to a literal path inside the
+# temp folders, names temp scratch, so the bare variable (quoted or not, nothing appended) is read
+# as that folder and takes the temp lane below. The assignment must be a statement of its own: at
+# the start of the command or after `;` or a newline, and followed by `;`, `&&`, a newline or the
+# end, so a prefix on another command (`d=/tmp/x true`), one behind `&&`, `||`, `then` or `(`, and
+# one in a pipeline do not count. A name the hook's own environment already holds (HOME, PWD,
+# TMPDIR and the like) never counts, and a command that holds eval, source or the `.` command is
+# left alone, since either can set the variable out of sight. Anything else about a variable stays
+# a question: set twice, set by read or a loop, or used with a suffix, a glob or `..`.
+case "$cmd" in
+  *rm*'$'*)
+    cmd=$(printf '%s' "$cmd" | python3 -c '
+import os, re, sys
+c = sys.stdin.read()
+# eval or source anywhere, or `.` as a command word (the start of a simple command, or after then, do, else, elif)
+if re.search(r"\b(?:eval|source)\b|(?:^|[;&|(){}\n]|\b(?:then|do|else|elif))[ \t]*\.[ \t]", c):
+    sys.stdout.write(c)
+    sys.exit(0)
+TEMP = r"(?:/private)?(?:/tmp|/var/folders/[A-Za-z0-9_+-]+/[A-Za-z0-9_+-]+/T)/(?!claude-)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*"
+# mktemp -d alone, with -t NAME, or with a template that is itself a literal temp path
+MKTEMP = r"\$\(mktemp -d(?: -t [A-Za-z0-9._-]+| " + TEMP + r")?\)"
+SET = re.compile(r"(?:^|(?<=[;\n]))[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(\"?)(" + MKTEMP + r"|" + TEMP + r")\2(?=[ \t]*(?:;|&&|\n|$))")
+for name, _, value in {m.groups() for m in SET.finditer(c)}:
+    if name in os.environ:
+        continue
+    if len(re.findall(r"(?<![A-Za-z0-9_])" + name + r"\+?=", c)) != 1:
+        continue
+    # set some other way: the loop variable of for or select, printf -v, or named as a bare word
+    # (not `$name`, not part of a path) by read, declare, local, typeset, export, unset and the like
+    word = r"(?<![${/A-Za-z0-9_.-])" + name + r"(?![A-Za-z0-9_/.-])"
+    if re.search(r"\b(?:for|select)[ \t]+" + name + r"\b|\bprintf[ \t]+-v[ \t]+" + name + r"\b"
+                 r"|\b(?:read|getopts|declare|local|typeset|unset|export|mapfile|readarray)\b[^;|&\n]*" + word, c):
+        continue
+    literal = value if value.startswith("/") else "/tmp/guard-rm-mktemp-" + name
+    bare = r"(?:\"\$\{" + name + r"\}\"|\"\$" + name + r"\"|\$\{" + name + r"\}|\$" + name + r"(?![A-Za-z0-9_]))(?![A-Za-z0-9_/.*?\[\"\x27$~-])"
+    c = re.sub(bare, lambda _m: literal, c)
+sys.stdout.write(c)
+') || hook_fail "python3 failed reading the command's temp variables"
+    ;;
+esac
 
 # Unquoted view via a shell quote state machine (identical quoting rules to
 # the retired shell-write parser): emit only characters OUTSIDE quotes and not
@@ -209,7 +250,19 @@ fi
 # `..`, a find/xargs/other delete form, or a target whose real path leaves the scratchpad
 # (a planted link) keeps the call out of the lane.
 scratch_lane=0
-if [ -n "$session_id" ] && [ "$dynamic" -eq 0 ] && [ "$otherdel" -eq 0 ] && [ "$glob" -eq 0 ]; then
+# The lane reads its targets from the shell view, where a quoted word has no content. So a quote or
+# a backslash anywhere in an rm or rmdir's own arguments keeps the call out of the lane: a quoted
+# path beside a temp path (`rm -rf /tmp/x "/somewhere/else"`) would otherwise go unread.
+rawrm=$(printf '%s' "$cmd" | perl -0777 -ne '
+  my @segs;
+  while (/(?:^|[|&;(){}\n`]|\b(?:sudo|command|env|xargs|time|nice)\b|-exec(?:dir)?\b)[ \t]*(?:\/(?:usr\/)?bin\/)?rm(?:dir)?\b([^|&;()\n]*)/g) {
+    push @segs, $1;
+  }
+  print join(" ", @segs);
+') || hook_fail "perl failed reading the raw rm arguments"
+quoted=0
+case "$rawrm" in *\"*|*\'*|*\\*) quoted=1 ;; esac
+if [ -n "$session_id" ] && [ "$dynamic" -eq 0 ] && [ "$otherdel" -eq 0 ] && [ "$glob" -eq 0 ] && [ "$quoted" -eq 0 ]; then
   printf '%s %s' "$rmargs" "$rmdirargs" | SCRATCH_SID="$session_id" python3 -c '
 import os, re, sys
 sid = os.environ.get("SCRATCH_SID", "")

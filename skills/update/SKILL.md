@@ -39,9 +39,8 @@ Make a scratch folder first (`mktemp -d`), then run each step with a `timeout`.
    It prints `root`, the extracted repo folder. The incoming plugin is `root` plus the plugin's `source`.
 4. **Compare.** `timeout 300 python3 -I $SKILL_DIR/scripts/update.py delta --old <installed path> --new <incoming plugin folder> --plugin <id> --markdown`.
    When the repo has a station seed with a settings row for this plugin, add
-   `--seed <seed.json> --seed-element "<row name>"` (in the agents repo: `.claude/seed.json`,
-   row `claude-mem settings` for claude-mem). Settings compare only for plugins listed in
-   `references/profiles.json`. Secret-looking values print as `<set>`.
+   `--seed <seed.json> --seed-element "<row name>"` (in the agents repo: `.claude/seed.json`).
+   Settings compare only for plugins listed in `references/profiles.json`, which lists none now. Secret-looking values print as `<set>`.
 5. **Trace and judge.** For each new or changed default, default-on key not in the seed, added hook,
    added MCP server and new host, read the incoming code around it (`grep -n` in the unpacked tree)
    and work out what it does here. Hooks on `SessionStart`, `UserPromptSubmit` and `PreToolUse`,

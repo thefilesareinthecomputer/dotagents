@@ -32,6 +32,18 @@ SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "eval", "so
 REDIRECT = re.compile(r"(?:^|[^0-9&<>])(?:[0-9]?>>?|&>>?)\s*(['\"]?)([^\s'\"<>|;&]+)\1")
 
 
+# Shell control tokens that end one simple command. Redirections (`2>&1`, `&>`) come out of the
+# tokenizer as their own tokens and are not separators.
+SEPARATORS = re.compile(r"&&|\|\||;|\||\n|(?<![&>])&(?![&>])")  # no \s* around it: that is quadratic on long whitespace
+SEPARATOR_TOKENS = {";", ";;", ";&", ";;&", "&", "&&", "||", "|", "|&", "(", ")", "\n"}
+# Write verbs, for write_targets: where each one's target sits among its arguments.
+SEGMENT = re.compile(r"\|\||&&|[;|\n]")
+LAST_ARG_VERBS = {"cp", "mv", "install", "ln", "rsync"}
+INPLACE = {"sed", "perl", "gsed"}
+CODE_WRITE = re.compile(r"\.write_(text|bytes)\(|(writeFile|appendFile)(Sync)?\s*\(|open\([^)]*,\s*(mode\s*=\s*)?\\?['\"][rbt]*[wax+]")
+LITERAL = re.compile(r"""(['"])([^'"\s]+)\1""")
+
+
 def heredocs(command: str) -> tuple[str, list[str]]:
     """The command with each here-document body that a program reads as data cut out, and those
     bodies (hook standard H6.2). A body stays shell text when any word on its opening line is a
@@ -54,8 +66,10 @@ def heredocs(command: str) -> tuple[str, list[str]]:
         text = "\n".join(body)
         ended = i < len(lines)
         words = re.split(r"[\s;&|()'\"]+", line[:m.start()] + " " + line[m.end():])
-        if not ended or any(os.path.basename(w) in SHELLS for w in words) \
-                or (not quoted and re.search(r"\$\(|`", text)):
+        # `.` runs a script only as the command word; as an argument it is the current folder
+        runs = any(os.path.basename(w) in SHELLS for w in words if w != ".") \
+            or re.search(r"(?:^|[;&|(])\s*\.\s", line)
+        if not ended or runs or (not quoted and re.search(r"\$\(|`", text)):
             keep += body + lines[i:i + 1]
         else:
             data.append(text)
@@ -218,3 +232,86 @@ def shell_paths(command: str, _in_code: bool = False) -> list[str]:
         runs_shell = runs_shell or os.path.basename(w) in SHELLS
         prev = w
     return out
+
+
+def words_of(segment: str) -> list[str]:
+    try:
+        return shlex.split(segment)
+    except ValueError:
+        return segment.split()
+
+
+def segments(command: str) -> list[list[str]]:
+    """The command's simple commands as word lists. The tokenizer keeps quoted text whole, so a
+    `;`, `|` or `&` inside a commit message never splits a command; a newline still separates."""
+    try:
+        lex = shlex.shlex(command or "", posix=True, punctuation_chars=";&|()<>\n")
+        lex.whitespace_split = True
+        lex.whitespace = lex.whitespace.replace("\n", "")
+        tokens = list(lex)
+    except ValueError:
+        return [words_of(s) for s in SEPARATORS.split(command or "")]
+    out: list[list[str]] = []
+    current: list[str] = []
+    for tok in tokens:
+        # shlex merges a run of punctuation into one token (`;\n`, `&&\n`, `|(`), so any
+        # all-punctuation token holding a separator character separates; redirects hold none.
+        if tok in SEPARATOR_TOKENS or (not tok.strip(";&|()<>\n") and any(c in tok for c in ";|()\n")):
+            if current:
+                out.append(current)
+            current = []
+        else:
+            current.append(tok)
+    if current:
+        out.append(current)
+    return out
+
+
+def code_paths(code: str) -> list[str]:
+    """The paths inline code names: each quoted literal that holds no whitespace. A path inside a
+    sentence the code writes into a file is text, not a target (hook standard H6.2)."""
+    return [m.group(2) for m in LITERAL.finditer(code)]
+
+
+def write_targets(command: str) -> list[str]:
+    """The paths a shell command aims a write at: a redirect's target, tee's files, a sed -i or
+    perl -i file, the destination of cp, mv, install, ln and rsync, dd's of=, and the paths inline
+    code names when that code writes. A here-document body fed to a program is that program's data
+    (H6.2): no redirect or verb is read in it, and code in it that writes counts the paths that
+    code names as whole literals, not every path in its text."""
+    command, bodies = heredocs(command)
+    out = [m.group(2) for m in REDIRECT.finditer(command)]
+    for seg in SEGMENT.split(command):
+        words = words_of(seg)
+        if not words:
+            continue
+        verb, args = os.path.basename(words[0]), [w for w in words[1:] if not w.startswith("-")]
+        if verb == "tee":
+            out += args
+        elif verb in INPLACE and any(w.startswith("-i") or w.startswith("-pi") for w in words[1:]):
+            out += args
+        elif verb in LAST_ARG_VERBS and args:
+            out.append(args[-1])
+        elif verb == "dd":
+            out += [w[3:] for w in words[1:] if w.startswith("of=")]
+    if CODE_WRITE.search(command):
+        out += shell_paths(command)
+    for body in bodies:
+        if CODE_WRITE.search(body):
+            out += code_paths(body)
+    return out
+
+
+# A script an interpreter runs: the interpreter starts a simple command (the start of the text, or
+# after an unescaped `&&`, `;`, `|` or newline, past any VAR=value words), and the script is its
+# first argument, a plain path. Read from the raw text on purpose: a word list can be fooled by an
+# escaped operator or `$'...'` quoting into taking a copy's destination for a command.
+RUN_SCRIPT = re.compile(
+    r"(?:^|(?<!\\)(?:&&|;|\||\n))[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s'\"`$;&|]*[ \t]+)*"
+    r"(?:python[0-9.]*|bash|sh|zsh|node|ruby|perl)[ \t]+(?:-[A-Za-z][ \t]+)*?([~/.A-Za-z0-9_][A-Za-z0-9_~./@+-]*)(?=[ \t\n]|$)")
+
+
+def run_paths(command: str) -> list[str]:
+    """The script each interpreter command runs. Running a file is not writing it. Only this one
+    plain form counts; a path that is itself the command word, or anything quoted, is left in."""
+    return [m.group(1) for m in RUN_SCRIPT.finditer(heredocs(command)[0]) if not CODE_FLAG.match(m.group(1))]

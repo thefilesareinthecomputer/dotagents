@@ -249,7 +249,7 @@ class EndToEnd(unittest.TestCase):
         p = subprocess.run([sys.executable, script, "check"], capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertRegex(p.stdout, r"check_hooks: \d+ pass, \d+ pending")
-        p = subprocess.run([sys.executable, script, "neighbors", "shell_write_guard.py"],
+        p = subprocess.run([sys.executable, script, "neighbors", "protected_paths.py"],
                            capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("PreToolUse/shell: ", p.stdout)

@@ -1,5 +1,5 @@
 {
- "about": "Read by protected_paths.py. Each rule matches a path a call operates on: `basename` (glob patterns, with `except`), `under` (a folder, ~ resolved at runtime) or `suffix`. `tools` limits it to some tools (default all); `bash_writes`, a regex, limits a shell command to ones that write; `decision` is deny or ask; `{path}` in a reason is replaced by the path as written.",
+ "about": "Read by protected_paths.py. Each rule matches a path a call operates on: `basename` (glob patterns, with `except`), `under` (a folder, ~ resolved at runtime) or `suffix`. `tools` limits it to some tools (default all); `bash_writes`, a regex, limits a shell command to ones that write; `aimed`, for a shell command, matches only the paths the command aims a write at (a redirect target, a copy's destination, the paths writing code names); `decision` is deny or ask; `{path}` in a reason is replaced by the path as written.",
  "rules": [
   {
    "name": "env-file",
@@ -55,6 +55,80 @@
    ],
    "decision": "deny",
    "reason": "Blocked: {path} is an installed git hook, which runs the push check in every repo. Change the git hooks in the sanitize skill's git-hooks/ folder and run its install-git-hooks.sh."
+  },
+  {
+   "name": "shell-settings",
+   "under": "~/.claude/settings.json",
+   "tools": [
+    "Bash"
+   ],
+   "aimed": true,
+   "decision": "deny",
+   "reason": "Blocked: this command writes {path}, the harness settings, from the shell. Change the hooks and their wiring in the repo's hooks/ and run `bash sync-hooks.sh`; change the git hooks in the sanitize skill's git-hooks/ and run its install-git-hooks.sh; change settings with the Edit tool (the user approves it); change git config with `git config`."
+  },
+  {
+   "name": "shell-settings-local",
+   "under": "~/.claude/settings.local.json",
+   "tools": [
+    "Bash"
+   ],
+   "aimed": true,
+   "decision": "deny",
+   "reason": "Blocked: this command writes {path}, the harness settings, from the shell. Change the hooks and their wiring in the repo's hooks/ and run `bash sync-hooks.sh`; change the git hooks in the sanitize skill's git-hooks/ and run its install-git-hooks.sh; change settings with the Edit tool (the user approves it); change git config with `git config`."
+  },
+  {
+   "name": "shell-installed-hooks",
+   "under": "~/.claude/hooks",
+   "tools": [
+    "Bash"
+   ],
+   "aimed": true,
+   "decision": "deny",
+   "reason": "Blocked: this command writes {path}, the installed hooks, from the shell. Change the hooks and their wiring in the repo's hooks/ and run `bash sync-hooks.sh`; change the git hooks in the sanitize skill's git-hooks/ and run its install-git-hooks.sh; change settings with the Edit tool (the user approves it); change git config with `git config`."
+  },
+  {
+   "name": "shell-git-hooks",
+   "under": "~/.config/git/hooks",
+   "tools": [
+    "Bash"
+   ],
+   "aimed": true,
+   "decision": "deny",
+   "reason": "Blocked: this command writes {path}, the installed git hooks, which run the push check, from the shell. Change the hooks and their wiring in the repo's hooks/ and run `bash sync-hooks.sh`; change the git hooks in the sanitize skill's git-hooks/ and run its install-git-hooks.sh; change settings with the Edit tool (the user approves it); change git config with `git config`."
+  },
+  {
+   "name": "shell-repo-git-config",
+   "suffix": [
+    "/.git/config"
+   ],
+   "tools": [
+    "Bash"
+   ],
+   "aimed": true,
+   "decision": "deny",
+   "reason": "Blocked: this command writes {path}, a repo's git config, from the shell. Change the hooks and their wiring in the repo's hooks/ and run `bash sync-hooks.sh`; change the git hooks in the sanitize skill's git-hooks/ and run its install-git-hooks.sh; change settings with the Edit tool (the user approves it); change git config with `git config`."
+  },
+  {
+   "name": "shell-repo-git-hooks-folder",
+   "suffix": [
+    "/.git/hooks"
+   ],
+   "tools": [
+    "Bash"
+   ],
+   "aimed": true,
+   "decision": "deny",
+   "reason": "Blocked: this command writes {path}, a repo's git hooks, from the shell. Change the hooks and their wiring in the repo's hooks/ and run `bash sync-hooks.sh`; change the git hooks in the sanitize skill's git-hooks/ and run its install-git-hooks.sh; change settings with the Edit tool (the user approves it); change git config with `git config`."
+  },
+  {
+   "name": "shell-repo-git-hooks",
+   "contains": "/.git/hooks/",
+   "tools": [
+    "Bash"
+   ],
+   "aimed": true,
+   "decision": "deny",
+   "reason": "Blocked: this command writes {path}, a repo's git hooks, from the shell. Change the hooks and their wiring in the repo's hooks/ and run `bash sync-hooks.sh`; change the git hooks in the sanitize skill's git-hooks/ and run its install-git-hooks.sh; change settings with the Edit tool (the user approves it); change git config with `git config`."
   },
   {
    "name": "claude-config",

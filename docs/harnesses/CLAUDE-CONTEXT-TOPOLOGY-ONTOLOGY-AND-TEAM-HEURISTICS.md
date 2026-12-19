@@ -260,7 +260,7 @@ Scope is what places it in this standard. Auto memory is keyed to the git reposi
 
 ### Session-history memory
 
-Session-history memory is a category of third-party plugin, of which `claude-mem` is one example. It hooks session events, captures observations of what happened, stores them, and exposes search over that store so a later session can ask what a past session did.
+Session-history memory is a category of third-party plugin. It hooks session events, captures observations of what happened, stores them, and exposes search over that store so a later session can ask what a past session did.
 
 It sits at the user level, and it earns its place when continuity is needed across weeks and the reasoning cannot be reconstructed from the code and the commit history. It is not authoritative: it records what happened rather than what was decided, and a decision that exists only in a session log has not been recorded anywhere a teammate can find it.
 
