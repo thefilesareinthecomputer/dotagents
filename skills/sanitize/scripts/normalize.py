@@ -167,7 +167,19 @@ def decode_run(run: str, kind: str = "base64") -> str | None:
     padded = run + "=" * (-len(run) % 4)
     try:
         if "-" in run or "_" in run:
-            return _printable_text(base64.urlsafe_b64decode(padded))
+            # Two readings, both checked for terms. Mixed: `-_` mapped to `+/` and the whole run
+            # decoded, which is what urlsafe_b64decode does for any run BASE64_RUN matches (a standard-alphabet run glued to
+            # `_doc` still decodes), done here without the warning Python 3.15 raises on `+` or `/`.
+            # Stripped: `+` and `/` dropped, so strays inserted into a URL-safe run cannot hide it.
+            readings = []
+            url_safe = str.maketrans("-_", "+/")
+            for text in (run.translate(url_safe), run.replace("+", "").replace("/", "").translate(url_safe)):
+                try:
+                    readings.append(_printable_text(base64.b64decode(text + "=" * (-len(text) % 4))))
+                except (binascii.Error, ValueError):
+                    continue
+            found = [r for r in dict.fromkeys(readings) if r]
+            return "\n".join(found) if found else None
         return _printable_text(base64.b64decode(padded, validate=True))
     except (binascii.Error, ValueError):
         return None

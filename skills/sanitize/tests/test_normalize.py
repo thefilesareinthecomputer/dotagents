@@ -118,6 +118,20 @@ class TestEncodedRuns(unittest.TestCase):
         short = base64.b64encode(b"zorbulate").decode()      # 12 characters
         self.assertEqual(sz.scrub_text(f"x {short} y", T, {}), "x [TERM] y")
 
+    def test_runs_mixing_both_base64_alphabets_neither_hide_a_term_nor_warn(self):
+        """Both readings of a run holding `-` or `_` are checked: strays inserted into URL-safe
+        Base64 (dropped), and standard Base64 glued to `_doc` (the two alphabets read as one, as
+        urlsafe_b64decode reads them). No decoder warning either way (Python 3.15 warns)."""
+        import warnings
+        enc = base64.urlsafe_b64encode(b"zorbulate?>>>~~~").decode().rstrip("=")
+        strays = enc[:8] + "/" + enc[8:16] + "+" + enc[16:]
+        glued = base64.b64encode(b"zorbulate???>").decode().rstrip("=") + "_doc"
+        self.assertIn("/", glued)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for run in (strays, glued):
+                self.assertEqual(sz.scrub_text(f"x {run} y", T, {}), "x [TERM] y", run)
+
     def test_percent_encoding_and_html_entities_are_decoded(self):
         counts = {}
         self.assertEqual(sz.scrub_text("see z%6Frbul%61te here", T, counts), "see [TERM] here")

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """PostToolUse(Write|Edit) linter for the file-based memory dirs.
-Purpose: lint the memory folder after a write to it.
-Radius: PostToolUse on the file-write tools for memory files; reports problems, never blocks.
+Purpose: lint the memory file just written, and whole memory folders on demand (--check).
+Radius: PostToolUse on the file-write tools for memory files; a fault in the written file (or, for MEMORY.md, in the index) exits 2, advice goes out as context at exit 0, a clean write prints nothing.
 
 Fires after a write whose path is a memory file
-(~/.claude/projects/<slug>/memory/*.md) and lints that dir. Split by what is
-actually verifiable:
+(~/.claude/projects/<slug>/memory/*.md) and lints that file only (for MEMORY.md,
+the index's own pointers and line lengths); a fault in a sibling file never fails
+this write. `--check` lints whole folders. Split by what is actually verifiable:
 
   DETERMINISTIC -> exit 2 (blocks / returns stderr to the agent so it is fixed
   now). Footgun, verified: exit 2 returns stderr to the agent; exit 1 is
@@ -23,6 +24,7 @@ file is ignored (exit 0).
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -41,8 +43,9 @@ VALID_TYPES = {"user", "feedback", "project", "reference"}
 # Claude Code loads the first 200 lines or 25KB of MEMORY.md. 100 memories x 220
 # chars stays under 25KB with room for the header and section headings.
 INDEX_LINE_CAP = 220
-# Below this many words after the link, an index line is a title, not a summary.
-MIN_SUMMARY_WORDS = 6
+# An index line's title (the text in the brackets) states the rule in at least this many words.
+MIN_TITLE_WORDS = 5
+REVIEW_TYPES = {"project", "reference"}
 
 
 def frontmatter(text: str) -> str | None:
@@ -84,11 +87,11 @@ def check(argv: list[str]) -> int:
         if not memdir.is_dir():
             print(f"memory-lint: {memdir} is not a folder", file=sys.stderr)
             return 2
-        errors, warns = lint(memdir, "MEMORY.md")
-        print(f"{memdir}: {len(errors)} failure(s), {len(warns) - 1} advisory")
+        errors, warns = lint(memdir, "MEMORY.md", whole=True)
+        print(f"{memdir}: {len(errors)} failure(s), {len(warns)} advisory")
         for e in errors:
             print(f"  FAIL  {e}")
-        for w in warns[:-1]:        # the last is the per-write reconcile reminder
+        for w in warns:
             print(f"  note  {w}")
         failed = failed or bool(errors)
     return 1 if failed else 0
@@ -124,12 +127,12 @@ def main() -> int:
 
     errors, warns = lint(p.parent, p.name)
     if errors:
-        for w in warns:
-            print(f"memory-lint [advisory]: {w}", file=sys.stderr)
         for e in errors:
             print(f"memory-lint [FAIL]: {e}", file=sys.stderr)
         return 2
-    # Advisory only: the verified channel at exit 0 is additionalContext.
+    if not warns:
+        return 0
+    # Advice only: the verified channel at exit 0 is additionalContext.
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PostToolUse",
         "additionalContext": "memory-lint [advisory]: " + " | ".join(warns),
@@ -137,9 +140,10 @@ def main() -> int:
     return 0
 
 
-def lint(memdir: Path, written: str) -> tuple[list[str], list[str]]:
-    """(failures, advisories) for one memory folder; `written` is the file just written,
-    or MEMORY.md to scope the index-line checks to every line."""
+def lint(memdir: Path, written: str, whole: bool = False) -> tuple[list[str], list[str]]:
+    """(failures, advisories) for one memory folder; `written` is the file just written.
+    Hook mode (whole=False) checks that file only, or the index itself when MEMORY.md was
+    written; whole=True (--check) checks every file and every index line."""
     p = memdir / written
     index = memdir / "MEMORY.md"
     try:
@@ -151,27 +155,27 @@ def lint(memdir: Path, written: str) -> tuple[list[str], list[str]]:
     except OSError as exc:
         _fail.block(HOOK, f"cannot read the memory folder {memdir} ({exc})", recovery=RECOVERY)
 
-    errors: list[str] = []   # deterministic → exit 2
-    warns: list[str] = []    # advisory
+    errors: list[str] = []   # deterministic -> exit 2
+    warns: list[str] = []    # advice (notes under --check)
+    index_written = p.name == "MEMORY.md"
 
     if not index.exists():
         errors.append("MEMORY.md index is missing - every memory dir needs one")
 
-    names = {f.stem for f in mem_files}
-    body_all = []
+    targets = mem_files if whole else [f for f in mem_files if f.name == p.name]
+    today = datetime.date.today()
 
-    for f in mem_files:
+    for f in targets:
         try:
             text = f.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             _fail.block(HOOK, f"cannot read {f} ({exc})", recovery=RECOVERY)
-        body_all.append(text)
         stem = f.stem
 
-        # Pointer in the index (unindexed memory is never recalled). The file just
-        # written cannot have its pointer yet, since the two land in separate writes,
-        # so for it the missing line is a reminder, not a failure to undo the write over.
-        if f.name not in index_text and stem not in index_text:
+        # Pointer in the index (unindexed memory is never recalled), matched exactly as
+        # `(file.md)`. The file just written cannot have its pointer yet, since the two
+        # land in separate writes, so for it the missing line is a reminder, not a failure.
+        if f"({f.name})" not in index_text:
             if f.name == p.name:
                 warns.append(f"{f.name}: add its pointer line to MEMORY.md next")
             else:
@@ -197,66 +201,71 @@ def lint(memdir: Path, written: str) -> tuple[list[str], list[str]]:
         elif tm.group(1) not in VALID_TYPES:
             errors.append(f"{f.name}: `type: {clean(tm.group(1))}` not in {sorted(VALID_TYPES)}")
 
-    # Every index pointer resolves to a file that exists.
-    for link in re.findall(r"\]\(([^)\n]{1,200}\.md)\)", index_text):
-        if not (memdir / Path(link).name).exists():
-            errors.append(f"MEMORY.md pointer → {link} does not resolve to a file")
+        if whole:
+            if tm and tm.group(1) in REVIEW_TYPES:
+                warns.extend(review_notes(f.name, fm, today))
+            warns.extend(path_notes(f.name, text[len(fm) + 4:]))
 
-    # Advisory: dangling wikilinks are ALLOWED (mark a memory worth writing later).
-    # Only closed, single-line links of bounded length count, and the link text
-    # is escaped and the list capped: this text now reaches the model as context,
-    # and a stray `[[` must not drag a file's worth of prose into it.
-    link_re = r"\[\[([^\]\|#\n]{1,120})(?:[|#][^\]\n]{0,120})?\]\]"
-    dangling = sorted({wl.strip() for wl in re.findall(link_re, "".join(body_all))
-                       if wl.strip() not in names})
-    if dangling:
-        shown = ", ".join(f"[[{clean(wl)}]]" for wl in dangling[:10])
-        more = f" (+{len(dangling) - 10} more)" if len(dangling) > 10 else ""
-        warns.append(f"dangling {shown}{more} - fine as forward stubs; if a memory was just "
-                     "removed or merged, repoint links to it to the survivor")
+    # Every index pointer resolves to a file that exists (whole folder, or the index itself written).
+    if whole or index_written:
+        for link in re.findall(r"\]\(([^)\n]{1,200}\.md)\)", index_text):
+            if not (memdir / Path(link).name).exists():
+                errors.append(f"MEMORY.md pointer \u2192 {link} does not resolve to a file")
 
-    # The two index-line checks below are scoped to the line for the file just
-    # written (or every line when the index itself was written), so a folder of
-    # weak lines never fires on every write.
+    # The index is the only memory text loaded every session: a title states the rule.
+    # Bounded: the shown list is capped and each line is escaped before it reaches the agent.
+    if whole:
+        line_re = r"\s*[-*]\s*\[([^\]\n]{0,200})\]\(([^)\n]{1,200}\.md)\)(.*)"
+        thin = []
+        for ln in index_text.splitlines():
+            m = re.fullmatch(line_re, ln)
+            if m and len(m.group(1).split()) < MIN_TITLE_WORDS:
+                thin.append((len(m.group(1).split()), ln.strip()))
+        for n, ln in thin[:5]:
+            warns.append(f"index line title has {n} words (want {MIN_TITLE_WORDS} or more, stating the rule): {clean(ln)}")
+        if len(thin) > 5:
+            warns.append(f"+{len(thin) - 5} more index lines with short titles")
+
+    # The index loads every session, so each line stays under the cap.
     pointer = f"]({p.name})"
-
-    # Advisory: the index is the only memory text loaded every session, so a line
-    # that is a link plus a title recalls nothing. It must say what the memory
-    # holds and when to open it. Bounded like the wikilinks above.
-    line_re = r"\s*[-*]\s*\[([^\]\n]{0,200})\]\(([^)\n]{1,200}\.md)\)(.*)"
-    thin = []
-    for ln in index_text.splitlines():
-        m = re.fullmatch(line_re, ln)
-        if not m or (p.name != "MEMORY.md" and Path(m.group(2)).name != p.name):
-            continue
-        summary = m.group(3).strip().lstrip("-:–—").strip()
-        if (len(summary.split()) < MIN_SUMMARY_WORDS
-                or summary.lower().rstrip(".") == m.group(1).strip().lower().rstrip(".")):
-            thin.append(ln.strip())
-    for ln in thin[:5]:
-        warns.append(f"index line reads as a title: {clean(ln)} - say what the memory holds and when to open it")
-    if len(thin) > 5:
-        warns.append(f"+{len(thin) - 5} more index lines that read as titles")
-    if thin:
-        warns.append('"No framing openers in chat" is a title; "No framing openers in chat - start with '
-                     'the first finding; applies to every reply" is an index line')
-
-    # Advisory: the index loads every session, so each line stays under the cap.
     long_lines = [ln for ln in index_text.splitlines()
-                  if len(ln) >= INDEX_LINE_CAP and (p.name == "MEMORY.md" or pointer in ln)]
+                  if len(ln) >= INDEX_LINE_CAP and (whole or index_written or pointer in ln)]
     for ln in long_lines[:5]:
-        stem = re.search(r"\]\(([^)\n]{1,200})\)", ln) if p.name == "MEMORY.md" else None
+        stem = re.search(r"\]\(([^)\n]{1,200})\)", ln) if (whole or index_written) else None
         label = stem.group(1) if stem else p.name
         warns.append(f"index line for {clean(label)} is {len(ln)} chars; "
                      f"keep it under {INDEX_LINE_CAP}: what the memory holds and when to open it")
     if len(long_lines) > 5:
         warns.append(f"+{len(long_lines) - 5} more index lines over {INDEX_LINE_CAP} chars")
 
-    warns.append(
-        "reconcile: does this repo's own documentation still agree with this memory? "
-        "If this memory CORRECTS something, correct the doc too - a memory and a doc that disagree are worse than either alone."
-    )
     return errors, warns
+
+
+def review_notes(name: str, fm: str, today: datetime.date) -> list[str]:
+    """Notes for a project or reference memory with no, a malformed or a past `review_by:`."""
+    m = re.search(r"(?m)^[ \t]+review_by:[ \t]*(\S*)", fm)
+    if not m or not m.group(1):
+        return [f"{name}: no `review_by: YYYY-MM-DD` under metadata (project and reference memories get a review date)"]
+    raw = m.group(1)
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        return [f"{name}: review_by `{clean(raw)}` is not YYYY-MM-DD"]
+    try:
+        due = datetime.date.fromisoformat(raw)
+    except ValueError:
+        return [f"{name}: review_by `{clean(raw)}` is not YYYY-MM-DD"]
+    return [f"{name}: review_by {raw} is in the past - re-check the memory, then set a new date"] if due < today else []
+
+
+def path_notes(name: str, body: str) -> list[str]:
+    """Notes for backticked `~/` paths in a memory body that do not exist on disk."""
+    notes = []
+    for span in dict.fromkeys(re.findall(r"`([^`\n]{1,200})`", body)):
+        if not span.startswith("~/") or re.search(r"[<>*$]|\.\.\.", span):
+            continue
+        path = span.split()[0]
+        if not Path(path).expanduser().exists():
+            notes.append(f"{name}: path `{clean(path)}` does not exist")
+    return notes
 
 
 if __name__ == "__main__":

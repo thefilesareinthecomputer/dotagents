@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -31,6 +32,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from _fail import block  # noqa: E402
+from _paths import HEREDOC, heredocs  # noqa: E402
 
 NAME = "content_guard.py"
 
@@ -174,18 +176,38 @@ WRAPPERS = ("env", "command", "time", "exec", "nohup", "builtin")
 OPERATORS = {";", "&&", "||", "|", "&", "|&", ";;", "(", ")"}
 
 
+def _tokens(command):
+    """The command's tokens, here-document data cut out and each line a backslash continues joined to
+    the next, as the shell joins them; raises ValueError when the quoting cannot be parsed."""
+    lex = shlex.shlex(heredocs(command)[0].replace("\\\n", ""), posix=True, punctuation_chars=";&|()<>\n")
+    lex.whitespace_split = True
+    lex.whitespace = lex.whitespace.replace("\n", "")
+    return list(lex)
+
+
+def _plain_sequence(command):
+    """Whether the command's parts run one after another to the end: no pipe, `||`, subshell or
+    background job, any of which can leave a file half written, or unwritten, when gh reads it."""
+    for tok in _tokens(command):
+        if not tok.strip(";&|()<>\n") and (set(tok) & set("|()") or re.search(r"(?<![&<>])&(?![&>])", tok)):
+            return False
+    return True
+
+
 def _segments(command):
-    """The simple commands as token lists, split on operators after quoting is resolved; None when
-    the command cannot be parsed."""
+    """The simple commands as token lists, split on operators and newlines after quoting is resolved;
+    None when the command cannot be parsed. Here-document bodies that a program reads as data are cut
+    out first, so a line of one is never taken for a command. _paths.segments is not used because it
+    falls back to a regex split when quoting is unbalanced, and this hook must refuse that case."""
     try:
-        lex = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        tokens = list(lex)
+        tokens = _tokens(command)
     except ValueError:
         return None
     out, cur = [], []
     for tok in tokens:
-        if tok in OPERATORS:
+        # shlex merges a run of punctuation into one token (`;\n`, `&&\n`): any all-punctuation token
+        # holding a separator character separates; a redirect (`>`, `2>&1`, `<<`) holds none.
+        if tok in OPERATORS or (not tok.strip(";&|()<>\n") and any(c in tok for c in ";|()\n")):
             if cur:
                 out.append(cur)
             cur = []
@@ -275,7 +297,77 @@ def _heredocs(command):
     return [m.group(2) for m in re.finditer(r"<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?[^\n]*\n(.*?)\n\s*\1\b", command, re.S)]
 
 
-def _read_body(value, base, command, unverifiable):
+def _heredoc_bodies(command):
+    """Every here-document in opening order as its body text, or None when the shell may change the
+    bytes (an unquoted delimiter whose body expands `$` or a backtick) or the delimiter never comes.
+    One opener per line, as _paths.heredocs reads them."""
+    lines, out, i = command.split("\n"), [], 0
+    while i < len(lines):
+        m = HEREDOC.search(lines[i])
+        i += 1
+        if not m:
+            continue
+        dash, quoted, delim = m.group(1) == "-", bool(m.group(2)), m.group(3)
+        body = []
+        while i < len(lines) and (lines[i].lstrip("\t") if dash else lines[i]) != delim:
+            body.append(lines[i])
+            i += 1
+        ended = i < len(lines)
+        i += 1
+        text = "\n".join(body)
+        out.append(text if ended and (quoted or not re.search(r"[$`\\]", text)) else None)
+    return out
+
+
+def _norm(word, base):
+    """A literal path as one absolute string, None for a word the shell would expand."""
+    if not word or word.startswith("-") or re.search(r"[$`*?\[\]{}]", word):
+        return None
+    p = pathlib.Path(word).expanduser()
+    return os.path.normpath(str(p if p.is_absolute() else base / p))
+
+
+def _heredoc_write(tokens):
+    """(target word, redirect kind) when these tokens are `cat > F <<D`, `cat <<D > F` or `tee F <<D`,
+    else None: any other producer, or a second redirect, makes the final bytes unclear."""
+    words, targets, i = [], [], 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "<<":
+            i += 2                                # the delimiter word
+            continue
+        if tok in (">", ">>") and i + 1 < len(tokens):
+            targets.append((tok, tokens[i + 1]))
+            i += 2
+            continue
+        if any(c in tok for c in "<>&"):
+            return None
+        words.append(tok)
+        i += 1
+    if words == ["cat"] and len(targets) == 1 and targets[0][0] == ">":
+        return targets[0][1]
+    if len(words) == 2 and words[0] == "tee" and not targets and not words[1].startswith("-"):
+        return words[1]
+    return None
+
+
+def _track_write(tokens, bodies, ordinal, writes, base):
+    """Record in `writes` what this segment does to files: a literal heredoc write sets the path's
+    body; a second write, an append, another redirect or any other mention of a written path makes
+    it None (unclear). Returns the heredoc ordinal after this segment."""
+    count = tokens.count("<<")
+    target = _heredoc_write(tokens) if count == 1 else None
+    path = _norm(target, base) if target else None
+    for i, tok in enumerate(tokens):
+        key = _norm(tok, base)
+        if key is not None and key != path and (key in writes or (i and tokens[i - 1] in (">", ">>"))):
+            writes[key] = None
+    if path is not None:
+        writes[path] = None if path in writes else (bodies[ordinal] if ordinal < len(bodies) else None)
+    return ordinal + count
+
+
+def _read_body(value, base, command, unverifiable, writes=None):
     if value == "-":
         docs = _heredocs(command)
         if not docs:
@@ -284,7 +376,12 @@ def _read_body(value, base, command, unverifiable):
     try:
         p = pathlib.Path(value).expanduser()
         p = p if p.is_absolute() else base / p
-        if not p.is_file():
+        key = _norm(value, base)
+        if key is not None and writes and key in writes:     # this command writes it before the call
+            if writes[key] is not None:
+                return [writes[key]]
+            unverifiable.append("a PR body file that does not exist yet (write it in an earlier call)")
+        elif not p.is_file():
             unverifiable.append("a PR body file that does not exist yet (write it in an earlier call)")
         elif p.stat().st_size > GH_BODY_FILE_MAX:
             unverifiable.append(f"a PR body file over {GH_BODY_FILE_MAX} bytes")
@@ -304,17 +401,24 @@ def gh_text(command, cwd=None):
             if re.search(r"\bgh\b[^\n]*\b(pr|api)\b", command) else []
     chunks, unverifiable = [], []
     base = pathlib.Path(cwd) if cwd else pathlib.Path.cwd()
+    bodies, writes, ordinal = _heredoc_bodies(command), {}, 0
+    # openers and bodies disagree, or a part may not have finished when gh runs: trust no body
+    if sum(t.count("<<") for t in segments) != len(bodies) or (bodies and not _plain_sequence(command)):
+        bodies = []
     for tokens in segments:
+        if tokens[0] in ("cd", "pushd", "popd"):    # a relative path now names another file
+            bodies, writes = [], {k: None for k in writes}
         kind, words = _gh_kind(tokens)
         if kind == "pr":
             chunks += _flag_values(words, GH_TEXT_LONG, GH_TEXT_SHORT)
             for value in _flag_values(words, GH_FILE_LONG, GH_FILE_SHORT):
-                chunks += _read_body(value, base, command, unverifiable)
+                chunks += _read_body(value, base, command, unverifiable, writes)
         elif kind == "api" and any("pulls" in w for w in words):
             for value in _flag_values(words, ("--field", "--raw-field"), ("-f", "-F")):
                 key, _, val = value.partition("=")
                 if key in GH_API_FIELDS:
                     chunks.append(val)
+        ordinal = _track_write(tokens, bodies, ordinal, writes, base)
     return "\n".join(c for c in chunks if c), unverifiable
 
 
@@ -343,22 +447,24 @@ def git_message(command):
     return "\n".join(chunks)
 
 
-def message_of(command, cwd=None):
-    """Every message text the command sends: a commit's and every PR title, subject and body."""
-    return "\n".join(t for t in (git_message(command), gh_text(command, cwd)[0]) if t)
+def message_of(command, cwd=None, gh=None):
+    """Every message text the command sends: a commit's and every PR title, subject and body. `gh` is
+    gh_text's result when the caller already has it."""
+    return "\n".join(t for t in (git_message(command), (gh or gh_text(command, cwd))[0]) if t)
 
 
 def check_command(ti: dict, cwd, detect) -> int:
     command = ti.get("command", "")
     if not isinstance(command, str):
         raise ValueError("tool_input.command is not text")
-    unverifiable = gh_text(command, cwd)[1]
+    gh = gh_text(command, cwd)
+    unverifiable = gh[1]
     if unverifiable:
         print("PR text refused: it cannot be checked before it becomes a merge commit's message: "
               + "; ".join(unverifiable) + ". Pass the title and body inline, or write the body file "
               "in an earlier call and pass its path.", file=sys.stderr)
         return 2
-    text = message_of(command, cwd)
+    text = message_of(command, cwd, gh)
     if not text.strip():
         return 0
     hits = detect.find_message(text, terms_for(pathlib.Path(cwd or pathlib.Path.cwd()), detect))
@@ -382,6 +488,8 @@ def main() -> int:
     if tool not in WRITE_TOOLS and tool != "Bash":
         return 0
     ti = payload.get("tool_input") or {}
+    if tool == "Bash" and isinstance(ti.get("command"), str) and not re.search(r"\b(git|gh)\b", ti["command"]):
+        return 0                                  # nothing here can send a commit or PR text: skip the load
     detect = _load_detect()
     if tool == "Bash":
         cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None

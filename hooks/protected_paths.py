@@ -7,15 +7,19 @@ Radius: PreToolUse on Read, Write, Edit, MultiEdit, NotebookEdit, Grep, Glob and
 the paths a call operates on (the file a file tool names; a search's path and glob; the path
 arguments of a shell command), never prose: a commit message that mentions a file is not a hit.
 Regex text in a here-document fed to a program is not a glob, nor is the pattern operand of grep,
-rg or sed or a find pattern that names no file, and a redirect to a place a write rule does not
-protect is not a write of the protected place.
+rg or sed (after a shell keyword such as `do` or `then` too) or a find pattern that names no file,
+and a redirect to a place a write rule does not protect is not a write of the protected place.
+A name that `ls`, `du` or `stat` only lists or sizes is not a read of an env file, unless the
+command could carry that name on into a read (xargs, a read loop, a substitution, -exec).
 It can deny a call or ask the user first; it changes nothing.
 
 The rules are data, in protected-paths.json beside this file, with `~` resolved to the home
 folder at runtime. A station adds its own private paths in ~/.claude/private/guard-private-paths.txt
 (one "fragment<TAB>reason" per line; format in guard-private-paths.example.txt), matched without
 regard to case against the same paths. It matches text, not the file system, so a path reached
-through a variable or a link is not caught: an honest-case guard, not a sandbox. A headless seat
+through a variable or a link is not caught: an honest-case guard, not a sandbox. zsh glob
+qualifiers that run code (`.env(e:...:)`) are caught in the spellings _paths.QUALIFIER knows,
+best effort: a text matcher cannot know every zsh spelling. A headless seat
 (AGENTS_APP_SEAT or BRAIN_SEAT set) cannot answer a question, so an ask becomes a deny there.
 A config or station list it cannot read blocks every call (fail closed, through _fail.block).
 """
@@ -31,7 +35,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from _fail import block  # noqa: E402
-from _paths import CODE_WRITE, REDIRECT, SPLIT, code_paths, heredocs, norm, run_paths, shell_paths, write_targets  # noqa: E402
+from _paths import CODE_WRITE, REDIRECT, SPLIT, code_paths, heredocs, listing_operands, norm, run_paths, shell_paths, write_targets  # noqa: E402
 
 NAME = "protected_paths.py"
 FILE_TOOLS = {"Read", "Write", "Edit", "MultiEdit", "NotebookEdit"}
@@ -161,6 +165,13 @@ def decide(payload: dict) -> tuple[str, str] | None:
             # a write named by its own flag (`-o`, a clone's destination, `git -C dir pull`) counts for
             # that target, so `grep -o` near a ~/.claude path is no write of it
             found_here = written(rule, command, cwd) + named_write_targets(command)
+        elif tool == "Bash" and "basename" in rule:
+            # a name only listed or sized (`ls`, `du`, `stat`) is not a read of the file; each listed
+            # occurrence drops one, so the same name read elsewhere in the command still counts
+            found_here = list(found)
+            for listed in listing_operands(command):
+                if listed in found_here:
+                    found_here.remove(listed)
         else:
             found_here = found
         for raw in found_here:

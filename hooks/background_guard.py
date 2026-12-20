@@ -33,7 +33,8 @@ MAX_COMMAND = 32_000
 DETACHERS = {"nohup", "setsid", "disown", "daemonize"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-LONE_AMP = re.compile(r"(^|[^&|>0-9])&($|[^&>])")
+LONE_AMP = re.compile(r"(^|[^&|<>0-9])&($|[^&>])")      # `<&0` and `<&-` copy or close an input
+OWN_PID = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=\$!$")
 REASON_DETACH = ("Blocked: `{what}` detaches work from this session, so nothing would stop it or report "
                  "it. Use the Bash tool's run_in_background instead.")
 
@@ -76,14 +77,24 @@ def tokens(command: str) -> list[str]:
 def waited_for(toks: list[str], lone: list[int]) -> bool:
     """Whether the command itself waits for every job it put in the background. It does when each
     lone `&` sits outside any parentheses (a job started inside a subshell or a `$(...)` is not this
-    shell's to wait for), no backtick is used, and a bare `wait` (no argument: `wait -n` and
-    `wait $!` wait for one job) follows the last `&` as a command of its own at the top level:
+    shell's to wait for), no backtick is used, and a `wait` follows the last `&` as a command of its
+    own at the top level. The wait is bare, or, when the command started one job only, names that
+    job's own PID (`$!`, or the variable assigned `$!` right after the `&` and not set again), and
+    that job is no pipeline; `wait -n`, another variable and a PID among several jobs wait for less.
+    At the top level means:
     after `;`, `&` or a newline, never behind `&&`, `||` or a pipe, and with no exit, exec or
     return before it. Such a command detaches nothing: it ends when its jobs do."""
     if any("`" in t for t in toks):
         return False
     depth, amp_depths, wait_ok = 0, [], False
     punct = [not t.strip(";&|()<>\n") for t in toks]
+    named = OWN_PID.match(toks[lone[0] + 1]) if lone[0] + 1 < len(toks) else None
+    own = [["$!"]] + ([["$" + named.group(1)], ["${" + named.group(1) + "}"]] if named else [])
+    s = lone[0] - 1                     # the one job: a pipeline's earlier stages outlive `wait PID` in zsh
+    while s >= 0 and not (punct[s] and (set(toks[s]) & set(";\n") or toks[s] in ("&&", "||", "&"))):
+        if punct[s] and "|" in toks[s]:
+            own = []
+        s -= 1
     for j, t in enumerate(toks):
         if punct[j]:
             for k, ch in enumerate(t):
@@ -97,10 +108,17 @@ def waited_for(toks: list[str], lone: list[int]) -> bool:
         if j > lone[-1]:
             if t in ("exit", "exec", "return") and not wait_ok:
                 return False
-            bare = j + 1 == len(toks) or punct[j + 1]
             starts = punct[j - 1] and set(toks[j - 1]) <= set(";&\n") and "&&" not in toks[j - 1]
-            if t == "wait" and bare and starts and depth == 0:
-                wait_ok = True
+            if t == "wait" and starts and depth == 0:
+                k = j + 1
+                while k < len(toks) and not punct[k]:
+                    k += 1
+                args = toks[j + 1:k]
+                if args and args[-1].isdigit() and k < len(toks) and toks[k][:1] in "<>":
+                    args.pop()                  # the descriptor of a redirect (`2>/dev/null`)
+                again = named and any(toks[x].startswith(named.group(1) + "=") for x in range(lone[0] + 2, j))
+                if not args or (len(lone) == 1 and args in own and not (again and args != ["$!"])):
+                    wait_ok = True
     return wait_ok and bool(amp_depths) and all(d == 0 for d in amp_depths)
 
 

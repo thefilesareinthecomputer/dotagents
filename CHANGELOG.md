@@ -2,6 +2,26 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.3.3 (2026-12-19)
+
+### Action needed
+
+- `bash sync-hooks.sh`, then restart open sessions.
+
+### Fixed
+
+- `protected_paths.py`: a grep, rg or sed pattern after a shell keyword (`do`, `then`, `if`, `while`) is read as a pattern, not a file glob.
+- `protected_paths.py`: a command that only lists or sizes files (`ls`, `du`, `stat`, with `sort`, `head`, `tail`, `wc`, `uniq`, `cut`, `column` or `echo` beside them, nothing defined, substituted or written to a file) is not a read of an env file it names.
+- `protected_paths.py`: text run by `bash -c` and similar is parsed as a shell command, and zsh glob qualifiers that run code are refused in the spellings it knows.
+- `protected_paths.py`: a `jq` filter is read as a filter, so a dotted name in it is a JSON path; the file after the filter is still read.
+- `protected_paths.py`: a here-document fed to `cat`, `tee`, `git` or `gh` is data and names no file. One fed to an interpreter names the paths its code holds as whole string literals and the commands it hands to a shell, so a path inside text the code writes is text.
+- `content_guard.py`: a PR body file written earlier in the same command from a literal here-document is checked from that text; a body the command may not have finished writing is still refused. A command continued across lines, or holding a second line, is read whole.
+- `content_guard.py`: the detector loads only for file writes and for shell commands that name `git` or `gh`.
+- `background_guard.py`: one background job waited for by its own PID (`cmd & pid=$!; wait $pid`) is not a detach, and `<&0` and `<&-` are not a background job.
+- `memory_lint.py`: after a write it checks the written file only and prints nothing when that file is clean; forward links are no longer reported. `--check` notes an index title under five words, a project or reference memory with no `review_by` date or a passed one, and a `~/` path that no longer exists.
+- `reject_published_copy_edits.py`: an unreadable folder above the target blocks again on Python 3.14 and later.
+- `sanitize`: Base64 runs holding `-` or `_` are decoded both as one mixed alphabet and with stray `+` or `/` removed, so a term is found either way, with no Python 3.15 decoder warning.
+
 ## 1.3.2 (2026-12-19)
 
 ### Changed

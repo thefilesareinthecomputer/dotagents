@@ -72,6 +72,47 @@ class Guard(unittest.TestCase):
                     f"python3 -c \"print(open('{DOT_ENV}').read())\"", f"bash -c 'cat {DOT_ENV}'"):
             self.assertEqual(self.bash(cmd), "deny", cmd)
 
+    def test_a_regex_after_a_shell_keyword_and_a_listing_are_not_reads(self):
+        """Reported 2026-12-19: a grep pattern after `do` was read as a glob, and `du`/`ls` of a dotfile
+        glob was refused though neither prints a file's contents. Both pass; every way to carry a
+        listed name on into a read, and every bypass a security review found, stays refused."""
+        regex = "grep -m1 -o 'version=[0-9a-z.\\-]*' $f"
+        self.assert_all((f"for f in server*.log; do {regex}; done",
+                         f"cd ~/.ollama/logs && for f in server*.log; do echo \"== $f\"; {regex}; done",
+                         f"if true; then grep -o '[0-9a-z.]*' a.log; fi", f"while true; do grep -c '.*' a.log; done",
+                         "du -sh ~/.claude-mem/.[!.]*", "du -sh .[!.]* | sort -rh | head", "ls -d .??*", "ls -la .*",
+                         f"ls -la {DOT_ENV}", f"stat {DOT_ENV}", f"ls {DOT_ENV} 2>/dev/null; echo done"), "pass")
+        self.assert_all((f"for f in x; do cat {DOT_ENV}; done", f"if true; then cat {DOT_ENV}; fi",
+                         f"for f in server*.log; do grep -m1 KEY {DOT_ENV}; done",
+                         f"ls {DOT_ENV} | xargs cat", f"ls {DOT_ENV}* | while read f; do cat $f; done",
+                         f"cat $(ls {DOT_ENV}*)", f"cat `ls {DOT_ENV}`", f"ls {DOT_ENV}; cat {DOT_ENV}",
+                         f"ls x && cat {DOT_ENV}", f"du --files0-from {DOT_ENV}", f"ls > {DOT_ENV}",
+                         f"ls {DOT_ENV} | sh", "cat .*", "cat .e*", f"find . -name '.e*' -exec cat {{}} +",
+                         f"grep -r --include='{DOT_ENV}*' KEY .", f"rg --hidden --no-ignore -g '{DOT_ENV}*' KEY",
+                         "bash -c 'cd sub && cat .*'", "zsh -c \"cd sub; cat .e*\"", "cd a && cd b && cat .*",
+                         "setopt globdots; cat *env", "ls ~/*/*/*/*/*/.e* | xargs cat",
+                         # the listing exemption is an allowlist: a look-alike, a definition, an
+                         # unlisted consumer or a saved listing keeps the name a read
+                         f"ls() {{ cat \"$@\"; }}; ls {DOT_ENV}", f"function ls {{ cat $1; }}; ls {DOT_ENV}",
+                         f"/tmp/ls {DOT_ENV}", f"./ls {DOT_ENV}", f"ls {DOT_ENV} | sed 's/^/cat /' | /bin/sh",
+                         f"ls {DOT_ENV} | sed 's/^/cat /' | env sh", f"ls {DOT_ENV} | perl -ne 'open F, $_; print <F>'",
+                         f"ls {DOT_ENV} | awk '{{getline l < $0; print l}}'", f"ls {DOT_ENV} > /tmp/n",
+                         f"du -sX {DOT_ENV} .", f"ls {DOT_ENV} | sort -o{DOT_ENV}",
+                         # zsh glob qualifiers that run code, in every spelling zsh accepts
+                         f"ls {DOT_ENV}(e:'cat $REPLY':)", f"ls {DOT_ENV}(Ne:'cat $REPLY':)",
+                         f"cat {DOT_ENV}(Ne:'cat $REPLY':)", f"ls {DOT_ENV}(.e:'cat $REPLY':)",
+                         f"ls {DOT_ENV}(e{{'cat $REPLY'}})", "ls .*(e:'cat $REPLY':)", "ls .*(Ne:'cat $REPLY':)",
+                         "ls .e*(Ne:'cat $REPLY':)", "ls .*(+show)", f"x=({DOT_ENV}(e:'cat $REPLY':)); print $x",
+                         f"{{ls {DOT_ENV}(e:'cat $REPLY':)}}", f"(ls {DOT_ENV}(e:'cat $REPLY':))",
+                         f"ls {DOT_ENV}(e:'cat $REPLY':N)", f"x=(); x+=({DOT_ENV}(e:'cat $REPLY':)); print $x",
+                         f"ls {DOT_ENV}(e:'cat $REPLY':)>/dev/null", f"print {{{DOT_ENV}(e:'cat $REPLY':),y}}"), "deny")
+        # a conventional-commit scope is prose, not a qualifier
+        self.assert_all((f'git commit -m "fix(core): load {DOT_ENV} files"', f'git commit -m "fix(e2e): handle {DOT_ENV} files"',
+                         f'git commit -m "docs(guide.md): mention {DOT_ENV}"', f'echo "chore(release): {DOT_ENV} notes" >> /tmp/n',
+                         f'git commit -m "feat(cache): add {DOT_ENV}.example (e.g. keys)"', "grep -E '(e:|x+)' a.log"),
+                        "pass")
+        self.assertEqual(self.run_hook("Grep", {"pattern": "KEY", "glob": f"{DOT_ENV}*", "path": "."})[0], "deny")
+
     def test_a_mention_in_prose_and_the_safe_variants_pass(self):
         """The ruling: a file the command reads or writes, not a word in its text."""
         for cmd in (f'git commit -m "docs: mention {DOT_ENV} handling"', f"cat {DOT_ENV}.example",
@@ -377,6 +418,54 @@ class Guard(unittest.TestCase):
         lst.unlink()
         lst.mkdir()
         self.assertEqual(self.run_hook("Bash", {"command": "cp a.txt b.txt"})[0], "block")
+
+
+class OrdinaryCallsPass(Guard):
+    def test_access_and_mention_pairs(self):
+        """Replayed 2026-12-19: 8 of the 14 ordinary commands the env rule refused since 2026-12-17
+        were still refused. Each ordinary call here sits beside the harmful one that must still stop."""
+        self.assert_all((
+            # a jq filter is program text: `.env.NAME` is a JSON path, and `-c` is jq's compact flag
+            f"jq -c '{{a: ({DOT_ENV}.NAME // \"absent\")}}' package.json",
+            f"jq '{DOT_ENV}.NAME' config.json",
+            # a here-document fed to cat or tee is data, whatever it names
+            f"cat >> tests/test_sources.py <<'EOF'\nFILES = {{\"{DOT_ENV}\": \"TOKEN=xxxxxxxx\\n\"}}\nEOF",
+            f"tee notes.md <<'EOF'\nthe guard reads {DOT_ENV} and {DOT_ENV}.local\nEOF",
+            # code that edits another file and only mentions an env file in the text it writes
+            f"python3 - <<'EOF'\np='src/pipeline.py'; s=open(p).read()\n"
+            f"s = s.replace('A', 'SKIP = (\".venv\", \"{DOT_ENV}\")')\nopen(p,'w').write(s)\nEOF",
+            f"python3 - <<'EOF'\nfrom pathlib import Path\np = Path('tasks/handoff.md'); t = p.read_text()\n"
+            f"p.write_text(t.replace('X', 'count the \"{DOT_ENV}\" refusals'))\nEOF",
+            "ls -d ~/.[a-z]* | head -3",                          # a listing, by the listing rule
+            # jq's own flags: -C is color and takes no value; --arg takes a name and a value
+            f"jq -C '{DOT_ENV}.NAME' config.json", f"jq --arg k v '{DOT_ENV}.NAME' config.json",
+            # text with backticks that python writes is text: a backtick runs nothing in python
+            f"python3 - <<'EOF'\nfrom pathlib import Path\n"
+            f"Path('notes.md').write_text('the `{DOT_ENV}` file and `x` are skipped')\nEOF",
+            # a block of text the code writes is text even when it holds code that starts a process
+            f"python3 - <<'EOF'\nnew = '''\nGIT = subprocess.run(['git', 'ls-files'])\n"
+            f"SKIP = (\".venv\", \"{DOT_ENV}\")\n'''\nopen('src/x.py', 'w').write(new)\nEOF",
+        ), "pass")
+        self.assert_all((
+            f"jq . {DOT_ENV}",                                    # the file after the filter is read
+            f"jq -r .KEY config/{DOT_ENV}.local",
+            f"python3 - <<'EOF'\nfrom pathlib import Path\nprint(Path('{DOT_ENV}').read_text())\nEOF",
+            f"python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['cat', '{DOT_ENV}'])\nEOF",
+            f"python3 - <<'EOF'\nimport os\nos.system('cat {DOT_ENV}')\nEOF",
+            f"node - <<'EOF'\nconsole.log(require('fs').readFileSync('{DOT_ENV}', 'utf8'))\nEOF",
+            f"ls ~/.claude/private/.*",                           # a listing inside a private folder still stops
+            "cat .*", "head -n 3 .[a-z]*",                        # a reader with the same glob still stops
+            # found by the security review of 2026-12-19
+            f"jq -C . {DOT_ENV}",                                 # -C takes no value, so the file is still read
+            f"cat <<'EOF' | python3\nprint(open('{DOT_ENV}').read())\nEOF",       # the body goes to python
+            f"node - <<'EOF'\nrequire('child_process').execSync(`cat {DOT_ENV}`)\nEOF",
+            f"ruby - <<'EOF'\nputs `cat {DOT_ENV}`\nEOF",
+            f"python3 - <<'EOF'\nimport subprocess\ncmd = 'cat {DOT_ENV}'\nsubprocess.run(cmd, shell=True)\nEOF",
+            f"python3 - <<'EOF'\nimport subprocess\nsubprocess.run(\"\"\"cat {DOT_ENV}\"\"\", shell=True)\nEOF",
+            # names printed for another program to read are that program's files
+            "printf '%s\\n' .* | xargs cat", "ls .* | xargs cat", "cat $(echo .*)",
+            "ls .* | while read f; do cat \"$f\"; done",
+        ), "deny")
 
 
 if __name__ == "__main__":
