@@ -135,6 +135,15 @@ class DetachCase(unittest.TestCase):
         "echo $(sleep 100 >/dev/null 2>&1 & ) ; wait",
         "echo `sleep 100 >/dev/null 2>&1 &` ; wait",
         "sleep 100 & exit 0; wait",
+        # a wait by PID covers one job, and only the job whose PID it captured
+        "sleep 100 & pid=$!; wait $other",
+        "sleep 100 & sleep 1 & pid=$!; wait $pid",
+        "sleep 100 & pid=$!; false && wait $pid",
+        # found by the security review of 2026-12-19: zsh's `wait PID` returns while an earlier
+        # stage of a pipeline still runs, and a variable set again no longer holds the job's PID
+        "sleep 30 | true & wait $!",
+        "sleep 30 | true & p=$!; wait $p",
+        "sleep 30 & pid=$!; pid=1; wait $pid",
     ]
     ALLOWED = [
         "make && make test",
@@ -147,6 +156,11 @@ class DetachCase(unittest.TestCase):
         "grep -n 'nohup' file.sh",
         "cat <<'EOF' > notes.txt\nrun it with nohup &\nEOF",
         "curl -s 'https://example.com/?a=1&b=2'",
+        # one job joined by its own PID, and a closed or copied input, detach nothing
+        "serve & pid=$!; curl -s localhost:1; kill $pid; wait $pid",
+        "sleep 2 & wait $!",
+        'sleep 2 &\npid=$!\nwait "$pid" 2>/dev/null',
+        "cmd <&0", "cmd <&-", "exec 3<&-",
         # the command waits for its own jobs, so nothing outlives it (seen 2026-12-18 in a replay)
         "for s in a b; do (run-tests $s > /tmp/$s.log 2>&1) & done; wait",   # the subshell itself is the job
         "{ sleep 2 & } ; wait",

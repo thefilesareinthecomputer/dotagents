@@ -25,7 +25,8 @@ ZWSP = chr(0x200B)
 DISCLOSURE = "anonymize the fixtures"
 
 
-class Guard(unittest.TestCase):
+class Base:
+    """The shared fixture: a throwaway term list and an environment that never reads the station's."""
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
@@ -47,6 +48,8 @@ class Guard(unittest.TestCase):
     def commit(self, command, **kw):
         return self.run_hook("Bash", {"command": command}, **kw)
 
+
+class Guard(Base, unittest.TestCase):
     def test_invisible_characters_in_new_content_are_refused(self):
         r = self.run_hook("Write", {"file_path": "/work/repo/notes.md", "content": f"a{ZWSP}b"})
         self.assertEqual(r.returncode, 2)
@@ -145,7 +148,116 @@ class Guard(unittest.TestCase):
             alone.parent.mkdir()
             shutil.copy(HOOK, alone)
             shutil.copy(HOOK.with_name("_fail.py"), alone.with_name("_fail.py"))
+            shutil.copy(HOOK.with_name("_paths.py"), alone.with_name("_paths.py"))
             r = self.run_hook("Write", {"file_path": "/x/notes.md", "content": "plain"}, hook=alone)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("detect.py is missing", r.stderr)
+
+
+class SameCallBody(Base, unittest.TestCase):
+    """A PR body file the same command writes from a literal heredoc is checked from that heredoc."""
+    GH = "gh pr create -t ok -F body.md"
+
+    def in_dir(self, command, existing=None):
+        with tempfile.TemporaryDirectory() as d:
+            if existing is not None:
+                (Path(d) / "body.md").write_text(existing)
+            return self.commit(command, cwd=d)
+
+    def test_outgoing_bytes(self):
+        clean, flagged = "Adds CSV export.", DISCLOSURE
+        writers = ("cat > body.md <<'EOF'\n{t}\nEOF", "cat <<'EOF' > body.md\n{t}\nEOF", "tee body.md <<'EOF'\n{t}\nEOF",
+                   "cat > ./body.md <<EOF\n{t}\nEOF")
+        for w in writers:
+            with self.subTest(writer=w):
+                r = self.in_dir(w.format(t=clean) + "\n" + self.GH)
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+                r = self.in_dir(w.format(t=flagged) + "\n" + self.GH)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("commit message refused", r.stderr)
+        r = self.in_dir(f"cat > body.md <<'EOF'\n{flagged}\nEOF\n{self.GH}", existing=clean)
+        self.assertEqual(r.returncode, 2)                      # the overwrite wins over the clean file on disk
+        self.assertIn("commit message refused", r.stderr)
+        r = self.in_dir(f"cat > body.md <<'EOF'\n{clean}\nEOF\n{self.GH}", existing=flagged)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))    # and a flagged file on disk is not read
+        other = f"cat > other.md <<'EOF'\n{flagged}\nEOF\n{self.GH}"
+        r = self.in_dir(other, existing=clean)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))    # an unrelated heredoc is not the body
+        r = self.in_dir(other)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("does not exist yet", r.stderr)
+
+    def test_continued_lines_and_writes_the_call_may_not_finish(self):
+        """Found by the security review of 2026-12-19."""
+        clean, flagged = "Adds CSV export.", DISCLOSURE
+        # a backslash at a line's end continues the command: the message on the next line is read
+        for cmd in (f'git commit \\\n  -m "{flagged}"', f'gh pr create \\\n  --title "{flagged}" \\\n  --body "x"'):
+            r = self.in_dir(cmd)
+            self.assertEqual(r.returncode, 2, cmd)
+            self.assertIn("commit message refused", r.stderr)
+        self.assertEqual(self.in_dir(f'git commit \\\n  -m "{clean}"').returncode, 0)
+        # the heredoc is trusted as the body only when gh certainly reads those bytes
+        unclear = (f"cat > body.md <<'EOF'\n{clean}\nEOF\ncd sub\n{self.GH}",          # gh reads sub/body.md
+                   f"cat > body.md <<'EOF' &\n{clean}\nEOF\n{self.GH}",              # the write may not be done
+                   f"cat > body.md <<'EOF' || true\n{clean}\nEOF\n{self.GH}",
+                   f"(cat > body.md <<'EOF'\n{clean}\nEOF\n)\n{self.GH}",
+                   f"cat > body.md <<EOF\nab\\\ncd\nEOF\n{self.GH}")                 # the shell joins the two lines
+        for cmd in unclear:
+            with self.subTest(cmd=cmd):
+                r = self.in_dir(cmd)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("does not exist yet", r.stderr)
+
+    def test_unknown_body_still_refused(self):
+        cases = {
+            "variable path": 'F=body.md\ncat > "$F" <<\'EOF\'\nok\nEOF\ngh pr create -t ok -F "$F"',
+            "non-heredoc producer": "echo ok > body.md && " + self.GH,
+            "a program, not cat": "python3 > body.md <<'EOF'\nok\nEOF\n" + self.GH,
+            "written after the gh call": self.GH + "\ncat > body.md <<'EOF'\nok\nEOF",
+            "two writes": "cat > body.md <<'EOF'\nok\nEOF\ncat > body.md <<'EOF'\nmore\nEOF\n" + self.GH,
+            "an append": "cat >> body.md <<'EOF'\nok\nEOF\n" + self.GH,
+            "an expanding body": "cat > body.md <<EOF\n$(date)\nEOF\n" + self.GH,
+            "a later rewrite": "cat > body.md <<'EOF'\nok\nEOF\nsed -i s/a/b/ body.md\n" + self.GH,
+        }
+        for name, command in cases.items():
+            with self.subTest(case=name):
+                r = self.in_dir(command)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("a PR body file that does not exist yet (write it in an earlier call)", r.stderr)
+        r = self.commit("gh pr create -t ok -F -")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("a PR body read from stdin with no heredoc in the command", r.stderr)
+
+    def test_second_line_commit_is_checked(self):
+        for head in ("echo start", "cd /work/repo && ls"):
+            r = self.commit(f'{head}\ngit commit -m "{DISCLOSURE}"')
+            self.assertEqual(r.returncode, 2, head)
+            self.assertIn("commit message refused", r.stderr)
+            r = self.commit(f'{head}\ngh pr create -t "{DISCLOSURE}" -b ok')
+            self.assertEqual(r.returncode, 2, head)
+            r = self.commit(f"{head}\ngit commit -m 'fix a memory leak in the reader'")
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_detector_loads_only_for_git_and_gh(self):
+        """With no sanitize skill beside the hook, a load fails: a command that never needs the detector must not try."""
+        with tempfile.TemporaryDirectory() as lone:
+            alone = Path(lone) / "hooks"
+            alone.mkdir()
+            for name in ("content_guard.py", "_fail.py", "_paths.py"):
+                shutil.copy(HOOK.with_name(name), alone / name)
+
+            def run(tool, ti):
+                body = json.dumps({"tool_name": tool, "tool_input": ti, "cwd": "/work/repo"})
+                return subprocess.run([sys.executable, str(alone / "content_guard.py")], input=body,
+                                      capture_output=True, text=True, env=self.env, timeout=30)
+            for command in ("ls -la", "python3 -m unittest", "echo digit and github and gitlab"):
+                r = run("Bash", {"command": command})
+                self.assertEqual((r.returncode, r.stderr), (0, ""), command)
+            for command in ("git commit -m ok", "gh pr list", "ls && git status"):
+                r = run("Bash", {"command": command})
+                self.assertEqual(r.returncode, 2, command)
+                self.assertIn("detect.py is missing", r.stderr)
+            r = run("Write", {"file_path": "/x/notes.md", "content": "plain"})      # file tools still load it
             self.assertEqual(r.returncode, 2)
             self.assertIn("detect.py is missing", r.stderr)
 

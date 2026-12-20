@@ -103,8 +103,14 @@ def marked_ancestor(posix):
     tool that writes it."""
     for parent in Path(posix).parents:
         for marker in MARKERS:
-            if (parent / marker).exists():     # an unreadable ancestor raises: the guard reports it
-                return parent
+            # os.stat, not Path.exists: since Python 3.14 exists() returns False on a permission
+            # error, which would pass an unreadable ancestor silently. Only "not there" is absent;
+            # any other error propagates and the guard reports it.
+            try:
+                os.stat(parent / marker)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            return parent
     return None
 
 

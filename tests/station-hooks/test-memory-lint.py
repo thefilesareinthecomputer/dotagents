@@ -77,18 +77,10 @@ class TestPasses(unittest.TestCase):
             code, err = run(str(f))
             self.assertEqual(code, 0, err)
 
-    def test_advisory_never_fails(self):
-        """The doc-reconcile advisory always prints, on exit 0."""
+    def test_advice_travels_as_context_not_swallowed_stderr(self):
+        """Stderr at exit 0 reaches nobody; advice must be in stdout JSON."""
         with tempfile.TemporaryDirectory() as t:
-            f = make_dir(Path(t))
-            code, err = run(str(f))
-            self.assertEqual(code, 0)
-            self.assertIn("reconcile", err)
-
-    def test_advisory_travels_as_context_not_swallowed_stderr(self):
-        """Stderr at exit 0 reaches nobody; the advisory must be in stdout JSON."""
-        with tempfile.TemporaryDirectory() as t:
-            f = make_dir(Path(t))
+            f = make_dir(Path(t), index="# Memory Index\n\n(empty)\n")
             payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": str(f)}})
             p = subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True, text=True,
                                env=env_for(str(f)))
@@ -96,86 +88,7 @@ class TestPasses(unittest.TestCase):
             self.assertEqual(p.stderr, "")
             out = json.loads(p.stdout)["hookSpecificOutput"]
             self.assertEqual(out["hookEventName"], "PostToolUse")
-            self.assertIn("reconcile", out["additionalContext"])
-
-    def test_unclosed_wikilink_cannot_drag_prose_into_context(self):
-        """The advisory now reaches the model, so an unclosed `[[` must not
-        capture a file's worth of text, and link text must be escaped."""
-        mem = GOOD_MEM + "\n[[ stray\n" + ("prose line with \x1b[31m escapes\n" * 200)
-        with tempfile.TemporaryDirectory() as t:
-            f = make_dir(Path(t), mem=mem)
-            code, seen = run(str(f))
-            self.assertEqual(code, 0)
-            self.assertNotIn("prose line", seen)
-            self.assertNotIn("\x1b", seen)
-            self.assertLess(len(seen), 600)
-
-    def test_aliased_and_headed_dangling_links_are_still_reported(self):
-        mem = GOOD_MEM + "\nSee [[ghost-one|an alias]] and [[ghost-two#heading]].\n"
-        with tempfile.TemporaryDirectory() as t:
-            f = make_dir(Path(t), mem=mem)
-            code, seen = run(str(f))
-            self.assertEqual(code, 0)
-            self.assertIn("ghost-one", seen)
-            self.assertIn("ghost-two", seen)
-
-    def test_dangling_wikilink_is_advisory_not_fail(self):
-        mem = GOOD_MEM.replace("[[sample-fact]]", "[[not-a-real-memory]]")
-        with tempfile.TemporaryDirectory() as t:
-            f = make_dir(Path(t), mem=mem)
-            code, err = run(str(f))
-            self.assertEqual(code, 0, err)
-            self.assertIn("dangling", err)
-            self.assertIn("repoint links to it to the survivor", err)
-
-    def _seen_for_index(self, index: str) -> tuple[int, str]:
-        with tempfile.TemporaryDirectory() as t:
-            return run(str(make_dir(Path(t), index=index)))
-
-    def test_index_line_without_summary_is_advisory(self):
-        code, seen = self._seen_for_index("# Memory Index\n\n- [Sample](sample-fact.md) —\n")
-        self.assertEqual(code, 0, seen)
-        self.assertIn("reads as a title", seen)
-
-    def test_index_line_with_only_a_label_is_advisory(self):
-        code, seen = self._seen_for_index("# Memory Index\n\n- [Sample](sample-fact.md) - sample fact notes\n")
-        self.assertEqual(code, 0, seen)
-        self.assertIn("reads as a title", seen)
-        self.assertIn("is an index line", seen)
-
-    def test_index_line_repeating_its_title_is_advisory(self):
-        title = "Linting runs on every memory write"
-        code, seen = self._seen_for_index(f"# Memory Index\n\n- [{title}](sample-fact.md) - {title}.\n")
-        self.assertEqual(code, 0, seen)
-        self.assertIn("reads as a title", seen)
-
-    def test_index_line_that_summarizes_is_quiet(self):
-        code, seen = self._seen_for_index(
-            "# Memory Index\n\n- [No framing openers in chat](sample-fact.md) - "
-            "start with the first finding; applies to every reply\n")
-        self.assertEqual(code, 0, seen)
-        self.assertNotIn("reads as a title", seen)
-
-    def test_thin_index_line_for_another_file_is_quiet(self):
-        index = GOOD_INDEX + "- [Other](other-fact.md) - other\n"
-        with tempfile.TemporaryDirectory() as t:
-            f = make_dir(Path(t), index=index)
-            (f.parent / "other-fact.md").write_text(GOOD_MEM.replace("sample-fact", "other-fact"), encoding="utf-8")
-            code, seen = run(str(f))
-            self.assertEqual(code, 0, seen)
-            self.assertNotIn("reads as a title", seen)
-
-    def test_writing_the_index_flags_every_thin_line_capped(self):
-        index = GOOD_INDEX + "".join(f"- [M{i}](m{i}.md) - m{i}\n" for i in range(6))
-        with tempfile.TemporaryDirectory() as t:
-            f = make_dir(Path(t), index=index)
-            for i in range(6):
-                (f.parent / f"m{i}.md").write_text(GOOD_MEM.replace("sample-fact", f"m{i}"), encoding="utf-8")
-            code, seen = run(str(f.parent / "MEMORY.md"))
-            self.assertEqual(code, 0, seen)
-            self.assertEqual(seen.count("reads as a title"), 5)
-            self.assertIn("+1 more index lines that read as titles", seen)
-            self.assertEqual(seen.count("is an index line"), 1)
+            self.assertIn("sample-fact.md: add its pointer line to MEMORY.md next", out["additionalContext"])
 
     def test_long_index_line_for_written_file_is_advisory(self):
         index = "# Memory Index\n\n- [Sample](sample-fact.md) - " + "x" * 260 + "\n"
@@ -223,19 +136,13 @@ class TestDeterministicFails(unittest.TestCase):
             f = make_dir(Path(t), **kw)
             return run(str(f))
 
-    def test_missing_pointer_fails(self):
-        """Another memory with no pointer fails; the one just written only gets a reminder,
-        since its pointer line lands in the next write."""
+    def test_missing_pointer_for_the_written_file_is_a_reminder(self):
+        """The pointer line lands in the next write, so the written file only gets a reminder."""
         with tempfile.TemporaryDirectory() as t:
             f = make_dir(Path(t), index="# Memory Index\n\n(empty)\n")
             code, err = run(str(f))
             self.assertEqual(code, 0, err)
             self.assertIn("add its pointer line", err)
-            other = f.with_name("other-fact.md")
-            other.write_text(GOOD_MEM.replace("sample-fact", "other-fact"), encoding="utf-8")
-            code, err = run(str(other))
-            self.assertEqual(code, 2)
-            self.assertIn("sample-fact.md: no pointer", err)
 
     def test_missing_index_fails(self):
         code, err = self._fail(index=None)
@@ -260,10 +167,69 @@ class TestDeterministicFails(unittest.TestCase):
         self.assertIn("does not match filename", err)
 
     def test_dead_pointer_fails(self):
+        """Checked when the index itself is written; a memory write does not look at it."""
         idx = GOOD_INDEX + "- [Ghost](ghost.md) - points at nothing\n"
-        code, err = self._fail(index=idx)
+        with tempfile.TemporaryDirectory() as t:
+            f = make_dir(Path(t), index=idx)
+            self.assertEqual(run(str(f))[0], 0)
+            code, err = run(str(f.parent / "MEMORY.md"))
         self.assertEqual(code, 2)
         self.assertIn("does not resolve", err)
+
+
+class WrittenFileOnly(unittest.TestCase):
+    """Hook mode checks the file just written, never the whole folder."""
+
+    def raw(self, f: Path) -> subprocess.CompletedProcess:
+        payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": str(f)}})
+        return subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True, text=True,
+                              env=env_for(str(f)))
+
+    def test_clean_write_is_silent(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = self.raw(make_dir(Path(t)))
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+
+    def test_unrelated_error_does_not_block(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = make_dir(Path(t))
+            (f.parent / "broken.md").write_text("no frontmatter here\n", encoding="utf-8")
+            p = self.raw(f)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+            f.write_text(GOOD_MEM.replace("type: project", "type: banana"), encoding="utf-8")
+            p = self.raw(f)
+            self.assertEqual(p.returncode, 2)
+            self.assertIn("memory-lint [FAIL]: sample-fact.md: `type: banana` not in", p.stderr)
+            self.assertNotIn("broken.md", p.stderr)
+            self.assertNotIn("advisory", p.stderr)
+
+    def test_errors_print_without_advisories(self):
+        """A write with an error and an advisory (long index line) prints only the error."""
+        index = "# Memory Index\n\n- [Sample](sample-fact.md) - " + "x" * 260 + "\n- [Ghost](ghost.md) - nothing\n"
+        with tempfile.TemporaryDirectory() as t:
+            f = make_dir(Path(t), index=index)
+            p = self.raw(f.parent / "MEMORY.md")
+            self.assertEqual(p.returncode, 2)
+            self.assertEqual(p.stderr.strip(),
+                             "memory-lint [FAIL]: MEMORY.md pointer \u2192 ghost.md does not resolve to a file")
+            self.assertEqual(p.stdout, "")
+
+    def test_forward_link_is_not_reported(self):
+        mem = GOOD_MEM + "\nSee [[ghost-one]] and [[ghost-two|alias]].\n"
+        with tempfile.TemporaryDirectory() as t:
+            p = self.raw(make_dir(Path(t), mem=mem))
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+
+    def test_pointer_match_is_exact(self):
+        """The file name or stem appearing elsewhere in the index is not a pointer."""
+        index = "# Memory Index\n\n- [Other](other.md) - mentions sample-fact.md and sample-fact in prose\n"
+        with tempfile.TemporaryDirectory() as t:
+            f = make_dir(Path(t), index=index)
+            (f.parent / "other.md").write_text(GOOD_MEM.replace("sample-fact", "other"), encoding="utf-8")
+            p = self.raw(f)
+            self.assertEqual(p.returncode, 0)
+            self.assertEqual(p.stderr, "")
+            self.assertIn("sample-fact.md: add its pointer line to MEMORY.md next", p.stdout)
 
 
 class TestScopeAndSafety(unittest.TestCase):
@@ -371,6 +337,59 @@ class TestManualCheck(unittest.TestCase):
                            stdin=subprocess.DEVNULL, timeout=30)
         self.assertEqual(p.returncode, 2)
         self.assertIn("unknown argument --bogus", p.stderr)
+
+
+class CheckMode(unittest.TestCase):
+    def check(self, folder: Path, home: str) -> subprocess.CompletedProcess:
+        env = {**os.environ, "XDG_STATE_HOME": XDG, "HOME": home}
+        return subprocess.run([sys.executable, str(HOOK), "--check", str(folder)], capture_output=True,
+                              text=True, env=env, stdin=subprocess.DEVNULL, timeout=30)
+
+    def test_titles_dates_paths_and_exit_status(self):
+        good = GOOD_MEM.replace("  type: project\n", "  type: project\n  review_by: 2999-01-01\n")
+        index_ok = "# Memory Index\n\n- [Sample fact states the rule](sample-fact.md) - when the lint tests run\n"
+        with tempfile.TemporaryDirectory() as t, tempfile.TemporaryDirectory() as home:
+            Path(home, "real.txt").write_text("x")
+            f = make_dir(Path(t), mem=good, index=index_ok)
+            # clean folder: no note line, zero advisories (not minus one)
+            p = self.check(f.parent, home)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn(": 0 failure(s), 0 advisory", p.stdout)
+            self.assertNotIn("note", p.stdout)
+
+            def add(name, typ, extra="", body=""):
+                text = GOOD_MEM.replace("sample-fact", name).replace("type: project", f"type: {typ}\n{extra}")
+                (f.parent / f"{name}.md").write_text(text.rstrip("\n") + "\n" + body, encoding="utf-8")
+            add("no-date", "project")
+            add("old-date", "reference", "  review_by: 2000-01-01")
+            add("bad-date", "project", "  review_by: soon")
+            add("user-one", "user", body="Uses `~/gone-xyz/file.md`, `~/real.txt`, `~/<slug>/x`, `~/a/*.md`, `~/$V/x`, `~/a/...`.\n")
+            add("fresh", "reference", "  review_by: 2999-01-01")
+            index = index_ok + "".join(
+                f"- [{ttl}](m.md) - a long enough summary of what the memory holds\n".replace("m.md", n + ".md")
+                for n, ttl in [("no-date", "Short"), ("old-date", "Old date rule applies here today"),
+                               ("bad-date", "Bad date rule applies here today"),
+                               ("user-one", "User one rule applies here today"),
+                               ("fresh", "Fresh rule applies here today")])
+            (f.parent / "MEMORY.md").write_text(index, encoding="utf-8")
+            p = self.check(f.parent, home)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            notes = [ln for ln in p.stdout.splitlines() if ln.startswith("  note")]
+            self.assertIn(": 0 failure(s), 5 advisory", p.stdout)
+            self.assertEqual(len(notes), 5, p.stdout)
+            joined = "\n".join(notes)
+            self.assertIn("title has 1 words", joined)
+            self.assertIn("no-date.md: no `review_by: YYYY-MM-DD`", joined)
+            self.assertIn("old-date.md: review_by 2000-01-01 is in the past", joined)
+            self.assertIn("bad-date.md: review_by `soon` is not YYYY-MM-DD", joined)
+            self.assertIn("user-one.md: path `~/gone-xyz/file.md` does not exist", joined)
+            self.assertNotIn("fresh.md", joined)
+            self.assertNotIn("real.txt", joined)
+            # a real failure exits 1
+            (f.parent / "stray.md").write_text(GOOD_MEM.replace("sample-fact", "stray"), encoding="utf-8")
+            p = self.check(f.parent, home)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn("FAIL  stray.md: no pointer line in MEMORY.md", p.stdout)
 
 
 if __name__ == "__main__":
