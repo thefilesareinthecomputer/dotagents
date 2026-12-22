@@ -2,6 +2,68 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.4.1 (2026-12-22)
+
+### Changed
+
+- `repo`, `repo-device-sync`: when GitHub will not start jobs on a private repo (its included Actions amount is used up), the release runs its checks locally and the tag is created by hand with the workflow's own command.
+
+### Fixed
+
+- `docs/harnesses/SPEC-CLAUDE-CODE.md`: the pointer to the retired hooks' record is plain text, where it was a link a published copy could not follow.
+
+## 1.4.0 (2026-12-22)
+
+### Action needed
+
+- Each machine: read the preview, then `bash sync-hooks.sh` and reseed the Claude Code settings in one sitting, and restart open sessions. The plan then lists eleven retired permission rules to remove from the station's settings by hand.
+- Codex: seed the `Command rules` and `Hooks` rows, then trust the one hook in `/hooks`. Copilot: seed `Settings` and `Launch flags`, then open a new shell.
+
+### Removed
+
+- Eight Claude Code hooks, moved to `hooks-archive/` with the reasons in its `RETIRED.md`: `guard-rm.sh`, `background_guard.py` and `reject_published_copy_edits.py` (their decisions are in `protected_paths.py` now), `tone_guard.py`, `memory-routing.sh`, the `skill_description_lint.py` binding, `guard_quoted_approval.py` and `web_session_end.py`. Six hooks stay wired. A shell call starts two hooks where it started four, and no hook starts `jq` or `perl` for a delete any more.
+
+### Added
+
+- `protected_paths.py`: decides destructive deletes, detached work and edits inside a published copy, with the same decisions the three retired hooks gave. Every check that applies to a call runs, and a deny beats an ask.
+- `memory_lint.py`: refuses a new memory file when its folder already holds 100; edits, the index and removals pass.
+- `.codex/`: a station rules file (`prompt` for a push, a recursive delete, `git clean`, `wget` and `curl -O`; `forbidden` for a recursive delete of a root or `.git`, the detacher programs and debuggers) and one hook, the path guard on shell calls.
+- `.copilot/`: one alias line for interactive sessions carrying the telemetry and export switches and the tool denies; `remoteExport: false` in the seeded settings.
+- `.antigravity/`: ask rules for recursive deletes, `git clean`, `find` and downloads; deny rules for the detacher programs and the installed hook folders; `grep` and `rg` leave the allow list.
+- `agent-harness-configs-sync`: a shell-profile row may hold `aliases`, written as one `alias` line each, limited to a program name, flags and single-quoted arguments.
+
+- `build`: `slices.py park SLUG --reason TEXT` sets a stopped build aside, moving its ledger and saved runs to `tasks/build/_parked/` with the reason, and `slices.py resume SLUG` brings it back. Until now a ledger left `tasks/build/` only through a passing `final`, so a build the user stopped stayed on the Claude Code status line and in `wrap-up`'s open-build check in every later session. A parked build shows in neither; `status` lists it as parked, every other command that names it says how to resume it, and `resume` names a slice whose start commit is not in the current branch's history. The skill says to park a stopped build in the same turn, and `wrap-up`'s open-build message names the command.
+- `repo`: the standard says a push to `develop` starts no workflow run: checks run on a pull request into `main`, the tag job after the merge, and everything else locally.
+- `repo`: `tasks_lint.py` names a spec in `tasks/` whose own Status line says it is built and verified, parked, superseded or awaiting sign-off, without waiting for it to go untouched.
+- `sprint-board`: a spine item given to `board_scaffold.py` may carry a `body`, and the script writes it into the template's fields, so a whole board is generated in one run. An unknown, missing or misshapen body key exits 2 and names the item and the key. Text that would close its block (a line of four backticks), a title of more than one line and a criterion naming anything but story ids are refused the same way.
+
+### Fixed
+
+- `protected_paths.py`: an error inside its decision ends in exit 2 with a reason, where it ended in exit 1; an ask is a refusal for a subagent as for a headless seat. A search filter that selects by shape alone (`--include '*.*'`), a plain read or copy out of `~/.claude`, and a memory file write no longer ask or refuse. A 300 KB command is answered in under a second, where it ran past the hook's time limit.
+- `protected_paths.py`: a Codex `apply_patch` is read as a file write.
+- `content_guard.py`: a commit message or pull-request body taken from a here-document inside a substitution (`-m "$(cat <<'EOF' ... )"`) is read; a command is parsed once per call; a relative body file is read in the folder `gh` runs in.
+- `protected_paths.py`: a word held together by a space character the shell does not split on (a line separator, a no-break space) beside a backtick no longer sends the path reader into itself until it crashes.
+
+### Changed
+
+- Seeded Claude Code settings: ask before an edit of the settings files, `CLAUDE.md` and `rules/`; deny an edit of the installed hooks and git hooks, a read of `~/.claude/state`, and `nohup`, `setsid` and `daemonize` as a command. Nine ask rules for removed scripts and the clipboard rule that matched prose are retired; the clipboard rule now names `osascript`.
+- `repo-device-sync`: the content check runs once per push, by the installed `pre-push` hook where it is installed; the security review runs when a push changes hooks, settings, permission files, tooling that scans, seeds, syncs or publishes, or what an agent may do.
+- `reflect`: removals are applied before additions, and one `memory_lint.py --check` run replaces the two hand-run loops.
+- `AGENTS.md`: the rules are reworded and regrouped. New: notes, spec and plan resolution and backlog upkeep are part of the work; the final message after an increment of work is short enough to read quickly. The clean-up rule now names tmp, temp and scratch folders. No longer in the file: the pointer to `rules/tests.md`, the list of skills that build on the shared standards, the examples of silent code paths, and the manifest step for a subagent that needs downloads.
+- `skills/AGENTS.md`: code for deterministic operations and the smallest fix for everything else; a new hook, gate or wrapper only on the user's ask.
+- `compact-notes`, `frontend-aesthetics`, `gather-learnings`, `goldfish`, `my-security-review-checklist`, `refcopy`, `scan`, `update`: model-invocable again.
+- `agents/worker.md`, `agents/reader.md`: a worker is started only when the user asks for a fan-out or a skill names it; neither is used for memory files.
+- `reflect`: memory work is done by the session's own agent, never handed to a subagent.
+- `repo`: `tasks_lint.py` names a file left directly in `tasks/` for a week that is not the plan, the handoff, a standing reference or a spec.
+- `spec`: a spec holds an `## Intent` section (the user's statement of the outcome in their words, and the agent's restatement), and `spec_check.py` reports one without it; before a new spec the skill names any spec in progress and what starting a new one defers; a Status line says building, queued after a named spec, or parked.
+- `build`: a slice may be done another way when the change still serves the spec's intent and is written into the spec first.
+- `agent-conference`, `agent-review`: the user's intent is settled by the spec skill's interview steps.
+- `notes`: every mode first closes what the session's work finished (stories, spec slices, plan lines, loose working files), with evidence, and says what is missing on the rest.
+- `docs/harnesses/SPEC-CODEX.md`, `SPEC-COPILOT.md`, `SPEC-ANTIGRAVITY.md`, `SPEC-PI.md`: a dated section of what was observed or read on 2026-12-20.
+- `docs/harnesses/CONTROL-GRID.md`, `SPEC-CODEX.md`: how each harness holds a path deny in settings. Codex's filesystem `deny` entries are recorded as observed on 0.179.0, with the second `/**` entry a folder glob needs; Copilot's `deniedPaths` setting and Antigravity's rule matching are recorded from their own documentation.
+- `tasks/`: eight older review, plan and spec files had a home path or a station term replaced with a placeholder by `sanitize.py copy`.
+- `docs/harnesses/CONTROL-GRID.md`: cells updated from each maker's documentation as of 2026-12-20 and from one station's config folders; new rows for a skill only the user may invoke, rules scoped to paths and where a hook is registered; the hook rows now say which guards another harness can run, tool by tool.
+
 ## 1.3.3 (2026-12-19)
 
 ### Action needed

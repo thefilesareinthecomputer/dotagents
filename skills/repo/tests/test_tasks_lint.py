@@ -57,6 +57,39 @@ class Lint(unittest.TestCase):
     def test_clean_at_the_budgets(self):
         self.assertEqual(tl.findings(self.root, 7), [])
 
+    def test_a_loose_file_left_in_tasks_is_named_once_it_goes_stale(self):
+        """Seen 2026-12-21: audits, requests, patches and logs sat directly in tasks/ for a week, where
+        only the plan, the handoff, standing references and specs being built belong."""
+        self.commit("tasks/audit-skill-reads-2025-11-01.md", "# Audit\n", date=OLD)
+        self.commit("tasks/retry.patch", "x\n", date=OLD)
+        self.commit("tasks/PUBLISHING.md", "# Publishing\n", date=OLD)       # a standing reference stays
+        self.commit("tasks/AGENTS.md", "# Rules\n", date=OLD)
+        self.commit("tasks/request-today.md", "# Request\n")                 # written this week: not stale yet
+        found = tl.findings(self.root, 7)
+        self.assertEqual(len(found), 2, found)
+        self.assertEqual(sorted(f.split(":")[0] for f in found), ["tasks/audit-skill-reads-2025-11-01.md", "tasks/retry.patch"])
+        for f in found:
+            self.assertIn("tasks/completed/", f)
+            self.assertIn("tasks/backlog/", f)
+
+    def test_a_spec_whose_status_says_it_is_finished_or_parked_is_named_at_once(self):
+        """Seen 2026-12-20: three specs sat in tasks/ for days saying, in their own Status lines, that
+        nothing was being built. A fresh touch date must not hide that."""
+        for status in ("built and verified; awaiting user sign-off (2026-12-16)",
+                       "approved 2026-12-16, with the remaining scope parked. No open build.",
+                       "superseded by SPEC-B (2026-12-20)"):
+            with self.subTest(status=status):
+                self.commit("tasks/SPEC-A.md", f"# SPEC-A\n\nStation: all\n\nStatus: {status}\n")
+                found = tl.findings(self.root, 7)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("tasks/SPEC-A.md", found[0])
+                self.assertIn("completed/", found[0])
+        for status in ("slice 2 left (2026-12-07).", "provisionally approved by the user on 2026-12-20; S4 next.",
+                       "approved (2026-12-17); building S3; the prerequisite is complete."):
+            with self.subTest(status=status):
+                self.commit("tasks/SPEC-A.md", f"# SPEC-A\n\nStation: all\n\nStatus: {status}\n")
+                self.assertEqual(tl.findings(self.root, 7), [])
+
     def test_parked_specs_are_checked_too(self):
         today = time.strftime("%Y-%m-%d")
         backlog = self.root / "tasks" / "backlog"

@@ -45,7 +45,11 @@ def _load_detect():
     named detect, and a test's --terms-file must reach the same module main() uses."""
     if _DETECT:
         return _DETECT[0]
-    path = HERE.parent / "skills" / "sanitize" / "scripts" / "detect.py"
+    # skills/ sits beside the hook's folder, whether that is a station's (~/.claude/hooks) or the
+    # repo's own hooks/; a linked hook folder is tried as linked first, then where it resolves to.
+    beside = [pathlib.Path(os.path.abspath(__file__)).parent.parent, HERE.parent]
+    paths = [b / "skills" / "sanitize" / "scripts" / "detect.py" for b in beside]
+    path = next((p for p in paths if p.is_file()), paths[0])
     if not path.is_file():
         raise FileNotFoundError(f"{path} is missing")
     sys.path.insert(0, str(path.parent))
@@ -176,46 +180,46 @@ WRAPPERS = ("env", "command", "time", "exec", "nohup", "builtin")
 OPERATORS = {";", "&&", "||", "|", "&", "|&", ";;", "(", ")"}
 
 
-def _tokens(command):
-    """The command's tokens, here-document data cut out and each line a backslash continues joined to
-    the next, as the shell joins them; raises ValueError when the quoting cannot be parsed."""
-    lex = shlex.shlex(heredocs(command)[0].replace("\\\n", ""), posix=True, punctuation_chars=";&|()<>\n")
-    lex.whitespace_split = True
-    lex.whitespace = lex.whitespace.replace("\n", "")
-    return list(lex)
+class Parsed:
+    """One reading of a command, made once per call: the simple commands as token lists (None when
+    the quoting cannot be parsed), the here-document bodies a program reads as data, the same bodies
+    as the shell would hand them on (None where it may change the bytes), and whether the parts run
+    one after another to the end (no pipe, `||`, subshell or background job, any of which can leave
+    a file half written, or unwritten, when gh reads it)."""
 
-
-def _plain_sequence(command):
-    """Whether the command's parts run one after another to the end: no pipe, `||`, subshell or
-    background job, any of which can leave a file half written, or unwritten, when gh reads it."""
-    for tok in _tokens(command):
-        if not tok.strip(";&|()<>\n") and (set(tok) & set("|()") or re.search(r"(?<![&<>])&(?![&>])", tok)):
-            return False
-    return True
-
-
-def _segments(command):
-    """The simple commands as token lists, split on operators and newlines after quoting is resolved;
-    None when the command cannot be parsed. Here-document bodies that a program reads as data are cut
-    out first, so a line of one is never taken for a command. _paths.segments is not used because it
-    falls back to a regex split when quoting is unbalanced, and this hook must refuse that case."""
-    try:
-        tokens = _tokens(command)
-    except ValueError:
-        return None
-    out, cur = [], []
-    for tok in tokens:
-        # shlex merges a run of punctuation into one token (`;\n`, `&&\n`): any all-punctuation token
-        # holding a separator character separates; a redirect (`>`, `2>&1`, `<<`) holds none.
-        if tok in OPERATORS or (not tok.strip(";&|()<>\n") and any(c in tok for c in ";|()\n")):
-            if cur:
-                out.append(cur)
-            cur = []
-        else:
-            cur.append(tok)
-    if cur:
-        out.append(cur)
-    return out
+    def __init__(self, command):
+        cut, found = heredocs(command, every=True)
+        # a message is checked as written, so a body the shell expands or runs is read here too
+        self.docs = [text for _, text, _, ended in found if ended]
+        self.bodies = []
+        for opener, text, _, ended in found:
+            quoted = bool(HEREDOC.search(opener).group(2))
+            self.bodies.append(text if ended and (quoted or not re.search(r"[$`\\]", text)) else None)
+        self.segments, self.plain = None, True
+        # _paths.segments is not used: it falls back to a regex split when quoting is unbalanced, and
+        # this hook must refuse that case. Each line a backslash continues is joined to the next.
+        lex = shlex.shlex(cut.replace("\\\n", ""), posix=True, punctuation_chars=";&|()<>\n")
+        lex.whitespace_split = True
+        lex.whitespace = lex.whitespace.replace("\n", "")
+        try:
+            tokens = list(lex)
+        except ValueError:
+            return
+        out, cur = [], []
+        for tok in tokens:
+            if not tok.strip(";&|()<>\n") and (set(tok) & set("|()") or re.search(r"(?<![&<>])&(?![&>])", tok)):
+                self.plain = False
+            # shlex merges a run of punctuation into one token (`;\n`, `&&\n`): any all-punctuation
+            # token holding a separator character separates; a redirect (`>`, `2>&1`, `<<`) holds none.
+            if tok in OPERATORS or (not tok.strip(";&|()<>\n") and any(c in tok for c in ";|()\n")):
+                if cur:
+                    out.append(cur)
+                cur = []
+            else:
+                cur.append(tok)
+        if cur:
+            out.append(cur)
+        self.segments = out
 
 
 def _command_words(tokens):
@@ -293,32 +297,6 @@ def _flag_values(tokens, long_flags, short_flags):
     return values
 
 
-def _heredocs(command):
-    return [m.group(2) for m in re.finditer(r"<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?[^\n]*\n(.*?)\n\s*\1\b", command, re.S)]
-
-
-def _heredoc_bodies(command):
-    """Every here-document in opening order as its body text, or None when the shell may change the
-    bytes (an unquoted delimiter whose body expands `$` or a backtick) or the delimiter never comes.
-    One opener per line, as _paths.heredocs reads them."""
-    lines, out, i = command.split("\n"), [], 0
-    while i < len(lines):
-        m = HEREDOC.search(lines[i])
-        i += 1
-        if not m:
-            continue
-        dash, quoted, delim = m.group(1) == "-", bool(m.group(2)), m.group(3)
-        body = []
-        while i < len(lines) and (lines[i].lstrip("\t") if dash else lines[i]) != delim:
-            body.append(lines[i])
-            i += 1
-        ended = i < len(lines)
-        i += 1
-        text = "\n".join(body)
-        out.append(text if ended and (quoted or not re.search(r"[$`\\]", text)) else None)
-    return out
-
-
 def _norm(word, base):
     """A literal path as one absolute string, None for a word the shell would expand."""
     if not word or word.startswith("-") or re.search(r"[$`*?\[\]{}]", word):
@@ -367,14 +345,26 @@ def _track_write(tokens, bodies, ordinal, writes, base):
     return ordinal + count
 
 
-def _read_body(value, base, command, unverifiable, writes=None):
+def _cd_target(tokens, base):
+    """The folder a `cd`, `pushd` or `popd` leaves the command in, as a path; None when it cannot be
+    followed (no operand, `-`, a word the shell expands, or a stack pop)."""
+    args = [t for t in tokens[1:] if not (t.startswith("-") and len(t) > 1)]
+    if tokens[0] == "popd" or base is None or len(args) != 1 or args[0] == "-":
+        return None
+    key = _norm(args[0], base)
+    return pathlib.Path(key) if key else None
+
+
+def _read_body(value, base, parsed, unverifiable, writes=None):
     if value == "-":
-        docs = _heredocs(command)
-        if not docs:
+        if not parsed.docs:
             unverifiable.append("a PR body read from stdin with no heredoc in the command")
-        return docs
+        return parsed.docs
     try:
         p = pathlib.Path(value).expanduser()
+        if base is None and not p.is_absolute():
+            unverifiable.append("a PR body file in a folder the command changed to in a way that cannot be followed (pass its absolute path)")
+            return []
         p = p if p.is_absolute() else base / p
         key = _norm(value, base)
         if key is not None and writes and key in writes:     # this command writes it before the call
@@ -392,41 +382,53 @@ def _read_body(value, base, command, unverifiable, writes=None):
     return []
 
 
-def gh_text(command, cwd=None):
+def gh_text(command, cwd=None, parsed=None):
     """(text, unverifiable) for every `gh pr` and pulls-API call: titles, subjects, bodies and body
-    files, and a reason for each body that cannot be read before it is sent."""
-    segments = _segments(command)
+    files, and a reason for each body that cannot be read before it is sent. A relative body file is
+    read in the folder gh runs in: the payload's, moved by each `cd` before the call."""
+    parsed = parsed or Parsed(command)
+    segments = parsed.segments
     if segments is None:
         return "", ["the command could not be parsed, so a PR title or body in it cannot be checked"] \
             if re.search(r"\bgh\b[^\n]*\b(pr|api)\b", command) else []
     chunks, unverifiable = [], []
     base = pathlib.Path(cwd) if cwd else pathlib.Path.cwd()
-    bodies, writes, ordinal = _heredoc_bodies(command), {}, 0
+    bodies, writes, ordinal = parsed.bodies, {}, 0
     # openers and bodies disagree, or a part may not have finished when gh runs: trust no body
-    if sum(t.count("<<") for t in segments) != len(bodies) or (bodies and not _plain_sequence(command)):
+    if sum(t.count("<<") for t in segments) != len(bodies) or (bodies and not parsed.plain):
         bodies = []
     for tokens in segments:
         if tokens[0] in ("cd", "pushd", "popd"):    # a relative path now names another file
             bodies, writes = [], {k: None for k in writes}
+            base = _cd_target(tokens, base) if parsed.plain else None
         kind, words = _gh_kind(tokens)
         if kind == "pr":
             chunks += _flag_values(words, GH_TEXT_LONG, GH_TEXT_SHORT)
             for value in _flag_values(words, GH_FILE_LONG, GH_FILE_SHORT):
-                chunks += _read_body(value, base, command, unverifiable, writes)
+                chunks += _read_body(value, base, parsed, unverifiable, writes)
         elif kind == "api" and any("pulls" in w for w in words):
             for value in _flag_values(words, ("--field", "--raw-field"), ("-f", "-F")):
                 key, _, val = value.partition("=")
                 if key in GH_API_FIELDS:
                     chunks.append(val)
-        ordinal = _track_write(tokens, bodies, ordinal, writes, base)
-    return "\n".join(c for c in chunks if c), unverifiable
+        if base is not None:
+            ordinal = _track_write(tokens, bodies, ordinal, writes, base)
+    return "\n".join(c for c in _with_substituted(chunks, parsed) if c), unverifiable
 
 
-def git_message(command):
+def _with_substituted(chunks, parsed):
+    """The message chunks, plus the command's here-document bodies when a chunk takes its text from
+    one (`-m "$(cat <<'EOF' ... )"`, `--body "$(cat <<'EOF' ... )"`): the text is in the body, and
+    the flag's own value holds only the opener."""
+    return chunks + parsed.docs if any("<<" in c for c in chunks if c) else chunks
+
+
+def git_message(command, parsed=None):
     """The `git commit` message: its -m/--message values, and a heredoc only when the commit reads
     its message from stdin (-F - or --file=-). Empty when the command runs no commit. Text in
     other commands of the same line (a script, a heredoc fed to python) is never the message."""
-    segments = _segments(command) or []
+    parsed = parsed or Parsed(command)
+    segments = parsed.segments or []
     chunks = []
     for tokens in segments:
         args = _git_commit_args(tokens)
@@ -443,28 +445,30 @@ def git_message(command):
             elif tok.startswith("-") and not tok.startswith("--") and len(tok) > 2 and tok.endswith("m") and nxt is not None:
                 chunks.append(nxt)                # a cluster such as -am or -qm
             elif (tok in ("-F", "--file") and nxt in ("-", "/dev/stdin")) or tok in ("--file=-", "-F-"):
-                chunks += _heredocs(command)
-    return "\n".join(chunks)
+                chunks += parsed.docs
+    return "\n".join(_with_substituted(chunks, parsed))
 
 
-def message_of(command, cwd=None, gh=None):
+def message_of(command, cwd=None, gh=None, parsed=None):
     """Every message text the command sends: a commit's and every PR title, subject and body. `gh` is
-    gh_text's result when the caller already has it."""
-    return "\n".join(t for t in (git_message(command), (gh or gh_text(command, cwd))[0]) if t)
+    gh_text's result and `parsed` the command's one reading, when the caller already has them."""
+    parsed = parsed or Parsed(command)
+    return "\n".join(t for t in (git_message(command, parsed), (gh or gh_text(command, cwd, parsed))[0]) if t)
 
 
 def check_command(ti: dict, cwd, detect) -> int:
     command = ti.get("command", "")
     if not isinstance(command, str):
         raise ValueError("tool_input.command is not text")
-    gh = gh_text(command, cwd)
+    parsed = Parsed(command)
+    gh = gh_text(command, cwd, parsed)
     unverifiable = gh[1]
     if unverifiable:
         print("PR text refused: it cannot be checked before it becomes a merge commit's message: "
               + "; ".join(unverifiable) + ". Pass the title and body inline, or write the body file "
               "in an earlier call and pass its path.", file=sys.stderr)
         return 2
-    text = message_of(command, cwd, gh)
+    text = message_of(command, cwd, gh, parsed)
     if not text.strip():
         return 0
     hits = detect.find_message(text, terms_for(pathlib.Path(cwd or pathlib.Path.cwd()), detect))

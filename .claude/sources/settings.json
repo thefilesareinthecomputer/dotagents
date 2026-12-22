@@ -36,26 +36,23 @@
       "Read(~/.claude/plugins/**)"
     ],
     "ask": [
-      "Bash(*codex_task.py*run*)",
-      "Bash(*task.py*codex*)",
-      "Bash(*cursor_task.py*run*)",
-      "Bash(*task.py*cursor*)",
-      "Bash(*antigravity_task.py*run*)",
-      "Bash(*task.py*antigravity*)",
-      "Bash(*task.py*tryout*run*)",
-      "Bash(*harness_bench.py*run*)",
-      "Bash(*task.py*apply*)",
       "Bash(git push*)",
       "Bash(git -C * push*)",
       "Bash(git -c * push*)",
       "Bash(git --* push*)",
       "Bash(*pbpaste*)",
-      "Bash(*the clipboard*)",
       "Bash(wget:*)",
       "Bash(curl -O*)",
       "Bash(curl * -O*)",
       "Bash(curl --remote-name*)",
-      "Bash(curl * --remote-name*)"
+      "Bash(curl * --remote-name*)",
+      "Bash(*osascript*the clipboard*)",
+      "Edit(~/.claude/settings.json)",
+      "Edit(~/.claude/settings.local.json)",
+      "Edit(//**/.claude/settings.json)",
+      "Edit(//**/.claude/settings.local.json)",
+      "Edit(~/.claude/CLAUDE.md)",
+      "Edit(~/.claude/rules/**)"
     ],
     "deny": [
       "Read(//**/.env)",
@@ -79,7 +76,7 @@
       "Read(~/.claude/private/**)",
       "Edit(~/.claude/private/**)",
       "Edit(~/.claude/state/**)",
-      "Edit(**/.claude-mem/bin/**)",
+      "Edit(~/.claude-mem/bin/**)",
       "mcp__playwright__browser_run_code_unsafe",
       "Bash(lldb:*)",
       "Bash(gdb:*)",
@@ -101,7 +98,13 @@
       "Bash(git config --global core.hooksPath \"*)",
       "Bash(git config --global core.hooksPath '*)",
       "Bash(*install-git-hooks.sh*--uninstall*)",
-      "Bash(*install-git-hooks.sh*--force*)"
+      "Bash(*install-git-hooks.sh*--force*)",
+      "Edit(~/.claude/hooks/**)",
+      "Edit(~/.config/git/hooks/**)",
+      "Bash(nohup:*)",
+      "Bash(setsid:*)",
+      "Bash(daemonize:*)",
+      "Read(~/.claude/state/**)"
     ]
   },
   "disableRemoteControl": true,

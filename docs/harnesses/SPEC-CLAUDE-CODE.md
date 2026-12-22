@@ -142,10 +142,9 @@ which are per-machine state rather than seeded config.
 
 - **Claude Code** - the harness itself.
 - **git** + **gh** - repo sync and GitHub operations.
-- **jq** - **required**: the shell hooks in §8 parse tool-call JSON with it.
-  Without it the guards deny every call they cover. `brew install jq`.
-- **perl** - **required** by `guard-rm.sh`.
-- **python3** - **required** by the python hooks and `guard-rm.sh`; several skills also bundle python scripts/tests.
+- **jq** - **required**: the shell hook in §8 (`agent-mail-check.sh`) parses its input with it.
+  Without it that hook fails closed through `_require.sh`. `brew install jq`.
+- **python3** - **required** by the python hooks; several skills also bundle python scripts/tests.
 
 ## 3. Plugins & marketplaces
 
@@ -303,9 +302,9 @@ The principles each block enforces:
    auto-allowing commands past permission prompts.
 5. **The shell does not write the harness's own config** - `protected_paths.py` denies a
    shell write aimed at `~/.claude/settings.json`, the installed hooks or a repo's `.git/config` and
-   `.git/hooks` (other shell writes pass; the push check catches what they leave) and `guard-rm.sh` denies/asks on destructive deletes
+   `.git/hooks` (other shell writes pass; the push check catches what they leave) and also denies/asks on destructive deletes
    (`rm`, and `find -delete`, `git clean -f`, `rsync --delete`, interpreter
-   tree-deletes), both on the Bash matcher (§8). Deletes inside the session's
+   tree-deletes), on the Bash matcher (§8). Deletes inside the session's
    scratchpad pass; a subagent gets no ask tier, so its destructive or folder
    delete outside the scratchpad is denied. File content goes through Write/Edit, deletion
    through `mv` to `__archive/` - the paths that carry diff review and
@@ -335,11 +334,11 @@ The principles each block enforces:
     deliberate `claude update` is expected to follow it (not probed).
 11. **Agents are good citizens of the web** - a page fetch or a download goes out from the station's own address, so the station governs it.
     A host's refusal (401 or 403) is final for the session, a 429 or 503 blocks the host until its Retry-After time or for one hour, requests to one host are spaced and capped, and no agent disguises a request or routes it around a site's filtering.
-    Two hooks and a set of permission rules hold that (§8): `web_fetch_guard.py` on the fetch tool and `web_session_end.py` at session end, and the seed's `ask` rules for `wget`, `curl -O` and `curl --remote-name` on shell fetches.
+    One hook and a set of permission rules hold that (§8): `web_fetch_guard.py` on the fetch tool, and the seed's `ask` rules for `wget`, `curl -O` and `curl --remote-name` on shell fetches.
     Subagents read pages with the fetch tool and never download; the main session downloads a batch from a manifest with `web_download.py`, which paces, stops at a refusal, honors robots rules and scans the batch once.
     A government or military host, in the country forms too, is `ask` for the main session and `deny` for a subagent.
     No permission rule repeats that; the hooks are the one place it lives, and a hook that does not run (hooks disabled, no `python3`, a timeout) lets the fetch through.
-    All web state is one small folder per session under the system temp folder, removed at session end.
+    All web state is one small folder per session under the system temp folder, left for the operating system to clear.
     WebSearch runs on the vendor's side under the harness's own session budget.
 
 Template:
@@ -466,8 +465,8 @@ use. The canonical list and the honest per-tool header conventions live in
 A hook's folder is its scope, and each hook lives in exactly one folder.
 The scripts are copied flat into `~/.claude/hooks/`, so the station paths do not change.
 
-- `hooks/` holds every hook, its data files (`reject-words.json`,
-  `no-meta-commentary.patterns`, the published-copy example list), the shared helpers that are
+- `hooks/` holds every hook, its data files (`protected-paths.json`, the private-paths and
+  published-copy example lists), the shared helpers that are
   copied but never wired (`_input.py`, `_paths.py`, `_web_guard.py`,
   `_fail.py`, `_require.sh`, `web_download.py`, `procguard.py`) and `manifest.json`, which names
   each wired script with its bindings and contract.
@@ -488,17 +487,20 @@ folder and the sanitize engine at `../skills/`.
 The wired scripts, their bindings and which are advisory are in `hooks/manifest.json`
 (`bash sync-hooks.sh --render` prints the wiring); this section does not restate them.
 Every script here is wired.
-All shell hooks require
-`jq`; `guard-rm.sh` also requires `perl` and `python3`; the python hooks are
+The shell hook (`agent-mail-check.sh`) requires
+`jq`; the python hooks are
 stdlib python3 (all §2 deps). `_require.sh` is not a hook - it is the
-preamble the shell guards source to fail closed on a missing dependency, and
-it must be seeded alongside them or every guard that sources it denies
-every call it covers. Seed verbatim.
+preamble a shell hook sources to fail closed on a missing dependency, and
+it must be seeded alongside it or every hook that sources it fails
+every call it covers. Seed verbatim. The hooks that were removed from this
+folder, with the reason and replacement for each, are in
+`hooks-archive/RETIRED.md`, a folder a published copy of this repo does not carry.
 
 ### `protected_paths.py`
 
-PreToolUse guard (file tools, Grep, Glob and Bash). One guard for the paths that must not be
-touched without the user, its rules in `hooks/protected-paths.json` with `~` resolved at runtime.
+PreToolUse guard (file tools, Grep, Glob and Bash; a Codex `apply_patch` counts as a file write, since tool names come from `hooks/_input.py`). One guard for the paths that must not be
+touched or lost without the user, and for destructive deletes and detached work, its path rules in `hooks/protected-paths.json` with `~` resolved at runtime.
+Every check that applies to a call runs, and a deny from one beats an ask from another.
 It matches the paths a call operates on: the file a file tool names, a search's path and glob,
 and the path arguments of a shell command (a quoted argument holding spaces is prose, such as a
 commit message, unless it follows `-c`, `-e` or `eval`). Pattern text is no path: the regex operand of `grep` and `rg`, the script operand of `sed`, and a `find` pattern whose last part is wildcards only, each read from its own command's first word, so a pattern after `;`, `|`, `&&` or a newline is recognized too. Only a word that is certainly the pattern is skipped, so every file beside a pattern is still read as a path: with a pattern file (`grep -f pats.txt FILE`), a pattern attached to its flag (`sed -nep FILE`), a command substitution in the pattern's place, or a `find` that acts on what it finds (`-exec`, `-delete`, `-print0`, `xargs`), nothing is skipped. The `|` of a `>|` redirect and a separator inside `${...}` start no new command. A here-document body fed to a program other than a shell is that program's data: it is read the same way, but its thin globs (regex text such as `.*?` or `[0-9.]*`: no folder part, fewer than two letters outside the wildcards) name no file. A body stays shell text when any word on its opening line is a shell or runs one (`bash`, `sh`, `sudo`, `ssh`, `xargs` and the like), when an unquoted delimiter's body holds `$(` or a backtick, or when its delimiter line never comes. A redirect into a plain path a write rule does not protect (`> /tmp/run.log`) is no evidence that the command writes the protected place; a quoted, escaped or variable target, or a relative one after `cd` or `-C`, still is. A write aimed at one target (an `-o`/`--output` value, a `git clone` destination, `git -C <dir>` with a writing subcommand) counts for that target. It **denies** an env file (`.env`,
@@ -514,12 +516,22 @@ parseable prefix `brain-gate: claude-folder:`. Paths are normalized lexically (`
 links not followed), and letter case is ignored. It matches text, so a path built in a variable
 or reached through a link is not caught: an honest-case guard, not a sandbox.
 
+A search filter that selects by shape alone (`--include '*.*'`) is not an env-file hit. A plain read or copy out of `~/.claude` is not a write of it, and a memory file under `~/.claude/projects/<slug>/memory/` is not asked about in the main session (a subagent or a headless seat is, and so is refused). A copy counts as plain only with flags that neither take a value nor link the copy to its source.
+An ask also becomes a deny for a subagent (a payload with `agent_id`), as for a headless seat.
+An error of its own, a helper it cannot load, or a config or station list it cannot read blocks the call with exit 2.
+
+**Published copies.** A file-tool write is **denied** when its target has an ancestor folder holding a publisher marker (`.sources` or `.published-copy`), sits in a `<name>-mirror` folder that is not under `tests/` or `fixtures/`, or holds a fragment listed in `published-copy-paths.txt` beside the hook (format in `published-copy-paths.example.txt`; an absent file means no station entries). The copy's own instruction and marker files at its root stay editable. The denial steers to the owning repo: have the change applied there and republished.
+
+**Deletes.** A recursive remove of `/`, `~`, `.`, `..` or `.git` is **denied**. Any other recursive, glob, `find`, `xargs`, `git clean -f`, `rsync --delete` or interpreter tree delete is **asked** in the main session, with steering toward `mv` into an `__archive/` folder, and **denied** for a subagent, whose `rmdir` is held to the same rule. Inside the session's scratchpad or the temp folders it passes, and so does one named file. No delete check needs `jq` or `perl`.
+
+**Detached work.** A lone `&` the command does not wait for, and `nohup`, `setsid`, `disown` or `daemonize` as a program, are **denied**; the Bash tool's `run_in_background` is the tracked way.
+
 Station paths: the user may list more private paths for one machine in
 `~/.claude/private/guard-private-paths.txt`, one `fragment<TAB>reason` per line (format in
 `guard-private-paths.example.txt` beside the hook), never committed and closed to the model. A
 call whose paths contain a fragment, in any letter case, is denied with its reason. A list that is
 not a readable file, or a line with whitespace inside its fragment, blocks every call.
-Tests: `tests/station-hooks/test-protected-paths.py`.
+Tests: `tests/station-hooks/test-protected-paths.py`; the delete and detach cases are `DeleteAndDetach` and the published-copy cases `PublishedCopy`.
 
 Script: [`hooks/protected_paths.py`](../../hooks/protected_paths.py).
 
@@ -555,77 +567,11 @@ depends on the model choosing to run it; a hook fires unconditionally.
 
 Script: [`hooks/agent-mail-check.sh`](../../hooks/agent-mail-check.sh).
 
-### `guard-rm.sh`
-
-PreToolUse guard (matcher `Bash`, wired in §7): the delete-side companion to
-the shell-write rules of `protected_paths.py`. Shell `rm` bypasses `/rewind` checkpointing and
-diff review exactly as shell writes do, and a recursive `rm` of the wrong root
-is unrecoverable. Two tiers. **DENY** (catastrophic, agent cannot self-approve):
-a recursive `rm` targeting a filesystem/home root, the current or parent dir,
-or `.git` - `rm -rf /`, `rm -rf ~`, `rm -rf $HOME`, `rm -rf .`, `rm -fr .git`,
-including the `rm -rf / tmp` space-footgun and `sudo`/`$(…)`/brace-group
-variants. **ASK** (real but plausibly legitimate, routed to the user with
-steering toward `mv` into an `__archive/` folder): any recursive dir removal
-(`rm -rf node_modules`), a glob delete (`rm *.log`), or a bulk delete fed by
-`find -exec rm` / `xargs rm` (unbounded target set). Routine low-blast
-removals - a single named file, no `-r`, no glob (`rm foo.txt`, `rm -f
-stale.lock`) - **PASS**; the guard targets the dangerous habit, not every rm.
-A bare variable that the same command sets exactly once, from `mktemp -d` or to a literal temp path, is read as that temp folder when it is the target.
-A quote or a backslash anywhere in an rm's arguments keeps the call out of the temp pass, so a quoted path beside a temp path is asked about.
-
-Quote-aware via a shell state machine, so `echo "rm -rf
-/"` and a commit message mentioning `rm` are inert; the `rm` command word is
-recognized after separators and after wrappers (`sudo`, `command`, `env`,
-`xargs`, `time`, `nice`, find's `-exec`/`-execdir`), while `rm-stuff`,
-`alarm`, and `npm run rm-foo` are not. Catastrophic detection defeats two
-would-be evasions: a **quoted** doomsday target (`rm -rf "$HOME"`, `rm -rf
-"/"`) is caught by scanning a quote-character-stripped view, and **path
-arithmetic** that resolves to home/root (`rm -rf $HOME/../..`, `rm -rf
-~/../..`, `rm -rf /var/..`) is caught by `normpath` resolution - which still
-leaves a genuine subdir reached through `..` (`rm -rf $HOME/projects/../old`)
-at ASK, not a false wipe. Accepted gaps (documented): `find -delete` and `git
-clean -fdx` are not `rm` and are out of scope; a fully quoted command
-(`bash -c 'rm -rf ~'`) is inert; relative
-climbs without a trusted cwd resolve lexically only; if jq, perl or python3 is
-absent the hook denies every call it covers (`_require.sh`; all are §2 deps). Table-driven tests live at
-`tests/station-hooks/test-guard-rm.sh` (108 cases); run after any edit.
-
-Script: [`hooks/guard-rm.sh`](../../hooks/guard-rm.sh).
-
-### `memory-routing.sh`
-
-PreToolUse hook (matcher `Write|Edit|MultiEdit|NotebookEdit`,
-wired in §7) - GLOBAL (fires across every project). When a **new** file is
-about to be created under a memory dir (`~/.claude/projects/<slug>/memory/*.md`)
-it injects a routing table that asks which category the belief is - (a)
-repo-specific → memory, (b) universal → global CLAUDE.md, (c) invariant → a
-hook, (d) procedure → a skill, (e) client fact → project docs, never memory.
-Only (a) proceeds. A yes/no "are you sure" prompt failed to catch misfiles;
-naming the category is what exposes them. The table also says each
-`MEMORY.md` line summarizes what the memory holds rather than titling it.
-
-It also caps the folder, keyed on the memory count after the write
-(`MEMORY.md` excluded): from 50 it adds a hygiene prompt (run the `/reflect`
-prune, and look for memories acting as hard rules that belong in a hook or a
-`.claude/rules/` file); from 75, add only what is important and unique and
-extend an existing memory otherwise; at 101 it **denies** the write until a
-removal the user approves frees a slot. The tiers match reflect's prune table. Fires only on
-new files (an edit to an existing memory never changes the count). Below the
-cap it emits `additionalContext` with no permission decision, so the normal
-permission flow decides.
-An error of its own (a payload it cannot parse, a projects folder it cannot enter) blocks the write and names the hook. Only paths under `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/`
-count, compared as resolved physical paths so a symlinked config dir or
-`projects/`, or a trailing slash, still matches; a repo folder with the same layout, a nested
-folder under `memory/` or a deeper slug passes silently. Tests:
-`tests/station-hooks/test-memory-routing.sh` (23 cases, covering each tier
-boundary).
-
-Script: [`hooks/memory-routing.sh`](../../hooks/memory-routing.sh).
-
 ### `memory_lint.py`
 
-PostToolUse hook (matcher `Write|Edit|MultiEdit|NotebookEdit`,
-wired in §7) - GLOBAL. After a write to a memory file under
+PreToolUse and PostToolUse hook on the file-write tools (wired in §7) - GLOBAL.
+Before a write, the PreToolUse binding **refuses** (exit 2) creating a memory file in a folder that already holds 100 (`MEMORY_FILE_CAP`); an edit of an existing file, the `MEMORY.md` index and removals pass.
+After a write to a memory file under
 `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/` it lints that dir.
 Deterministic violations **FAIL LOUD** (exit 2 - returns stderr to the agent so
 it is fixed immediately): a memory file with no `MEMORY.md` pointer (for the
@@ -648,45 +594,9 @@ a doc-reconcile prompt. **Footgun (verified in `skill-design`):** exit 2
 returns stderr to the agent; exit 1 is swallowed, and so is stderr at exit 0 -
 so fails use 2 and advisories use the context channel.
 Stdlib only; an error of its own (input that is not JSON, an unreadable memory folder, a crash) blocks through `_fail.block`, which names the hook and logs it.
-Tests: `tests/station-hooks/test-memory-lint.py` (27 cases).
+Tests: `tests/station-hooks/test-memory-lint.py`.
 
 Script: [`hooks/memory_lint.py`](../../hooks/memory_lint.py).
-
-### `skill_description_lint.py`
-
-PostToolUse hook (matcher `Write|Edit|MultiEdit|NotebookEdit`,
-wired in §7) - GLOBAL. After a write to a `SKILL.md`, or to a markdown file
-directly under an `agents/` or `commands/` folder, it checks that file's
-frontmatter description with skill-design's `scripts/check_descriptions.py`,
-reached through `~/.claude/skills/skill-design/` (or `SKILL_DESCRIPTION_CHECKER`),
-so the rule lives in one place. A description over the 1000-character house cap,
-or a plain scalar containing `: `, **FAILS LOUD** (exit 2, reason on stderr),
-because both pass Claude Code silently and break stricter harnesses such as
-Copilot's skill loader. Paths with a `tests` or `fixtures` component are skipped,
-since fixtures carry deliberately invalid skills. Stdlib only; an error of its own
-(a missing checker, input that is not JSON) shows the user a systemMessage through
-`_fail.report` and is logged, since the write already happened. Tests:
-`tests/station-hooks/test-skill-description-lint.py` (9 cases).
-
-Script: [`hooks/skill_description_lint.py`](../../hooks/skill_description_lint.py).
-
-### `tone_guard.py`
-
-PreToolUse guard on the file-write tools, doc files only (`.md`, `.mdx`, `.markdown`, `.txt`,
-`.rst`); code is never checked, and the sites that quote the words on purpose (`hooks/`, `tests/`,
-fixtures, the `ai-slop-magic-eraser` catalog) are exempt. It reads only the new text, so keeping or
-removing an existing occurrence never fires. A word from `hooks/reject-words.json` is **refused**
-with the category's why, what to write instead and its question; resubmitting the identical write
-passes once, for the legitimate use, and a file whose frontmatter `tags` names an exempt tag
-(`verbatim`) is somebody else's words and passes. A chat-register phrase from
-`hooks/no-meta-commentary.patterns` (narration, notes to the user, a document describing itself),
-or a new report-shaped file outside `tasks/`, gets one line of **advice** while the write proceeds;
-memory files and agent mail are first person by design and skipped, and a pattern after a
-`# @tasks-ok` line stays silent under `tasks/`. A phrase in a code span, a fenced block or double
-quotes is named, not said, and is ignored. A list it cannot read refuses the write.
-Tests: `tests/station-hooks/test-tone-guard.py`.
-
-Script: [`hooks/tone_guard.py`](../../hooks/tone_guard.py).
 
 ### `content_guard.py`
 
@@ -702,8 +612,7 @@ write proceeds: the station term list (`~/.claude/private/identifier-terms.txt`)
 and a non-synthetic work-item id, reported by reason, line and length, never by value. For Bash it
 reads only the message a `git commit` (`-m`, `--message`, or a heredoc when the commit reads `-F -`)
 or a `gh pr create|edit|merge` and the pulls API sends, and **refuses** one that describes the
-sensitivity rather than the change (the engine's `find_message`) or carries an identifier; a PR
-body it cannot read before sending is refused too. Text elsewhere in the same command (a script,
+sensitivity rather than the change (the engine's `find_message`) or carries an identifier. The command is parsed once per call. A relative PR body file is read in the folder `gh` runs in, and a commit message or PR body taken from a here-document inside a substitution (`-m "$(cat <<'EOF' ... )"`) is read; a PR body it cannot read before sending is refused. Text elsewhere in the same command (a script,
 another program's heredoc) is not read. A detector that does not load, or a payload it cannot
 read, refuses the call. The push check applies the same rules to everything pushed.
 Tests: `tests/station-hooks/test-content-guard.py`.
@@ -724,49 +633,6 @@ every call the guard covers until the dependency is installed; recovery is a
 package install, not an edit through the agent.
 
 Script: [`hooks/_require.sh`](../../hooks/_require.sh).
-
-### `reject_published_copy_edits.py`
-
-PreToolUse guard (matcher `Write|Edit|MultiEdit|NotebookEdit`) -
-**blocking** (exit 2). Refuses edits to directories holding verbatim copies
-owned by another repo, where a change is erased by the next republish and
-reverts silently rather than conflicting, so the fix looks done and is not.
-The rule already exists in prose; prose sits in context and nothing consults
-it at the moment an obvious bug is sitting in an open file.
-
-Three signals decide it, none naming a station, an account or a repo: a
-publisher marker (`.sources` or `.published-copy`) on any ancestor directory;
-a whole path segment matching `<name>-mirror`, the naming convention for a
-publication target; and a station fragment list read from
-`published-copy-paths.txt` beside the hook (no environment variable moves it;
-a leading `--paths-file` exists for the tests), for a published directory whose
-publisher leaves no marker. The marked directory's own `AGENTS.md`,
-`CLAUDE.md` and `.sources` stay editable, but only at its root - the same
-names one level down are published content. The refusal steers to the real
-path: send the change to the owning agent, have it applied there, republish.
-
-The station list is local constants and does not travel;
-`published-copy-paths.example.txt` ships in its place and an absent file
-means no station entries, which is correct on a machine that publishes
-nothing.
-
-Tests: `tests/station-hooks/test-reject-published-copy-edits.py`.
-
-Script: [`hooks/reject_published_copy_edits.py`](../../hooks/reject_published_copy_edits.py),
-seed list [`hooks/published-copy-paths.example.txt`](../../hooks/published-copy-paths.example.txt).
-
-### `background_guard.py`
-
-PreToolUse guard (matcher `Bash`) - **blocking** (exit 2).
-Any command that detaches work from the session (a lone `&`, `nohup`, `setsid`, `disown`), foreground or background, is refused.
-A `run_in_background` command passes in any form: the harness tracks it as a task, wrapping it in the companion `procguard.py` is optional, and `reaper.py` reports anything left running.
-Quoted text, `&&`, `2>&1`, `&>` and here-document bodies never count.
-A job the same command waits for (`a & b & wait`) is not refused; a `&` inside a subshell still is.
-A command over 32,000 characters is scanned for a lone `&` rather than parsed. An error of its own refuses the call.
-Tests: `tests/station-hooks/test-background-guard.py`.
-
-Script: [`hooks/background_guard.py`](../../hooks/background_guard.py).
-
 
 ### `reaper.py`
 
@@ -836,30 +702,6 @@ Not checked: shell fetches (the seed's `ask` rules for `wget`, `curl -O` and `cu
 Tests: `tests/station-hooks/test-sanitize-guard.py`.
 
 Script: [`hooks/sanitize_guard.py`](../../hooks/sanitize_guard.py).
-
-### `guard_quoted_approval.py`
-
-PreToolUse guard on Agent and SendMessage (the `agent` and `message` matcher classes) - record-only.
-An Agent prompt or SendMessage message that says the user approved, said, asked for, wants, chose or ruled something must quote, in double quotes, at least 12 characters the user typed in this session (`unquoted-approval`).
-The user's words are the typed user rows of the session transcript at `transcript_path`: never a tool result, a system reminder, a hook's feedback or a task notice. The transcript is read only when the text holds a quote to check.
-It ships record-only, as a hook on a field no other hook reads: it logs the ask it would make by reason id and tool, with no payload text, to `agent-hooks/guard_quoted_approval.log` under the state folder, and lets the call through; it starts asking only after that log is read against real traffic, on the user's word.
-Out of its reach: a claim worded another way, a quote taken out of its context, a brief written to a file the subagent then reads.
-An error of its own blocks the call through `_fail.block`.
-Tests: `tests/station-hooks/test-quoted-approval.py`.
-
-Script: [`hooks/guard_quoted_approval.py`](../../hooks/guard_quoted_approval.py).
-
-### `web_session_end.py`
-
-SessionEnd hook - non-blocking.
-When the session recorded download folders and the `local-security` command is installed, it starts `local-security scan path <folders>` as a detached process and does not wait: a finding reaches the user through that tool's own alerts.
-The scan runs under the companion `procguard.py` in `--detached` mode, so it and everything it starts stop after 30 minutes.
-Only folders that still exist strictly inside a temp root are passed, as absolute paths; a temp root itself is never recorded or scanned.
-Then it removes the session's `web-guard` state folder and nothing else.
-A session that ends without this event leaves that folder for the operating system to clear.
-Tests: `tests/station-hooks/test-web-fetch-guard.py`.
-
-Script: [`hooks/web_session_end.py`](../../hooks/web_session_end.py).
 
 ### `plugin_update_check.py`
 
@@ -971,7 +813,9 @@ slice's gates by name; and the closing gates. Each line is cut four columns
 inside the terminal's width, and every mark is read from the build's ledger
 and saved runs. With several ledgers the one changed last shows,
 followed by `(+K more builds)`. A list that cannot be drawn is one line naming
-the command that says why, and the two lines print either way. With no ledger, the script reads the session task list under the Claude configuration
+the command that says why, and the two lines print either way. A build set aside
+with `slices.py park` lives in `tasks/build/_parked/`, which the script does not
+read, so it prints no list until `slices.py resume` brings it back. With no ledger, the script reads the session task list under the Claude configuration
 directory. A named task list takes precedence over the session ID. While work is open,
 it shows the completed count, the last completed task by ID, then up to four active
 and pending tasks. An empty or completed list disappears. Ordinary tool calls alone

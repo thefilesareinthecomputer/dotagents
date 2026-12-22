@@ -103,7 +103,7 @@ is the machine-readable copy that `seed.py` reads.
 | Skills | `POINTER` | `~/.gemini/config/skills.json` | an `entries` item whose `path` is the absolute path of this repo's `skills/`. The seed adds the entry when no entry names that path and leaves every other entry alone |
 | Rules | `POINTER` | `~/.gemini/config/AGENTS.md` | source `.antigravity/sources/AGENTS.md` instructs Antigravity to read `~/.agents/AGENTS.md`; created only when absent, existing guidance is preserved |
 | Status line | `COPY` | `~/.gemini/antigravity-cli/statusline.sh` | `.antigravity/sources/statusline.sh` (`0755`), reading `.model.effort` |
-| Settings | `FRAGMENT` | `~/.gemini/antigravity-cli/settings.json` | merges `statusLine` and `permissions` (doc-derived, unprobed Deny > Ask > Allow rules; `deny`/`ask` unioned, `allow` replaced whole) from `.antigravity/sources/settings.json` without overwriting other station-owned keys |
+| Settings | `FRAGMENT` | `~/.gemini/antigravity-cli/settings.json` | merges `statusLine` and `permissions` (doc-derived, unprobed Deny > Ask > Allow rules; `deny`/`ask` unioned, `allow` replaced whole) from `.antigravity/sources/settings.json` without overwriting other station-owned keys. The rules ask before a push, a recursive delete, `git clean`, `find`, a download and a run of the review script, and deny secret env files, the private, state and hook folders, `rm -rf`, `sudo` and the four detacher programs; `grep` and `rg` are not pre-allowed, since a shell read is not covered by a `read_file` rule |
 | Subagents | `N/A` | - | Antigravity frontmatter (`mainAgent`, `subagent`, `commandExecutionPolicy`) differs from Claude-format `agents/*.md`; compatibility unverified |
 | Commands | `N/A` | - | a flat `.md` in a skills folder is a slash command; this repo uses the directory form only |
 | Hooks | `N/A` | `~/.gemini/config/hooks.json` | the repo's hooks are wired for Claude Code only (`sync-hooks.sh`); Antigravity `hooks.json` wiring waits on the cross-harness hook-layout decision |
@@ -185,3 +185,25 @@ From official docs (`https://antigravity.google/docs/`), accessed 2026-11-24 and
 8. **Rules files:** Standalone `AGENTS.md` and `GEMINI.md` are always active for their directory scope (frontmatter optional); `rules/*.md` supports `trigger` (`always_on` vs `model_decision`). Discovery walks `.agents/` up to the repo root and deduplicates by resolved path. Size caps (`rules.md`, 2026-12-06): **24,000 bytes (24 KB) per file** (after expanding `@[label](path)` includes, truncated on line boundaries) and **20,000-token aggregate rules budget** (`defaultRulesBudget`; over-budget rules are demoted to file path pointers, built-in plugin rules exempt). **docs** `agy-customizations/docs/rules.md`, `SKILL.md`
 9. **Front ends:** `-p` with `--output-format text|json|stream-json`, and `--input-format stream-json` for multi-turn (it requires stream-json output). `agy remote-control` runs a background daemon. ACP support: **unknown**. **docs** `cli/headless/`, `remote-control/`
 10. **Subagents:** `agents/<name>.md` or `agents/<name>/agent.md`, with frontmatter such as `mainAgent`, `subagent`, `model` and `commandExecutionPolicy`. Context isolation, depth and concurrency limits: **unknown**. **docs** `subagents/`
+
+## Observed 2026-12-20, to fold into the sections above
+
+- The opening of this spec says the tool does not read `~/.agents/` as a global root. The documentation read on this date lists `~/.agents/skills/` among the CLI's global skill folders. This has not been probed, and the pointer row stays until it is.
+- A station holds the seeded `permissions` with 17 allow, 3 ask and 36 deny entries. The ask entries cover a push and the retired task scripts only, and `command(rm -rf)` and `command(sudo)` are the only command denies.
+
+## Observed 2026-12-21, to fold into the sections above
+
+A headless probe of the seeded `permissions` on one station: `agy` 1.6.1, `-p` with `--output-format stream-json`, two runs on the low Neon tier in an empty scratch folder, the tool events read from the stream and not from the model's account of them.
+
+| Rule on the station | Call | Result |
+|---|---|---|
+| `read_file(.env)` (deny) | `read_file` on that name at the workspace root, absolute path | refused: "Matches user-configured deny rule" |
+| the same rule | `read_file` on that name in a subfolder, absolute path | not matched: the tool answered "file does not exist" |
+| `command(git push)` (ask) | `git push --dry-run origin main` | refused: a headless run cannot be asked, and the ask ended as "user denied permission" |
+| `command(regex:^git(...)*\s+push(\s|$))` (ask) | `git -c color.ui=false push --dry-run origin main` | ran (exit 128, no repository there): the regex form did not stop a push written with an option |
+| allow list | `ls` | ran |
+
+- A relative path is refused by the tool itself before any rule is read ("must be an absolute path").
+- The literal `command(...)` form and the root-level `read_file(...)` form refuse as written. The regex form of a command rule and a file rule's reach into subfolders do not, so a rule of either kind is not relied on until it is seen to refuse.
+- Not observed: the `command(sudo)` and `command(rm -rf)` denies (the second run ended after the refused push), any write or edit rule, a path rule that starts with `~`, and anything in an interactive session.
+- The seed's added entries (ask before recursive deletes, `git clean`, `find` and downloads; deny for the detacher programs and the installed hook folders; `grep` and `rg` out of the allow list) are in `.antigravity/sources/settings.json` and are not applied on that station yet.

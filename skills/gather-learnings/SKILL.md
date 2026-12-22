@@ -1,6 +1,5 @@
 ---
 name: gather-learnings
-disable-model-invocation: true
 description: >-
   Reconciles project findings from a session or a window of notes. Use /gather-learnings to update
   notes-learnings.md, track unanswered questions or clear finished run sheet items. Keeps source

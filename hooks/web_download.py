@@ -27,8 +27,7 @@ What one run does, in order, for each item:
 
 Then the batch folder is scanned once with the scan skill's script, the download gate. It
 refreshes ClamAV's signatures when they are over a day old and adds Apple's checks;
-local-security's own scans run on its schedule and at session end, which covers only
-batches run inside a Claude Code session. Nothing downloaded is executed. The summary is counts plus every refusal, skip and failed scan.
+local-security's own scans run on its schedule. Nothing downloaded is executed. The summary is counts plus every refusal, skip and failed scan.
 
 Exit 0: every item fetched and the scan clean. 1: the scan was not clean. 2: bad
 arguments. 3: something was skipped, refused or not scanned.

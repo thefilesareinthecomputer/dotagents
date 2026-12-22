@@ -53,7 +53,7 @@ Every such resource has an owner and a bounded life, and it ends with its owner 
 |---|---|---|
 | `check_spawns.py` | `tests/test_spawn_lint.py`, skill-design audits, wrap-up | every suite run, every new skill, every closeout |
 | `test_procguard_copies.py` | repo `tests/` | every suite run |
-| `background_guard` hook | PreToolUse on shell commands | every shell command (blocks detached processes) |
+| `protected_paths.py` hook (detached-work check) | PreToolUse on shell commands | every shell command (blocks detached processes) |
 | `reaper` hook | SessionStart | every session start |
 
 ## Known limit

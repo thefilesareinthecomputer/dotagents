@@ -1634,5 +1634,131 @@ class TestBoardGraduate(unittest.TestCase):
             self.assertEqual((b.read_bytes(), c.read_bytes()), after)
 
 
+
+class TestSpineBodies(unittest.TestCase):
+    """A spine item may carry its body; the scaffolder writes it into the template's fields."""
+    SPINE = {"epics": [{"id": "000001", "title": "Stable exports", "body": {
+        "outcome": "Exports finish every night.", "question": "Did last night's export finish?",
+        "out_of_scope": ["The import side"], "end_state": ["Every export job reports its result"],
+        "evidence": ["python3 tools/check_exports.py exits 0"]},
+        "features": [{"id": "000002", "title": "Report each job's result", "body": {
+            "purpose": "A job that stops is not seen today.", "activities": ["Record the result", "Show it"],
+            "criteria": [{"text": "Each job writes one result row", "stories": ["000003"]},
+                         {"text": "A failed job is listed", "stories": ["000003", "000004"]}],
+            "scope": "The export jobs only.", "owner": "Build Engineer", "contributors": "Data Owner"},
+            "stories": [{"id": "000003", "title": "Write one result row per export job", "body": {
+                "request": "The requester asked to know when a job stops.",
+                "story": "As an operator, I need one result row per job. This is due to jobs stopping unseen.",
+                "approach": ["Add the row", "Read it back"], "criteria": ["One row exists per job"],
+                "validation": ["python3 tools/check_exports.py --rows", "The row read by hand"],
+                "done": ["Evidence linked: the saved run"]}},
+                {"id": "000004", "title": "List failed export jobs"}]}]}]}
+
+    def render(self, spine):
+        return board_scaffold.render(json.loads(json.dumps(spine)))
+
+    def test_bodies_fill_every_field_and_leave_no_template_text(self):
+        text = self.render(self.SPINE)
+        epic, feature, story, stub = text.split("\n---\n\n")
+        for want in ("**OUTCOME**:\nExports finish every night.", "**OUT OF SCOPE**:\n- The import side",
+                     "**END STATE**:\n- Every export job reports its result",
+                     "**COMPLETION EVIDENCE**:\n- python3 tools/check_exports.py exits 0"):
+            self.assertIn(want, epic)
+        for want in ("**PURPOSE**:\nA job that stops is not seen today.", "- [ ] Record the result\n- [ ] Show it",
+                     "- [ ] Each job writes one result row (STORY-000003)",
+                     "- [ ] A failed job is listed (STORY-000003, STORY-000004)",
+                     "**PRIMARY OWNER**: Build Engineer\n**CONTRIBUTORS**: Data Owner"):
+            self.assertIn(want, feature)
+        for want in ("**ORIGINAL REQUEST**:\nThe requester asked to know when a job stops.",
+                     "**USER STORY**:\nAs an operator, I need one result row per job.",
+                     "**DEVELOPMENT APPROACH**:\n- [ ] Add the row\n- [ ] Read it back",
+                     "- [ ] One row exists per job\n\n**VALIDATION**:",
+                     "- [ ] python3 tools/check_exports.py --rows\n- [ ] The row read by hand",
+                     "**DEFINITION OF DONE**:\n- [ ] Evidence linked: the saved run"):
+            self.assertIn(want, story)
+        for part in (epic, feature, story):
+            for leftover in ("Criterion 1", "{role}", "Step n", "{location}"):
+                self.assertNotIn(leftover, part)
+        self.assertIn("**COMMENTS**\n````\n````", story)
+        self.assertIn("Criterion 1", stub)                 # an item with no body keeps the template
+
+    def test_an_item_with_no_body_renders_as_before(self):
+        bare = json.loads(json.dumps(self.SPINE))
+        for epic in bare["epics"]:
+            epic.pop("body")
+            for feature in epic["features"]:
+                feature.pop("body")
+                for st in feature["stories"]:
+                    st.pop("body", None)
+        text = self.render(bare)
+        self.assertIn(board_scaffold.EPIC_BODY, text)
+        self.assertIn(board_scaffold.STORY_BODY, text)
+        self.assertIn(board_scaffold.STORY_AC, text)
+
+    def test_a_body_with_an_unknown_missing_or_misshapen_key_is_refused_by_name(self):
+        def broken(change):
+            spine = json.loads(json.dumps(self.SPINE))
+            change(spine["epics"][0])
+            with self.assertRaises(board_scaffold.SpineError) as ctx:
+                board_scaffold.render(spine)
+            return str(ctx.exception)
+        msg = broken(lambda e: e["body"].update(summary="x"))
+        self.assertIn("EPIC-000001", msg); self.assertIn("summary", msg); self.assertIn("outcome", msg)
+        msg = broken(lambda e: e["features"][0]["stories"][0]["body"].pop("criteria"))
+        self.assertIn("STORY-000003", msg); self.assertIn("criteria", msg)
+        msg = broken(lambda e: e["features"][0]["body"].update(activities="one string"))
+        self.assertIn("FEATURE-000002", msg); self.assertIn("activities", msg); self.assertIn("list", msg)
+        msg = broken(lambda e: e["features"][0]["body"].update(criteria=[{"text": "No story named"}]))
+        self.assertIn("FEATURE-000002", msg); self.assertIn("stories", msg)
+
+    def test_text_that_would_close_a_block_or_cannot_be_written_is_refused(self):
+        """Found by the security review of 2026-12-20: a line of four backticks inside a body closed the
+        block, and what followed was read as new board items."""
+        fence = "`" * 4
+        def refused(change):
+            spine = json.loads(json.dumps(self.SPINE))
+            change(spine["epics"][0])
+            with self.assertRaises(board_scaffold.SpineError) as ctx:
+                board_scaffold.render(spine)
+            return str(ctx.exception)
+        for sep in ("\n", chr(0x2028)):
+            msg = refused(lambda e: e["body"].update(outcome=f"ok{sep}{fence}{sep}# EPIC-999999"))
+            self.assertIn("EPIC-000001", msg); self.assertIn("outcome", msg)
+        msg = refused(lambda e: e.update(title="T\n\n# EPIC-888888"))
+        self.assertIn("title", msg); self.assertIn("one line", msg)
+        msg = refused(lambda e: e["body"].update(outcome="bad \ud800 text"))
+        self.assertIn("UTF-8", msg)
+        msg = refused(lambda e: e["features"][0]["stories"][0]["body"].update(validation=[f"x\n{fence}\n### STORY-777777"]))
+        self.assertIn("STORY-000003", msg); self.assertIn("validation", msg)
+        ok = json.loads(json.dumps(self.SPINE))                  # a three-backtick block inside a field is fine
+        ok["epics"][0]["features"][0]["stories"][0]["body"]["validation"] = ["```sql\nselect 1\n```"]
+        self.assertIn("select 1", board_scaffold.render(ok))
+
+    def test_a_criterion_names_real_story_ids_and_nothing_else(self):
+        def refused(criteria):
+            spine = json.loads(json.dumps(self.SPINE))
+            spine["epics"][0]["features"][0]["body"]["criteria"] = criteria
+            with self.assertRaises(board_scaffold.SpineError) as ctx:
+                board_scaffold.render(spine)
+            return str(ctx.exception)
+        for bad in ([{}], [None], [""], ["three"], ["000003\n# x"]):
+            self.assertIn("stories", refused([{"text": "t", "stories": bad}]))
+        self.assertIn("note", refused([{"text": "t", "stories": ["000003"], "note": "extra"}]))
+        spine = json.loads(json.dumps(self.SPINE))
+        spine["epics"][0]["features"][0]["body"]["criteria"] = [{"text": "t", "stories": ["STORY-000003", "NNNN01"]}]
+        self.assertIn("(STORY-000003, STORY-NNNN01)", board_scaffold.render(spine))
+
+    def test_the_command_line_reports_a_bad_body_and_exits_2(self):
+        spine = json.loads(json.dumps(self.SPINE))
+        spine["epics"][0]["body"]["summary"] = "x"
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "spine.json"
+            path.write_text(json.dumps(spine), encoding="utf-8")
+            r = subprocess.run([sys.executable, str(SCRIPTS / "board_scaffold.py"), str(path)],
+                               capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("summary", r.stderr)
+        self.assertEqual(r.stdout, "")
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,6 @@ description: >-
   nothing out: a project reads the clones in place or copies them with its own tool. Use when
   the user types /refcopy, optionally with repo names, --add, --update or --kind.
 argument-hint: "[NAME ...] [--add URL --kind KIND [--name NAME] | --update | --dep-audit] [--dry-run]"
-disable-model-invocation: true
 ---
 
 # refcopy

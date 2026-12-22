@@ -1,7 +1,6 @@
 ---
 name: my-security-review-checklist
 description: Pre-merge security gate for agent tooling - skills, subagents, commands, hooks, scripts, dotfiles, settings.json, and plugin/MCP trust. Also finds and fixes user-specific paths, device overfitting and hardcoded personal constants in shared tooling. Scans any file an agent reads as instructions for text hidden from the human reviewer (invisible Unicode, tag smuggling, bidi overrides), so use it whenever asked whether a skill, prompt, rules file or pasted content has hidden instructions in it. Runs at three moments only - before pushing to a remote, at session end over the files the session changed, or on demand. It does not fire on an edit, a hook change, or a local commit. Also use it before trusting a plugin or MCP server, and for automation that consumes untrusted agent/LLM/web output.
-disable-model-invocation: true
 ---
 
 # My Security Review Checklist

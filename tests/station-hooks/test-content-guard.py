@@ -7,8 +7,10 @@ Target: the repo's hooks/content_guard.py, staged as a station holds it (tests/h
 Run: python3 tests/station-hooks/test-content-guard.py"""
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -20,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook  # noqa: E402
 
 HOOK = hook("content_guard.py")
+REPO_HOOK = Path(__file__).resolve().parents[2] / "hooks" / "content_guard.py"
 TERM = "Zorbulate"                       # an invented project alias
 ZWSP = chr(0x200B)
 DISCLOSURE = "anonymize the fixtures"
@@ -101,6 +104,8 @@ class Guard(Base, unittest.TestCase):
         for command in (f'git commit -m "{DISCLOSURE}"', f'git commit -qam "{DISCLOSURE}"',
                         f'git -C /work/repo commit --message="{DISCLOSURE}"',
                         f"git commit -F - <<'EOF'\n{DISCLOSURE}\nEOF",
+                        f"git commit -F - <<EOF\n{DISCLOSURE} $(date)\nEOF",     # a body the shell expands is still the message
+                        f"git commit -m \"$(cat <<'EOF'\n{DISCLOSURE}\nEOF\n)\"",   # the text is in the body, not the flag
                         f'git commit -m "fix {TERM} export"'):
             r = self.commit(command)
             self.assertEqual(r.returncode, 2, command)
@@ -117,6 +122,8 @@ class Guard(Base, unittest.TestCase):
 
     def test_pr_titles_bodies_and_merge_subjects_are_checked(self):
         self.assertEqual(self.commit(f'gh pr create --title "{DISCLOSURE}" --body ok').returncode, 2)
+        self.assertEqual(self.commit(f"gh pr create --title t --body \"$(cat <<'EOF'\n{DISCLOSURE}\nEOF\n)\"").returncode, 2)
+        self.assertEqual(self.commit("gh pr create --title t --body \"$(cat <<'EOF'\nadds one fixture\nEOF\n)\"").returncode, 0)
         self.assertEqual(self.commit(f'gh pr merge 31 --merge --subject "{DISCLOSURE}"').returncode, 2)
         self.assertEqual(self.commit(f"gh pr create -t ok -F - <<'EOF'\n{DISCLOSURE}\nEOF").returncode, 2)
         self.assertEqual(self.commit("gh pr create -t 'Add the export' -b 'Adds CSV export.'").returncode, 0)
@@ -260,6 +267,100 @@ class SameCallBody(Base, unittest.TestCase):
             r = run("Write", {"file_path": "/x/notes.md", "content": "plain"})      # file tools still load it
             self.assertEqual(r.returncode, 2)
             self.assertIn("detect.py is missing", r.stderr)
+
+
+class Stub:
+    """A detector that finds nothing: the parse count is under test, not the rules."""
+    @staticmethod
+    def find_message(text, terms):
+        return []
+
+    @staticmethod
+    def station_terms_lenient():
+        return set()
+
+    @staticmethod
+    def project_aliases(repo):
+        return set()
+
+
+class OneParse(Base, unittest.TestCase):
+    """A command is segmented once per call, and a relative body file follows the folder gh runs in."""
+    def load(self):
+        spec = importlib.util.spec_from_file_location("content_guard_under_test", HOOK)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_segments_and_heredocs_read_once(self):
+        module = self.load()
+        calls = {"heredocs": 0, "tokenize": 0}
+        real_heredocs, real_shlex = module.heredocs, shlex.shlex
+
+        def counted_heredocs(*a, **kw):
+            calls["heredocs"] += 1
+            return real_heredocs(*a, **kw)
+
+        def counted_shlex(*a, **kw):
+            calls["tokenize"] += 1
+            return real_shlex(*a, **kw)
+        command = ("cat > body.md <<'EOF'\nAdds CSV export.\nEOF\n"
+                   "git commit -m 'tests: one fixture added' && gh pr create -t ok -F body.md")
+        module.heredocs = counted_heredocs
+        shlex.shlex = counted_shlex
+        try:
+            code = module.check_command({"command": command}, "/work/example", Stub)
+        finally:
+            shlex.shlex = real_shlex
+        self.assertEqual(code, 0)                      # the body is the heredoc's, and the stub finds nothing
+        self.assertEqual(calls, {"heredocs": 1, "tokenize": 1})
+
+    def test_no_second_heredoc_reader_remains(self):
+        source = HOOK.read_text()
+        for name in ("def _heredocs", "def _heredoc_bodies"):
+            self.assertFalse(name in source, f"{name} is a second here-document reader (H6.1)")
+
+    def test_relative_body_file_follows_the_folder_gh_runs_in(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "sub").mkdir()
+            (Path(d) / "sub" / "body.md").write_text(DISCLOSURE + "\n")
+            (Path(d) / "body.md").write_text("Adds CSV export.\n")
+            r = self.commit("cd sub && gh pr create -t ok -F body.md", cwd=d)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("commit message refused", r.stderr)
+            r = self.commit("gh pr create -t ok -F body.md", cwd=d)          # the top folder's file is clean
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+            r = self.commit("cd sub\ngh pr create -t ok -F body.md\ncd ..\ngh pr create -t ok -F body.md", cwd=d)
+            self.assertEqual(r.returncode, 2)
+            r = self.commit(f"cd {d}/sub && gh pr create -t ok -F ../body.md", cwd="/work/example")
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+            r = self.commit("cd \"$WHERE\" && gh pr create -t ok -F body.md", cwd=d)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("a PR body file in a folder the command changed to in a way that cannot be followed", r.stderr)
+
+    def test_an_unreadable_body_stays_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            body = Path(d) / "body.md"
+            body.write_text("Adds CSV export.\n")
+            body.chmod(0)
+            try:
+                if os.access(body, os.R_OK):
+                    self.skipTest("the file is readable despite mode 0 (running as root)")
+                r = self.commit("gh pr create -t ok -F body.md", cwd=d)
+            finally:
+                body.chmod(0o600)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("a PR body file that cannot be read", r.stderr)
+
+    def test_the_detector_is_found_when_run_from_the_repo_hooks_folder(self):
+        r = self.run_hook("Bash", {"command": f'git commit -m "{DISCLOSURE}"'}, hook=REPO_HOOK)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("commit message refused", r.stderr)
+        with tempfile.TemporaryDirectory() as d:                  # a link to the repo hook, skills beside the link
+            link = Path(d) / "hooks"
+            link.symlink_to(REPO_HOOK.parent)
+            r = self.run_hook("Write", {"file_path": "/x/notes.md", "content": "plain"}, hook=link / "content_guard.py")
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
 
 
 if __name__ == "__main__":

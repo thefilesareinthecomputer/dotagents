@@ -79,7 +79,7 @@ Pass `--harness <name>` (or `all`) to scope Phase 1 and the follow-up checks:
 | `LINK` | runs `sync-skills.sh` |
 | `POINTER` | writes a file only when absent (Claude Code's `CLAUDE.md`, Codex and Antigravity's `AGENTS.md`, Copilot's `copilot-instructions.md`), or merges an entry into `entries` (Antigravity's `skills.json`) |
 | `COPY` | shows the diff and, on apply, replaces the station file; it also sets and checks a row's `mode` |
-| `FRAGMENT` | merges only the named keys into a station-owned file (`settings.json`, Codex's `config.toml`, goose's `config.yaml`, the shell profile for pi) and re-reads the result before writing it; a `~/...` value is written as the station's absolute path |
+| `FRAGMENT` | merges only the named keys into a station-owned file (`settings.json`, Codex's `config.toml`, goose's `config.yaml`, the shell profile, where a row holds `export` lines for pi and one `alias` line for Copilot's launch flags) and re-reads the result before writing it; a `~/...` value is written as the station's absolute path |
 | `NATIVE`, `N/A` | reports only |
 
 A harness with no binary on PATH and no config home is skipped as not

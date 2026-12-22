@@ -118,6 +118,15 @@ def check(text: str) -> list[Finding]:
     secs = sections(lines)
     findings: list[Finding] = []
 
+    intent_span = find_section(secs, "intent")
+    intent = "\n".join(lines[intent_span[0]:intent_span[1]]) if intent_span else ""
+    if not re.search(r"[\"\u201c][^\"\u201d\n]{8,}[\"\u201d]", intent):
+        findings.append(Finding(intent_span[0] if intent_span else 1, "no-intent",
+                                "no '## Intent' section holding the user's own statement of the outcome and the reason, "
+                                "in double quotes, with the agent's restatement beside it. Where the user's words are "
+                                "already in the conversation or in this spec, propose the statement from them and ask "
+                                "the user whether it is right; never write one they did not say."))
+
     words_span = find_section(secs, "the user's words")
     if words_span is None:
         findings.append(Finding(1, "no-words", "no '## The user's words' section to quote from; " + FORMAT_HINT))

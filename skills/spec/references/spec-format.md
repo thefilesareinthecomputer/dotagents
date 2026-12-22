@@ -1,8 +1,29 @@
 # Spec format
 
-The three sections `scripts/spec_check.py` reads. A spec has more sections than these (the goal, non-goals, decisions for the user); the checker ignores them.
+The four sections `scripts/spec_check.py` reads, and the Status line. A spec has more sections than these (the goal, non-goals, decisions for the user); the checker ignores them.
 
 Each is a level-2 heading (`##`); the checker takes the first heading that starts with the section's name, so no earlier heading may start with "Plan" or "Requirements". A section runs to the next `#` or `##` line, fenced code included, so a fenced example holds no such line; a `###` heading stays inside its section.
+
+## Status
+
+One line near the top: `Status: <state>, <what is left> (YYYY-MM-DD)`. The state is one of three, so the specs in `tasks/` read as a queue and not a pile:
+
+- **building**: the one spec being built now.
+- **queued after `SPEC-<NAME>.md`**: written or approved, waiting its turn; the handoff's Next lists the queue in this order.
+- **parked**: set aside on the user's word; the file moves to `tasks/backlog/` with a `backlog.md` line.
+
+## Intent
+
+`## Intent`: the outcome the user wants and the reason, in their own words in double quotes, then the agent's restatement of it, the one the user said yes to at the end of the interview. Every slice is judged against this section: when the plan meets reality badly, a change that still serves the intent is allowed (the `build` skill), and one that does not goes back to the user.
+
+```markdown
+## Intent
+
+The user: "I want the report as a CSV file I can open in a spreadsheet", so the numbers can be checked by hand.
+As understood: the report leaves the tool whole, in a form a spreadsheet opens.
+```
+
+Never written from memory or paraphrase. Where a spec has none and the user's words are in the conversation or in the spec's own quotes, propose the statement from them and ask: "Is this a correct statement of intent? If not, tell me how to change it."
 
 ## The user's words
 
@@ -53,6 +74,7 @@ The first table row under the heading is the header; the table ends at the first
 
 | Rule | When |
 |---|---|
+| `no-intent` | there is no `## Intent` section, or it quotes nothing the user said |
 | `no-words` | the section is missing (an empty one shows as `unquoted` on every requirement) |
 | `no-requirements`, `no-plan` | the section is missing or holds no requirement or slice row |
 | `unquoted` | a requirement quotes nothing and is not marked `(agent's own)`, or a quote is not verbatim in the user's words |

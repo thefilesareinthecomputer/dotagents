@@ -40,7 +40,7 @@ class Plan(unittest.TestCase):
             "skills/task/harnesses/codex/tests/test_codex.py": "",
             "skills/task/tests/test_task.py": "",
             "hooks/reaper.py": "",
-            "hooks/web_session_end.py": "",
+            "hooks/_web_guard.py": "",
             "hooks/manifest.json": "{}",
             "hooks/claude-code/memory_lint.py": "",
             "hooks/claude-code/manifest.json": "{}",
@@ -49,7 +49,7 @@ class Plan(unittest.TestCase):
             "tests/station-hooks/test-git-dispatch.py": "drives hooks/dispatch\n",
             "tests/station-hooks/test-memory-lint.py": "",
             "tests/station-hooks/test-reaper.py": "",
-            "tests/station-hooks/test-web-fetch-guard.py": "covers web_session_end.py too\n",
+            "tests/station-hooks/test-web-fetch-guard.py": "covers _web_guard.py too\n",
             "app/pyproject.toml": "",
             "app/src/agents_app/chat.py": "",
             "app/tests/test_chat.py": "",
@@ -78,7 +78,7 @@ class Plan(unittest.TestCase):
 
     def test_hooks_map_to_their_tests(self):
         self.assertEqual(self.paths(["hooks/reaper.py"])[0], [("file", "tests/station-hooks/test-reaper.py")])
-        self.assertEqual(self.paths(["hooks/web_session_end.py"])[0],
+        self.assertEqual(self.paths(["hooks/_web_guard.py"])[0],
                          [("file", "tests/station-hooks/test-web-fetch-guard.py")])
         self.assertEqual(self.paths(["hooks/manifest.json"])[0], [("suite", "skills/agent-harness-configs-sync")])
         # a harness's own folder maps the same way; a folder with no manifest is not a harness
@@ -147,15 +147,20 @@ class OpenBuilds(unittest.TestCase):
 
     def ledger(self, slug, *states):
         slices = [{"n": i + 1, "title": f"t{i + 1}", "state": s} for i, s in enumerate(states)]
-        (self.root / f"tasks/build/{slug}.json").write_text(json.dumps({"slug": slug, "slices": slices}))
+        path = self.root / f"tasks/build/{slug}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"slug": path.stem, "slices": slices}))
 
     def test_an_open_slice_is_named(self):
         self.ledger("b", "closed", "open")
         self.assertEqual(at.open_builds(self.root),
-                         ["build b: S2 (t2) is still open; close it with slices.py or finish the build"])
+                         ["build b: S2 (t2) is still open; close it with slices.py, or set the build aside with"
+                          " `slices.py park b --reason TEXT` when the user has stopped it"])
 
     def test_closed_builds_and_no_folder_are_clean(self):
         self.ledger("b", "closed", "closed")
+        self.assertEqual(at.open_builds(self.root), [])
+        self.ledger("_parked/c", "open")   # set aside with `slices.py park`: not this session's unfinished work
         self.assertEqual(at.open_builds(self.root), [])
         shutil.rmtree(self.root / "tasks")
         self.assertEqual(at.open_builds(self.root), [])

@@ -8,8 +8,6 @@
     "allow": [
       "command(ls)",
       "command(tree)",
-      "command(grep)",
-      "command(rg)",
       "command(wc)",
       "command(diff)",
       "command(git status)",
@@ -27,7 +25,12 @@
     "ask": [
       "command(git push)",
       "command(regex:^git(\\s+-[A-Za-z-]+\\s+\\S+|\\s+--\\S+)*\\s+push(\\s|$))",
-      "command(regex:.*(agent_review|codex_task|cursor_task|antigravity_task|harness_bench)\\.py.*)"
+      "command(regex:.*agent_review\\.py.*)",
+      "command(rm -r)",
+      "command(git clean)",
+      "command(find)",
+      "command(wget)",
+      "command(curl -O)"
     ],
     "deny": [
       "read_file(.env)",
@@ -65,7 +68,15 @@
       "write_file(~/.ssh)",
       "edit_file(~/.ssh)",
       "command(rm -rf)",
-      "command(sudo)"
+      "command(sudo)",
+      "write_file(~/.claude/hooks)",
+      "edit_file(~/.claude/hooks)",
+      "write_file(~/.config/git/hooks)",
+      "edit_file(~/.config/git/hooks)",
+      "command(nohup)",
+      "command(setsid)",
+      "command(disown)",
+      "command(daemonize)"
     ]
   }
 }

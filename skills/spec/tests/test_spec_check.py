@@ -18,6 +18,11 @@ GOOD = """# SPEC: export
 
 Station: all
 
+## Intent
+
+The user: "I want the report as a CSV file I can open in a spreadsheet", so the numbers can be checked by hand.
+As understood: the report leaves the tool whole, in a form a spreadsheet opens.
+
 ## The user's words (2026-01-01, verbatim)
 
 - "I want the report as a CSV file I can open in a spreadsheet"
@@ -44,6 +49,17 @@ def rules(text: str) -> list[str]:
 class Check(unittest.TestCase):
     def test_good_spec_passes(self):
         self.assertEqual(rules(GOOD), [])
+
+    def test_an_Intent_section_is_required_and_holds_the_users_own_words(self):
+        """A spec says what outcome the user wants and why, in their words, beside the agent's
+        restatement: the slices are judged against it when the plan meets reality."""
+        self.assertEqual(spec_check.check(GOOD), [])
+        missing = GOOD.replace("## Intent", "## Background")
+        found = spec_check.check(missing)
+        self.assertEqual([f.rule for f in found], ["no-intent"])
+        self.assertIn("never write one", found[0].message)
+        unquoted = GOOD.replace('The user: "I want the report as a CSV file I can open in a spreadsheet", so', "The user wants a CSV, so")
+        self.assertEqual([f.rule for f in spec_check.check(unquoted)], ["no-intent"])
 
     def test_quote_not_in_users_words_is_refused(self):
         bad = GOOD.replace('"the report as a CSV file"', '"the report as an Excel file"')
@@ -97,7 +113,7 @@ class Check(unittest.TestCase):
         self.assertIn("duplicate-requirement", rules(bad))
 
     def test_missing_sections_are_each_named(self):
-        self.assertEqual(rules("# SPEC: nothing\n"), ["no-plan", "no-requirements", "no-words"])
+        self.assertEqual(rules("# SPEC: nothing\n"), ["no-intent", "no-plan", "no-requirements", "no-words"])
 
     def test_story_column_is_optional_and_does_not_shift_the_others(self):
         storied = GOOD.replace("| Slice | Requirements | Real | Accept |\n|---|---|---|---|",

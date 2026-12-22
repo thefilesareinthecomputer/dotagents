@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """slices: build in slices that are each validated before the next starts, then cross-validated.
 
+Purpose: keep one tracked build's record, so each slice is proven by its command before the next starts.
+Radius: run by hand or by the build skill, in one git repo. Reads git, the ledger and the spec it names;
+runs the acceptance commands given to it; writes only under tasks/build/ and, at `final`, tasks/reviews/.
+It refuses a step whose gate fails; it never commits, pushes or edits code.
+
   start  SLUG TITLE --accept CMD   open the next slice with the command that proves it done; the
                                    command must FAIL now (red before green), or pass now with
                                    --keeps for a slice that must keep a behavior (a refactor)
@@ -36,9 +41,14 @@
                                    record an external skill gate (sanitize, security, skill-gate,
                                    cli-probe, hook-check) in the build ledger at HEAD so `show`
                                    displays every gate an increment takes in one place
+  park   SLUG --reason TEXT        set aside a build that is stopped, with the reason: its ledger and
+                                   saved runs move to tasks/build/_parked/, so it is no longer a build
+                                   in progress (no status line shows it, no session close names it)
+  resume SLUG                      bring a parked build back as it was, to work on it again
 
 The ledger is tasks/build/SLUG.json and each saved run is tasks/build/SLUG/; `final` moves both to
-tasks/reviews/<date>-build-SLUG/, the build's record.
+tasks/reviews/<date>-build-SLUG/, the build's record. A build leaves tasks/build/ only by `final`
+or `park`: one that is stopped is parked, never left there as if it were in progress.
 
 Exit codes: 0 done; 1 refused (the message names the step that fixes it); 2 usage.
 
@@ -72,7 +82,8 @@ LEDGERS = "tasks/build"
 STOP_AFTER = 3          # failing reviews of one slice before it goes to the user (the user, 2026-12-13)
 DESIGN_AFTER = 2        # failing reviews of one requirement before its design goes to the user (the user, 2026-12-15)
 ARCHIVE = "tasks/reviews"
-SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}$")
+PARKED = LEDGERS + "/_parked"   # builds set aside with `park`; no slug holds "_", so none can be named this
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")   # \Z: a `$` would let a trailing newline through
 GIT_TIMEOUT = 60
 GUARD_TIMEOUT = 15      # one Bash guard's verdict on one acceptance command
 # Commands whose result does not depend on the code.
@@ -128,6 +139,9 @@ def ledger_path(repo: Path, slug: str) -> Path:
 def load(repo: Path, slug: str, must_exist: bool = True) -> dict:
     path = ledger_path(repo, slug)
     if not path.exists():
+        held = parked_hint(repo, slug)
+        if held:
+            raise Refused(held)
         if must_exist:
             raise Refused(f"no build {slug!r} ({path.relative_to(repo)} is missing); open its first slice"
                           f" with `slices.py start {slug} TITLE --accept CMD`")
@@ -812,11 +826,127 @@ def keep(repo: Path, raw: bytes, dest: Path) -> str:
     return str(dest.relative_to(repo))
 
 
+def parked_ledger(repo: Path, slug: str) -> dict:
+    """A parked build's ledger, refused unless it has the shape this script writes and names this
+    build. A parked folder can come with a clone, so nothing is moved or printed from it unchecked."""
+    shown = f"{PARKED}/{slug}.json"
+    if (repo / PARKED).is_symlink():
+        raise Refused(f"{PARKED} is a link, so no build is read through it; replace it with a real folder")
+    ledger = read_json(repo / PARKED / f"{slug}.json", shown)
+    slices, parks = (ledger.get("slices"), ledger.get("parks", [])) if isinstance(ledger, dict) else (None, None)
+    ok = (isinstance(slices, list) and isinstance(parks, list) and all(isinstance(k, dict) for k in parks)
+          and all(isinstance(x, dict) and type(x.get("n")) is int and isinstance(x.get("start"), str)
+                  and x.get("state") in ("open", "closed") for x in slices))
+    if not ok:
+        raise Refused(f"{shown} is not a build ledger this script wrote; move it out of {PARKED}/")
+    if ledger.get("slug") != slug:
+        raise Refused(f"{shown} names the build {clean(str(ledger.get('slug')))[:63]!r}, not {slug!r}, so resuming it"
+                      f" would write that build's ledger; rename the file to its own slug, or move it out of {PARKED}/")
+    return ledger
+
+
+def parked_reason(repo: Path, slug: str) -> tuple[str, str]:
+    """The day a parked build was set aside and why, as its ledger records them."""
+    last = (parked_ledger(repo, slug)["parks"] or [{}])[-1]
+    return cut(clean(last.get("on", "")), 10), cut(clean(last.get("reason", "")) or "no reason recorded", 160)
+
+
+def parked_hint(repo: Path, slug: str) -> str | None:
+    """What to say of a build that is not in progress because it is parked; None when it is not."""
+    if not (repo / PARKED / f"{slug}.json").exists():
+        return None
+    return (f"build {slug!r} is parked ({parked_reason(repo, slug)[1]}); bring it back with"
+            f" `slices.py resume {slug}`, or give a new build another slug")
+
+
+def move_build(repo: Path, slug: str, src: str, dst: str) -> None:
+    """Rename a build's ledger and its runs folder from one folder to the other: both, or neither.
+    Neither folder may be a link, so a build never leaves tasks/build/."""
+    for folder in (src, dst):
+        if (repo / folder).is_symlink():
+            raise Refused(f"{folder} is a link, so no build is moved through it; replace it with a real folder")
+    pairs = [(repo / src / f"{slug}.json", repo / dst / f"{slug}.json"), (repo / src / slug, repo / dst / slug)]
+    taken = [str(b.relative_to(repo)) for _, b in pairs if os.path.lexists(b)]
+    if taken:
+        raise Refused(f"{' and '.join(taken)} already exists; move it aside, then run this again")
+    done = []
+    try:
+        (repo / dst).mkdir(parents=True, exist_ok=True)
+        for a, b in pairs:
+            if os.path.lexists(a):
+                os.rename(a, b)
+                done.append((a, b))
+    except OSError as e:
+        left = []
+        for a, b in reversed(done):
+            try:
+                os.rename(b, a)
+            except OSError:
+                left.append(str(b.relative_to(repo)))
+        raise Refused(f"cannot move {slug} to {dst}/ ({e.strerror}); "
+                      + (f"{' and '.join(left)} could not be put back: move it to {src}/ by hand" if left
+                         else "the build is where it was. Free that path, then run this again"))
+
+
+def park(repo: Path, slug: str, reason: str) -> str:
+    if not reason.strip():
+        raise Usage("--reason needs the reason the build is set aside, for whoever resumes it")
+    ledger = load(repo, slug)
+    head = git(repo, "rev-parse", "HEAD").strip()
+    move_build(repo, slug, LEDGERS, PARKED)
+    ledger.setdefault("parks", []).append({"on": datetime.date.today().isoformat(), "at": head,
+                                           "reason": clean(reason)})
+    try:
+        replace_file(repo / PARKED / f"{slug}.json", (json.dumps(ledger, indent=1) + "\n").encode("utf-8"))
+    except OSError as e:
+        move_build(repo, slug, PARKED, LEDGERS)
+        raise Refused(f"cannot record the reason in {PARKED}/{slug}.json ({e.strerror}), so {slug} is back in"
+                      f" {LEDGERS}/ as it was. Free that path, then run this again")
+    open_ = [f"S{s['n']}" for s in ledger["slices"] if s["state"] == "open"]
+    return (f"{slug} parked ({PARKED}/{slug}.json)" + (f" with {open_[0]} still open" if open_ else "")
+            + f": it is no longer a build in progress. Bring it back with `slices.py resume {slug}`")
+
+
+def resume(repo: Path, slug: str) -> str:
+    ledger_path(repo, slug)   # the slug's own check
+    if not (repo / PARKED / f"{slug}.json").exists():
+        raise Refused(f"no parked build {slug!r} ({PARKED}/{slug}.json is missing); `slices.py status` lists"
+                      " the builds in progress and the parked ones")
+    ledger = parked_ledger(repo, slug)
+    head = git(repo, "rev-parse", "HEAD").strip()
+
+    def in_history(commit: str) -> bool:
+        return subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", "--end-of-options", commit, "HEAD"],
+                              capture_output=True, timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL).returncode == 0
+    # asked before anything moves, so a git that gives no answer leaves the build parked
+    adrift = [f"S{x['n']} started at {clean(x['start'])[:12]}, which is not in this branch's history"
+              for x in ledger["slices"] if not in_history(x["start"])]
+    move_build(repo, slug, PARKED, LEDGERS)
+    if ledger.get("parks"):
+        ledger["parks"][-1]["resumed_at"] = head
+    try:
+        save(repo, ledger)
+    except Refused:
+        move_build(repo, slug, LEDGERS, PARKED)
+        raise
+    with contextlib.suppress(OSError):   # the folder goes with its last build; one that holds others stays
+        (repo / PARKED).rmdir()
+    return (f"{slug} resumed: it is a build in progress again (`slices.py status {slug}`)"
+            + ("\n  " + "; ".join(adrift) + ". `close` and `final` compare HEAD with that commit, so they would"
+               " count every difference between the two as the build's: check out the branch the build was on,"
+               f" or park {slug} again and start the work as a new build" if adrift else ""))
+
+
 def status(repo: Path, slug: str | None) -> str:
     if slug is None:
-        builds = sorted(p.stem for p in (repo / LEDGERS).glob("*.json"))
+        builds = sorted(clean(p.stem) for p in (repo / LEDGERS).glob("*.json"))
+        for name in sorted(p.stem for p in (repo / PARKED).glob("*.json") if not (repo / PARKED).is_symlink()):
+            try:   # a file name is text from the repo too, and so is what a refusal quotes
+                builds.append(f"{clean(name)}  parked {'  '.join(parked_reason(repo, name))}")
+            except (Refused, Usage) as e:
+                builds.append(f"{clean(name)}  parked  ({clean(str(e))})")
         if not builds:
-            raise Refused(f"no build in progress ({LEDGERS}/ holds no ledger); start one with"
+            raise Refused(f"no build in progress and none parked ({LEDGERS}/ holds no ledger); start one with"
                           " `slices.py start SLUG TITLE --accept CMD`")
         return "\n".join(builds)
     ledger = load(repo, slug)
@@ -1027,7 +1157,8 @@ def show(repo: Path, slug: str | None, path: Path | None, width: int | None, col
         path = ledger_path(repo, slug)
         shown, runs, runs_shown = f"{LEDGERS}/{slug}.json", path.with_suffix(""), f"{LEDGERS}/{slug}"
         if not path.exists():
-            raise Refused(f"no build {slug!r} ({shown} is missing); `slices.py status` lists the builds in progress")
+            raise Refused(parked_hint(repo, slug)
+                          or f"no build {slug!r} ({shown} is missing); `slices.py status` lists the builds in progress")
     else:   # `final` archives the runs beside the ledger, as runs/
         shown = str(path)
         runs = path.with_suffix("") if path.with_suffix("").is_dir() else path.parent / "runs"
@@ -1144,7 +1275,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--user-said", default="", help="the user's answer to the note, in their words")
     for name, text in (("close", "validate and close the open slice"),
                        ("final", "cross-validate every slice and archive the build"),
-                       ("status", "list the slices, or every build in progress with no SLUG")):
+                       ("status", "list the slices, or every build in progress and parked with no SLUG")):
         p = sub.add_parser(name, help=text)
         p.add_argument("slug", nargs="?" if name == "status" else None)
         if name == "final":
@@ -1169,6 +1300,13 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--no-subagent-hook", action="store_true",
                            help="kept for compatibility; no longer changes anything (a review is accepted"
                                 " on its own content)")
+    p = sub.add_parser("park", help="set a stopped build aside with the reason (writes: moves its ledger and"
+                                    " saved runs to tasks/build/_parked/; `resume` undoes it)")
+    p.add_argument("slug")
+    p.add_argument("--reason", required=True, metavar="TEXT",
+                   help="why it is set aside and what resuming it needs, kept in the ledger")
+    p = sub.add_parser("resume", help="bring a parked build back into progress (writes: moves it back to tasks/build/)")
+    p.add_argument("slug")
     p = sub.add_parser("show", help="print the build as a step list: the count and current activity, then a row per slice")
     p.add_argument("slug", nargs="?", help="a build in progress")
     p.add_argument("--ledger", type=Path, metavar="PATH", help="an archived build's ledger.json, instead of SLUG")
@@ -1209,6 +1347,10 @@ def main(argv: list[str] | None = None) -> int:
             msg = design(repo, args.slug, args.req, args.note, args.user_said)
         elif args.cmd == "final":
             msg = final(repo, args.slug, args.review, args.timeout, args.suite, args.no_subagent_hook)
+        elif args.cmd == "park":
+            msg = park(repo, args.slug, args.reason)
+        elif args.cmd == "resume":
+            msg = resume(repo, args.slug)
         elif args.cmd == "gate":
             msg = gate_record(repo, args.slug, args.name, args.gate_cmd, args.status, args.note, args.timeout)
         else:

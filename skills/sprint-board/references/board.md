@@ -185,6 +185,11 @@ title and optional id and depends) and generate the structure, never hand-type i
 
     python3 scripts/board_scaffold.py spine.json -o BOARD.md
 
+A spine item may also carry a `body` (the keys per level are in the script's docstring):
+the scaffolder then writes that prose into the template's fields, so a board whose
+bodies are already drafted is produced in one run, and a wrong or missing key is
+refused by name.
+
 It owns heading levels, ID assignment under the right regime, parent and
 predecessor lines, fences and separators; `depends` IDs may be bare or prefixed,
 and lint reads both. It refuses to overwrite an existing `-o` file (exit 2). For a
@@ -195,6 +200,8 @@ their place in execution order.
 
 ### 6. Write the bodies
 
+Where the spine carried the bodies, read each generated block against the rules
+below and correct it in place; otherwise fill the blocks as follows.
 Write the epic bodies first, in the main context: their End State and Completion
 Evidence are the contract everything underneath is written against. Then fill each
 block per `references/anatomy.md` and `references/writing.md`, top down. With more

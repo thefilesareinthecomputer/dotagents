@@ -47,7 +47,7 @@ documentation) or **impression** (the user's working sense, not yet measured).
 - **Hooks in Claude Code's file shape - observed.** Codex reads
   `~/.codex/hooks.json` since 0.162.1 and persists trust per definition in
   `config.toml`; its hooks were captured 2026-10-13 and are read by
-  `hooks/_input.py`. Nothing is wired until FEATURE-000039 is done.
+  `hooks/_input.py`. One hook is seeded, the path guard on shell calls (see Seeding).
 - **Frontend and component work - impression.** The user's working sense is
   that Codex drafts UI well; no bench task measures it yet. It is a hypothesis
   to test rather than a routing rule.
@@ -61,7 +61,8 @@ unless `CODEX_HOME` is isolated.
 | Scope | Path | Holds |
 |---|---|---|
 | Global | `~/.codex/config.toml` | model, effort, the privacy fragment below, `[projects]` trust, the ChatGPT app's plugin and MCP tables |
-| Global | `~/.codex/hooks.json`, `~/.codex/hooks/` | hook wiring and scripts (not yet seeded) |
+| Global | `~/.codex/hooks.json`, `~/.codex/hooks/` | hook wiring and scripts; the seed writes `hooks.json` with one hook that runs from `~/.agents/hooks/`, and copies no script |
+| Global | `~/.codex/rules/*.rules` | exec-policy rules; `default.rules` is the user's own, `station.rules` is seeded |
 | Global | `~/.codex/auth.json` | the ChatGPT sign-in; never copied, symlinked into an isolated `CODEX_HOME` by `/task codex` |
 | Global | `~/.codex/models_cache.json` | the model lineup and effort levels, refreshed by the CLI |
 | Global | `~/.codex/skills/` | Codex's own skill folder; this station uses `~/.agents/skills/` instead |
@@ -320,7 +321,8 @@ installed. Shapes are defined once in
 | Privacy and hygiene | `FRAGMENT` | `~/.codex/config.toml` | seedable keys: `analytics.enabled = false`, `otel.metrics_exporter = "none"`, `memories.disable_on_external_context = true`, `feedback.enabled = false`, `features.daemon_auto_start = false`, `shell_environment_policy.ignore_default_excludes = false`. Values move only in the restrictive direction; merge into the existing tables, never replace the file (see Station config below) |
 | Permissions | `FRAGMENT` | `~/.codex/config.toml` | seedable keys only: `[projects."<path>"] trust_level`. Never copy the file - it also carries credentials-adjacent state, plugin enablement and machine-specific paths. Path eligibility is bounded: each path is approved by the user at seed time, only a specific repository root is ever written, and no ancestor directory is eligible - trusting `$HOME` or a multi-repo `dev/` would silently trust every repo cloned under it afterward |
 | Sandbox level | `N/A` | - | passed per invocation (`-s`), not configured |
-| Hooks | `N/A` | `~/.codex/hooks.json` | the repo's hooks are wired for Claude Code only (`sync-hooks.sh`); porting them comes later |
+| Command rules | `COPY` | `~/.codex/rules/station.rules` | source `.codex/sources/station.rules`: `prompt` rules for a push, a recursive delete, `git clean`, `wget` and `curl -O`; `forbidden` rules for a recursive delete of the root, the home folder, the current folder or `.git`, and for the detacher and debugger programs. It is a file of its own beside the user's `default.rules`, which the seed never writes. A rule matches a literal argument prefix, so `git -C <dir> push` is not matched. One command is checked with `codex execpolicy check --rules <file> <tokens>`, with no model call |
+| Hooks | `COPY` | `~/.codex/hooks.json` | source `.codex/sources/hooks.json`: one hook, `protected_paths.py`, run from `~/.agents/hooks/` on the `Bash` matcher. Codex runs it only after the user trusts it in `/hooks`. Only its refusals count here: an `ask` lets the call run (see Hooks above), so the rules file carries the questions. A `hooks.json` already at that path is replaced, and the plan shows the diff first |
 | MCP servers | `N/A` | `~/.codex/config.toml`, `[mcp_servers.<name>]` | nothing is seeded. This harness has no persistent per-tool allow or deny list, so a server cannot be bounded once registered. A desktop application's installer writes entries into this file without the user registering anything, and one such entry can expose a language runtime as a tool. The file is not even a complete inventory: an enabled plugin supplies its own server, which appears in no file at all and can carry a plugin-side `enabled = false` that config-level plugin enablement overrides. `codex mcp list` is the inventory, and its enabled column is read before trusting anything. Placement rules: [`MCP-PLACEMENT.md`](MCP-PLACEMENT.md) |
 
 The two `config.toml` `FRAGMENT` rows are the whole reason this harness cannot be seeded with
@@ -330,7 +332,7 @@ reach nobody intended or removes tools the user relies on. `$CODEX_HOME` selects
 which file is in play, so an isolated profile is a separate seeding target rather
 than a variant of this one.
 
-Nothing is wired into Codex: `sync-hooks.sh` installs the repo's hooks for Claude Code only.
+One hook is wired into Codex, by the seed's `Hooks` row: the path guard on shell calls, run in place from `~/.agents/hooks/`. `sync-hooks.sh` installs the repo's hooks for Claude Code only.
 The project layer `<repo>/.codex/hooks.json` is not seeded. Codex's hook handling, file
 shape included, was verified by capture on 0.162.1 (2026-10-13,
 `tests/fixtures/hooks/codex.json`).
@@ -340,8 +342,7 @@ under `[hooks.state."<path>:<event>:<group>:<index>"]` in `config.toml`, so an
 edit is expected to need a new trust (inferred from that shape, not tested), and
 an untrusted hook is dropped silently. Five events are captured (`SessionStart`,
 `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`); the rest of the
-reference's list is doc-derived. A future Codex hook installer must report that trust step and
-never bypasses it. The shell tool is `Bash` with `command`, and every edit is
+reference's list is doc-derived. The seed reports that trust step and never bypasses it. The shell tool is `Bash` with `command`, and every edit is
 `apply_patch` with the patch text in `command`, which `hooks/_input.py` parses.
 What a hook's exit code and stdout do to a tool call was probed on 0.178.0; see Hooks above.
 
@@ -437,3 +438,12 @@ Read from source at `openai/codex` commit `06f334aa` on 2026-11-25, paths under 
    `codex mcp` is a client only (`cli/src/main.rs:171,1252`); **observed** `codex mcp-server` is gone at 0.155.1. ACP: **unknown**.
 10. **Subagents:** **source** They exist (`core/src/session/multi_agents.rs`, `Collab*` events); a child shares the parent's derived cache key (`client.rs`).
     Isolation, depth and concurrency limits: **unknown**. **observed** Subagents are untested here.
+
+## Observed 2026-12-20, to fold into the sections above
+
+- At 0.179.0 a station's `~/.codex/rules/default.rules` holds `prefix_rule(..., decision="allow")` lines the user granted in sessions, one of them for `git push`. That file is the user's own; a station rules file beside it is the seeding route (see the control grid, Permissions).
+- 2026-12-21, 0.179.0, one station: the seeded `station.rules` beside the user's `default.rules`. `codex execpolicy check` with both files answers `prompt` for `git push origin develop`, although `default.rules` holds an `allow` for the same prefix: the stricter decision wins. `rm -rf build` answers `prompt`, `rm -rf .git` and `nohup ./run.sh` answer `forbidden`, `git status` matches no rule. These are the checker's answers; a session has not been seen to act on them.
+- 2026-12-21: the seeded `hooks.json` is in place and not yet trusted (no `hooks.state` entry in `config.toml`), so Codex does not run it. Whether its command's `~` is expanded, and one refused and one passed shell call, are observed after the trust step.
+- `~/.codex/memories/` is present from an earlier version and was last written months ago, while `features.memories` is false.
+- The maker's documentation moved: the `developers.openai.com` pages redirect to `learn.chatgpt.com/docs/`. The pages read on this date are listed in the control grid.
+- Filesystem deny entries, probed at 0.179.0 with `codex sandbox` and `-c` overrides on a synthetic folder in the home folder, no model call: `default_permissions = "t"`, `permissions.t.extends = ":workspace"` and `permissions.t.filesystem = {"~/<name>*" = "deny"}`. With that one entry `ls` of the folder and `touch` inside it failed with `Operation not permitted`, while `cat` of a file inside it printed the file. With a second entry, `"~/<name>*/**" = "deny"`, `cat` of a file and of a nested file, `ls`, `touch`, `sh <file>` and a Python `open()` all failed the same way, an unrelated home folder stayed readable, and the result was the same with `extends = ":read-only"`. `~/` is accepted in the key. Not probed: a run started with a sandbox flag, and the managed `[permissions.filesystem] deny_read` list in the system `requirements.toml`, which the source of 2026-12-10 reads from `/etc/codex/`.

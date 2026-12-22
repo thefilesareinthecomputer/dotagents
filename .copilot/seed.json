@@ -32,7 +32,17 @@
     {
       "element": "Permissions",
       "shape": "N/A",
-      "note": "no persistent per-tool allow or deny list is seeded; grants ride every spawn"
+      "note": "the CLI keeps no per-tool allow or deny list of the user's own; grants and denies ride every spawn, and the Launch flags row carries the denies for interactive use"
+    },
+    {
+      "element": "Launch flags",
+      "shape": "FRAGMENT",
+      "path": "~/.zshrc",
+      "format": "profile",
+      "aliases": {
+        "copilot": "copilot --disable-client-telemetry --no-remote-export --deny-tool='shell(git push)' --deny-tool='shell(rm)' --deny-tool='shell(sudo)' --deny-tool='shell(nohup)' --deny-tool='shell(setsid)' --deny-tool='shell(disown)' --deny-tool='shell(daemonize)'"
+      },
+      "note": "one alias line, so an interactive session starts with telemetry and session export off and with the denies no settings key can hold; scripted runs pass their own flags"
     },
     {
       "element": "Settings",
@@ -43,7 +53,8 @@
         "customAgents.defaultLocalOnly": true,
         "autoUpdate": false,
         "includeCoAuthoredBy": false,
-        "memory": false
+        "memory": false,
+        "remoteExport": false
       }
     },
     {
