@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""PostToolUse(Write|Edit) linter for the file-based memory dirs.
-Purpose: lint the memory file just written, and whole memory folders on demand (--check).
-Radius: PostToolUse on the file-write tools for memory files; a fault in the written file (or, for MEMORY.md, in the index) exits 2, advice goes out as context at exit 0, a clean write prints nothing.
+"""PreToolUse and PostToolUse(Write|Edit) hook for the file-based memory dirs.
+Purpose: lint the memory file just written, hold the cap of 100 memory files per folder, and lint whole memory folders on demand (--check).
+Radius: PreToolUse on the file-write tools refuses (exit 2) creating a memory file in a folder that already holds 100; PostToolUse for memory files exits 2 on a fault in the written file (or, for MEMORY.md, in the index), gives advice as context at exit 0, and prints nothing for a clean write.
 
 Fires after a write whose path is a memory file
 (~/.claude/projects/<slug>/memory/*.md) and lints that file only (for MEMORY.md,
@@ -36,6 +36,8 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import _fail  # noqa: E402
 
 HOOK = "memory_lint.py"
+PRE_RECOVERY = ("tell the user the memory lint is broken; the new memory file was not written, "
+                "so write it once the hook is fixed or switched off in the harness's hook settings")
 RECOVERY = ("tell the user the memory lint is broken; the memory file was written but is unchecked, "
             "so re-run the lint once the hook is fixed or switched off in the harness's hook settings")
 
@@ -43,6 +45,8 @@ VALID_TYPES = {"user", "feedback", "project", "reference"}
 # Claude Code loads the first 200 lines or 25KB of MEMORY.md. 100 memories x 220
 # chars stays under 25KB with room for the header and section headings.
 INDEX_LINE_CAP = 220
+# A memory folder holds at most this many memory files (the index is not one); a new file past it is refused.
+MEMORY_FILE_CAP = 100
 # An index line's title (the text in the brackets) states the rule in at least this many words.
 MIN_TITLE_WORDS = 5
 REVIEW_TYPES = {"project", "reference"}
@@ -115,15 +119,10 @@ def main() -> int:
     if not fp:
         return 0
     p = Path(fp)
-
-    # Only memory files: <config dir>/projects/<slug>/memory/<name>.md, anchored on the
-    # harness config dir so a repo folder with the same layout is never linted as
-    # memory. Both sides resolve, matching memory-routing.sh on symlinks and slashes.
-    root = config_root()
-    if p.suffix != ".md" or p.parent.name != "memory":
+    if not is_memory_path(p):
         return 0
-    if p.parent.parent.resolve().parent != (root / "projects").resolve():
-        return 0
+    if payload.get("hook_event_name") == "PreToolUse":
+        return cap(p)
 
     errors, warns = lint(p.parent, p.name)
     if errors:
@@ -140,6 +139,41 @@ def main() -> int:
     return 0
 
 
+def is_memory_path(p: Path) -> bool:
+    """Only memory files: <config dir>/projects/<slug>/memory/<name>.md, anchored on the
+    harness config dir so a repo folder with the same layout is never linted as
+    memory. Both sides resolve, so a linked config folder and a trailing slash still match."""
+    if p.suffix != ".md" or p.parent.name != "memory":
+        return False
+    return p.parent.parent.resolve().parent == (config_root() / "projects").resolve()
+
+
+def is_memory_file(f: Path) -> bool:
+    """A memory file as the lint counts it: a visible .md file that is not the index."""
+    return f.suffix == ".md" and not f.name.startswith(".") and f.name != "MEMORY.md"
+
+
+def cap(p: Path) -> int:
+    """PreToolUse: refuse creating a memory file when the folder already holds MEMORY_FILE_CAP.
+    The count is taken before the write (no lock). An existing file, the index and a name the
+    lint does not count always pass."""
+    if not is_memory_file(p) or p.exists():
+        return 0
+    try:
+        names = os.listdir(p.parent)
+        count = sum(1 for n in names if is_memory_file(p.parent / n) and (p.parent / n).is_file())
+    except FileNotFoundError:
+        return 0        # the folder does not exist yet, so this is its first file
+    except OSError as exc:
+        _fail.block(HOOK, f"cannot read the memory folder {p.parent} ({exc})", recovery=PRE_RECOVERY)
+    if count < MEMORY_FILE_CAP:
+        return 0
+    print(f"memory-lint [FAIL]: the memory folder already holds {count} memory files (the cap is {MEMORY_FILE_CAP}), "
+          f"so {clean(p.name)} was not created. Merge the new fact into an existing memory file, or remove the "
+          f"least relevant memory file first, then write again.", file=sys.stderr)
+    return 2
+
+
 def lint(memdir: Path, written: str, whole: bool = False) -> tuple[list[str], list[str]]:
     """(failures, advisories) for one memory folder; `written` is the file just written.
     Hook mode (whole=False) checks that file only, or the index itself when MEMORY.md was
@@ -150,8 +184,7 @@ def lint(memdir: Path, written: str, whole: bool = False) -> tuple[list[str], li
         index_text = index.read_text(encoding="utf-8", errors="replace") if index.exists() else ""
         # os.listdir, not Path.glob: glob swallows a read error and returns an empty folder.
         mem_files = sorted(f for f in (memdir / n for n in os.listdir(memdir))
-                           if f.suffix == ".md" and not f.name.startswith(".") and f.name != "MEMORY.md"
-                           and f.is_file())
+                           if is_memory_file(f) and f.is_file())
     except OSError as exc:
         _fail.block(HOOK, f"cannot read the memory folder {memdir} ({exc})", recovery=RECOVERY)
 

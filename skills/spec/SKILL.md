@@ -21,6 +21,8 @@ the folder holding this file.
 
 ## Steps
 
+**Before step 1, look at what is already open.** List the specs directly in `tasks/` and read each Status line. When one is in progress, say so to the user in plain words before anything is written: "SPEC-<NAME> is still in progress with <what is left>. Writing this new spec and working on it now defers that work. Do you want that?" On their yes, the other spec's Status line says it is queued after the new one, or parked. This is a reminder the agent gives; no script refuses a new spec.
+
 Run once, in order. Step 1 ends on the user's yes to the restated intent; step 4 is the user's
 approval of the written spec. Nothing else waits for the user.
 
@@ -43,8 +45,9 @@ approval of the written spec. Nothing else waits for the user.
    several capabilities that could each ship and be checked alone gets one spec per capability,
    written in dependency order, and the restate in step 1 names them. The checked sections follow
    `references/spec-format.md`; the rest is plain prose:
-   - A `Status:` line (and any header line the repo's own rules require), then the goal in two or
+   - A `Status:` line saying building, queued after a named spec, or parked (`references/spec-format.md`), and any header line the repo's own rules require, then the goal in two or
      three sentences.
+   - `## Intent`: the user's own statement of the outcome and the reason, quoted, then your restatement, the one they said yes to in step 1. A spec found without one: propose it from what the user said (the conversation, the spec's own quotes) and ask whether it is right; never write one they did not say.
    - `## The user's words`: verbatim quotes, nothing paraphrased.
    - `## Requirements`: `R1`, `R2` and on, each quoting the words it traces to. One the user did not
      state is marked `(agent's own)` after its id; the checker lists those for the user's yes.
@@ -89,7 +92,7 @@ approval of the written spec. Nothing else waits for the user.
 | 2 | called wrongly, or a file cannot be read or is not UTF-8 (nothing is checked; the error is on stderr) | fix the path or the file's encoding and run again |
 
 It takes one or more spec paths; `--json` writes one object (`ok`, `files[].findings[]`). It checks
-the quotes, the requirement links, `Real` and that each command is not trivial. It cannot tell
+the Intent section, the quotes, the requirement links, `Real` and that each command is not trivial. It cannot tell
 whether a command fails now (`build`'s `slices.py start` checks that) or tests what the requirement
 means (the build's reviewer judges that).
 

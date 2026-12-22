@@ -1,4 +1,4 @@
-# Station-specific published directories, read by reject_published_copy_edits.py.
+# Station-specific published directories, read by protected_paths.py.
 #
 # Copy to published-copy-paths.txt beside the hook and add this machine's own
 # entries. An absent file means no station entries, which is the correct state

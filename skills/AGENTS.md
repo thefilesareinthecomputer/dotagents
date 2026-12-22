@@ -16,12 +16,12 @@ Claude Code includes model-invocable descriptions in context subject to its disc
 Keep each one as short as it can be while still routing reliably: lead with what the skill is, then the trigger situations, then the boundary lines that send neighboring requests elsewhere.
 Nothing else belongs there, and overlap with a sibling's description is a routing defect - two skills claiming the same words confuse the agent worse than either being verbose.
 Hard limits stay as they are: the open standard caps a description at 1024 characters, and this house aims at 950 and caps it at 1000.
-After editing any skill's frontmatter, run `python3 skills/skill-design/scripts/check_descriptions.py`, which checks every description against the cap and the plain-scalar colon rule and exits 1 on a failure; `copilot skill list` remains the strictest parser for anything else.
+After editing any skill's frontmatter, run `python3 skills/skill-design/scripts/check_descriptions.py`, which checks every description against the cap and the plain-scalar colon rule and exits 1 on a failure; given the path of an agent or command definition, it checks that file the same way; `copilot skill list` remains the strictest parser for anything else.
 
-**Abstract behavior into tested code wherever possible.**
-The reliable form of a skill capability is a deterministic script - usually stdlib Python or bash - that SKILL.md invokes and interprets, with its own tests behind it.
-Code runs the gate outside the model; prose asks the model to remember.
-A paragraph of instructions that a script could enforce is a defect in the skill, not a style choice.
+**Use code for deterministic operations, and the smallest fix for everything else.**
+A repeatable operation (parsing, validating, file handling) lives in a small stdlib script with tests, which SKILL.md invokes and interprets.
+A failure is fixed in the script, rule or setting that already owns the behavior.
+A new hook, gate or wrapper is added only when the user asks for it, the harm is real, and the check can tell the failure from ordinary work.
 
 **A skill is self-contained unless it declares the repo's lib/.**
 Everything its scripts import lives inside its own folder or in the stdlib, and its tests run with `python3 -m unittest discover -s tests`.

@@ -185,3 +185,8 @@ Read from source at `earendil-works/pi` commit `b882d08f` on 2026-11-25, paths u
    `SYSTEM.md` and `APPEND_SYSTEM.md` are also read. Size cap: **unknown** (none found).
 9. **Front ends:** **source** `--mode text|json|rpc` (JSONL RPC); events `agent_start`, `turn_start`, `message_*`, `tool_execution_*`, `turn_end`, `agent_end`. No ACP.
 10. **Subagents:** **source** None built in (`README.md:19`). Isolation and limits do not apply.
+
+## Observed 2026-12-20, to fold into the sections above
+
+- The documentation read on this date confirms the instruction files pi reads: `AGENTS.override.md`, `AGENTS.md` and `CLAUDE.md` from its agent folder, the working folder and its parents. Nothing is seeded at `~/.pi/agent/AGENTS.md`, so the shared rules are read only inside this repo.
+- Pi's tool names are not recorded in this spec. They matter for its per-run `--tools` list.

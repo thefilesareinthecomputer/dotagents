@@ -1,6 +1,6 @@
 ---
 name: reader
-description: Read-only worker for a fan-out. Searches, reads and traces one bounded question, then returns findings as text - never files, never edits. Use as the exploration half of an orchestration loop when the searching should stay out of the orchestrator's context and only the conclusion should come back. Distinct from advisor (which judges a plan); the reader gathers facts it is sent for.
+description: Read-only worker for a fan-out. Searches, reads and traces one bounded question, then returns findings as text - never files, never edits. Use as the exploration half of an orchestration loop when the searching should stay out of the orchestrator's context and only the conclusion should come back. Distinct from advisor (which judges a plan); the reader gathers facts it is sent for. Never for reading, checking or judging memory files - memory work stays with the main session.
 tools: Read, Grep, Glob
 model: sonnet
 ---

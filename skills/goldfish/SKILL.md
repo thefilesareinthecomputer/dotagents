@@ -15,7 +15,6 @@ description: >-
   build from, a README still matches the code, or a skill or CLI is usable cold.
   Not a PR review, bug hunt or security review.
 argument-hint: "[fable|opus|sonnet|haiku] [spec|doc|skill|cli|code] <path, command, or a few words naming it>"
-disable-model-invocation: true
 ---
 
 # goldfish

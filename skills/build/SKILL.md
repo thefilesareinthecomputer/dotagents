@@ -19,6 +19,8 @@ Claude Code's list. Use chat for decisions, blockers and results. No ledger is n
 3. At the end, inspect the diff against the agreed scope and run the relevant suite once.
    Report what works, failures and anything unverified. Leave the workspace clean.
 
+Build to the spec's Intent section, not only to its slices. When a slice or its acceptance command meets reality badly, a change that still serves the intent is allowed: write the change into the spec first, then build it, and report it at the end. A change that does not serve the intent, or a spec with no Intent section, goes back to the user before any code.
+
 Use judgment. Fix routine defects without returning them to the user. If a fix fails twice,
 reconsider the cause and change approach. Ask only for a real unresolved decision, missing
 authorization or a blocker you cannot resolve. Preserve permission, privacy and safety boundaries.
@@ -47,6 +49,10 @@ At completion run final SLUG --suite CMD once. Give build-reviewer-final the goa
 runs folder, first start through HEAD and HEAD id. Run final SLUG --review FILE with its
 unchanged verdict.
 Fix material failures before retrying. Preserve required external gates.
+
+When the user stops or sets aside a tracked build, run park SLUG --reason TEXT in the same turn.
+A parked build shows on no status line and no session close names it. Run resume SLUG to work
+on it again. Never leave a stopped ledger in tasks/build/ or move one by hand.
 
 Only if explicitly requested, BUILD_STRICT_REVIEW=1 restores count-based stops and per-slice
 reviews. Use close SLUG, then build-reviewer with slice title, command, commits and saved runs,

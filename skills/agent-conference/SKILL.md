@@ -47,7 +47,7 @@ not a defect to average away.
 ## Before you run it
 
 The driving agent calibrates the user's true intent before it spends model and
-conference budget. **Driving agent** means the session that gathered the
+conference budget, by the spec skill's interview steps (`../spec/references/interview.md`: one question at a time, the user's words kept verbatim, a restate the user says yes to), written into the intent record below as a miniature spec. **Driving agent** means the session that gathered the
 materials, shaped the brief and will run this conference. **Approved context**
 means the user messages copied verbatim into the intent record, the files
 listed under `Materials reviewed`, and the final file list the user approves.

@@ -48,6 +48,16 @@ SHAPES = {"NATIVE", "POINTER", "LINK", "COPY", "FRAGMENT", "N/A"}
 FORMATS = {"json", "json-flat", "toml", "yaml-flat", "profile", "json-entries"}
 KEY_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_][A-Za-z0-9_-]*)*")
 PROFILE_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# A shell alias a profile row seeds: a plain name, and a command line of one program, flags and
+# single-quoted arguments. Nothing the shell would expand or chain (`$`, a backtick, a double
+# quote, a backslash, `;`, `&`, `|`, a redirect, a newline, a bare parenthesis) fits, so the line
+# can only run the one program it names with the flags it shows.
+ALIAS_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+# Word by word: a program with no `=` (so no variable is set in front of it), then words of plain
+# characters, each optionally ending in one single-quoted part. A parenthesis fits only inside single
+# quotes, where the shell reads nothing: a bare one could be a zsh glob qualifier that runs code.
+_ALIAS_WORD = r"[A-Za-z0-9_./:,=-]*(?:'[A-Za-z0-9_./:,=() -]*')?"
+ALIAS_VALUE_RE = re.compile(r"[A-Za-z0-9_./-]+(?: (?=[^ ])" + _ALIAS_WORD + r")*")
 BACKUP_SUFFIX = ".seed-bak"
 WHICH = shutil.which
 
@@ -91,14 +101,23 @@ def load_table(repo: Path, harness: str) -> list[dict]:
             if r.get("format") not in FORMATS or r["format"] == "json-entries":
                 raise SeedError(f"{where} fragment needs format json, json-flat, toml, yaml-flat or profile")
             keys = r.get("keys")
+            aliases = r.get("aliases")
+            if aliases is not None and not (
+                    r["format"] == "profile" and isinstance(aliases, dict) and aliases
+                    and all(isinstance(k, str) and ALIAS_NAME_RE.fullmatch(k) and isinstance(v, str)
+                            and ALIAS_VALUE_RE.fullmatch(v) and v.strip() for k, v in aliases.items())):
+                raise SeedError(f"{where} aliases belong on a profile fragment: a dict of a plain name to one command line "
+                                "of words, flags and single-quoted arguments, with nothing the shell expands or chains")
             if isinstance(keys, dict):
                 names = list(keys)
             elif isinstance(keys, list) and r.get("source"):
                 names = keys
+            elif keys is None and aliases:
+                names = []
             else:
                 raise SeedError(f"{where} fragment needs keys (a dict of values, or a list read from source)")
             bad = [k for k in names if not KEY_RE.fullmatch(k)]
-            if bad or not names:
+            if bad or not (names or aliases):
                 raise SeedError(f"{where} fragment key names are dotted identifiers: {bad or 'none given'}")
             if r["format"] in ("yaml-flat", "profile") and any("." in k for k in names):
                 raise SeedError(f"{where} {r['format']} keys are flat, no dots")
@@ -416,12 +435,35 @@ def merge_profile(text: str, keys: dict) -> tuple[str, list[str]]:
     return "".join(lines), changes
 
 
+def merge_aliases(text: str, aliases: dict) -> tuple[str, list[str]]:
+    """`alias NAME="command line"` lines in a shell rc file; one line per name, replaced in the
+    first one's place. The value is validated when the table loads (ALIAS_VALUE_RE)."""
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    changes = []
+    for name, value in aliases.items():
+        pat = re.compile(r"^\s*alias\s+" + re.escape(name) + r"=")
+        hits = [i for i, l in enumerate(lines) if pat.match(l)]
+        want = f'alias {name}="{value}"'
+        if len(hits) == 1 and lines[hits[0]].strip() == want:
+            continue
+        changes.append(want)
+        if hits:
+            lines[hits[0]] = want + "\n"
+            for i in reversed(hits[1:]):
+                del lines[i]
+        else:
+            lines.append(want + "\n")
+    return "".join(lines), changes
+
+
 MERGERS = {"json": merge_json, "json-flat": merge_json_flat, "toml": merge_toml,
            "yaml-flat": merge_yaml_flat, "profile": merge_profile}
 
 
 def fragment_keys(row: dict, repo: Path) -> dict:
-    keys = row["keys"]
+    keys = row.get("keys") or {}        # a profile row may hold aliases only
     if isinstance(keys, dict):
         return keys
     src = json.loads((repo / row["source"]).read_text(encoding="utf-8"))
@@ -582,6 +624,10 @@ def plan_row(row: dict, home: Path, repo: Path, harness: str, write: bool, only_
             merged, changes = MERGERS[row["format"]](cur, keys)
         except ValueError as e:
             raise SeedError(f"{label} does not parse: {e}")
+        aliases = {} if only_keys else row.get("aliases") or {}
+        if aliases:
+            merged, more = merge_aliases(merged, aliases)
+            changes += more
         if changes:
             out["lines"].extend(f"{label}: set {c}" for c in changes)
             if row["format"] in ("json", "json-flat"):
@@ -593,7 +639,7 @@ def plan_row(row: dict, home: Path, repo: Path, harness: str, write: bool, only_
                 out["diff"] = udiff(cur, merged, label)
             out["writes"].append((path, merged))
         else:
-            out["lines"].append(f"{label}: {len(keys)} keys in parity")
+            out["lines"].append(f"{label}: {len(keys) + len(aliases)} keys in parity")
         retired = retired_rules_present(row, cur)
         if retired:
             # The deny and ask lists are always a union, so a rule the seed dropped stays on the

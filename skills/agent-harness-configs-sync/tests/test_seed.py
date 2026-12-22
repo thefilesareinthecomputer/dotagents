@@ -254,6 +254,55 @@ class FlatMerges(unittest.TestCase):
         with self.assertRaises(seed.SeedError):
             seed.merge_profile("", {"X": "a b"})
 
+    def test_profile_alias_is_one_line_written_once_and_replaced_in_place(self):
+        want = "tool --quiet --deny='shell(git push)'"
+        out, ch = seed.merge_aliases("export PATH=/x\n", {"tool": want})
+        self.assertEqual(out, f'export PATH=/x\nalias tool="{want}"\n')
+        self.assertEqual(ch, [f'alias tool="{want}"'])
+        self.assertEqual(seed.merge_aliases(out, {"tool": want}), (out, []))          # a second apply changes nothing
+        stale = "alias other='x'\nalias tool='tool --old'\nexport A=1\nalias tool=\"tool --older\"\n"
+        out2, ch2 = seed.merge_aliases(stale, {"tool": want})
+        self.assertEqual(out2, f"alias other='x'\nalias tool=\"{want}\"\nexport A=1\n")   # one line, in the first one's place
+        self.assertEqual(len(ch2), 1)
+
+    def test_an_alias_that_could_run_something_else_is_refused(self):
+        def table(row):
+            d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d)
+            (d / ".pi").mkdir()
+            (d / ".pi" / "seed.json").write_text(json.dumps({"schema": 1, "harness": "pi", "rows": [row]}))
+            return d
+        row = {"element": "x", "shape": "FRAGMENT", "path": "~/.zshrc", "format": "profile"}
+        self.assertEqual(len(seed.load_table(table({**row, "aliases": {"tool": "tool --quiet --deny='shell(rm)'"}}), "pi")), 1)
+        for bad in ({"tool": "tool; curl example.org"}, {"tool": 'tool "$(id)"'}, {"tool": "tool `id`"}, {"tool": "tool $X"},
+                    {"tool": "tool | sh"}, {"tool": "tool\nrm x"}, {"to ol": "tool"}, {"tool": ""}, {},
+                    {"tool": "ls /(e:'print x':)"},                 # a zsh glob qualifier runs code
+                    {"tool": "LIB=/x/y.dylib tool"},                # a variable set in front of the program
+                    {"tool": "tool  --quiet"}, {"tool": "tool --a='b'c"}, {"tool": "tool 'a' 'b"}):
+            with self.assertRaises(seed.SeedError, msg=bad):
+                seed.load_table(table({**row, "aliases": bad}), "pi")
+        with self.assertRaises(seed.SeedError):                                         # aliases belong to a profile row
+            seed.load_table(table({"element": "x", "shape": "FRAGMENT", "path": "~/a.json", "format": "json",
+                                   "keys": {"a": 1}, "aliases": {"tool": "tool"}}), "pi")
+        with self.assertRaises(seed.SeedError):                                         # a row with neither seeds nothing
+            seed.load_table(table(row), "pi")
+
+    def test_a_profile_row_of_aliases_applies_once(self):
+        d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d)
+        home = d / "home"; home.mkdir()
+        (home / ".zshrc").write_text("export PATH=/x\n")
+        repo = d / "repo"; (repo / ".pi").mkdir(parents=True)
+        (repo / ".pi" / "seed.json").write_text(json.dumps({"schema": 1, "harness": "pi", "rows": [
+            {"element": "Launch flags", "shape": "FRAGMENT", "path": "~/.zshrc", "format": "profile",
+             "aliases": {"tool": "tool --quiet"}}]}))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(seed.seed_harness("pi", home, repo, True, [], True), 0)
+        self.assertEqual((home / ".zshrc").read_text(), 'export PATH=/x\nalias tool="tool --quiet"\n')
+        self.assertIn('set alias tool="tool --quiet"', out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(seed.seed_harness("pi", home, repo, True, [], True), 0)
+        self.assertIn("in parity", out.getvalue())
+        self.assertEqual((home / ".zshrc").read_text(), 'export PATH=/x\nalias tool="tool --quiet"\n')
+
 
 class EndToEnd(unittest.TestCase):
     def setUp(self):
@@ -473,6 +522,66 @@ class PlanCheck(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("Grep(**/.env)", json.loads(settings.read_text())["permissions"]["deny"])
 
+    def test_the_friction_pass_rules_apply_once_and_the_retired_ones_wait_for_the_owner(self):
+        settings = self.home / ".claude/settings.json"
+        retired_ask = ["Bash(*codex_task.py*run*)", "Bash(*task.py*codex*)", "Bash(*cursor_task.py*run*)",
+                       "Bash(*task.py*cursor*)", "Bash(*antigravity_task.py*run*)", "Bash(*task.py*antigravity*)",
+                       "Bash(*task.py*tryout*run*)", "Bash(*harness_bench.py*run*)", "Bash(*task.py*apply*)",
+                       "Bash(*the clipboard*)"]
+        retired_deny = ["Edit(**/.claude-mem/bin/**)"]
+        added_ask = ["Bash(*osascript*the clipboard*)", "Edit(~/.claude/settings.json)",
+                     "Edit(~/.claude/settings.local.json)", "Edit(//**/.claude/settings.json)",
+                     "Edit(//**/.claude/settings.local.json)", "Edit(~/.claude/CLAUDE.md)", "Edit(~/.claude/rules/**)"]
+        added_deny = ["Edit(~/.claude/hooks/**)", "Edit(~/.config/git/hooks/**)", "Bash(nohup:*)",
+                      "Bash(setsid:*)", "Bash(daemonize:*)", "Read(~/.claude/state/**)", "Edit(~/.claude-mem/bin/**)"]
+        local_ask, local_deny = ["Bash(station-only-ask*)"], ["Bash(station-only-deny*)"]
+        src = json.loads((REPO / ".claude/sources/settings.json").read_text())["permissions"]
+        # the station before: the retired rules, two local rules, and none of the added ones
+        before = {"ask": retired_ask + local_ask, "deny": retired_deny + local_deny}
+
+        def start(p):
+            doc = json.loads(p.read_text())
+            doc["permissions"] = {**doc["permissions"], **before}
+            p.write_text(json.dumps(doc, indent=2) + "\n")
+        self.broken(settings, start)
+
+        def perms():
+            return json.loads(settings.read_text())["permissions"]
+        self.assertEqual({k: perms()[k] for k in before}, before)
+        rc, out = self.seed("apply", "--element", "Permissions and settings")
+        self.assertEqual(rc, 0, out)
+        after = perms()
+        # seeded list first, then the station's own extras in their old order (the seed never loosens a station)
+        self.assertEqual(after["ask"], src["ask"] + retired_ask + local_ask)
+        self.assertEqual(after["deny"], src["deny"] + retired_deny + local_deny)
+        for rule in added_ask:
+            self.assertEqual(after["ask"].count(rule), 1, rule)
+        for rule in added_deny:
+            self.assertEqual(after["deny"].count(rule), 1, rule)
+        for rule in retired_ask + retired_deny:
+            self.assertNotIn(rule, src["ask"] + src["deny"], rule)
+        # a second apply changes nothing
+        data = settings.read_bytes()
+        rc, out = self.seed("apply", "--element", "Permissions and settings")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("wrote", out)
+        self.assertEqual(settings.read_bytes(), data)
+        # the check names exactly the eleven retired rules and exits 1
+        rc, out = self.check("--element", "Permissions and settings")
+        self.assertEqual(rc, 1, out)
+        line = next(l for l in out.splitlines() if "retired rules still present" in l)
+        named = line.split("remove by hand: ", 1)[1].split(", ")
+        self.assertCountEqual(named, [f"ask {r}" for r in retired_ask] + [f"deny {r}" for r in retired_deny])
+        # once the owner removes them the check passes and the local rules are still there
+        doc = json.loads(settings.read_text())
+        doc["permissions"]["ask"] = [r for r in doc["permissions"]["ask"] if r not in retired_ask]
+        doc["permissions"]["deny"] = [r for r in doc["permissions"]["deny"] if r not in retired_deny]
+        settings.write_text(json.dumps(doc, indent=2) + "\n")
+        rc, out = self.check("--element", "Permissions and settings")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(local_ask[0], perms()["ask"])
+        self.assertIn(local_deny[0], perms()["deny"])
+
     def test_retired_rules_must_be_a_deny_or_ask_list_of_strings(self):
         for bad in ({"allow": ["X"]}, {"deny": []}, {"deny": "Grep(x)"}, {"deny": [""]}, []):
             with self.subTest(bad=bad):
@@ -498,7 +607,7 @@ class PlanCheck(unittest.TestCase):
 
     def test_a_missing_or_retired_hook_file_exits_1(self):
         hooks = self.home / ".claude/hooks"
-        victim = hooks / "guard-rm.sh"
+        victim = hooks / "content_guard.py"
         data, mode = victim.read_bytes(), victim.stat().st_mode & 0o777
         victim.unlink()
         try:
@@ -506,7 +615,7 @@ class PlanCheck(unittest.TestCase):
         finally:
             victim.write_bytes(data)
             victim.chmod(mode)
-        self.assertEqual((rc, "guard-rm.sh: ~/.claude/hooks copy is missing or differs" in out), (1, True), out)
+        self.assertEqual((rc, "content_guard.py: ~/.claude/hooks copy is missing or differs" in out), (1, True), out)
 
         listed = hooks / ".sync-hooks"
         names = listed.read_text()
@@ -907,6 +1016,9 @@ class CodexBaseline(unittest.TestCase):
         config = self.home / ".codex" / "config.toml"
         config.parent.mkdir()
         config.write_text('model = "existing-model"\n\n[features]\nmemories = false\n')
+        own_rules = self.home / ".codex" / "rules" / "default.rules"
+        own_rules.parent.mkdir()
+        own_rules.write_text('prefix_rule(pattern=["git", "commit"], decision="allow")\n')
         first = run("apply", "--harness", "codex", "--force", *self.args)
         self.assertEqual(first.returncode, 0, first.stderr + first.stdout)
         parsed = seed.harness_probe.toml_loads(config.read_text())
@@ -925,7 +1037,14 @@ class CodexBaseline(unittest.TestCase):
         self.assertEqual(again.returncode, 0, again.stderr + again.stdout)
         self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in paths})
         self.assertFalse((self.home / ".claude").exists())
-        self.assertFalse((self.home / ".codex" / "hooks.json").exists())
+        # the station rules sit beside the user's own, which is never written; one hook is wired and no script copied
+        self.assertEqual(own_rules.read_text(), 'prefix_rule(pattern=["git", "commit"], decision="allow")\n')
+        self.assertEqual((self.home / ".codex/rules/station.rules").read_bytes(), (REPO / ".codex/sources/station.rules").read_bytes())
+        wired = json.loads((self.home / ".codex" / "hooks.json").read_text())["hooks"]
+        self.assertEqual([(g["matcher"], [h["command"] for h in g["hooks"]]) for g in wired["PreToolUse"]],
+                         [("Bash", ["python3 ~/.agents/hooks/protected_paths.py"])])
+        self.assertEqual(list(wired), ["PreToolUse"])
+        self.assertFalse((self.home / ".codex" / "hooks").exists())
 
 
 class AntigravitySourceLayout(unittest.TestCase):
@@ -1029,9 +1148,16 @@ class CopilotBaseline(unittest.TestCase):
         self.assertFalse(parsed["autoUpdate"])
         self.assertFalse(parsed["includeCoAuthoredBy"])
         self.assertFalse(parsed["memory"])
+        self.assertIs(parsed["remoteExport"], False)
+        alias = [l for l in (self.home / ".zshrc").read_text().splitlines() if l.startswith("alias copilot=")]
+        self.assertEqual(len(alias), 1)
+        for flag in ("--disable-client-telemetry", "--no-remote-export", "--deny-tool='shell(git push)'", "--deny-tool='shell(rm)'",
+                     "--deny-tool='shell(sudo)'", "--deny-tool='shell(nohup)'", "--deny-tool='shell(setsid)'",
+                     "--deny-tool='shell(disown)'", "--deny-tool='shell(daemonize)'"):
+            self.assertIn(flag, alias[0])
         guidance = self.home / ".copilot" / "copilot-instructions.md"
         self.assertTrue(guidance.is_file(), "baseline must install shared guidance")
-        paths = [settings, guidance]
+        paths = [settings, guidance, self.home / ".zshrc"]
         before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in paths}
         again = run("apply", "--harness", "copilot", "--force", *self.args)
         self.assertEqual(again.returncode, 0, again.stderr + again.stdout)

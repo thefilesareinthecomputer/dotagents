@@ -166,6 +166,16 @@ class BuildProgress(unittest.TestCase):
                 self.assertEqual(self.branch(got), "main +1")   # the build's own folder is not committed
                 self.assertTrue(got[-1].endswith("· session -- · weekly --"), got[-1])
 
+    def test_a_parked_build_prints_no_step_list(self):
+        repo = self.repo()
+        self.build(repo)
+        self.assertEqual(render(repo)[:-2], LIST)
+        r = subprocess.run(["python3", str(SLICES), "--repo", str(repo), "park", "b", "--reason", "set aside"],
+                           capture_output=True, text=True, timeout=30, env={**os.environ, **GIT_ENV})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = render(repo, slices=repo / "no-such-slices.py")   # and no Python starts for it
+        self.assertEqual(len(got), 2, got)
+
     def test_the_list_is_cut_four_columns_inside_the_terminals_width(self):
         # Claude Code cuts a status line that comes within four columns of the width itself.
         repo = self.repo()

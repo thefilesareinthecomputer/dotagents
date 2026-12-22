@@ -64,8 +64,9 @@ the third item is the weakest, drop it before presenting rather than letting
 the user do the pruning.
 
 **Route before proposing.** Only a belief specific to THIS repo becomes a memory:
-universal principles go to global `~/.claude/CLAUDE.md`, invariants to a hook,
-procedures to a skill, and client/project facts to that project's own docs - never
+universal principles go to global `~/.claude/CLAUDE.md`, an invariant to the rule, skill
+or code that already owns the behavior, procedures to a skill, and client/project facts
+to that project's own docs - never
 here, since a copy has no staleness detection and will silently contradict its source.
 
 Draft per the memory rules in `~/.claude/CLAUDE.md`, already loaded and not
@@ -105,19 +106,10 @@ scaffolding** (shipped work, fixed bugs, retired tools - these read as permanent
 because nothing dates them), **never-recalled trivia** (if you cannot name a
 situation where it changes what you do, it is not earning its line), and **rules
 in disguise** - a corrective or prohibitive memory ("never", "always") applied in
-most sessions. Check the hooks first: one that already enforces it makes the
-memory redundant. Otherwise propose moving it to a path-scoped rule in
-`.claude/rules/` if it governs a set of files, or to a hook if a script can check
-it.
-
-**Islands** - memories nothing links to - are candidates, not defects:
-
-```bash
-for f in *.md; do s="${f%.md}"; [ "$f" = MEMORY.md ] || grep -qE "\[\[$s([|#]|\]\])" $(ls *.md | grep -vxF "$f") || echo "NO-INBOUND: $f"; done
-```
-
-Link each from the memory it extends with `[[name]]`, merge it, or leave it when
-it genuinely stands alone.
+most sessions. Check what already enforces it first: a hook, setting or rule that
+does makes the memory redundant. Otherwise propose moving it to a path-scoped rule
+in `.claude/rules/` if it governs a set of files, or to the skill or code that
+already owns the behavior.
 
 **The index is the highest-leverage text in memory** - it is the only part loaded
 every session, and recall depends on it. Each `MEMORY.md` line says what the
@@ -144,8 +136,10 @@ Apply **only** what is approved; carry wording changes through verbatim.
 ## Step 4 - Apply
 
 Memory files plus `MEMORY.md` pointers - read before edit, preserve surrounding
-voice. Where an approved fix is bigger than a surgical correction, do what was
-agreed and flag the rest.
+voice. Apply removals and merges before additions, so the folder is under its cap
+of 100 when a new file is written; the memory lint refuses a new file past it.
+Where an approved fix is bigger than a surgical correction, do what was agreed and
+flag the rest.
 
 **Before deleting a removed or merged memory, repoint its inbound links** - this
 step is the only one that knows the removal happened:
@@ -156,14 +150,15 @@ for s in <removed-or-merged-stems>; do grep -lE "\[\[$s([|#]|\]\])" *.md; done
 
 Each hit links to the survivor instead, or drops the link.
 
-**Verify the index before reporting.** An unpointered memory is dead weight:
+**Verify the folder before reporting.** One command checks every file and every
+index line: a memory with no pointer, a pointer with no file, a title that states
+no rule, a passed review date:
 
 ```bash
-cd ~/.claude/projects/<slug>/memory
-for f in *.md; do [ "$f" = MEMORY.md ] || grep -q "($f)" MEMORY.md || echo "ORPHAN: $f"; done
+python3 ~/.claude/hooks/memory_lint.py --check ~/.claude/projects/<slug>/memory
 ```
 
-Fix any `ORPHAN` here.
+Exit 1 is a failure to fix here; a `note` line is advice to weigh.
 
 ## Step 5 - Report documentation follow-up
 
@@ -176,6 +171,11 @@ Report any stale project claims with their locations. Reuse the session summary 
 
 ## Guardrails
 
+- **The session's own agent does this, all of it.** Reading memories for a merge or a prune,
+  deciding what one says, drafting, and writing the files and the index all happen in the
+  main session. None of it is handed to a subagent or a forked context, as a draft or as a
+  check: a subagent does not hold the session, and a memory is the session's own account.
+  A long reconcile is split across turns, never across agents.
 - **Non-destructive.** Read before edit; merge, never gut. `__archive/` for
   soft-deleting user content. Memory files are deleted only when wrong or
   superseded, and only with approval.

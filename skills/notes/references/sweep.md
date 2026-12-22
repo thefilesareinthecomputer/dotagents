@@ -100,6 +100,8 @@ an entry omitting the blocker is as broken as a paragraph retelling the week.
 
 ## Step 4 - Relocate to cold storage
 
+**Close what the session finished, first.** List every user story, spec, plan line and loose working file the session created or worked on. For each one the work completed: tick its boxes with the evidence (the command, the commit, the record), and move it to its completed place in this pass (a story through the board's own tool, where the repo has one). For each one partly done: a dated line saying what is missing and who it waits for. A file written for the session that is neither (a request, an audit, a log) moves to `completed/` or `backlog/` now. The handoff's first Next item is then what the user asked for next, not what was just closed.
+
 Finished work leaves the hot files for **today's** `plan-completed-YYYY-MM-DD.md`
 (date from the environment or `date +%F`, never guessed), headed `## YYYY-MM-DD`.
 **Relocate, never delete.**

@@ -30,8 +30,8 @@ No suite here needs an environment of its own: every suite runs on the standard 
 
 Current contents:
 - `station-hooks/` - tests for the PreToolUse/SessionStart hooks seeded onto
-  each machine per [`SPEC-CLAUDE-CODE.md`](../docs/harnesses/SPEC-CLAUDE-CODE.md) (e.g. `guard-rm.sh`,
-  `protected_paths.py`), not owned by any one skill. The hooks live in the
+  each machine per [`SPEC-CLAUDE-CODE.md`](../docs/harnesses/SPEC-CLAUDE-CODE.md) (e.g. `protected_paths.py`,
+  `content_guard.py`), not owned by any one skill. The hooks live in the
   repository's `hooks/`; `test_hook_input.py` here covers the shared input reader
   against captured hook events (`fixtures/hooks/`).
 
@@ -41,8 +41,7 @@ Current contents:
   files `sync-hooks.sh --list` names, `skills/` linked beside it, because the scripts find their
   helpers in their own folder) - so a fresh clone with no station hooks installed passes, and a hook change is
   tested where it is written. To test a station's installed copy instead, set
-  `HOOK_UNDER_TEST=~/.claude/hooks/<script>` (`PRE_UNDER_TEST` and
-  `POST_UNDER_TEST` for the no-meta-commentary pair). Run them all with
+  `HOOK_UNDER_TEST=~/.claude/hooks/<script>`. Run them all with
   `python3 tests/run_all.py --only station-hooks`.
 - `run_all.py` and its tests, `test_run_all.py`.
 - Repo-wide checks: `test_one_rule_source.py`, `test_procguard_copies.py`, `test_published_set_hygiene.py`,

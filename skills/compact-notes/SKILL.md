@@ -1,6 +1,5 @@
 ---
 name: compact-notes
-disable-model-invocation: true
 description: >-
   Condenses a pasted transcript or dated meeting sections into takeaways, decisions, questions and
   actions. Use /compact-notes for one meeting or a batch before a cutoff. Backs up before in-place

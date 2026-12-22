@@ -109,23 +109,29 @@ the outcome, not the accounting.
    changes to its newest dated section and commit it with the push, following any
    path-scoped rule the repo has for that file.
 0b. **Nothing is pushed that fails the content check** (the user's first
-   principle, every push, `develop` included). Run it over the range yourself, so
-   it holds whatever git hooks a station has:
+   principle, every push, `develop` included). It runs once. Where
+   `sh <skill-dir>/../sanitize/git-hooks/install-git-hooks.sh --check` reports the git hooks
+   installed, the `pre-push` hook runs it over the pushed range and nothing more is needed.
+   Where that reports a difference, or cannot be run, run the range check by hand:
    `python3 <skill-dir>/../sanitize/scripts/sanitize.py gate --range origin/<branch>..HEAD`.
    A block is fixed before the push, never worked around.
-0c. **Security review before every push that holds code.** When any path in the
-   range (`git diff --name-only origin/<branch>..HEAD`) is outside `tasks/` and not
-   a `.md` file:
-   - First check whether an active or archived build ledger already records a passing
-     `security` gate at `HEAD` (or at an earlier commit with only `tasks/` and `.md`
-     changes since). If so, cite that build record and do not run a second review.
+0c. **Security review on changed risk.** A push gets one when its range
+   (`git diff --name-only origin/<branch>..HEAD`) changes any of these: a hook, a settings
+   or permission file; tooling that scans, sanitizes, seeds, syncs or publishes; a script
+   that runs shell commands, reads untrusted input, or handles credentials, permissions or
+   outbound data; or instructions that change what an agent is allowed to do. Any other
+   range, and one of only `tasks/` and `.md` files that change no such instruction, skips it.
+   - A review already done covers the range it examined. First check whether an active or
+     archived build ledger records a passing `security` gate at `HEAD` (or at an earlier
+     commit with nothing on the list above changed since), or a review report from this
+     session that names the commit it examined, with nothing on the list above changed since.
+     If so, cite it and do not run a second review.
    - Otherwise (including standalone work outside a build, which needs no build ledger),
-     run the `my-security-reviewer` subagent over the unreviewed code range once; where
+     run the `my-security-reviewer` subagent over the unreviewed part of the range once; where
      the subagent is not available, apply `my-security-review-checklist` inline. Fix what
-     it finds, then push; the fix itself is not sent back for another review. A range of
-     only `tasks/` and `.md` files skips it. Commits never wait for it: it runs at push
-     time or build closeout only. A branch with no upstream yet takes its range from
-     `git merge-base HEAD origin/develop`.
+     it finds, then push; the fix itself is not sent back for another review. Commits never
+     wait for it: it runs at push time or build closeout only. A branch with no upstream yet
+     takes its range from `git merge-base HEAD origin/develop`.
    - Hand over the changed paths, diff range, prior findings and existing check results together.
      Resolve duplicate reports once per root cause. For each finding, record one line in the existing
      closeout response in the form `Security outcome | Important | fixed | regression test passed`.
@@ -175,7 +181,7 @@ the outcome, not the accounting.
      merges: `git fetch --prune`, `git branch -d <branch>` (which refuses an unmerged branch), then
      `git push origin --delete <branch>`. Never `develop` or `main`, and never a branch whose pull
      request is still open. This is a manual step because the repo setting stays off.
-   - Never create or push a `v*` tag by hand; the repo's release workflow creates it.
+   - Never create or push a `v*` tag by hand; the repo's release workflow creates it. The one exception: GitHub will not start jobs on the repo (its Actions amount is used up), where the `repo` skill's `references/standard.md` ("When GitHub will not start jobs") gives the local checks and the tag command.
    - After a release merge in a uv tool, `develop` moves to the next patch's `.dev` version
      (`uv version --bump patch --bump dev`: 0.4.1 to 0.4.2.dev1), committed on `develop`. A repo with a root
      `VERSION` runs `python3 .github/scripts/version.py next` instead (1.0.0 to 1.0.1.dev0, with a new
@@ -220,6 +226,7 @@ were already current.
 
 Then report a compact table whose columns are branch, state found, action taken
 and final state, with one line for uncommitted work.
+A report on a hook or a setting states the repo change and the installed state on the named station separately: a pushed change is not an installed one.
 
 ## Not this
 

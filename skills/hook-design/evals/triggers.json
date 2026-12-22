@@ -3,7 +3,7 @@
   {"name": "guard-blocks-legit-work", "query": "the shell write guard keeps blocking my heredoc python scripts even though they write nothing, fix it", "should_trigger": true, "why": "a guard misfiring on legitimate work"},
   {"name": "hooks-contradict", "query": "two of our hooks give the agent opposite advice about where to put test output, sort that out", "should_trigger": true, "why": "hooks contradicting each other"},
   {"name": "stop-hook", "query": "add a Stop hook that checks the last reply before it goes to the user", "should_trigger": true, "why": "a Stop event hook"},
-  {"name": "hook-message", "query": "the refusal message from guard-rm.sh is confusing, rewrite it so the agent knows what to do instead", "should_trigger": true, "why": "a hook's message"},
+  {"name": "hook-message", "query": "the refusal message from protected_paths.py is confusing, rewrite it so the agent knows what to do instead", "should_trigger": true, "why": "a hook's message"},
   {"name": "audit-hooks", "query": "audit all the hooks in hooks/ for health and tell me which ones are pulling their weight", "should_trigger": true, "why": "auditing hooks"},
   {"name": "manifest-entry", "query": "bind memory_lint.py to PostToolUse for NotebookEdit too in the hook manifest", "should_trigger": true, "why": "a hook manifest entry"},
   {"name": "new-skill", "query": "make a skill that summarizes my git log every morning", "should_trigger": false, "why": "a skill, skill-design"},

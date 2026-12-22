@@ -48,7 +48,7 @@ if mode == "drift":
     print("  copy     Hooks: sync-hooks.sh --check")
     print("           sync-hooks: sanitize_guard.py: ~/.claude/hooks copy is missing or differs")
     print("           sync-hooks: settings.json lacks SessionStart startup -> python3 ~/.claude/hooks/new_hook.py")
-    print("           sync-hooks: settings.json lacks PreToolUse Bash -> bash ~/.claude/hooks/guard-rm.sh (onFailure: block)")
+    print("           sync-hooks: settings.json lacks PreToolUse Bash -> python3 ~/.claude/hooks/content_guard.py (onFailure: block)")
     print("           sync-hooks: 2 difference(s); run bash sync-hooks.sh to apply")
     print("           --- hooks (station)")
     print("           @@ -119,6 +119,16 @@")
@@ -134,7 +134,7 @@ class SeedDriftCheck(unittest.TestCase):
         self.assertIn(f"This station's installed seed is behind {self.repo}", msg)
         for line in ("sync-hooks: sanitize_guard.py: ~/.claude/hooks copy is missing or differs",
                      "sync-hooks: settings.json lacks SessionStart startup -> python3 ~/.claude/hooks/new_hook.py",
-                     "sync-hooks: settings.json lacks PreToolUse Bash -> bash ~/.claude/hooks/guard-rm.sh (onFailure: block)",
+                     "sync-hooks: settings.json lacks PreToolUse Bash -> python3 ~/.claude/hooks/content_guard.py (onFailure: block)",
                      "Path-scoped rules: ~/.claude/rules/tests.md: absent",
                      "in parity but mode 0644, seed sets 0755",
                      "retired rules still present, remove by hand: deny Grep(**/.env)",

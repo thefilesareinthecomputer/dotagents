@@ -144,7 +144,8 @@ def open_builds(root: Path) -> list[str]:
         for s in slices:
             if isinstance(s, dict) and s.get("state") == "open":
                 out.append(f"build {data.get('slug', ledger.stem)}: S{s.get('n')} ({s.get('title')}) is still"
-                           " open; close it with slices.py or finish the build")
+                           f" open; close it with slices.py, or set the build aside with"
+                           f" `slices.py park {ledger.stem} --reason TEXT` when the user has stopped it")
     return out
 
 

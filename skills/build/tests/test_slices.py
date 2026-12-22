@@ -378,6 +378,118 @@ class Slices(unittest.TestCase):
         self.assertEqual((rc, out.strip()), (0, "b"))
         self.assertIn("S1  open", self.call("status", "b")[1])
 
+    def test_a_parked_build_leaves_the_builds_in_progress_and_resume_brings_it_back(self):
+        self.call("start", "b", "x", "--accept", "test -f x.txt")
+        live, parked = self.repo / "tasks/build", self.repo / "tasks/build/_parked"
+        self.assertEqual(self.call("park", "b", "--reason", "  ")[0], 2)
+        self.assertTrue((live / "b.json").is_file())             # a refused park moves nothing
+        rc, out = self.call("park", "b", "--reason", "the user set it aside")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("slices.py resume b", out)
+        self.assertEqual(sorted(p.name for p in live.iterdir()), ["_parked"])
+        self.assertTrue((parked / "b" / "S1-start.txt").is_file())   # its saved runs go with it
+        record = json.loads((parked / "b.json").read_text())["parks"][-1]
+        self.assertEqual((record["reason"], record["at"][:12]), ("the user set it aside", self.head()))
+        # every command that names it says it is parked and how to bring it back
+        for argv in (("close", "b"), ("start", "b", "y", "--accept", "test -f y.txt"), ("show", "b"),
+                     ("park", "b", "--reason", "r")):
+            with self.subTest(argv=argv[0]):
+                rc, out = self.call(*argv)
+                self.assertEqual(rc, 1)
+                self.assertIn("is parked (the user set it aside)", out)
+                self.assertIn("slices.py resume b", out)
+        rc, out = self.call("status")
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out.strip(), r"^b  parked \d{4}-\d\d-\d\d  the user set it aside$")
+        rc, out = self.call("resume", "b")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sorted(p.name for p in live.iterdir()), ["b", "b.json"])   # the empty parked folder goes too
+        self.assertEqual(self.call("status")[1].strip(), "b")
+        self.assertIn("S1  open", self.call("status", "b")[1])
+        self.assertEqual(json.loads((live / "b.json").read_text())["parks"][-1]["resumed_at"][:12], self.head())
+        rc, out = self.call("resume", "b")
+        self.assertEqual(rc, 1)
+        self.assertIn("no parked build 'b'", out)
+
+    def test_park_and_resume_refuse_to_move_onto_a_build_of_the_same_name(self):
+        self.call("start", "b", "x", "--accept", "test -f x.txt")
+        self.call("park", "b", "--reason", "first")
+        live, parked = self.repo / "tasks/build", self.repo / "tasks/build/_parked"
+        shutil.copy(parked / "b.json", live / "b.json")           # the same slug, in progress and parked
+        for cmd in (("park", "b", "--reason", "second"), ("resume", "b")):
+            with self.subTest(cmd=cmd[0]):
+                rc, out = self.call(*cmd)
+                self.assertEqual(rc, 1)
+                self.assertIn("already exists; move it aside", out)
+                self.assertTrue((live / "b.json").is_file() and (parked / "b.json").is_file())
+                self.assertTrue((parked / "b" / "S1-start.txt").is_file())
+
+    def test_resume_names_a_slice_whose_start_is_not_in_this_branchs_history(self):
+        self.call("start", "b", "x", "--accept", "test -f x.txt")
+        started = self.head()
+        self.call("park", "b", "--reason", "r")
+        sh(self.repo, "checkout", "-q", "--orphan", "other")       # a branch that does not hold the slice's start
+        sh(self.repo, "commit", "-qm", "other")
+        rc, out = self.call("resume", "b")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"S1 started at {started}, which is not in this branch's history", out)
+
+    def test_resume_refuses_a_parked_ledger_that_names_another_build_or_is_not_a_ledger(self):
+        self.call("start", "bar", "x", "--accept", "test -f x.txt")
+        live, parked = self.repo / "tasks/build", self.repo / "tasks/build/_parked"
+        before = (live / "bar.json").read_bytes()
+        parked.mkdir()
+        shutil.copy(live / "bar.json", parked / "foo.json")       # parked as foo, but its slug field says bar
+        rc, out = self.call("resume", "foo")
+        self.assertEqual(rc, 1)
+        self.assertIn("names the build 'bar', not 'foo'", out)
+        self.assertEqual((live / "bar.json").read_bytes(), before)   # the build in progress is untouched
+        self.assertTrue((parked / "foo.json").is_file() and not (live / "foo.json").exists())
+        for bad in ('{"slug": "foo", "slices": "x"}', '{"slug": "foo", "slices": [{"n": "1", "start": "a", "state": "open"}]}',
+                    '{"slug": "foo", "slices": [], "parks": "x"}', '{"slug": "foo"}'):
+            with self.subTest(ledger=bad):
+                (parked / "foo.json").write_text(bad)
+                rc, out = self.call("resume", "foo")
+                self.assertEqual(rc, 1)
+                self.assertIn("is not a build ledger this script wrote", out)
+                self.assertTrue((parked / "foo.json").is_file() and not (live / "foo.json").exists())
+                rc, out = self.call("status")                    # one bad parked ledger does not hide the rest
+                self.assertEqual(rc, 0, out)
+                self.assertIn("bar\n", out)
+                self.assertIn("foo  parked", out)
+
+    def test_text_from_a_parked_ledger_reaches_the_terminal_cleaned(self):
+        self.call("start", "b", "x", "--accept", "test -f x.txt")
+        self.call("park", "b", "--reason", "r")
+        path = self.repo / "tasks/build/_parked/b.json"
+        ledger = json.loads(path.read_text())
+        ledger["slices"][0]["start"] = "\x1b]2;t\x07zz"            # not a commit, and it carries an escape sequence
+        ledger["parks"][-1].update(reason="why\x1b[31m", on="\x1b[2Jday")
+        path.write_text(json.dumps(ledger))
+        for argv in (("status",), ("close", "b"), ("resume", "b")):
+            with self.subTest(argv=argv[0]):
+                out = self.call(*argv)[1]
+                self.assertNotIn("\x1b", out)
+                self.assertNotIn("\x07", out)
+        self.assertIn("which is not in this branch's history", out)
+
+    def test_park_refuses_a_parked_folder_that_is_a_link(self):
+        self.call("start", "b", "x", "--accept", "test -f x.txt")
+        elsewhere = self.repo.parent / "elsewhere"
+        elsewhere.mkdir()
+        (self.repo / "tasks/build/_parked").symlink_to(elsewhere)
+        rc, out = self.call("park", "b", "--reason", "r")
+        self.assertEqual(rc, 1)
+        self.assertIn("is a link", out)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        self.assertTrue((self.repo / "tasks/build/b.json").is_file())
+        (elsewhere / "b.json").write_text((self.repo / "tasks/build/b.json").read_text())
+        (self.repo / "tasks/build/b.json").unlink()
+        shutil.rmtree(self.repo / "tasks/build/b")
+        rc, out = self.call("resume", "b")                           # nor is a build read back through the link
+        self.assertEqual(rc, 1)
+        self.assertIn("is a link", out)
+
     def test_start_keeps_the_spec_it_is_given_and_show_lists_that_specs_plan(self):
         plan = ("# SPEC\n\n## Plan\n\n| Slice | Requirements | Real | Accept |\n|---|---|---|---|\n"
                 "| S1 write x | R1 | no | `test -f x.txt` |\n| S2 write y | R1 | no | `test -f y.txt` |\n")

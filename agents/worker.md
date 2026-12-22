@@ -1,6 +1,6 @@
 ---
 name: worker
-description: Writing worker for a fan-out. Executes one bounded, fully-specified subtask against the tree and returns evidence of what it changed. Use as the execution half of an orchestration loop, one call per independent subtask. Cannot spawn further agents by design, so a fan-out stays one level deep. Use reader instead when the subtask only needs to find things.
+description: Writing worker for a fan-out, started only when the user asks for one or a skill names it. Executes one bounded, fully-specified subtask against the tree and returns evidence of what it changed, one call per independent subtask. Cannot spawn further agents by design, so a fan-out stays one level deep. Use reader instead when the subtask only needs to find things. Never for memory files, or for anything else that rests on what the session itself knows - that work stays with the main session.
 tools: Read, Write, Edit, Glob, Grep, Bash
 model: sonnet
 skills:

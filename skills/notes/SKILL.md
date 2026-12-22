@@ -16,6 +16,7 @@ Reuse the session evidence and checks already completed on unchanged material. U
 
 - For a handoff draft in chat, give the next action, verified state, source links and real blockers in the requested space. Omit deferred items. Do not infer a new task from the learning, invent approvals, add a planning step or run the file procedure. Stop.
 - For one requested update, read the target, check supporting evidence and change just that item. Stop there.
+- In every mode, close what the session's work finished before writing what is next: tick each user story, spec slice, plan line or task it completed, with its evidence, and move it to its completed place; give one that is partly done a dated line saying what is missing. Nothing the session started or finished is left unmarked.
 - For `/notes handoff`, write one next action, its source, verified state and any blocker using [the handoff format](references/handoff.md). Reuse current findings. No full sweep unless requested.
 - For `/notes`, follow [the full sweep](references/sweep.md) once. Use the existing layout. Current guidance belongs in docs, dated evidence in the knowledge base and work pointers in tasks. Reuse checks already completed on unchanged material.
 

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Tests for the session web state (_web_guard.py), the fetch-tool hook (web_fetch_guard.py)
-and the session-end hook (web_session_end.py).
-Target: the repo's hooks/ (web_fetch_guard.py, web_session_end.py) beside hooks/_web_guard.py, staged as a station holds them (tests/hook_stage.py), by default; HOOKS_UNDER_TEST points the run at a station copy such
+"""Tests for the session web state (_web_guard.py) and the fetch-tool hook (web_fetch_guard.py).
+Target: the repo's hooks/web_fetch_guard.py beside hooks/_web_guard.py, staged as a station holds them (tests/hook_stage.py), by default; HOOKS_UNDER_TEST points the run at a station copy such
 as ~/.claude/hooks.
 Run: python3 tests/station-hooks/test-web-fetch-guard.py   (or via unittest discover)
 
 Contract: a 401 or 403 blocks the host for the session and nothing clears it; a 429 or 503
 blocks it until its Retry-After time, else for one hour, then a request may go; a
 blocked or capped host is `deny` for a subagent and `ask` for the main session; requests to
-one host are spaced; sessions share nothing; the session-end hook removes only its folder. An
+one host are spaced; sessions share nothing. An
 error of the fetch hook's own blocks the call before the fetch and is reported after it.
 No test sends a request anywhere.
 """
@@ -30,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook as stage_hook  # noqa: E402
 
 HOOKS = Path(os.environ.get("HOOKS_UNDER_TEST") or stage_hook("web_fetch_guard.py").parent)
-FETCH, END, GUARD = HOOKS / "web_fetch_guard.py", HOOKS / "web_session_end.py", HOOKS / "_web_guard.py"
+FETCH, GUARD = HOOKS / "web_fetch_guard.py", HOOKS / "_web_guard.py"
 
 spec = importlib.util.spec_from_file_location("_web_guard", GUARD)
 guard = importlib.util.module_from_spec(spec)
@@ -360,100 +359,6 @@ class FetchHook(Base):
         start = time.time()
         self.hook(FETCH, payload)
         self.assertLess(time.time() - start, 2.0)
-
-
-class SessionEnd(Base):
-    def end(self, sid="s1", **env):
-        return self.hook(END, {"hook_event_name": "SessionEnd", "session_id": sid}, **env)
-
-    def test_removes_only_its_own_session_folder(self):
-        self.post("https://a.example/", 403, sid="s1")
-        self.post("https://a.example/", 403, sid="s2")
-        keep = Path(self.tmp.name) / "unrelated.txt"
-        keep.write_text("stay")
-        root = Path(self.tmp.name) / ("web-guard-%d" % os.getuid())
-        self.end("s1")
-        self.assertFalse((root / "s1").exists())
-        self.assertTrue((root / "s2" / "state.json").exists())
-        self.assertTrue(keep.exists())
-
-    def test_scans_recorded_download_folders_when_the_scanner_is_installed(self):
-        batch = Path(self.tmp.name) / "batch"
-        batch.mkdir()
-        gone = Path(self.tmp.name) / "gone"
-        with guard.locked("s1") as st:
-            guard.note_download_dir(st, str(batch))
-            guard.note_download_dir(st, str(gone))
-        bin_dir = Path(self.tmp.name) / "bin"
-        bin_dir.mkdir()
-        record = Path(self.tmp.name) / "scan-args.txt"
-        fake = bin_dir / "local-security"
-        fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + str(record) + "\"\n")
-        fake.chmod(0o755)
-        self.end("s1", PATH=str(bin_dir) + os.pathsep + self.env.get("PATH", ""))
-        for _ in range(50):
-            if record.exists() and record.read_text().strip():
-                break
-            time.sleep(0.1)
-        self.assertEqual(record.read_text().split("\n")[:3], ["scan", "path", os.path.realpath(str(batch))])
-
-    def test_crafted_download_folders_are_not_passed_to_the_scanner(self):
-        batch = Path(self.tmp.name) / "batch"
-        batch.mkdir()
-        folder = Path(self.tmp.name) / ("web-guard-%d" % os.getuid()) / "s1"
-        folder.mkdir(parents=True, mode=0o700)
-        os.chmod(folder.parent, 0o700)
-        (folder / "state.json").write_text(json.dumps({"hosts": {}, "download_dirs": [
-            "-x", "--help", "relative/dir", "/tmp", os.path.expanduser("~"), 7, str(batch)]}))
-        bin_dir = Path(self.tmp.name) / "bin"
-        bin_dir.mkdir()
-        record = Path(self.tmp.name) / "scan-args.txt"
-        fake = bin_dir / "local-security"
-        fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + str(record) + "\"\n")
-        fake.chmod(0o755)
-        self.end("s1", PATH=str(bin_dir) + os.pathsep + self.env.get("PATH", ""))
-        for _ in range(50):
-            if record.exists() and record.read_text().strip():
-                break
-            time.sleep(0.1)
-        self.assertEqual(record.read_text().split(), ["scan", "path", os.path.realpath(str(batch))])
-
-    def failed(self, payload, detail):
-        """Run the SessionEnd hook on a payload it cannot work with: exit 0, a systemMessage and a log entry."""
-        text = payload if isinstance(payload, str) else json.dumps(payload)
-        p = subprocess.run([sys.executable, str(END)], input=text, text=True, capture_output=True, env=self.env)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        message = json.loads(p.stdout)["systemMessage"]
-        self.assertIn("web_session_end.py failed", message)
-        self.assertIn(detail, message)
-        log = (Path(self.tmp.name) / "xdg" / "agent-hooks" / "failures.log").read_text()
-        self.assertIn('"hook": "web_session_end.py"', log)
-
-    def test_no_state_and_other_events_are_silent(self):
-        self.assertIsNone(self.end("never-used"))
-        self.assertIsNone(self.hook(END, {"hook_event_name": "Stop", "session_id": "s1"}))
-
-    def test_input_that_is_not_json_is_reported(self):
-        self.failed("not json", "hook input is not JSON")
-
-    def test_a_payload_without_a_usable_session_id_is_reported(self):
-        self.failed({"hook_event_name": "SessionEnd", "session_id": "../x"}, "no usable session id")
-
-    def test_a_state_folder_it_will_not_remove_is_reported_and_kept(self):
-        self.post("https://a.example/", 403, sid="s1")
-        folder = Path(self.tmp.name) / ("web-guard-%d" % os.getuid()) / "s1"
-        folder.chmod(0o755)                      # not private: the guard refuses to remove it
-        self.failed({"hook_event_name": "SessionEnd", "session_id": "s1"}, "not a private folder of this user")
-        self.assertTrue((folder / "state.json").exists())
-
-    def test_a_folder_that_cannot_be_removed_is_reported(self):
-        self.post("https://a.example/", 403, sid="s1")
-        folder = Path(self.tmp.name) / ("web-guard-%d" % os.getuid()) / "s1"
-        folder.parent.chmod(0o500)               # no write on the parent: the removal fails
-        self.addCleanup(folder.parent.chmod, 0o700)
-        if os.access(folder.parent, os.W_OK):
-            self.skipTest("running as a user that ignores file modes")
-        self.failed({"hook_event_name": "SessionEnd", "session_id": "s1"}, "could not remove")
 
 
 if __name__ == "__main__":

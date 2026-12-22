@@ -40,9 +40,18 @@
       }
     },
     {
+      "element": "Command rules",
+      "shape": "COPY",
+      "path": "~/.codex/rules/station.rules",
+      "source": ".codex/sources/station.rules",
+      "note": "prompt and forbidden rules in a station file of its own, beside the user's default.rules, which is never written; check one command with codex execpolicy check --rules"
+    },
+    {
       "element": "Hooks",
-      "shape": "N/A",
-      "note": "the repo's hooks are wired for Claude Code only (sync-hooks.sh); porting them to other harnesses comes later"
+      "shape": "COPY",
+      "path": "~/.codex/hooks.json",
+      "source": ".codex/sources/hooks.json",
+      "note": "one hook: the path guard, run from the shared folder on shell calls; Codex runs it only after the user trusts it in /hooks, and again after it changes; only its refusals count here, since an ask lets the call run; a hook that cannot start (python3 missing) lets the call run too, by the maker's documentation, so the rules file and the sandbox are the floor; it runs in place from the shared folder, so the folder's checked-out branch is the live guard; a hooks.json already there is replaced, so read the plan's diff first"
     },
     {
       "element": "MCP servers",

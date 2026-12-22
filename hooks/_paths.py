@@ -6,7 +6,12 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from functools import lru_cache
 
+# Shell text longer than this is scanned word by word, not tokenized: shlex reads one character at a
+# time, and tokenizing 300 KB several ways took the hook past its time limit. A scan knows no quoting,
+# so it reads more words as paths than a parse would, never fewer.
+MAX_TOKENIZED = 32_000
 SPLIT = re.compile(r"""[\s'"`(){},;|&<>=:]+""")
 # The word before a code string: `eval`, or a flag that ends in c or e, alone or last in a cluster
 # (`-c`, `-lc`, `-ic`, `-e`, `-ne`, `-pe`). An exact-word list let `bash -lc '...'` through as prose.
@@ -19,6 +24,8 @@ JQ_NAME_VALUE = {"--arg", "--argjson"}
 JQ_NAME_FILE = {"--slurpfile", "--rawfile"}
 REGEX_VALUE_FLAGS = {"-e", "--regexp", "--expression"}
 REGEX_ARG_FLAGS = {"-f", "--file", "-m", "--max-count", "-A", "-B", "-C", "-g", "--glob", "--include", "--exclude", "--exclude-dir"}
+# Flags whose value filters which files a search visits. One that selects by shape alone is skipped.
+FILTER_FLAGS = {"-g", "--glob", "--include", "--exclude", "--exclude-dir"}
 # With one of these the pattern comes from a file or from the flag's own value, so no operand is it.
 PATTERN_FILE_FLAGS = {"-f", "--file"}
 PATTERN_IN_FLAG = ("--file=", "--regexp=", "--expression=")
@@ -81,14 +88,16 @@ BACKTICK_RUNS = {"ruby", "perl", "php"}
 ASSIGNED = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
-def heredocs(command: str, openers: bool = False) -> tuple[str, list]:
+def heredocs(command: str, openers: bool = False, every: bool = False) -> tuple[str, list]:
     """The command with each here-document body that a program reads as data cut out, and those
     bodies (hook standard H6.2). A body stays shell text when any word on its opening line is a
     shell or runs one (bash, sh, sudo, ssh, xargs and the like, before the `<<` or after a pipe),
     when its delimiter is unquoted and it holds `$(` or a backtick, which the shell runs while
     expanding it, or when its delimiter line never comes. One here-document per line is read.
-    With `openers`, each body comes back as (its opening line, the body)."""
-    lines, keep, data, i = command.split("\n"), [], [], 0
+    With `openers`, each body comes back as (its opening line, the body). With `every`, the list
+    holds every here-document in opening order as (its opening line, the body, whether a program
+    reads it as data, whether its delimiter line came); the text returned is the same either way."""
+    lines, keep, data, found, i = command.split("\n"), [], [], [], 0
     while i < len(lines):
         line = lines[i]
         keep.append(line)
@@ -107,11 +116,15 @@ def heredocs(command: str, openers: bool = False) -> tuple[str, list]:
         # `.` runs a script only as the command word; as an argument it is the current folder
         runs = any(os.path.basename(w) in SHELLS for w in words if w != ".") \
             or re.search(r"(?:^|[;&|(])\s*\.\s", line)
-        if not ended or runs or (not quoted and re.search(r"\$\(|`", text)):
+        shell_text = not ended or runs or (not quoted and re.search(r"\$\(|`", text))
+        if shell_text:
             keep += body + lines[i:i + 1]
         else:
             data.append((line, text))
+        found.append((line, text, not shell_text, ended))
         i += 1                                  # the delimiter line
+    if every:
+        return "\n".join(keep), found
     return "\n".join(keep), (data if openers else [text for _, text in data])
 
 
@@ -177,6 +190,13 @@ def names_nothing(pattern: str) -> bool:
     return any(c in base for c in "*?[") and not any(ch.isalpha() for ch in re.sub(r"\[[^\]]*\]", "", base))
 
 
+def broad_filter(glob: str) -> bool:
+    """A search filter that selects by shape and is not aimed at dotfiles: `*.*`, `*`, `**/*.*`. It
+    spells no file's name, so it names no env file, while `.*` selects dotfiles and `.env*` names one.
+    A bracket class can spell a name a letter at a time (`[.][e][n][v]*`), so a glob with one is read."""
+    return "[" not in glob and names_nothing(glob) and not os.path.basename(glob.rstrip("/")).startswith(".")
+
+
 def mark_separators(command: str) -> str:
     """The command with each unquoted `;`, `|`, `&&`, `||` and newline replaced by SEP as a word of
     its own, so the command after one is read from its own first word (`cd x; grep 'a.*b' f` has two
@@ -215,6 +235,7 @@ def mark_separators(command: str) -> str:
     return "".join(out)
 
 
+@lru_cache(maxsize=None)        # every rule reads the same paths of one call
 def norm(path: str, cwd: str) -> str:
     """~ and $HOME expanded, made absolute against cwd, . and .. collapsed lexically (a link is
     never followed, so a path reached through one inside a protected folder stays protected)."""
@@ -229,6 +250,13 @@ def norm(path: str, cwd: str) -> str:
 
 
 def shell_paths(command: str, _in_code: bool = False) -> list[str]:
+    """Path-like words of a shell command; see _shell_paths. Read once for each text: one call's
+    rules ask for the same command several times, and tokenizing a long one is the hook's main cost."""
+    return list(_shell_paths(command, _in_code))
+
+
+@lru_cache(maxsize=32)
+def _shell_paths(command: str, _in_code: bool = False) -> tuple:
     """Path-like words of a shell command. A quoted argument holding spaces is prose (a commit
     message) unless something runs it: it follows a code flag (CODE_FLAG), its command names a
     shell or a program that runs one (SHELLS), or it holds a substitution. Then it is code and
@@ -240,6 +268,9 @@ def shell_paths(command: str, _in_code: bool = False) -> list[str]:
     bodies: list[str] = []
     if not _in_code:
         command, bodies = heredocs(command, openers=True)
+        if len(command) > MAX_TOKENIZED:
+            return tuple([p for opener, body in bodies for p in body_paths(opener, body)]
+                         + [w for w in SPLIT.split(command) if w])
         command = mark_separators(command)
     try:
         words = shlex.split(command, posix=True)
@@ -251,6 +282,7 @@ def shell_paths(command: str, _in_code: bool = False) -> list[str]:
     need_pattern = False
     skip_next_as_pattern = False
     skip_next_flag_val = False
+    filter_value_next = False           # the next word is the value of a FILTER_FLAGS flag
     operands_only = False               # after `--` every word is an operand, a leading `-` included
     jq_skip = 0                         # words still owed to a jq flag that takes a name and a value
     # a find that acts on what it finds (or hands it to xargs) reads those files, so its patterns count
@@ -263,6 +295,7 @@ def shell_paths(command: str, _in_code: bool = False) -> list[str]:
             need_pattern = False
             skip_next_as_pattern = False
             skip_next_flag_val = False
+            filter_value_next = False
             operands_only = False
             jq_skip = 0
             prev = w
@@ -298,6 +331,13 @@ def shell_paths(command: str, _in_code: bool = False) -> list[str]:
                     continue
             elif skip_next_flag_val:
                 skip_next_flag_val = False
+                # a filter's value is still read, so `--include .env*` is a hit; one that selects by
+                # shape alone (`--include '*.*'`) names no file
+                if filter_value_next and broad_filter(w):
+                    filter_value_next = False
+                    prev = w
+                    continue
+                filter_value_next = False
             elif verb in REGEX_VERBS:
                 # Only a word that is certainly the pattern is skipped. Wherever the pattern might
                 # be elsewhere, nothing is skipped and every operand is read as a file.
@@ -316,7 +356,11 @@ def shell_paths(command: str, _in_code: bool = False) -> list[str]:
                     continue
                 if flag and w in REGEX_ARG_FLAGS:
                     skip_next_flag_val = True
+                    filter_value_next = w in FILTER_FLAGS
                     prev = w
+                    continue
+                if flag and w.partition("=")[0] in FILTER_FLAGS and broad_filter(w.partition("=")[2]):
+                    prev = w                    # the attached form, `--include=*.*`
                     continue
                 if need_pattern and not flag and w != "--":
                     need_pattern = False
@@ -333,7 +377,9 @@ def shell_paths(command: str, _in_code: bool = False) -> list[str]:
             for q in qualified:
                 out.append(q.group(1))
                 out += shell_paths(q.group(2), _in_code=True)
-        elif any(c.isspace() for c in w):
+        elif any(c in " \t\r\n" for c in w):
+            # only the whitespace shlex splits on: a word held together by another space character
+            # (a line separator, a no-break space) would come back whole and be re-read forever
             if runs_shell:
                 # a shell runs it: read it as a whole shell command (its globs are globs, its grep
                 # patterns are patterns), not as other code where `.*` is a regex
@@ -347,25 +393,39 @@ def shell_paths(command: str, _in_code: bool = False) -> list[str]:
             out += parts
         runs_shell = runs_shell or os.path.basename(w) in SHELLS
         prev = w
-    return out
+    return tuple(out)
 
 
 def words_of(segment: str) -> list[str]:
+    return list(_words_of(segment))
+
+
+@lru_cache(maxsize=64)
+def _words_of(segment: str) -> tuple:
     try:
-        return shlex.split(segment)
+        return tuple(shlex.split(segment))
     except ValueError:
-        return segment.split()
+        return tuple(segment.split())
+
+
+@lru_cache(maxsize=8)
+def _lexed(command: str):
+    """The command's tokens with operators as tokens of their own, or None when its quoting cannot
+    be parsed. Read once for each text."""
+    lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>\n")
+    lex.whitespace_split = True
+    lex.whitespace = lex.whitespace.replace("\n", "")
+    try:
+        return tuple(lex)
+    except ValueError:
+        return None
 
 
 def segments(command: str) -> list[list[str]]:
     """The command's simple commands as word lists. The tokenizer keeps quoted text whole, so a
     `;`, `|` or `&` inside a commit message never splits a command; a newline still separates."""
-    try:
-        lex = shlex.shlex(command or "", posix=True, punctuation_chars=";&|()<>\n")
-        lex.whitespace_split = True
-        lex.whitespace = lex.whitespace.replace("\n", "")
-        tokens = list(lex)
-    except ValueError:
+    tokens = _lexed(command or "")
+    if tokens is None:
         return [words_of(s) for s in SEPARATORS.split(command or "")]
     out: list[list[str]] = []
     current: list[str] = []
@@ -391,7 +451,7 @@ def listing_operands(command: str) -> list[str]:
     file (NOT_A_LISTING, any `>` beyond HARMLESS_REDIRECT), and there is no here-document. Anything
     else returns [] and every name stays a read."""
     shell, bodies = heredocs(command)
-    if bodies or NOT_A_LISTING.search(shell) or ">" in HARMLESS_REDIRECT.sub("", shell):
+    if bodies or len(shell) > MAX_TOKENIZED or NOT_A_LISTING.search(shell) or ">" in HARMLESS_REDIRECT.sub("", shell):
         return []
     out: list[str] = []
     for words in segments(shell):
@@ -409,6 +469,67 @@ def listing_operands(command: str) -> list[str]:
     return out
 
 
+# Programs that only read the files they are given, by bare name: none writes an operand.
+# A pager is not one: `less -o FILE` writes a log. A flag that hands the files to another program
+# (rg's --pre) takes the command out of the relaxation.
+READ_VERBS = {"cat", "head", "tail", "wc", "diff", "cmp", "ls", "du", "stat", "file", "grep", "egrep",
+              "fgrep", "rg", "jq", "echo", "printf", "shasum", "md5", "basename", "dirname", "realpath", "readlink"}
+READER_RUNS = ("--pre",)
+# `cp` reads every operand but the last, which it writes, when its flags are only these letters:
+# none takes a value, and none links the copy to its source (`-l`, `-s`) so a later write lands in
+# it. rsync is not here: `--log-file`, `--backup-dir` and its kin write a path given as a value.
+COPY_VERBS = {"cp"}
+COPY_PLAIN_FLAGS = set("rRpavfni")
+# The other programs a command may hold for its read operands to be told apart: each writes only what
+# it is given by name, and none runs text or acts on names read from its input.
+PLAIN_PEERS = {"tee", "cd", "mkdir", "touch", "true", "fi", "done", "}"}
+# Text a word list cannot be trusted on: an escape, `$'...'`, a substitution or a here-document.
+UNKNOWN_TARGET = re.compile(r"[$*?\[]|(?:^|/)\.\.(?:/|$)")     # a variable, a glob or a climb in a write's target
+NOT_PLAIN = re.compile(r"\\|\$'|\$\(|`|<\(|>\(|<<")
+
+
+def read_only_operands(command: str) -> list[str]:
+    """The operands a command only reads, so naming them is no write of them: every operand of a
+    program that only reads (READ_VERBS), and each source of a `cp` with plain flags. An allowlist,
+    as listing_operands is: it answers only when the text is plain (NOT_PLAIN) and every program of
+    the command is a reader, a copier or one of PLAIN_PEERS by its bare name, so nothing redefines a
+    reader, runs text, or acts on names another program printed. A redirect's target is never one of
+    them. Anything else returns [] and every path the command names stays a possible write."""
+    if len(command) > MAX_TOKENIZED or NOT_PLAIN.search(command):
+        return []
+    if _lexed(command) is None:         # an unbalanced quote: no word list to trust
+        return []
+    out: list[str] = []
+    for words in segments(command):
+        i = 0
+        while i < len(words) and words[i] in KEYWORDS:
+            i += 1
+        if i >= len(words):
+            continue
+        verb, operands, flags, redirected = words[i], [], [], False
+        if verb not in READ_VERBS and verb not in COPY_VERBS and verb not in PLAIN_PEERS:
+            return []
+        for w in words[i + 1:]:
+            if not w.strip("<>&") and w:            # a redirect operator: the next word is its target
+                redirected = True
+            elif redirected:
+                redirected = False
+                if UNKNOWN_TARGET.search(w):        # a target only the shell can name: nothing is told apart
+                    return []
+            elif w.startswith("-"):
+                flags.append(w)
+            else:
+                operands.append(w)
+        if verb in READ_VERBS:
+            if any(f.startswith(READER_RUNS) for f in flags):
+                return []
+            out += operands
+        elif verb in COPY_VERBS and len(operands) > 1 and not UNKNOWN_TARGET.search(operands[-1]) and all(
+                not f.startswith("--") and set(f[1:]) <= COPY_PLAIN_FLAGS for f in flags):
+            out += operands[:-1]
+    return out
+
+
 def code_paths(code: str) -> list[str]:
     """The paths inline code names: each quoted literal that holds no whitespace. A path inside a
     sentence the code writes into a file is text, not a target (hook standard H6.2)."""
@@ -423,6 +544,8 @@ def write_targets(command: str) -> list[str]:
     code names as whole literals, not every path in its text."""
     command, bodies = heredocs(command)
     out = [m.group(2) for m in REDIRECT.finditer(command)]
+    if len(command) > MAX_TOKENIZED:        # too long to read verb by verb: every word may be a target
+        return out + [w for w in SPLIT.split(command) if w] + [p for b in bodies if CODE_WRITE.search(b) for p in code_paths(b)]
     for seg in SEGMENT.split(command):
         words = words_of(seg)
         if not words:
@@ -457,3 +580,170 @@ def run_paths(command: str) -> list[str]:
     """The script each interpreter command runs. Running a file is not writing it. Only this one
     plain form counts; a path that is itself the command word, or anything quoted, is left in."""
     return [m.group(1) for m in RUN_SCRIPT.finditer(heredocs(command)[0]) if not CODE_FLAG.match(m.group(1))]
+
+
+# ---- what a shell command deletes, and what it leaves running ----------------------------------
+
+def unquoted(command: str) -> str:
+    """The command with quoted text and escaped characters cut out: only what the shell reads as
+    words of its own. A delete that is only quoted text shows no delete here, and a quoted target
+    shows no content, so a reader of this view asks about it and never passes it unread."""
+    out, i, n, state = [], 0, len(command), 0          # state: 0 bare, 1 single-quoted, 2 double-quoted
+    while i < n:
+        c = command[i]
+        if c == "\\" and state != 1:
+            i += 2
+            continue
+        if state == 0:
+            if c == "'":
+                state = 1
+            elif c == '"':
+                state = 2
+            else:
+                out.append(c)
+        elif (state == 1 and c == "'") or (state == 2 and c == '"'):
+            state = 0
+        i += 1
+    return "".join(out)
+
+
+# Where a program word may stand: the start, after a separator, after a wrapper that runs it, or
+# after find's -exec. So `rm-stuff`, `alarm` and `run rm-foo` are not `rm`.
+_RUNS = r"(?:^|[|&;(){}\n`]|\b(?:sudo|command|env|xargs|time|nice)\b|-exec(?:dir)?\b)[ \t]*(?:/(?:usr/)?bin/)?"
+
+
+def verb_args(text: str, verb: str) -> str:
+    """The argument text of every run of `verb` (a regex: `rm`, `rmdir`) in the text, each up to the
+    next separator, joined by spaces: the flags and targets of other commands in a chain stay out."""
+    return " ".join(m.group(1) for m in re.finditer(_RUNS + verb + r"\b([^|&;()\n]*)", text))
+
+
+_TEMP = r"(?:/private)?(?:/tmp|/var/folders/[A-Za-z0-9_+-]+/[A-Za-z0-9_+-]+/T)/(?!claude-)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*"
+# mktemp -d alone, with -t NAME, or with a template that is itself a literal temp path
+_MKTEMP = r"\$\(mktemp -d(?: -t [A-Za-z0-9._-]+| " + _TEMP + r")?\)"
+_TEMP_SET = re.compile(r"(?:^|(?<=[;\n]))[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(\"?)(" + _MKTEMP + r"|" + _TEMP + r")\2(?=[ \t]*(?:;|&&|\n|$))")
+# eval or source anywhere, or `.` as a command word: either can set a variable out of sight
+_SETS_UNSEEN = re.compile(r"\b(?:eval|source)\b|(?:^|[;&|(){}\n]|\b(?:then|do|else|elif))[ \t]*\.[ \t]")
+
+
+def temp_variables_named(command: str) -> str:
+    """The command with each variable that names temp scratch written out as that folder. A variable
+    counts when this same command sets it exactly once, from `mktemp -d` or to a literal path inside
+    the temp folders, as a statement of its own: at the start or after `;` or a newline, and followed
+    by `;`, `&&`, a newline or the end. A prefix on another command (`d=/tmp/x true`), one behind
+    `&&`, `||`, `then` or `(`, and one in a pipeline do not count. A name the hook's own environment
+    holds (HOME, PWD, TMPDIR) never counts, and a command holding eval, source or the `.` command is
+    left alone. Only the bare variable is replaced, quoted or not, with nothing appended: one set
+    twice, set by read or a loop, or used with a suffix, a glob or `..` stays a variable."""
+    if _SETS_UNSEEN.search(command):
+        return command
+    for name, _, value in {m.groups() for m in _TEMP_SET.finditer(command)}:
+        if name in os.environ:
+            continue
+        if len(re.findall(r"(?<![A-Za-z0-9_])" + name + r"\+?=", command)) != 1:
+            continue
+        # set some other way: the loop variable of for or select, printf -v, or named as a bare word
+        # (not `$name`, not part of a path) by read, declare, local, typeset, export, unset and the like
+        word = r"(?<![${/A-Za-z0-9_.-])" + name + r"(?![A-Za-z0-9_/.-])"
+        if re.search(r"\b(?:for|select)[ \t]+" + name + r"\b|\bprintf[ \t]+-v[ \t]+" + name + r"\b"
+                     r"|\b(?:read|getopts|declare|local|typeset|unset|export|mapfile|readarray)\b[^;|&\n]*" + word, command):
+            continue
+        literal = value if value.startswith("/") else "/tmp/guard-rm-mktemp-" + name
+        bare = (r"(?:\"\$\{" + name + r"\}\"|\"\$" + name + r"\"|\$\{" + name + r"\}|\$" + name
+                + r"(?![A-Za-z0-9_]))(?![A-Za-z0-9_/.*?\[\"\x27$~-])")
+        command = re.sub(bare, lambda _m: literal, command)
+    return command
+
+
+DETACHERS = {"nohup", "setsid", "disown", "daemonize"}
+DETACHER_NAMED = re.compile(r"\b(nohup|setsid|disown|daemonize)\b")
+INNER_SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+LONE_AMP = re.compile(r"(^|[^&|<>0-9])&($|[^&>])")      # `<&0` and `<&-` copy or close an input
+OWN_PID = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=\$!$")
+
+
+def shell_tokens(command: str) -> list[str]:
+    """The command's tokens, operators as tokens of their own; raises ValueError on quoting shlex
+    cannot parse."""
+    tokens = _lexed(command)
+    if tokens is None:
+        raise ValueError("the command's quoting cannot be parsed")
+    return list(tokens)
+
+
+def waited_for(toks: list[str], lone: list[int]) -> bool:
+    """Whether the command itself waits for every job it put in the background. It does when each
+    lone `&` sits outside any parentheses (a job started inside a subshell or a `$(...)` is not this
+    shell's to wait for), no backtick is used, and a `wait` follows the last `&` as a command of its
+    own at the top level. The wait is bare, or, when the command started one job only, names that
+    job's own PID (`$!`, or the variable assigned `$!` right after the `&` and not set again), and
+    that job is no pipeline; `wait -n`, another variable and a PID among several jobs wait for less.
+    At the top level means: after `;`, `&` or a newline, never behind `&&`, `||` or a pipe, and with
+    no exit, exec or return before it. Such a command detaches nothing: it ends when its jobs do."""
+    if any("`" in t for t in toks):
+        return False
+    depth, amp_depths, wait_ok = 0, [], False
+    punct = [not t.strip(";&|()<>\n") for t in toks]
+    named = OWN_PID.match(toks[lone[0] + 1]) if lone[0] + 1 < len(toks) else None
+    own = [["$!"]] + ([["$" + named.group(1)], ["${" + named.group(1) + "}"]] if named else [])
+    s = lone[0] - 1                     # the one job: a pipeline's earlier stages outlive `wait PID` in zsh
+    while s >= 0 and not (punct[s] and (set(toks[s]) & set(";\n") or toks[s] in ("&&", "||", "&"))):
+        if punct[s] and "|" in toks[s]:
+            own = []
+        s -= 1
+    for j, t in enumerate(toks):
+        if punct[j]:
+            for k, ch in enumerate(t):
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                elif ch == "&" and j in lone and LONE_AMP.search(t[max(0, k - 1):k + 2] if len(t) > 1 else t):
+                    amp_depths.append(depth)
+            continue
+        if j > lone[-1]:
+            if t in ("exit", "exec", "return") and not wait_ok:
+                return False
+            starts = punct[j - 1] and set(toks[j - 1]) <= set(";&\n") and "&&" not in toks[j - 1]
+            if t == "wait" and starts and depth == 0:
+                k = j + 1
+                while k < len(toks) and not punct[k]:
+                    k += 1
+                args = toks[j + 1:k]
+                if args and args[-1].isdigit() and k < len(toks) and toks[k][:1] in "<>":
+                    args.pop()                  # the descriptor of a redirect (`2>/dev/null`)
+                again = named and any(toks[x].startswith(named.group(1) + "=") for x in range(lone[0] + 2, j))
+                if not args or (len(lone) == 1 and args in own and not (again and args != ["$!"])):
+                    wait_ok = True
+    return wait_ok and bool(amp_depths) and all(d == 0 for d in amp_depths)
+
+
+def detacher(text: str, depth: int = 0) -> str:
+    """The first token of a command that detaches work from the shell that runs it, or '': a lone
+    `&` the command does not wait for, or `nohup`, `setsid`, `disown` or `daemonize` as a program,
+    by any path. Quoted text, `&&`, `2>&1` and `&>` never count. A command shlex cannot parse
+    (bash's $'...' quoting, say) falls back to a plain scan for a lone `&`, which may over-match
+    inside quotes but never under-matches. The string a shell runs with -c is read the same way,
+    two levels deep. Here-document data is the caller's to cut out first (heredocs)."""
+    try:
+        # shlex keeps runs of punctuation together, so `(cmd &)` yields `&)`: each punctuation token
+        # is tested for a lone `&`, not the bare token only.
+        toks = shell_tokens(text)
+        lone = [i for i, t in enumerate(toks) if not t.strip(";&|()<>\n") and LONE_AMP.search(t)]
+        if lone and not waited_for(toks, lone):
+            return "&"
+    except ValueError:
+        if LONE_AMP.search(text):
+            return "&"
+    for words in segments(text):
+        own = [w for w in words if not ASSIGNED.match(w)]
+        if not own:
+            continue
+        prog = own[0].rsplit("/", 1)[-1]
+        if prog in DETACHERS:
+            return prog
+        if prog in INNER_SHELLS and "-c" in own[1:-1] and depth < 2:
+            inner = detacher(own[own.index("-c") + 1], depth + 1)
+            if inner:
+                return inner
+    return ""

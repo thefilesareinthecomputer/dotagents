@@ -1,0 +1,26 @@
+# Station command rules for Codex CLI, seeded to ~/.codex/rules/station.rules beside the user's own
+# default.rules, which this file never replaces. Check one command with no model call:
+#   codex execpolicy check --rules ~/.codex/rules/station.rules git push origin develop
+#
+# A rule matches a literal prefix of a command's arguments, so a form these patterns do not spell
+# (git's global options before `push`, a flag before `-O`) is not matched. The sandbox mode
+# (workspace-write: no writes outside the working folder, no network) is the wider bound.
+
+# Asked first: a push, a recursive or forced delete, a download.
+prefix_rule(pattern=["git", "push"], decision="prompt")
+prefix_rule(pattern=["rm", ["-r", "-R", "-rf", "-fr", "-Rf", "-fR", "--recursive"]], decision="prompt")
+prefix_rule(pattern=["git", "clean"], decision="prompt")
+prefix_rule(pattern=["wget"], decision="prompt")
+prefix_rule(pattern=["curl", ["-O", "--remote-name"]], decision="prompt")
+
+# Never: a recursive delete of the root, the home folder, the current folder or the git folder.
+prefix_rule(pattern=["rm", ["-r", "-R", "-rf", "-fr", "-Rf", "-fR", "--recursive"], ["/", "~", "~/", ".", "./", "..", ".git"]], decision="forbidden")
+
+# Never: a program that detaches work from the session, or a debugger.
+prefix_rule(pattern=["nohup"], decision="forbidden")
+prefix_rule(pattern=["setsid"], decision="forbidden")
+prefix_rule(pattern=["disown"], decision="forbidden")
+prefix_rule(pattern=["daemonize"], decision="forbidden")
+prefix_rule(pattern=["lldb"], decision="forbidden")
+prefix_rule(pattern=["gdb"], decision="forbidden")
+prefix_rule(pattern=["debugserver"], decision="forbidden")

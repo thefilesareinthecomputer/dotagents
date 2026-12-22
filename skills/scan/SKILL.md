@@ -2,7 +2,6 @@
 name: scan
 description: Report-only malware and trust check on macOS, fired by the user as /scan <path>. Updates the ClamAV signatures when they are over a day old, runs ClamAV over the file or folder, then judges every app, disk image, installer and bare program found with Apple's checks - Gatekeeper, who signed it, the quarantine tag, the download origin and a SHA-256. A sweep mode lists what in a folder was made on this Mac rather than downloaded, plus agent instruction files and runnable files. Never changes what it scans. Scheduled scanning of the user's folders is local-security's lane.
 license: MIT
-disable-model-invocation: true
 argument-hint: <file-or-folder> [--sweep]
 ---
 

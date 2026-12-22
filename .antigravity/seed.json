@@ -32,6 +32,7 @@
       "format": "json",
       "source": ".antigravity/sources/settings.json",
       "keys": ["statusLine", "permissions"],
+      "retired_rules": {"ask": ["command(regex:.*(agent_review|codex_task|cursor_task|antigravity_task|harness_bench)\\.py.*)"]},
       "note": "wires statusLine and doc-derived (unprobed) Deny>Ask>Allow permissions (deny/ask unioned, allow replaced) without touching other station-owned settings"
     },
     {

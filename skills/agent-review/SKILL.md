@@ -21,7 +21,7 @@ Where `docs/`, `tasks/` and `kb/` each fit is in the `repo` skill's `references/
 
 1. **Shape the ask.** Turn what the user says into a brief: the question or review
    target in one or two sentences, what a complete answer covers, what is out of
-   scope. Write it to a scratch file. For a code review, fill in
+   scope. Write it to a scratch file. When the ask is a question and what the user wants from the answer is not clear, settle it first by the spec skill's interview steps (`../spec/references/interview.md`) and put the user's statement of intent, in their words, at the top of the brief. For a code review, fill in
    `references/code-review-brief.md`, which sets six fixed questions (fit to purpose, correctness, security
    and safety, simplification, standards, tests), a severity per finding and example code for each fix, so every
    harness answers the same form and two reviews compare line by line.

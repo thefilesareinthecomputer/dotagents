@@ -302,6 +302,76 @@ class TestScopeAndSafety(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
 
 
+class MemoryCap(unittest.TestCase):
+    """PreToolUse: creating a memory file is refused when the folder already holds 100; the count is
+    taken before the write. Edits, index writes and a swap (remove one, add one) pass."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.dir = make_dir(Path(cls.tmp.name)).parent        # sample-fact.md plus the index
+        for i in range(98):
+            (cls.dir / f"m{i}.md").write_text(GOOD_MEM.replace("sample-fact", f"m{i}"), encoding="utf-8")
+        cls.root = cls.tmp.name
+
+    def pre(self, name: str, root: str | None = None, folder: Path | None = None) -> subprocess.CompletedProcess:
+        f = str((folder or self.dir) / name)
+        payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": f}})
+        return subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True, text=True,
+                              env=env_for(f, root or self.root))
+
+    def test_creation_boundary(self):
+        files = lambda: [f for f in self.dir.glob("*.md") if f.name != "MEMORY.md"]
+        self.assertEqual(len(files()), 99)
+        p = self.pre("new-one.md")                                  # 99 -> 100 passes
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+        extra = self.dir / "m-extra.md"
+        extra.write_text(GOOD_MEM.replace("sample-fact", "m-extra"), encoding="utf-8")
+        try:
+            self.assertEqual(len(files()), 100)
+            p = self.pre("new-two.md")                              # 100 -> 101 is refused
+            self.assertEqual((p.returncode, p.stdout), (2, ""))
+            first = p.stderr.splitlines()[0]
+            self.assertTrue(first.startswith("memory-lint [FAIL]: the memory folder already holds 100 memory files"), p.stderr)
+            self.assertIn("Merge the new fact into an existing memory file", p.stderr)
+            self.assertIn("remove the least relevant", p.stderr)
+            self.assertNotIn("rephrase", p.stderr.lower())
+            for name in ("sample-fact.md", "m-extra.md"):           # an edit of an existing file passes
+                p = self.pre(name)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""), name)
+            p = self.pre("MEMORY.md")                               # the index passes
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+            p = self.pre("MEMORY.md", folder=self.dir)              # a new index (not yet on disk) passes too
+            self.assertEqual(p.returncode, 0)
+            with tempfile.TemporaryDirectory() as other:            # a path outside a memory folder: silent
+                note = Path(other) / "notes.md"
+                self.assertEqual(self.pre(str(note)).returncode, 0)
+                p = self.pre("new-three.md", root=other)
+                self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+            extra.unlink()                                          # remove one, then add one passes
+            self.assertEqual(self.pre("new-four.md").returncode, 0)
+            extra.write_text(GOOD_MEM.replace("sample-fact", "m-extra"), encoding="utf-8")
+            # fail closed: an unreadable folder blocks through _fail.block
+            self.dir.chmod(0o300)
+            try:
+                if os.access(self.dir, os.R_OK):
+                    self.skipTest("running as a user that ignores file modes")
+                p = self.pre("new-five.md")
+            finally:
+                self.dir.chmod(0o700)
+            self.assertEqual(p.returncode, 2)
+            self.assertIn("blocked: memory_lint.py could not check this call (cannot read the memory folder", p.stderr)
+        finally:
+            extra.unlink(missing_ok=True)
+
+    def test_first_file_in_a_new_folder_passes(self):
+        with tempfile.TemporaryDirectory() as t:
+            folder = Path(t) / "projects" / "fresh-slug" / "memory"
+            p = self.pre("first.md", root=t, folder=folder)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+
+
 class TestManualCheck(unittest.TestCase):
     """`--check` lints whole folders by hand with the hook's own checks, and needs no payload."""
 

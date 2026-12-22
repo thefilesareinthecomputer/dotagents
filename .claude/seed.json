@@ -12,7 +12,7 @@
               "subagentStatusLine.command", "enabledPlugins", "extraKnownMarketplaces",
               "disableRemoteControl", "enableArtifact", "deniedMcpServers", "cleanupPeriodDays",
               "crossSessionInbound", "idleCompaction", "attribution", "autoUpdatesChannel"],
-     "retired_rules": {"deny": ["Grep(**/.env)", "Grep(**/.env.*)", "Grep(~/.claude/private/**)", "Read(**/.env)", "Read(**/.env.*)", "Edit(**/.env)", "Edit(**/.env.*)", "Read(//**/.env.*)", "Edit(//**/.env.*)", "Read(/private/**)", "Edit(/private/**)", "Edit(/state/**)"], "ask": ["Bash(*lesson_entry.py*--write*)"]}},
+     "retired_rules": {"deny": ["Grep(**/.env)", "Grep(**/.env.*)", "Grep(~/.claude/private/**)", "Read(**/.env)", "Read(**/.env.*)", "Edit(**/.env)", "Edit(**/.env.*)", "Read(//**/.env.*)", "Edit(//**/.env.*)", "Read(/private/**)", "Edit(/private/**)", "Edit(/state/**)", "Edit(**/.claude-mem/bin/**)"], "ask": ["Bash(*lesson_entry.py*--write*)", "Bash(*codex_task.py*run*)", "Bash(*task.py*codex*)", "Bash(*cursor_task.py*run*)", "Bash(*task.py*cursor*)", "Bash(*antigravity_task.py*run*)", "Bash(*task.py*antigravity*)", "Bash(*task.py*tryout*run*)", "Bash(*harness_bench.py*run*)", "Bash(*task.py*apply*)", "Bash(*the clipboard*)"]}},
     {"element": "Hooks", "shape": "COPY", "path": "~/.claude/hooks/", "via": "sync-hooks"},
     {"element": "Status lines", "shape": "COPY", "path": "~/.claude/statusline.sh", "source": ".claude/sources/statusline.sh"},
     {"element": "Status lines", "shape": "COPY", "path": "~/.claude/subagent-statusline.sh", "source": ".claude/sources/subagent-statusline.sh"},

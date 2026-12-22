@@ -1,5 +1,5 @@
 {
- "about": "Read by protected_paths.py. Each rule matches a path a call operates on: `basename` (glob patterns, with `except`), `under` (a folder, ~ resolved at runtime) or `suffix`. `tools` limits it to some tools (default all); `bash_writes`, a regex, limits a shell command to ones that write; `aimed`, for a shell command, matches only the paths the command aims a write at (a redirect target, a copy's destination, the paths writing code names); `decision` is deny or ask; `{path}` in a reason is replaced by the path as written.",
+ "about": "Read by protected_paths.py. Each rule matches a path a call operates on: `basename` (glob patterns, with `except`), `under` (a folder, ~ resolved at runtime; `except_path` lists path patterns under it that the rule leaves alone for the main session, one `*` per path segment) or `suffix`. `tools` limits it to some tool classes as hooks/_input.py names them (file-write, shell; default all); `bash_writes`, a regex, limits a shell command to ones that write; `aimed`, for a shell command, matches only the paths the command aims a write at (a redirect target, a copy's destination, the paths writing code names); `decision` is deny or ask; `{path}` in a reason is replaced by the path as written.",
  "rules": [
   {
    "name": "env-file",
@@ -16,7 +16,7 @@
     ".env.example.*"
    ],
    "decision": "deny",
-   "reason": "Blocked: {path} is an env file, which may hold secrets (keys, credentials, tokens). Do not retry another way. Stop and ask the user: for one value, ask them to paste it; for the variable names, use a committed .env.example; to read or change the file, they approve it themselves."
+   "reason": "Blocked: {path} is an env file, which may hold secrets (keys, credentials, tokens). Do not retry another way. For the variable names, use a committed .env.example. For a value the work needs, stop and tell the user which one: they set it in their own private configuration and never paste it here. To read or change the file, they do it themselves."
   },
   {
    "name": "claude-private",
@@ -34,11 +34,8 @@
    "name": "claude-mem-bin",
    "under": "~/.claude-mem/bin",
    "tools": [
-    "Write",
-    "Edit",
-    "MultiEdit",
-    "NotebookEdit",
-    "Bash"
+    "file-write",
+    "shell"
    ],
    "bash_writes": "(^|[|&;\\s])(cp|mv|install|ln|chmod|chown|touch|rsync|tar|unzip|curl|wget|tee)(\\s|$)|>(?!>?\\s*(/dev/null\\b|&\\d|&-))|\\.write_(text|bytes)\\(|(writeFile|appendFile)(Sync)?\\s*\\(|open\\([^)]*,\\s*(mode\\s*=\\s*)?\\\\?['\"][rbt]*[wax+]|(^|[|&;\\s])(sed|perl)\\s([^|;&]*\\s)?-[a-zA-Z]*i|\\bdd\\b[^|;&]*\\bof=|(^|[|&;\\s])truncate(\\s|$)|shutil\\.(copy|move)",
    "decision": "deny",
@@ -48,10 +45,7 @@
    "name": "git-hooks",
    "under": "~/.config/git/hooks",
    "tools": [
-    "Write",
-    "Edit",
-    "MultiEdit",
-    "NotebookEdit"
+    "file-write"
    ],
    "decision": "deny",
    "reason": "Blocked: {path} is an installed git hook, which runs the push check in every repo. Change the git hooks in the sanitize skill's git-hooks/ folder and run its install-git-hooks.sh."
@@ -60,7 +54,7 @@
    "name": "shell-settings",
    "under": "~/.claude/settings.json",
    "tools": [
-    "Bash"
+    "shell"
    ],
    "aimed": true,
    "decision": "deny",
@@ -70,7 +64,7 @@
    "name": "shell-settings-local",
    "under": "~/.claude/settings.local.json",
    "tools": [
-    "Bash"
+    "shell"
    ],
    "aimed": true,
    "decision": "deny",
@@ -80,7 +74,7 @@
    "name": "shell-installed-hooks",
    "under": "~/.claude/hooks",
    "tools": [
-    "Bash"
+    "shell"
    ],
    "aimed": true,
    "decision": "deny",
@@ -90,7 +84,7 @@
    "name": "shell-git-hooks",
    "under": "~/.config/git/hooks",
    "tools": [
-    "Bash"
+    "shell"
    ],
    "aimed": true,
    "decision": "deny",
@@ -102,7 +96,7 @@
     "/.git/config"
    ],
    "tools": [
-    "Bash"
+    "shell"
    ],
    "aimed": true,
    "decision": "deny",
@@ -114,7 +108,7 @@
     "/.git/hooks"
    ],
    "tools": [
-    "Bash"
+    "shell"
    ],
    "aimed": true,
    "decision": "deny",
@@ -124,7 +118,7 @@
    "name": "shell-repo-git-hooks",
    "contains": "/.git/hooks/",
    "tools": [
-    "Bash"
+    "shell"
    ],
    "aimed": true,
    "decision": "deny",
@@ -134,15 +128,15 @@
    "name": "claude-config",
    "under": "~/.claude",
    "tools": [
-    "Write",
-    "Edit",
-    "MultiEdit",
-    "NotebookEdit",
-    "Bash"
+    "file-write",
+    "shell"
    ],
    "decision": "ask",
    "reason": "This write targets {path}, inside the global ~/.claude config folder, which changes how every Claude Code session behaves. Approve only if the agent has stated the exact change and what else reads this file.",
-   "bash_writes": "(^|[|&;\\s])(cp|mv|install|ln|chmod|chown|touch|rsync|tar|unzip|curl|wget|tee)(\\s|$)|>(?!>?\\s*(/dev/null\\b|&\\d|&-))|\\.write_(text|bytes)\\(|(writeFile|appendFile)(Sync)?\\s*\\(|open\\([^)]*,\\s*(mode\\s*=\\s*)?\\\\?['\"][rbt]*[wax+]|(^|[|&;\\s])(sed|perl)\\s([^|;&]*\\s)?-[a-zA-Z]*i|\\bdd\\b[^|;&]*\\bof=|(^|[|&;\\s])truncate(\\s|$)|shutil\\.(copy|move)"
+   "bash_writes": "(^|[|&;\\s])(cp|mv|install|ln|chmod|chown|touch|rsync|tar|unzip|curl|wget|tee)(\\s|$)|>(?!>?\\s*(/dev/null\\b|&\\d|&-))|\\.write_(text|bytes)\\(|(writeFile|appendFile)(Sync)?\\s*\\(|open\\([^)]*,\\s*(mode\\s*=\\s*)?\\\\?['\"][rbt]*[wax+]|(^|[|&;\\s])(sed|perl)\\s([^|;&]*\\s)?-[a-zA-Z]*i|\\bdd\\b[^|;&]*\\bof=|(^|[|&;\\s])truncate(\\s|$)|shutil\\.(copy|move)",
+   "except_path": [
+    "~/.claude/projects/*/memory/*.md"
+   ]
   },
   {
    "name": "repo-permissions",
@@ -151,11 +145,8 @@
     "/.claude/settings.local.json"
    ],
    "tools": [
-    "Write",
-    "Edit",
-    "MultiEdit",
-    "NotebookEdit",
-    "Bash"
+    "file-write",
+    "shell"
    ],
    "decision": "ask",
    "reason": "This write targets {path}, a repository permission file: it widens or narrows what every session in that repo may do without asking. Approve only if the agent has stated the exact rule and why it is as narrow as the work allows.",

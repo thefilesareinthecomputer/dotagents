@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Session web state shared by web_fetch_guard.py, web_session_end.py
-and web_download.py. Not a hook itself: it is copied beside them and loaded by path.
+"""Session web state shared by web_fetch_guard.py and web_download.py. Not a hook itself: it is
+copied beside them and loaded by path.
 
 One small JSON file per session records, per host, whether the host refused a request,
 when the next request to it may go out, and how many went out. A 401 or 403 is a
@@ -11,8 +11,8 @@ spaced MIN_DELAY seconds apart and capped at HOST_CAP per session.
 
 The file lives in `<system temp>/web-guard-<uid>/<session id>/state.json`, so a session's
 subagents share one state, two sessions share nothing, and nothing is written under a
-repository or the home folder. web_session_end.py removes the folder; a session that ends
-without that event leaves a few kilobytes for the operating system to clear.
+repository or the home folder. Nothing here removes the folder: each session leaves a few
+kilobytes in the system temp folder for the operating system to clear.
 
 Every change is made under an exclusive lock on a sibling lock file and written by
 write-then-rename, so parallel subagents cannot corrupt the file. Stdlib only, Python 3.9.
