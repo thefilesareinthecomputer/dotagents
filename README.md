@@ -184,6 +184,7 @@ Third-party skills come from installed plugins, never from this tree; [`SPEC-CLA
 The Claude Code status line shows the model, folder, branch with the counts of files not committed and commits not pushed, reasoning effort, context, session cost and rate-limit use.
 During a `build` it prints the build's step list above those two lines, read from the build's own record: a title per slice with its state and a cell per gate.
 The main and subagent status-line scripts and what each field means are in [`SPEC-CLAUDE-CODE.md`](docs/harnesses/SPEC-CLAUDE-CODE.md), section 9.
+Antigravity CLI has its own native status line ([`.antigravity/sources/statusline.sh`](.antigravity/sources/statusline.sh)), reading Antigravity's compaction-aligned context percentage, active-family `.quota` buckets, estimated USD cost, mode, git counts, and running subagent/task counts ([`SPEC-ANTIGRAVITY.md`](docs/harnesses/SPEC-ANTIGRAVITY.md)).
 
 ![Status line on a Sonnet 5 session at medium effort: 42k of context, $0.43 spent, neither rate limit registering yet.](images/statusline-cheap.png)
 

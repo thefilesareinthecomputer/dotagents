@@ -2,11 +2,22 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.6.2 (2026-12-23)
+
+### Added
+
+- `kb`: added shared `templates/release-notes.md` (replacing the `project-kb`-only copy) as the verbose companion to `CHANGELOG.md`, including an `# UPCOMING` section with undated `## STAGED: <VERSION or NEXT>` blocks for upcoming releases and richer shipped sections (`WHAT CHANGED`, `BREAKING / IMPACT`, `ACTION NEEDED`, `WHO HAS ACTED`, `KNOWN ISSUES`). Seeded as `notes-release-notes.md` in both `repo-kb` (now 14 files) and `project-kb` (19 files), with `vault_lint.py` updated to accept `## STAGED: ...` H2s in `notes-release-notes.md`.
+
+### Documentation
+
+- `README.md` and `docs/adr/0001-docs-and-tasks-layout.md`: noted Antigravity's native status line script and recorded the 2026-12-23 layout amendment (`tasks/research/` only and `core-kb` flavors).
+- `CHANGELOG.md` and `tasks/`: corrected the Antigravity status line seed command flag from `--only` to `--element` in the `1.6.1` notes and recorded laptop step 4 progress.
+
 ## 1.6.1 (2026-12-23)
 
 ### Action needed
 
-- Stations using Antigravity CLI: run `python3 skills/agent-harness-configs-sync/scripts/seed.py apply --harness antigravity --only "Status line"` to install the updated Antigravity-native `~/.gemini/antigravity-cli/statusline.sh`.
+- Stations using Antigravity CLI: run `python3 skills/agent-harness-configs-sync/scripts/seed.py apply --harness antigravity --element "Status line"` to install the updated Antigravity-native `~/.gemini/antigravity-cli/statusline.sh`.
 
 ### Changed
 

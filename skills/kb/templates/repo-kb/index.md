@@ -13,7 +13,7 @@ This vault sits in a code repo, and the repo's own files hold these roles. The v
 | Requirements, design and current truth | the repo's `SPEC.md`, in `docs/` or at the root |
 | Decisions | `docs/adr/` |
 | Solution designs | `docs/designs/` |
-| Release history | `CHANGELOG.md` |
+| Concise shipped changelog | `CHANGELOG.md` (verbose release notes and staged upcoming releases live in [notes-release-notes](notes-release-notes.md)) |
 | Active plans, handoffs and raw research | `tasks/` and `tasks/research/` |
 
 ## Notes
@@ -22,6 +22,7 @@ This vault sits in a code repo, and the repo's own files hold these roles. The v
 - [notes-learnings](notes-learnings.md) - Durable mechanical facts, one dated section per sweep, written to outlive the threads that produced them.
 - [notes-pr-reviews](notes-pr-reviews.md) - Story and pull-request reviews, each section carrying the item under review and its comment thread.
 - [notes-questions](notes-questions.md) - Open questions with no answer yet.
+- [notes-release-notes](notes-release-notes.md) - Verbose release notes and staged upcoming releases, covering what changed, why, reader actions and who has acted.
 - [notes-updates](notes-updates.md) - Status, team, ownership, assignment and delivery updates, one dated section per update.
 
 ## Work

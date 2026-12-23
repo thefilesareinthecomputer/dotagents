@@ -23,11 +23,11 @@ ownership, assignment and delivery updates, `notes-questions` is the one registe
 holds the steps for work in flight, and `index.md` and `log.md` are the front door and change
 history. The `project-kb` flavor adds `00-brd`, `01-north-star`, `notes-email-notes`,
 `notes-meeting-notes`, `notes-release-notes`, `notes-pr-reviews` and `user-stories-research`; the
-`repo-kb` flavor stays concise (adding `notes-pr-reviews` and pointing to the repo's own `SPEC.md`,
-`docs/`, `CHANGELOG.md`, `tasks/` and `tasks/research/`). The full contract is
+`repo-kb` flavor stays concise (adding `notes-pr-reviews` and `notes-release-notes`, and pointing to
+the repo's own `SPEC.md`, `docs/`, `CHANGELOG.md`, `tasks/` and `tasks/research/`). The full contract is
 `templates/core-kb/AGENTS.md`, shipped into every vault so the contract has one copy. Standalone
 document templates (`adr.md`, `brd.md`, `design-approach.md`, `kb-entry.md`, `north-star.md`,
-`pr-review.md`, `solution-design.md`) sit flat at the root of `templates/`; epic, feature and story
+`pr-review.md`, `release-notes.md`, `solution-design.md`) sit flat at the root of `templates/`; epic, feature and story
 templates live once in `sprint-board` (`references/anatomy.md`).
 
 | Shape | Where the vault lives | Its ADRs and designs | Seeded with |
@@ -52,7 +52,7 @@ test      python3 -m unittest discover -s tests
 
 Use a specified location. Keep each project in its own folder. A workspace index can pair one project with multiple repo labels and their roles. Reuse supplied folders directly. Never import an entire workspace to connect a repo. If the destination is ambiguous, ask once and offer a default. In a code repo the vault is `kb/`, seeded with `--into kb` from the repo root; tools that look for a repo's vault find `kb/` by that name. In a knowledge engine that holds several projects the default is `<root>/PROJECTS/<NAME>/`, seeded with `--target <root> --name <NAME>`. Wherever it lands, the pointer line is what tells every later session and skill where it is.
 
-**`--into` is repo mode.** On every run the scaffolder finds the repo root above the folder and derives the roles the repo owns: when a `docs/SPEC.md` or root `SPEC.md` is present, `--into` defaults to the concise `repo-kb` flavor (`core-kb` + `repo-kb`, 13 files: skips `00-brd`, `01-north-star`, `notes-email-notes`, `notes-meeting-notes`, `notes-release-notes` and `user-stories-research` because the repo owns `SPEC.md`, `CHANGELOG.md` and `tasks/research/`). Without a `SPEC.md`, `--into` defaults to `project-kb` so adopting an existing standalone folder keeps all 19 roles; pass `--flavor core`, `--flavor repo` or `--flavor project` (repeatable) to override. Repo mode makes no deliverables folder: the repo's ADRs and designs go to its `docs/adr/` and `docs/designs/`.
+**`--into` is repo mode.** On every run the scaffolder finds the repo root above the folder and derives the roles the repo owns: when a `docs/SPEC.md` or root `SPEC.md` is present, `--into` defaults to the concise `repo-kb` flavor (`core-kb` + `repo-kb`, 14 files: skips `00-brd`, `01-north-star`, `notes-email-notes`, `notes-meeting-notes` and `user-stories-research` because the repo owns `SPEC.md` and `tasks/research/`, while keeping `notes-release-notes` for verbose release notes and staged upcoming releases alongside the repo's concise `CHANGELOG.md`). Without a `SPEC.md`, `--into` defaults to `project-kb` so adopting an existing standalone folder keeps all 19 roles; pass `--flavor core`, `--flavor repo` or `--flavor project` (repeatable) to override. Repo mode makes no deliverables folder: the repo's ADRs and designs go to its `docs/adr/` and `docs/designs/`.
 
 A workspace vault (`--target`) has a deliverables folder beside it, `PROJECTS/<NAME>-DELIVERABLES/`. It holds the documents the project ships to the people who build and run the system: solution designs in `solution-designs/`, ADRs in `adrs/`, and guides and runbooks at its top level. It is not a vault. It plays the part a code repo's `docs/` plays, its links are relative markdown links and its own `AGENTS.md` ships with it. Vault notes can link to accessible decision headings. Keep private references out of shared deliverables.
 
@@ -94,7 +94,7 @@ The linter is the anti-drift mechanism. Every check fires on positive evidence, 
 | `wikilink` | a `[[target]]` with no note in the vault |
 | `link` | an inline Markdown link to a missing note in this flat vault |
 | `anchor` | a missing local heading in a Markdown link or wikilink |
-| `dated` | a `notes-*` H2 that is not `YYYY-MM-DD-...`, `YYYY-MM-DD - <headline>`, `PREP: ...`, `About this file` or `Related`, or in `notes-pr-reviews.md` `PR-STORY-...`; `log.md` H2s not ISO and newest first, apart from an appendix after the last dated entry |
+| `dated` | a `notes-*` H2 that is not `YYYY-MM-DD-...`, `YYYY-MM-DD - <headline>`, `PREP: ...`, `About this file` or `Related`, in `notes-pr-reviews.md` `PR-STORY-...`, or in `notes-release-notes.md` `STAGED: ...`; `log.md` H2s not ISO and newest first, apart from an appendix after the last dated entry |
 | `board` | `user-stories.md` restating sprint-board's grammar instead of pointing at it |
 | `placeholder` | a literal `YYYY-MM-DD` in a hand-written note that already carries real dates, and the seed's `log.md` heading once any note does |
 
@@ -119,7 +119,7 @@ A vault is append-only by design, so its `notes-*` files grow without bound, and
 
 `templates/` holds the raw document templates at its root, each in one copy:
 
-- `north-star.md` and `pr-review.md` seed `01-north-star.md` and `notes-pr-reviews.md`. Reuse the review block for each PR.
+- `north-star.md`, `pr-review.md` and `release-notes.md` seed `01-north-star.md`, `notes-pr-reviews.md` and `notes-release-notes.md`. Reuse the review block for each PR, and stage upcoming releases under `# UPCOMING` (`## STAGED: ...`) before moving them into dated history on release.
 - Epic, feature and story templates live in one place: `sprint-board/references/anatomy.md` (not duplicated here).
 - `brd.md` seeds `00-brd.md` - the business requirements document: an intake the operator fills, then a derived requirements pass and a derived technical design pass that an agent drafts and the operator approves one at a time. It is also the vault's `00-brd.md`, which the scaffolder seeds from this file. A vault seeded from an older template keeps its `00-brd.md`, since the scaffolder never overwrites. To apply the current template to it, adopt that one file: propose how its content maps onto the template's sections, back it up, apply on approval, and lint.
 - `design-approach.md` is a one-page proposal for discussion. Use chat or the existing design folder. Check project standards, prior decisions and similar failures before recommending a change. Keep private evidence in the vault. Use a shareable summary and accessible section links in the draft. Preserve incoming links when revising it.
@@ -167,10 +167,10 @@ Before changing a family, a filename, a `type` value or the heading grammar, gre
 
 ## Files
 
-- `templates/*.md` - reusable documents, including the three files seeded under vault names
+- `templates/*.md` - reusable documents, including the four files seeded under vault names
 - `templates/core-kb/` - shared core files and contract shipped into every KB (12 files)
 - `templates/project-kb/` - multi-repo / project-management flavor layered on `core-kb` (19 files total with core + document seeds)
-- `templates/repo-kb/` - concise single-repo code KB flavor layered on `core-kb` (13 files total with core + `notes-pr-reviews.md`)
+- `templates/repo-kb/` - concise single-repo code KB flavor layered on `core-kb` (14 files total with core + `notes-pr-reviews.md` and `notes-release-notes.md`)
 - `templates/deliverables/` - a workspace vault's deliverables folder seed, including its own `AGENTS.md`
 - `references/vault-in-a-repo.md` - the skills that write `kb/` notes, and workspaces of several projects
 - `scripts/vault_scaffold.py`, `scripts/vault_lint.py`
