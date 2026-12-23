@@ -2,6 +2,26 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.6.0 (2026-12-22)
+
+### Action needed
+
+- Each machine: run `bash sync-skills.sh` to link `kb` and `tool-design` and prune the retired `project-knowledge-vault`, `hook-design`, `skill-design` and `cli-design` links. Run `bash sync-hooks.sh` to update the one-line standard path comment in `~/.claude/hooks/reaper.py`.
+
+### Added
+
+- `kb`: replaces `project-knowledge-vault` as the sibling skill beside `kg`, organizing templates under the `*-kb/` convention (`templates/project-kb/`, `templates/repo-kb/`, `templates/deliverables/`, and flat standalone document templates at `templates/`). Keeps `KB_REFERENCE_VAULTS` with `PKV_REFERENCE_VAULTS` fallback and loose Markdown file-contract coupling.
+- `tool-design`: consolidates `hook-design`, `skill-design` and `cli-design` into one compact index skill (`<= 90` lines) pointing to `lib/standards/` with on-demand reference folders (`references/skill/`, `references/hook/`, `references/cli/`), shared scripts under `scripts/` (one canonical `procguard.py`), and merged trigger and behavior evals.
+
+### Removed
+
+- `project-knowledge-vault`, `hook-design`, `skill-design` and `cli-design`, archived to `skills-archive/` via `git mv`; legacy names stay as routing phrases in `kb` and `tool-design`. Active skill count is now 36.
+
+### Changed
+
+- `fast`: split into `## For any agent` (universal core for preloaded `worker` subagents and main sessions) and `## For the main session` (session-only rule re-reading and approval gates).
+- Live references across `README.md`, `docs/`, `lib/`, `hooks/AGENTS.md`, `hooks/manifest.json`, `hooks/reaper.py`, `skills/AGENTS.md`, sibling skills, `tests/` and `tasks/audit/session_drift.py` updated to `kb` and `tool-design`.
+
 ## 1.5.0 (2026-12-22)
 
 ### Action needed

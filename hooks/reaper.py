@@ -5,7 +5,7 @@ Radius: run by station_check.py at session start; reads the process table; never
 
 The reaper finds the user's own processes that look like leftover agent work and are costing
 the machine. It reports them and never stops anything: stopping one is the user's call.
-Part of the house lifecycle standard (skills/skill-design/references/process-lifecycle.md).
+Part of the house lifecycle standard (skills/tool-design/references/skill/process-lifecycle.md).
 
 A process is reported when it is one of the user's interpreters, agent CLIs, model runners
 or encoders (python, node, bun, deno, ruby, perl, a shell, claude, codex, gemini, agy,

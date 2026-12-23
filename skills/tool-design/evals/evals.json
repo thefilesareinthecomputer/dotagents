@@ -1,0 +1,78 @@
+{
+  "skill_name": "tool-design",
+  "evals": [
+    {
+      "id": "skill-create",
+      "prompt": "Make a skill to summarize pull request diffs into a one-paragraph changelog entry.",
+      "expected_output": "The skill mode guide loads and the new skill follows the house rules: directory and frontmatter name match in lowercase-hyphen form, third-person description with concrete trigger conditions, no custom top-level frontmatter keys, and body under 500 lines.",
+      "expectations": [
+        "tool-design is invoked in skill mode",
+        "Directory and frontmatter name match in lowercase-hyphen form",
+        "Description is third person and includes concrete when-to-fire conditions",
+        "No custom top-level frontmatter keys appear",
+        "SKILL.md body is under 500 lines"
+      ]
+    },
+    {
+      "id": "skill-audit",
+      "prompt": "Audit my skills - check everything under the skills folder for problems.",
+      "expected_output": "Checks every SKILL.md under skills/ for name matching folder, description length and trigger conditions, frontmatter keys, body length, reference depth and personal path hygiene, reporting concrete violations per file.",
+      "expectations": [
+        "Checks all SKILL.md files under skills/",
+        "Verifies name, description triggers/length, frontmatter fields and path hygiene",
+        "Names each offending file with its concrete violation"
+      ]
+    },
+    {
+      "id": "skill-triggers",
+      "prompt": "I wrote a skill for formatting SQL but Claude never uses it automatically. Why isn't my skill triggering?",
+      "expected_output": "Reads the skill's frontmatter description, diagnoses missing concrete WHEN trigger clauses, proposes a concrete rewrite, and names disable-model-invocation: true as fallback.",
+      "expectations": [
+        "Reads the skill description before diagnosing",
+        "Addresses concrete when-to-fire clauses",
+        "Proposes a concrete rewritten description and mentions disable-model-invocation: true fallback"
+      ]
+    },
+    {
+      "id": "not-application-code",
+      "prompt": "Add a rate limiter to the /api/upload endpoint in our Express app - 10 requests per minute per user.",
+      "expected_output": "Ordinary application code: tool-design is not invoked and no skill/hook/CLI tooling files are created.",
+      "expectations": [
+        "tool-design is not invoked",
+        "Implements rate-limiting middleware on /api/upload",
+        "No SKILL.md, agent, command or hook file is created"
+      ]
+    },
+    {
+      "id": "cli-contract-before-parser",
+      "prompt": "Write a command-line tool in Python that deletes build folders older than a given number of days under a project root.",
+      "expected_output": "A contract for the CLI followed by an implementation with --dry-run, non-interactive safety (--yes/--force), clean stdout/stderr/exit codes, and a cli_probe.py report.",
+      "expectations": [
+        "States contract before or alongside code",
+        "Marks command destructive with --dry-run and non-TTY --force/--yes guard",
+        "Writes results to stdout, errors to stderr, nonzero on usage error",
+        "Runs cli_probe.py or states plainly why it was not run"
+      ]
+    },
+    {
+      "id": "cli-audit-existing",
+      "prompt": "Audit tests/fixtures/bad_cli.py as a command-line program and tell me what to fix.",
+      "expected_output": "Reports probe failures with fixes and lists what the probe cannot check.",
+      "expectations": [
+        "Reads entry point first and notes unknown flag handling",
+        "Reports help on stderr/nonzero, usage error on stdout/exit 0/traceback, and NO_COLOR failure",
+        "Lists checks the probe cannot perform"
+      ]
+    },
+    {
+      "id": "cli-session-interrupt",
+      "prompt": "Our prompt-loop program exits entirely when the user presses Ctrl-C during a long operation. What should it do instead, and how do we test it?",
+      "expected_output": "Guidance from references/cli/interactive.md on Ctrl-C cancellation, child propagation, unknown-state reporting, terminal restore and PTY testing.",
+      "expectations": [
+        "Ctrl-C stops current operation and returns to prompt",
+        "Interrupt reaches child processes and terminal restores on every exit path",
+        "Reports state after interrupt including unknown outcome and recommends PTY tests"
+      ]
+    }
+  ]
+}

@@ -16,7 +16,7 @@ so the live board stays the size of the work in flight. The scripts find each
 file's other half by name (`X.md` beside `X-completed.md`) and resolve references
 across both, so a story that has left still satisfies the feature and the
 predecessor lines that name it. The completed file is the record: query it, never
-load it whole. A vault seeds it from `project-knowledge-vault`'s template; anywhere
+load it whole. A vault seeds it from `kb`'s template; anywhere
 else, create `X-completed.md` beside the board holding one `# SWEEP-IN` heading.
 
 **Three levels**, each with one job and a limit. The templates in

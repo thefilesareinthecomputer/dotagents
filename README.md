@@ -49,10 +49,10 @@ An agent runs most of these automatically, and each one also runs manually from 
 | Run one suite | `python3 tests/run_all.py --only <name>` | `--list` prints each suite and its command |
 | See what syncing the Claude Code hooks would change | `bash sync-hooks.sh --check` | one line per difference in `~/.claude/hooks` or the `settings.json` wiring; exit 1 when there is one; nothing is written |
 | Sync the hooks | `bash sync-hooks.sh` | copies `hooks/` to `~/.claude/hooks`, removes hooks it installed that are gone, writes the wiring from `hooks/manifest.json` (restart open Claude Code sessions afterward) |
-| Check every hook against the hook standard | `python3 skills/hook-design/scripts/check_hooks.py check` | one line per hook, `PASS`, `PENDING` or `FAIL`; exit 1 when one fails |
+| Check every hook against the hook standard | `python3 skills/tool-design/scripts/check_hooks.py check` | one line per hook, `PASS`, `PENDING` or `FAIL`; exit 1 when one fails |
 | Audit a repo against the house standard | `python3 skills/repo/scripts/repo.py audit <path>` | one line per rule; it changes nothing |
 | Find where something lives in code or notes | `python3 skills/kg/scripts/kg.py find '<name>'` (or `search <words>`) | `find` prints every hit under its function or heading with the total; `search` prints top ranked sections |
-| Check every skill description | `python3 skills/skill-design/scripts/check_descriptions.py` | exit 1 when frontmatter or `description` is missing, over the length cap or uses `: ` in a plain scalar |
+| Check every skill description | `python3 skills/tool-design/scripts/check_descriptions.py` | exit 1 when frontmatter or `description` is missing, over the length cap or uses `: ` in a plain scalar |
 | Cut a release (upstream only) | `python3 .github/scripts/version.py release` (a patch, or `minor`, `major`) | sets `VERSION` and names the changelog's `## Unreleased` section after it; the steps are in [CONTRIBUTING](CONTRIBUTING.md) |
 | Record a version's numbers | `python3 .github/scripts/measure.py --suite` | a markdown table of script, test and skill-body files and lines at `HEAD`, then the full suite's serial time on the working tree; exit 1 when the suite failed |
 
@@ -126,7 +126,7 @@ Each entry's own file takes precedence over the summaries below: a skill's front
 | Skill | What it does |
 |---|---|
 | `kg` | Finds evidence across code and notes offline. Start with `explore` for bounded pages, zoom, multiple clues and [routes to a shared destination](docs/knowledge-management-kit.md#trace-a-shared-destination). Use `search` or `related` for ranked matches, `graph` and `recent` for relationships and changes, and `find`, `outline`, `open` and `links` for direct checks. |
-| `project-knowledge-vault` | Seeds and checks a flat project vault. See the [Knowledge Management Kit guide](docs/knowledge-management-kit.md) for templates, evidence and companion skills. |
+| `kb` | Seeds, adopts and lints flat Markdown knowledge bases (`project-kb` and `repo-kb` profiles). See the [Knowledge Management Kit guide](docs/knowledge-management-kit.md) for templates, evidence and companion skills. |
 | `gather-learnings` | Sweeps a vault's dated notes and the running session into its learnings file, and keeps its question register current. |
 | `compact-notes` | Rewrites one meeting-note section into a fixed summary format, with a backup and a verify. |
 | `get-ready` | Orders user actions and agent handoffs for selected stories, or verifies a briefing. |
@@ -141,7 +141,6 @@ Each entry's own file takes precedence over the summaries below: a skill's front
 |---|---|
 | `proofread` | Reads a spec, doc, skill, CLI, script or prose passage with fresh-context `reader` subagents per angle (facts, structure, tone), merges their findings before the session edits, and fixes typos or light polish on pasted text in place. |
 | `frontend-aesthetics` | Moves UI design past generic AI-generated defaults and verifies the rendered result in a browser. |
-| `cli-design` | Designs and audits command-line programs against a sourced standard, with a probe that tests a built program from outside. |
 | `compress-media` | `/compress-media` shrinks or converts video, audio and images with ffmpeg into a `_small` copy beside each original. |
 
 **Security and station**
@@ -152,8 +151,7 @@ Each entry's own file takes precedence over the summaries below: a skill's front
 | `my-security-review-checklist` | Pre-merge security gate for agent tooling, including checks for hidden Unicode. |
 | `refcopy` | `/refcopy` owns the reference clones in `~/dev-reference`: disarms each so nothing in it runs, brings in new repos and updates (ClamAV-scanned, swapped in only when clean), files every clone under a kind in its table, and audits their dependencies. It copies nothing out; a project reads the clones in place or copies them with its own tool. |
 | `scan` | `/scan <path>` updates ClamAV's signatures if needed, scans a file or folder, and checks apps, installers and programs with Gatekeeper, the signer, the quarantine tag and a SHA-256; `--sweep` lists what in a folder was made on the Mac rather than downloaded; both modes are report-only. |
-| `hook-design` | Builds, changes and audits agent hooks against the hook standard, with a checker that runs each hook's contract fixtures. |
-| `skill-design` | House profile for authoring and auditing skills, subagents, commands and hooks. |
+| `tool-design` | Tooling design standards and deterministic checkers for skills, hooks and CLIs, pointing to `lib/standards/` and opening only the matching kind's references on demand. |
 | `agent-harness-configs-sync` | Seeds or reconciles a machine's harness configs and hooks against each `.<harness>/seed.json`. |
 | `update` | `/update [plugins\|global\|system\|repos]` inspects pending updates read-only: what each incoming version changes, its new setting defaults against the station seed, and a cutover plan with rollback. Only the `plugins` scope is implemented so far. |
 | `agent-mail` | File-based messages between agents working separate repos on the same machine. |

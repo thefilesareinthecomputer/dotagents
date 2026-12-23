@@ -3,9 +3,9 @@
 
     python3 tests/test_spawn_lint.py
 
-Runs skills/skill-design/scripts/check_spawns.py over every tracked and new file. A
+Runs skills/tool-design/scripts/check_spawns.py over every tracked and new file. A
 finding means a process starts without a timeout, or an agent CLI or long-running child
-starts outside procguard; see skills/skill-design/references/process-lifecycle.md.
+starts outside procguard; see skills/tool-design/references/skill/process-lifecycle.md.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LINT = ROOT / "skills" / "skill-design" / "scripts" / "check_spawns.py"
+LINT = ROOT / "skills" / "tool-design" / "scripts" / "check_spawns.py"
 
 
 class SpawnLint(unittest.TestCase):

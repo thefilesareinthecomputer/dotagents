@@ -106,9 +106,9 @@ def folder_suite(root: Path, rel: str) -> Suite:
 
 # Descending full-run timings for the long suites. Keep discovery, --list and
 # serial runs deterministic. Unmeasured suites keep their discovery order.
-LONG_SUITES = ("agent-review", "skill-design", "nuke", "agent-conference", "sanitize",
+LONG_SUITES = ("agent-review", "tool-design", "nuke", "agent-conference", "sanitize",
                "build", "compress-media", "scan", "agent-harness-configs-sync",
-               "cli-design", "agent-team", "frontend-aesthetics")
+               "agent-team", "frontend-aesthetics")
 
 
 def worker_count(cpus: int, load: float | None) -> int:

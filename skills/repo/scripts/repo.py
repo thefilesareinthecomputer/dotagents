@@ -1130,7 +1130,7 @@ def main(argv: list[str] | None = None) -> int:
             for line in scaffold(path, args.public, args.dry_run):
                 print(line)
             print("next: `git init -b develop` there, create the GitHub repo, then run `repo.py baseline` on it "
-                  "again for the GitHub settings; for a knowledge vault in kb/, run project-knowledge-vault's scaffold")
+                  "again for the GitHub settings; for a knowledge vault in kb/, run kb's scaffold")
             return EXIT_OK
         repo = open_repo(path, args.kind, args.offline)
         results = check_local(repo, std) + check_github(repo, std)

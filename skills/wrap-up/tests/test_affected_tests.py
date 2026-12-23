@@ -29,8 +29,8 @@ class Plan(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         r = self.root = Path(self.tmp.name)
         for path, text in {
-            "skills/skill-design/scripts/procguard.py": "GUARD = 1\n",
-            "skills/skill-design/tests/test_x.py": "",
+            "skills/tool-design/scripts/procguard.py": "GUARD = 1\n",
+            "skills/tool-design/tests/test_x.py": "",
             "skills/alpha/scripts/procguard.py": "GUARD = 1\n",
             "skills/alpha/scripts/tool.py": "x = 1\n",
             "skills/alpha/tests/test_tool.py": "",
@@ -69,8 +69,8 @@ class Plan(unittest.TestCase):
     def test_an_identical_guard_copy_runs_only_the_parity_check(self):
         self.assertEqual(self.paths(["skills/alpha/scripts/procguard.py"])[0],
                          [("file", "tests/test_procguard_copies.py")])
-        self.assertEqual(self.paths(["skills/skill-design/scripts/procguard.py"])[0],
-                         [("suite", "skills/skill-design")])
+        self.assertEqual(self.paths(["skills/tool-design/scripts/procguard.py"])[0],
+                         [("suite", "skills/tool-design")])
 
     def test_a_drifted_guard_copy_runs_its_suite(self):
         (self.root / "skills/alpha/scripts/procguard.py").write_text("GUARD = 2\n")
@@ -92,7 +92,7 @@ class Plan(unittest.TestCase):
     def test_docs_run_nothing_but_a_skill_md_gets_the_description_check(self):
         self.assertEqual(self.paths(["skills/alpha/references/notes.md"])[0], [])
         self.assertEqual(self.paths(["skills/alpha/SKILL.md"])[0],
-                         [("file", "skills/skill-design/scripts/check_descriptions.py")])
+                         [("file", "skills/tool-design/scripts/check_descriptions.py")])
 
     def test_a_pytest_project_runs_pytest(self):
         self.assertEqual(self.paths(["app/src/agents_app/chat.py"])[0], [("pytest", "app")])

@@ -82,14 +82,14 @@ Read-only research subagents are encouraged when a transcript reading is contest
 
 ## Vault contract
 
-The vault's file families and dated-heading grammar belong to the `project-knowledge-vault` skill, and every seeded vault holds them in its `AGENTS.md`. Use the supplied target first, then the selected project's pointer or local vault. Resolve ambiguity before writing. Exclude sibling projects even when dates or story numbers match. This skill uses one role, the meeting log: `notes-meeting-notes.md`, or `notes-meetings.md` in an older vault. A vault that does not match is mapped, not refused:
+The vault's file families and dated-heading grammar belong to the `kb` skill, and every seeded vault holds them in its `AGENTS.md`. Use the supplied target first, then the selected project's pointer or local vault. Resolve ambiguity before writing. Exclude sibling projects even when dates or story numbers match. This skill uses one role, the meeting log: `notes-meeting-notes.md`, or `notes-meetings.md` in an older vault. A vault that does not match is mapped, not refused:
 
 - **Find the meeting notes** by those names, then by what the files hold, following the "Filing loose material" table in the vault's `AGENTS.md`. That means any file whose name says meeting, standup, sync or transcript, or whose content is speaker-labeled transcript lines or dated meeting sections, whatever the extension. Several files can be meeting notes. The target is the one holding the section the operator names, and a transcript the operator names directly is the target whatever it is called. Name the file you chose.
 - **A non-markdown transcript** (`.txt` and the like) is compacted into the vault's meeting log as a new dated section, with the operator's approval, and the original is left untouched.
 - **The script needs a dated H2.** `compact.py` works on any file and keys on the section's date heading. A transcript with no dated heading gets one, with the operator's approval, before the script runs; the heading is the only structure added.
-- **Never reshape the rest of the file to fit the contract.** Bringing a whole folder into the vault shape is the `project-knowledge-vault` skill's adoption step.
+- **Never reshape the rest of the file to fit the contract.** Bringing a whole folder into the vault shape is the `kb` skill's adoption step.
 
-A contract change that renames the meeting log or changes the dated-heading grammar is made in `project-knowledge-vault` first and applied here in the same pass.
+A contract change that renames the meeting log or changes the dated-heading grammar is made in `kb` first and applied here in the same pass.
 
 ## Boundaries
 

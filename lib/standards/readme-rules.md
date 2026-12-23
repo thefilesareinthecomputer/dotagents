@@ -5,7 +5,7 @@ The rules a repo's `README.md` follows. Four skills apply them, each citing a ru
 - `skills/notes/references/doc-roles.md`: where a README sits among the root docs.
 - `skills/proofread/SKILL.md`: doc mode reads a README against these rules.
 - `skills/repo/SKILL.md`: `audit` checks R3.1 and R3.2 mechanically.
-- `skills/cli-design/SKILL.md`: a program that ships in a repo is documented under R3.
+- `skills/tool-design/references/cli/guide.md`: a program that ships in a repo is documented under R3.
 
 A rule is stated here and nowhere else. Where a skill says more on the same point, the skill holds the detail and the rule stays here.
 

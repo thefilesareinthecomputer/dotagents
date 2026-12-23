@@ -74,7 +74,7 @@
     "folders": {
       "docs/": "lasting docs: SPEC.md, ARCHITECTURE.md, adr/, designs/, guides/, research/",
       "tasks/": "the agent's working notes: plan.md, handoff.md, SPEC-<NAME>.md, backlog/, completed/, research/",
-      "kb/": "the project's knowledge vault, seeded by project-knowledge-vault"
+      "kb/": "the project's knowledge vault, seeded by kb"
     },
     "required_folders": ["docs/", "tasks/"],
     "readme_cli_section": {

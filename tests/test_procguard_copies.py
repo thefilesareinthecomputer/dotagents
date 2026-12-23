@@ -5,7 +5,7 @@
     python3 tests/test_procguard_copies.py --sync    # copy the canonical file over every copy
 
 Skills are self-contained, so each spawning skill (and hooks/, and the app) keeps its own
-copy of skills/skill-design/scripts/procguard.py. A fix lands in the canonical file and
+copy of skills/tool-design/scripts/procguard.py. A fix lands in the canonical file and
 is copied out with `--sync`, which uses the same file match as the check: never a
 hand-written glob, since `*procguard.py` also matches test_procguard.py.
 """
@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CANONICAL = ROOT / "skills" / "skill-design" / "scripts" / "procguard.py"
+CANONICAL = ROOT / "skills" / "tool-design" / "scripts" / "procguard.py"
 
 
 def copies() -> list[Path]:

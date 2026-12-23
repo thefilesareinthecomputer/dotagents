@@ -24,7 +24,7 @@ Session candidates go through section 3 like every other claim that survives the
 
 ## Vault contract
 
-The vault's file families and dated-heading grammar belong to the `project-knowledge-vault` skill, and every seeded vault holds them in its `AGENTS.md`. Use the supplied target first, then the selected project's pointer or local vault. Resolve ambiguity before writing. Exclude sibling projects even when dates or story numbers match. This skill uses these roles:
+The vault's file families and dated-heading grammar belong to the `kb` skill, and every seeded vault holds them in its `AGENTS.md`. Use the supplied target first, then the selected project's pointer or local vault. Resolve ambiguity before writing. Exclude sibling projects even when dates or story numbers match. This skill uses these roles:
 
 | Role | Found as | Older name |
 |---|---|---|
@@ -37,10 +37,10 @@ A vault that does not match the contract is mapped, not refused:
 
 - **Find each role** by its contract name, then its older name, then by what the file holds, following the "Filing loose material" table in the vault's `AGENTS.md`. The signals are the filename's words (meeting, standup, transcript, chat, email, learnings, run sheet, backlog) and the content (dated headings, speaker-labeled transcript lines, work-item ids), whatever the extension. Several files can fill one role, and every one is read: `meetingnotes.txt` and `meeting-transcripts.md` are both meeting notes. State the mapping in the report.
 - **Read what is there.** A missing role narrows the run rather than stopping it, and the report names which roles the vault lacks. Unstructured notes, transcripts and documents are sources like any `notes-*` log: read their dated sections (search the file's headings for dates), or the whole file when a short one has none.
-- **The scripts key on the contract's names.** `window.py` and `prior_state.py` read the `notes-` prefix and `notes-learnings.md`. In a vault without them, walk the mapped files by hand, section by section, and offer the `project-knowledge-vault` skill's adoption step so the next run is scripted.
+- **The scripts key on the contract's names.** `window.py` and `prior_state.py` read the `notes-` prefix and `notes-learnings.md`. In a vault without them, walk the mapped files by hand, section by section, and offer the `kb` skill's adoption step so the next run is scripted.
 - **Write to the matching role.** If no destination exists, return the proposed entry in chat or create the requested file with approval. A missing board or run sheet never blocks capture. Ask about ambiguous writes.
 
-A contract change that renames a role or changes the heading grammar is made in `project-knowledge-vault` first and applied here in the same pass.
+A contract change that renames a role or changes the heading grammar is made in `kb` first and applied here in the same pass.
 
 ## Not this skill
 

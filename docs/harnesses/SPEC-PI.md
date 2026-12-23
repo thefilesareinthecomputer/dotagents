@@ -91,7 +91,7 @@ locations warn and keep the first found.
 
 **Pi does not require `name` to match the parent directory**, deliberately, on the
 grounds that the requirement is awkward for shared skill directories. This repo
-keeps them matched anyway, per `skill-design` and the open standard, so the
+keeps them matched anyway, per `tool-design` and the open standard, so the
 divergence costs nothing here. It does mean a skill authored *for* Pi may not be
 valid elsewhere.
 

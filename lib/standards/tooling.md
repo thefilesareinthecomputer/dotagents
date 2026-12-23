@@ -2,9 +2,9 @@
 
 The rules every piece of agent tooling in this repo follows, whatever its kind: a skill's scripts, a command-line program, a hook. Each kind's own standard adds what is particular to it and links here for the rest:
 
-- skills: `skills/skill-design/SKILL.md`
-- command-line programs and scripts with flags: `skills/cli-design/references/standard.md`
-- hooks: `skills/hook-design/references/standard.md`
+- skills: `skills/tool-design/references/skill/guide.md`
+- command-line programs and scripts with flags: `skills/tool-design/references/cli/standard.md`
+- hooks: `skills/tool-design/references/hook/standard.md`
 
 A rule is cited by its id, such as `T3.2`. Where a kind's standard says more on the same point, the kind's standard is the detail and the shared rule is the floor.
 
@@ -81,17 +81,17 @@ Tooling never steers a model, or a person, into a loop with no defined end. Agen
 2. Python is the standard library and runs on 3.9 (stock macOS) through current; bash scripts run on bash 3.2. `from __future__ import annotations` for `X | None` annotations.
 3. A missing or broken dependency is found at run time and named, with what to install.
 4. Personal and station facts live in gitignored manifests or are asked live; nothing committed names a person, account, host or address. A version number is not a secret and may be stated.
-5. Cross-OS rules: `skills/skill-design/references/cross-os.md`.
+5. Cross-OS rules: `skills/tool-design/references/skill/cross-os.md`.
 
 ## T8. Processes and time
 
 1. Every child process and network call has a time limit.
-2. Anything that starts a process follows `skills/skill-design/references/process-lifecycle.md`: it spawns through `procguard.py`, and the whole process group stops on every exit path.
+2. Anything that starts a process follows `skills/tool-design/references/skill/process-lifecycle.md`: it spawns through `procguard.py`, and the whole process group stops on every exit path.
 3. A tool that runs on every call of an agent (a hook, a wrapper) states its time budget and is measured against it.
 
 ## T9. Tests
 
-1. Suites are designed, not accumulated: seconds, under a minute when large; shared fixtures; logic in-process before subprocess runs; no sleeps. The full rules: the user-level `tests.md` rule, seeded from `.claude/sources/rules/tests.md`. The known causes of a slow suite, each with its fix: `skills/skill-design/references/test-speed.md`.
+1. Suites are designed, not accumulated: seconds, under a minute when large; shared fixtures; logic in-process before subprocess runs; no sleeps. The full rules: the user-level `tests.md` rule, seeded from `.claude/sources/rules/tests.md`. The known causes of a slow suite, each with its fix: `skills/tool-design/references/skill/test-speed.md`.
 2. Every check has a test that shows it failing on bad input, and every refusal has a test that shows its remedy passing (T3.2).
 3. A suite leaves the machine as it found it: no temp folders, processes or state left behind.
 4. Tests run on both Python 3.9 and current.

@@ -8,7 +8,7 @@ Start with the task at hand. The skills exchange ordinary files and can be insta
 
 | Goal | Skill | What to use or keep |
 |---|---|---|
-| Set up or adopt a project | project-knowledge-vault | One shared seed with repo-specific alternatives. Reuse the existing folder. |
+| Set up or adopt a project | kb | One shared `project-kb` seed with `repo-kb` overlay. Reuse the existing folder. |
 | Find evidence or estimate impact | kg | Search, inspect a section, follow imports and citations, or intersect clues. Verify the source lines. |
 | Maintain work items | sprint-board | Active, completed and backlog sections. Repoint links when stories move. |
 | Prepare work or a briefing | get-ready | An ordered run sheet with user actions, agent handoffs and observable checks, or a brief in chat. |

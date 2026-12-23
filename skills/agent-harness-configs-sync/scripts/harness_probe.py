@@ -361,7 +361,7 @@ def table(rows: list[dict]) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--json", action="store_true", help="emit one JSON object per harness")
-    ap.add_argument("--skill", default="skill-design", help="repo skill to look for in listings")
+    ap.add_argument("--skill", default="tool-design", help="repo skill to look for in listings")
     a = ap.parse_args(argv)
     if not SKILL_RE.fullmatch(a.skill):
         ap.error("--skill must be a skill name: lowercase letters, digits and hyphens")

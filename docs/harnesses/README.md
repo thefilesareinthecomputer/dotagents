@@ -78,7 +78,7 @@ the standard's 1024-character cap; four had frontmatter that would not parse
 because a plain description scalar contained a bare `: `. Claude Code accepts all
 24, which is how they stayed broken.
 
-All 24 load everywhere now, and `skill-design` carries both checks. The
+All 24 load everywhere now, and `tool-design` carries both checks. The
 durable lesson is that the usual harness is the wrong one to validate against:
 `copilot skill list` and `opencode debug skill` both run without
 authentication and name the file and reason for every rejection, so portability

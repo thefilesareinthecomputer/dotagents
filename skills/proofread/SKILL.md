@@ -131,9 +131,9 @@ current state.
   last stderr line; if `repo.py` is absent, note "not run").
 - **`skill`.** Run and save under headings with command and exit code into
   `skill-checks.txt`:
-  - `python3 <skills>/skill-design/scripts/check_descriptions.py <SKILL.md>`
-  - `python3 <skills>/skill-design/scripts/check_spawns.py <skill-dir>`
-  - `python3 <skills>/skill-design/scripts/check_portable.py <skill-dir>/scripts`
+  - `python3 <skills>/tool-design/scripts/check_descriptions.py <SKILL.md>`
+  - `python3 <skills>/tool-design/scripts/check_spawns.py <skill-dir>`
+  - `python3 <skills>/tool-design/scripts/check_portable.py <skill-dir>/scripts`
     (when `scripts/` exists)
   - `python3 <skills>/proofread/scripts/slop_check.py <SKILL.md> <references files>`
   Record any missing checker as not run.
@@ -144,7 +144,7 @@ current state.
   subcommand matching `[A-Za-z0-9][A-Za-z0-9._-]*` into `help.txt`,
   `help-<sub>.txt` and `help-<sub>-<subsub>.txt` (noting hangs/crashes with
   exit code). Then run:
-  `python3 <skills>/cli-design/scripts/cli_probe.py --sub A --sub B [--doc <README or SKILL.md>] -- <command>`
+  `python3 <skills>/tool-design/scripts/cli_probe.py --sub A --sub B [--doc <README or SKILL.md>] -- <command>`
   Save exit 0 or 1 output as `cli-probe.txt`. On exit 2, fix the call once; if
   it still exits 2, save the error as `cli-probe.txt` and continue.
 - **`code`.** No capture needed.
@@ -210,7 +210,7 @@ makes every edit itself.
   unverified factual flags for the user in the report.
 - **Dismissals.** Record each rejected finding with a concise reason.
 - **Helper standards.** If a finding points at a helper skill's standard
-  (`cli-design`, `skill-design` or `readme-rules.md`), note it for step 8 and
+  (`tool-design` or `readme-rules.md`), note it for step 8 and
   never edit the helper skill. Still fix the target if the target itself is
   wrong.
 - **One rerun.** If the user asked for a report only, stop after step 6.
@@ -223,8 +223,8 @@ makes every edit itself.
 
 ### 8. Propose standard updates (never edit the standard)
 
-Helper standards apply in three modes: `cli-design` (`cli`), `skill-design`
-(`skill`), and `lib/standards/readme-rules.md` (`doc` on a README). Make one
+Helper standards apply in three modes: `tool-design` (`cli` and `skill`), and
+`lib/standards/readme-rules.md` (`doc` on a README). Make one
 pass over any step 7 notes about gaps or false alarms in the standard or its
 checks and write each as a proposal in the report (rule id or check, finding,
 suggested change). Do not edit the standard or start another pass.
