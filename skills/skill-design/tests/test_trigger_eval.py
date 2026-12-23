@@ -38,19 +38,19 @@ def text(words="done", parent=None):
             "message": {"content": [{"type": "text", "text": words}]}}
 
 
-def score(events, target="goldfish", cap=8):
+def score(events, target="proofread", cap=8):
     return te.score(events, target, cap)
 
 
 class TestScore(unittest.TestCase):
     def test_skill_call_after_exploration_is_a_hit(self):
         got = score([init(), call("Bash", command="ls"), call("Read", file_path="/p/tasks/x.md"),
-                     call("Skill", skill="goldfish", args="tasks/x.md")])
+                     call("Skill", skill="proofread", args="tasks/x.md")])
         self.assertEqual(got["verdict"], "hit")
-        self.assertEqual(got["tools"], ["Bash", "Read", "Skill:goldfish"])
+        self.assertEqual(got["tools"], ["Bash", "Read", "Skill:proofread"])
 
     def test_reading_the_skill_file_is_a_hit(self):
-        got = score([init(), call("Read", file_path="/cfg/skills/goldfish/SKILL.md")])
+        got = score([init(), call("Read", file_path="/cfg/skills/proofread/SKILL.md")])
         self.assertEqual(got["verdict"], "hit")
 
     def test_doing_the_work_first_is_a_miss(self):
@@ -64,10 +64,10 @@ class TestScore(unittest.TestCase):
 
     def test_a_subagent_calling_the_skill_does_not_count(self):
         got = score([init(), call("Bash", command="ls"),
-                     call("Skill", parent="toolu_1", skill="goldfish"),
+                     call("Skill", parent="toolu_1", skill="proofread"),
                      call("Write", file_path="/p/out.md")])
         self.assertEqual((got["verdict"], got["reason"]), ("miss", "did-the-work:Write"))
-        self.assertNotIn("Skill:goldfish", got["tools"])
+        self.assertNotIn("Skill:proofread", got["tools"])
 
     def test_answering_without_a_tool_is_a_miss(self):
         got = score([init(), text("Here is my review.")])
@@ -78,25 +78,25 @@ class TestScore(unittest.TestCase):
         self.assertEqual((got["verdict"], got["reason"]), ("miss", "cap"))
 
     def test_events_after_the_decision_are_ignored(self):
-        got = score([init(), call("Skill", skill="goldfish"), call("Write", file_path="/p/x")])
+        got = score([init(), call("Skill", skill="proofread"), call("Write", file_path="/p/x")])
         self.assertEqual(got["verdict"], "hit")
 
     def test_a_different_model_is_refused(self):
         with self.assertRaises(te.EvalError):
-            score([init("claude-haiku-5-5"), call("Skill", skill="goldfish")])
+            score([init("claude-haiku-5-5"), call("Skill", skill="proofread")])
 
     def test_a_logged_out_claude_is_refused(self):
         with self.assertRaises(te.EvalError):
-            te.Scorer("goldfish", 8, MODEL).feed_line("Not logged in · Please run /login")
+            te.Scorer("proofread", 8, MODEL).feed_line("Not logged in · Please run /login")
 
 
 class SkillCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="te-test-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.skill = self.tmp / "goldfish"
+        self.skill = self.tmp / "proofread"
         (self.skill / "evals" / "fixture").mkdir(parents=True)
-        self.md_text = "---\nname: goldfish\ndescription: >-\n  Old text\n  for goldfish.\n---\n\n# body\n"
+        self.md_text = "---\nname: proofread\ndescription: >-\n  Old text\n  for proofread.\n---\n\n# body\n"
         (self.skill / "SKILL.md").write_text(self.md_text)
         (self.skill / "evals" / "fixture" / "notes.md").write_text("ok\n")
 
@@ -138,8 +138,8 @@ def out(e): print(json.dumps(e), flush=True)
 out({"type": "system", "subtype": "init", "model": os.environ.get("FAKE_MODEL", model)})
 out({"type": "assistant", "parent_tool_use_id": None,
      "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}})
-if "goldfish" in query:
-    tool = {"type": "tool_use", "name": "Skill", "input": {"skill": "goldfish"}}
+if "proofread" in query:
+    tool = {"type": "tool_use", "name": "Skill", "input": {"skill": "proofread"}}
 else:
     tool = {"type": "tool_use", "name": "Agent", "input": {"prompt": "x"}}
 out({"type": "assistant", "parent_tool_use_id": None, "message": {"content": [tool]}})
@@ -156,7 +156,7 @@ class TestEndToEnd(SkillCase):
         fake.write_text(FAKE_CLAUDE)
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         (self.skill / "evals" / "triggers.json").write_text(json.dumps([
-            {"query": "goldfish the x spec", "should_trigger": True},
+            {"query": "proofread the x spec", "should_trigger": True},
             {"query": "review my diff", "should_trigger": False},
             {"query": "-x is the x spec ready to build", "should_trigger": True}]))
         self.log = self.tmp / "fake.log"
@@ -195,8 +195,8 @@ class TestEndToEnd(SkillCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         data = json.loads(p.stdout)
         rows = {r["query"]: r for r in data["results"]}
-        self.assertEqual(rows["goldfish the x spec"]["triggers"], 2)
-        self.assertTrue(rows["goldfish the x spec"]["pass"])
+        self.assertEqual(rows["proofread the x spec"]["triggers"], 2)
+        self.assertTrue(rows["proofread the x spec"]["pass"])
         self.assertTrue(rows["review my diff"]["pass"])
         self.assertFalse(rows["-x is the x spec ready to build"]["pass"])
         self.assertEqual(rows["-x is the x spec ready to build"]["detail"][0]["reason"],
@@ -252,14 +252,14 @@ class TestEndToEnd(SkillCase):
     def test_a_backup_left_by_a_killed_run_is_restored_first(self):
         state = self.tmp / "state" / "skill-design" / "trigger-eval"
         state.mkdir(parents=True)
-        (state / "goldfish.SKILL.md.orig").write_text(self.md_text)
+        (state / "proofread.SKILL.md.orig").write_text(self.md_text)
         candidate = self.md_text.replace("Old text", "Variant")
-        (state / "goldfish.SKILL.md.variant").write_text(candidate)
+        (state / "proofread.SKILL.md.variant").write_text(candidate)
         (self.skill / "SKILL.md").write_text(candidate)
         p = self.run_cli()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual((self.skill / "SKILL.md").read_text(), self.md_text)
-        self.assertFalse((state / "goldfish.SKILL.md.orig").exists())
+        self.assertFalse((state / "proofread.SKILL.md.orig").exists())
 
     def test_a_linked_skill_md_is_refused(self):
         real = self.tmp / "elsewhere.md"

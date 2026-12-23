@@ -53,7 +53,7 @@
 
   {"name": "slop-cleanup-of-a-skill", "should_trigger": false,
    "query": "This SKILL.md reads like a bot wrote it. Strip out the filler and the meta-commentary.",
-   "why": "Belongs to ai-slop-magic-eraser. Same file type, different concern - prose quality is its own gate, and this skill only requires that the gate was run."},
+   "why": "Belongs to proofread (tone mode). Same file type, different concern - prose quality is its own gate, and this skill only requires that the gate was run."},
 
   {"name": "parallel-work-on-skills", "should_trigger": false,
    "query": "Spawn three workers to update these skills at the same time.",

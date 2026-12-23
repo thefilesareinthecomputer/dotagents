@@ -5,8 +5,8 @@ the probe's first tool call is anything but Skill or Read, and a Read counts
 only when it opens the probe's own copy of the skill. Every positive case here
 names a file (`draft-spec.md`), and the model's correct first move is to find
 or read that file. A probe replayed with the real skill installed ran
-`Bash: find`, then `Read draft-spec.md`, then `Skill ai-slop-magic-eraser`,
-which forked into the `curator` agent as intended. The harness had already
+`Bash: find`, then `Read draft-spec.md`, then `Skill proofread`,
+which ran the tone check as intended. The harness had already
 scored that run a miss at the first call.
 
 On claude-sonnet-5 the five positives scored 0/5 with the current description

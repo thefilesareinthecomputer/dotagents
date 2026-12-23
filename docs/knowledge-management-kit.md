@@ -19,7 +19,7 @@ Start with the task at hand. The skills exchange ordinary files and can be insta
 | Update personal memory | reflect | Approved changes in the available store, or an unsaved proposal. |
 | Understand or retain an idea | teach-me | Direct explanation or practice. |
 | Verify an external question | deep-research | A dated, cited answer. Web access is needed for external verification. |
-| Edit text or shorten a reply | ai-slop-magic-eraser, cmon | A scoped proofread or full edit, or a concise response. |
+| Edit text or shorten a reply | proofread, cmon | A scoped proofread or full edit, or a concise response. |
 
 ## Working across projects
 

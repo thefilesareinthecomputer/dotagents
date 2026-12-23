@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for grade_curator_eval.py - stdlib only.
 
-    python3 -m unittest discover skills/ai-slop-magic-eraser/tests
+    python3 -m unittest discover skills/proofread/tests
 
 The curator eval spawns the agent on scratch copies of the fixtures, then grades
 what came back. The grader answers the two questions a script can: did every
