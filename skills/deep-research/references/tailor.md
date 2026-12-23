@@ -58,7 +58,7 @@ Never fill a gap with a guess. A wrong constraint silently filters out the right
 
 ## 4. Step 3: write the skill
 
-Use the `skill-design` skill for the frontmatter rules, the description, the evals and its completion gate.
+Use the `tool-design` skill (skill mode) for the frontmatter rules, the description, the evals and its completion gate.
 If it is not installed, the rules that matter most are: `name` equals the folder name; the description is third person, at most 1000 characters, has no `: ` in a plain scalar, and names the situations that should fire it; the body stays under 500 lines.
 
 Write `.claude/skills/research-project/SKILL.md` from this skeleton. Replace every `<...>`, and delete a section that has nothing in it.
@@ -142,7 +142,7 @@ Rules for filling it in:
 2. Every path under "Before each run, read" exists in the repo, or is marked local.
 3. Add `evals/triggers.json` with at least three cases: a project problem that should fire it, a general research question that should go to `deep-research`, and a request the repo's own files already answer.
    A trigger runner that probes only installed skills cannot see a project skill, so these cases may be written and not run. Report that plainly as "written, not run"; never as passing.
-4. Run whatever skill checks the repo or `skill-design` provides, and report the real results.
+4. Run whatever skill checks the repo or `tool-design` provides, and report the real results.
 5. **Cold read before delivery.** Run the `proofread` skill on the draft `SKILL.md` in skill mode. Its readers have not seen this session, so they find what you wrote from memory of the conversation instead of from the repo: a constraint with no source, a path that does not resolve, a target state that cannot be checked, a step a newcomer would have to guess.
    Fix every finding, or take it to the user as an open question in Step 5. Never deliver a draft that has not had this read.
    If `proofread` is not installed, hand the draft and the files it names to a fresh-context read-only subagent with the same brief.

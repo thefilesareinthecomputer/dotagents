@@ -42,7 +42,7 @@ class KnowledgeKit(unittest.TestCase):
         self.assertNotIn("handoff:", report)
 
     def test_dated_evidence_survives_a_move_and_broken_links_are_visible(self):
-        vault = "project-knowledge-vault"
+        vault = "kb"
         self.tool(vault, "vault_scaffold.py", "--into", "kb")
         meeting = self.vault / "notes-meeting-notes.md"
         learning = self.vault / "notes-learnings.md"
@@ -82,7 +82,7 @@ class KnowledgeKit(unittest.TestCase):
         workspace = self.root / "workspace"
         projects = workspace / "PROJECTS"
         for name, topic in (("Lake", "schedule_ingest"), ("Hill", "other_project")):
-            self.tool("project-knowledge-vault", "vault_scaffold.py", "--target", workspace, "--name", name)
+            self.tool("kb", "vault_scaffold.py", "--target", workspace, "--name", name)
             log = projects / name / "notes-meeting-notes.md"
             log.write_text(f"## 2026-05-01-REVIEW\nSTORY-000001 {topic}\n"
                            "## 2026-04-30-OLD\nSTORY-000002\n")

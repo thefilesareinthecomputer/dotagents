@@ -24,7 +24,7 @@ python3 tests/run_all.py --skip-missing     # report a suite as SKIP when the en
 
 It exits 0 when no suite failed and 1 when any did.
 A folder that finds no tests fails, because an empty suite proves nothing.
-To make a slow suite fast, follow `skills/skill-design/references/test-speed.md`.
+To make a slow suite fast, follow `skills/tool-design/references/skill/test-speed.md`.
 Read a run through its own summary; `--failures-only` prints only what failed.
 No suite here needs an environment of its own: every suite runs on the standard library, and `PYTEST_SUITES` in `run_all.py`, the table of suites that run under a project's own `.venv`, is empty.
 

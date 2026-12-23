@@ -31,7 +31,7 @@ What this harness is for on this station. Each claim is marked **observed**
   2026-08-08 that every other harness accepted, and `copilot skill list` names
   the file and reason for each rejection without authentication. It is the
   portability check this repo runs before claiming a skill loads everywhere
-  (`skill-design`).
+  (`tool-design`).
 - **One configuration for the editor and the CLI - doc-derived.** Both read
   `~/.copilot/`, and VS Code reads `~/.claude/CLAUDE.md` when
   `chat.useClaudeMdFile` is on, so the global rules reach it with one setting.
@@ -106,7 +106,7 @@ Both are real violations of the Agent Skills specification, which caps
 
 Fixed the same day. Every description was rewritten into a 600-800 character
 house band, the colons became spaced hyphens, and both `copilot skill list` and
-`opencode debug skill` now return all 24 with no failures. `skill-design`
+`opencode debug skill` now return all 24 with no failures. `tool-design`
 carries both checks and names these two commands as the way to run them, since
 neither needs authentication and both report the file and the reason.
 

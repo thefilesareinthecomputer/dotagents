@@ -176,7 +176,7 @@ A runtime can reuse its cached computation only for a prefix that is byte-identi
   - By default nod runs the checker on the agent's own model. Use a different model where memory allows.
 - **Keep secrets out of the model's hands.** The model names a stored credential by id, and the harness fills it outside the loop and redacts known values from every result (nod).
 - **Confine writes** to workspace roots.
-- **Own every process.** Run each command in its own process group with a timeout and an output cap, and kill the group on timeout or cancel ([process lifecycle](../../skills/skill-design/references/process-lifecycle.md)).
+- **Own every process.** Run each command in its own process group with a timeout and an output cap, and kill the group on timeout or cancel ([process lifecycle](../../skills/tool-design/references/skill/process-lifecycle.md)).
 - **Treat retrieved content as data.** Wrap memory, documents and web content in a labeled block. Hermes also scans rules files for prompt injection.
 - **Keep telemetry off.**
 

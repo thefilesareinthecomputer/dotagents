@@ -20,10 +20,10 @@
     "why": "The requested output belongs to kg."
   },
   {
-    "name": "boundary-project-knowledge-vault",
-    "query": "Adopt our existing notes as a project vault and show where a new ADR belongs.",
+    "name": "boundary-kb",
+    "query": "Adopt our existing notes as a project kb and show where a new ADR belongs.",
     "should_trigger": false,
-    "why": "The requested output belongs to project-knowledge-vault."
+    "why": "The requested output belongs to kb."
   },
   {
     "name": "design-approach-for-review",

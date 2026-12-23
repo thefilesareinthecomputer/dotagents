@@ -1,6 +1,6 @@
 # The access-control standard
 
-What every rule that allows, asks or refuses access follows, whether it is a harness permission setting or a hook. A hook also follows the hook standard (`skills/hook-design/references/standard.md`), and both follow the shared tooling standard (`tooling.md`). A rule is cited by its id, such as `A2`.
+What every rule that allows, asks or refuses access follows, whether it is a harness permission setting or a hook. A hook also follows the hook standard (`skills/tool-design/references/hook/standard.md`), and both follow the shared tooling standard (`tooling.md`). A rule is cited by its id, such as `A2`.
 
 Every hook change and every permission-settings change answers A1 to A7 in its review.
 

@@ -152,7 +152,7 @@ Add marketplaces, then install, inside Claude Code (`/plugin`):
 
 | Plugin | Marketplace (GitHub) | Purpose |
 |---|---|---|
-| `skill-creator@claude-plugins-official` | `anthropics/claude-plugins-official` | scaffolding + evals when authoring new skills (pairs with this repo's `skill-design` skill) |
+| `skill-creator@claude-plugins-official` | `anthropics/claude-plugins-official` | scaffolding + evals when authoring new skills (pairs with this repo's `tool-design` skill) |
 | `mcp-server-dev@claude-plugins-official` | `anthropics/claude-plugins-official` | first-party (Anthropic) skills for building MCP servers/apps (`build-mcp-server`, `build-mcp-app`, `build-mcpb`) - the deferral target named by this repo's `ai-engineering` skill; pure knowledge plugin, zero deps/hooks/runtime |
 
 Enablement lives in `settings.json → enabledPlugins` (§7). Its
@@ -590,7 +590,7 @@ example), an index line over 220 characters (Claude Code loads only the first
 200 lines or 25KB of the index) - both index checks read only the written file's
 line, or every line when `MEMORY.md` itself was written, so a folder of weak
 lines never fires on every write - and
-a doc-reconcile prompt. **Footgun (verified in `skill-design`):** exit 2
+a doc-reconcile prompt. **Footgun (verified in `tool-design`):** exit 2
 returns stderr to the agent; exit 1 is swallowed, and so is stderr at exit 0 -
 so fails use 2 and advisories use the context channel.
 Stdlib only; an error of its own (input that is not JSON, an unreadable memory folder, a crash) blocks through `_fail.block`, which names the hook and logs it.

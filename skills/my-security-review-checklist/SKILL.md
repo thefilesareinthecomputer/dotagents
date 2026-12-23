@@ -43,7 +43,7 @@ or destructive file ops as Critical until proven otherwise.
 - [ ] No hook interpolates untrusted prompt/file/tool content into a shell command
 - [ ] Hooks have sane `timeout` values and fail closed, not open
 - [ ] New hooks are the minimum scope needed (specific matcher, not catch-all) and are reviewed like production code
-- [ ] Anything that starts processes or loads models meets skill-design's `references/process-lifecycle.md`, and `check_spawns.py` exits 0 over the change. A leaked child is a denial of service on the user's own machine.
+- [ ] Anything that starts processes or loads models meets tool-design's `references/skill/process-lifecycle.md`, and `check_spawns.py` exits 0 over the change. A leaked child is a denial of service on the user's own machine.
 - [ ] A hook that detects and reports a problem never goes quiet when it breaks. A crash, a timeout or unreadable input reports "could not verify", never silence, because silence reads as all clear. Its test inputs come only from a command-line flag the installed command never passes, never from an environment variable the session could set.
 - [ ] A hook or script calling a local service ignores proxy environment variables (Python: `urllib.request.build_opener(urllib.request.ProxyHandler({}))`), so a stray `HTTP_PROXY` can never route the request, or a token it carries, off the machine.
 

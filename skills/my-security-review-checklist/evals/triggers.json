@@ -57,5 +57,5 @@
 
   {"name": "description-rewrite", "should_trigger": false,
    "query": "This skill's description is bloated and it still never fires. Rewrite it.",
-   "why": "Belongs to skill-design, which owns description discipline and triggering. Same file, different concern."}
+   "why": "Belongs to tool-design, which owns description discipline and triggering. Same file, different concern."}
 ]

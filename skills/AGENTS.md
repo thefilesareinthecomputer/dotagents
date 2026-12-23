@@ -1,6 +1,6 @@
 # Skills folder rules
 
-Every skill in this folder follows the house profile in [skill-design](skill-design/SKILL.md).
+Every skill in this folder follows the house profile in [tool-design](tool-design/SKILL.md) (skill mode).
 The rules below earn restating here because they shape every file an agent reads.
 
 **SKILL.md is an interface, not a workshop.**
@@ -12,11 +12,11 @@ A SKILL.md is loaded on every use, so every line in it is a recurring tax on eve
 Keep the file as slim as it can be while still operating the skill; when a section grows, the fix is moving depth behind the interface, not compressing sentences.
 
 **Descriptions are charged to every session, and they route.**
-Claude Code includes model-invocable descriptions in context subject to its discovery budget. Manual skills with `disable-model-invocation: true` stay out of that listing. See [invocation and handoffs](skill-design/references/profile.md#invocation-and-handoffs).
+Claude Code includes model-invocable descriptions in context subject to its discovery budget. Manual skills with `disable-model-invocation: true` stay out of that listing. See [invocation and handoffs](tool-design/references/skill/profile.md#invocation-and-handoffs).
 Keep each one as short as it can be while still routing reliably: lead with what the skill is, then the trigger situations, then the boundary lines that send neighboring requests elsewhere.
 Nothing else belongs there, and overlap with a sibling's description is a routing defect - two skills claiming the same words confuse the agent worse than either being verbose.
 Hard limits stay as they are: the open standard caps a description at 1024 characters, and this house aims at 950 and caps it at 1000.
-After editing any skill's frontmatter, run `python3 skills/skill-design/scripts/check_descriptions.py`, which checks every description against the cap and the plain-scalar colon rule and exits 1 on a failure; given the path of an agent or command definition, it checks that file the same way; `copilot skill list` remains the strictest parser for anything else.
+After editing any skill's frontmatter, run `python3 skills/tool-design/scripts/check_descriptions.py`, which checks every description against the cap and the plain-scalar colon rule and exits 1 on a failure; given the path of an agent or command definition, it checks that file the same way; `copilot skill list` remains the strictest parser for anything else.
 
 **Use code for deterministic operations, and the smallest fix for everything else.**
 A repeatable operation (parsing, validating, file handling) lives in a small stdlib script with tests, which SKILL.md invokes and interprets.
@@ -31,8 +31,8 @@ A skill that imports from `lib/` sets `metadata.ships: repo-lib` and a `compatib
 A skill that must read the repo itself, such as the seeder or the skill checkers, says so in its SKILL.md.
 
 **A skill that starts processes or loads models owns their whole life.**
-Agent CLIs, model runners, shells, servers and background work follow [`skill-design/references/process-lifecycle.md`](skill-design/references/process-lifecycle.md): they spawn through a byte-identical copy of `procguard.py`, have a time limit, stop as a whole process group on every exit path, and release models.
-`skill-design/scripts/check_spawns.py` and the repo's `tests/test_spawn_lint.py` fail on a spawn that does not.
+Agent CLIs, model runners, shells, servers and background work follow [`tool-design/references/skill/process-lifecycle.md`](tool-design/references/skill/process-lifecycle.md): they spawn through a byte-identical copy of `procguard.py`, have a time limit, stop as a whole process group on every exit path, and release models.
+`tool-design/scripts/check_spawns.py` and the repo's `tests/test_spawn_lint.py` fail on a spawn that does not.
 
 **Prose-only skills take the same discipline without the code.**
 A skill with no executable surface - pure method, standard, or advisory text - is exempt from the script rule but not from the budget: it is exactly as verbose as its purpose requires and no more.

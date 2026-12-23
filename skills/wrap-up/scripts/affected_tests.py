@@ -19,7 +19,7 @@ Each changed file maps to the one check that covers it:
   hooks/[<harness>/]manifest.json             the hook seeder's suite
   a test file                                 that file's own suite
   a procguard.py copy identical to the        tests/test_procguard_copies.py only: its behavior
-    canonical file                            is tested once, in skill-design
+    canonical file                            is tested once, in tool-design
   skills/*/SKILL.md                           check_descriptions.py
   any other doc or data file                  nothing
 
@@ -47,7 +47,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import procguard  # noqa: E402
 
-CANONICAL_GUARD = Path("skills/skill-design/scripts/procguard.py")
+CANONICAL_GUARD = Path("skills/tool-design/scripts/procguard.py")
 FLOOR = "/usr/bin/python3"
 SUITE_TIMEOUT = 900
 # Station state, outside every repo: which check passed on which exact content.
@@ -221,7 +221,7 @@ def plan(root: Path, files: list[str]) -> tuple[list[tuple], list[str]]:
             continue
         if rel.suffix == ".md":
             if len(rel.parts) == 3 and rel.parts[0] == "skills" and rel.name == "SKILL.md":
-                checks[("skill descriptions", "file", "skills/skill-design/scripts/check_descriptions.py")] = None
+                checks[("skill descriptions", "file", "skills/tool-design/scripts/check_descriptions.py")] = None
             continue
         if rel.suffix not in (".py", ".sh", ".json", ".js", ".cjs", ".ts", ".toml", ".sql"):
             continue
@@ -342,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if unfinished else 0
     failed = 0
     if lint:
-        lint_script = root / "skills" / "skill-design" / "scripts" / "check_spawns.py"
+        lint_script = root / "skills" / "tool-design" / "scripts" / "check_spawns.py"
         p = procguard.run([pys[0], str(lint_script), *[str(root / f) for f in lint]], cwd=root,
                           capture_output=True, text=True, timeout=300)
         ok = p.returncode == 0

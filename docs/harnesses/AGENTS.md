@@ -17,6 +17,6 @@ The files a spec seeds live in that harness's root dot folder, `.<harness>/` (`s
 - **Links.**
   Same-folder links are bare filenames; cross-folder links are relative (`../../.copilot/seed.json`).
   Contracts shared by several harnesses sit in this folder.
-- **Hook scripts are seeded too** and follow [the hook standard](../../skills/hook-design/references/standard.md) (H1, H6): plain POSIX ERE, named in `hooks/manifest.json`, never wired into a harness without a test.
+- **Hook scripts are seeded too** and follow [the hook standard](../../skills/tool-design/references/hook/standard.md) (H1, H6): plain POSIX ERE, named in `hooks/manifest.json`, never wired into a harness without a test.
 - **Specs describe current state.**
   Session records and retired feature specs go to `tasks/completed/`, never here, and a claim that is doc-derived rather than confirmed by observation says so.

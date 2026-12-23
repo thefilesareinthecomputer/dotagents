@@ -33,7 +33,7 @@ class PurposeAndRadius(unittest.TestCase):
     def test_the_rule_lives_once_and_the_design_skills_point_to_it(self):
         standards = (HOOKS.parent / "lib" / "standards" / "tooling.md").read_text()
         self.assertIn("## T11. Purpose and radius", standards)
-        for skill in ("hook-design", "cli-design", "skill-design"):
+        for skill in ("tool-design",):
             text = (HOOKS.parent / "skills" / skill / "SKILL.md").read_text()
             self.assertIn("T11", text, skill)
 

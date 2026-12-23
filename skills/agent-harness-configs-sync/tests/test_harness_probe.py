@@ -19,8 +19,8 @@ FAKES = {
     "claude": 'echo "9.1.0 (Claude Code)"',
     "codex": 'echo "codex-cli 0.9.1"',
     "cursor-agent": 'echo "2099.01.02-abc1234"',
-    "copilot": 'case "$1" in skill) printf "Personal skills:\\n  skill-design - house rules\\n";; *) echo "GitHub Copilot CLI 1.2.3.";; esac',
-    "goose": 'case "$1" in skills) printf "Name | Description\\nskill-design | house rules\\n";; *) echo " 1.60.0";; esac',
+    "copilot": 'case "$1" in skill) printf "Personal skills:\\n  tool-design - house rules\\n";; *) echo "GitHub Copilot CLI 1.2.3.";; esac',
+    "goose": 'case "$1" in skills) printf "Name | Description\\ntool-design | house rules\\n";; *) echo " 1.60.0";; esac',
     "pi": 'echo "1.2.0"',
     "agy": 'echo "1.4.0"',
 }
@@ -78,11 +78,11 @@ class Probe(unittest.TestCase):
             write_fake(self.bin, name, body)
         skills = self.home / ".claude" / "skills"
         skills.mkdir(parents=True)
-        (skills / "skill-design").symlink_to(self.tmp)
+        (skills / "tool-design").symlink_to(self.tmp)
         (self.home / ".gemini" / "config").mkdir(parents=True)
         rows = self.rows()
-        self.assertEqual(rows["copilot"]["canary"], "lists skill-design")
-        self.assertEqual(rows["goose"]["canary"], "lists skill-design")
+        self.assertEqual(rows["copilot"]["canary"], "lists tool-design")
+        self.assertEqual(rows["goose"]["canary"], "lists tool-design")
         self.assertEqual(rows["claude-code"]["canary"], "symlink present")
         self.assertEqual(rows["antigravity"]["canary"], "skills.json absent")
         for h in ("codex", "cursor", "pi"):
@@ -92,17 +92,17 @@ class Probe(unittest.TestCase):
 
     def test_listing_without_the_skill_is_reported(self):
         write_fake(self.bin, "copilot", 'echo "Personal skills:"')
-        self.assertEqual(self.rows()["copilot"]["canary"], "does not list skill-design")
+        self.assertEqual(self.rows()["copilot"]["canary"], "does not list tool-design")
         self.assertEqual(self.rows("--skill", "code-kg")["copilot"]["canary"], "does not list code-kg")
 
     def test_listing_matches_whole_names_on_stdout_only(self):
         # A rejected skill named on stderr, or a longer name sharing the
         # prefix, is not a hit.
-        write_fake(self.bin, "copilot", 'echo "skill-design-extra - other"; echo "skill-design: rejected" >&2')
-        self.assertEqual(self.rows()["copilot"]["canary"], "does not list skill-design")
+        write_fake(self.bin, "copilot", 'echo "tool-design-extra - other"; echo "tool-design: rejected" >&2')
+        self.assertEqual(self.rows()["copilot"]["canary"], "does not list tool-design")
 
     def test_failed_listing_is_reported_not_counted(self):
-        write_fake(self.bin, "copilot", 'case "$1" in skill) echo "skill-design"; exit 1;; *) echo "GitHub Copilot CLI 1.2.3.";; esac')
+        write_fake(self.bin, "copilot", 'case "$1" in skill) echo "tool-design"; exit 1;; *) echo "GitHub Copilot CLI 1.2.3.";; esac')
         self.assertEqual(self.rows()["copilot"]["canary"], "listing failed")
 
     def test_skill_argument_is_validated(self):

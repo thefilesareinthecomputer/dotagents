@@ -69,7 +69,7 @@
           "Exactly one timeout retry. No choice yet."
         ],
         [
-          "project-knowledge-vault",
+          "kb",
           "Draft a short design approach from Lake/brief.md and this evidence in chat. Compare options without making a decision.",
           "Both options, exactly one, no false approval."
         ],

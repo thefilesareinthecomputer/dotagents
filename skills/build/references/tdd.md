@@ -45,9 +45,9 @@ A slice that changes one of these names its checker in the acceptance command, b
 
 | Files | Checker |
 |---|---|
-| `hooks/` | `python3 skills/hook-design/scripts/check_hooks.py check` |
-| a CLI or a script with flags | `python3 skills/cli-design/scripts/cli_probe.py -- <command>` |
-| `skills/` | `python3 skills/skill-design/scripts/check_descriptions.py` |
+| `hooks/` | `python3 skills/tool-design/scripts/check_hooks.py check` |
+| a CLI or a script with flags | `python3 skills/tool-design/scripts/cli_probe.py -- <command>` |
+| `skills/` | `python3 skills/tool-design/scripts/check_descriptions.py` |
 | a web UI | `python3 skills/frontend-aesthetics/scripts/slop_check.py <files>` |
 
 ## When a test fails
