@@ -51,7 +51,7 @@ Collaboration happens across the gradient rather than in a designated place. The
 | `notes-meeting-notes.md` | `meeting_note` | Standups, working sessions, refinements, planning. One dated section per meeting, with an UPCOMING block for prep. |
 | `notes-pr-reviews.md` | `reference` | Story and pull-request reviews. One section per pull request, holding its comment thread and draft replies. |
 | `notes-updates.md` | `reference` | Status write-ups and per-topic summaries. One dated section per update. |
-| `notes-release-notes.md` | `reference` | Release notes. One dated section per release: what changed, the steps a reader must take, and who has taken them. |
+| `notes-release-notes.md` | `reference` | Verbose release notes and staged upcoming releases. One dated section per shipped release (what changed, why, reader actions, who acted) plus an UPCOMING block for staged releases. |
 | `notes-learnings.md` | `reference` | Durable facts written to outlive the threads that produced them. One dated section per sweep. |
 | `notes-questions.md` | `reference` | The open-question register. The only home for a question still awaiting an answer. |
 | `user-stories.md` | `user_story` | The live board. |
@@ -124,11 +124,12 @@ One H1 per note opens it, in capitals. Below it, one idea per heading, because a
 
 The suffix names who was there or what the event was: participants' initials joined with hyphens (`AB-CD`), `ALL` for a whole channel, or the event (`STANDUP`, `REFINEMENT`). Chronology is parsed from the heading, never inferred from position, so the date is mandatory and ISO, joined to the suffix with a hyphen. A proposal is not a decision; only settled things go under `### DECISIONS`. Every subsection is optional and a thin entry stays thin.
 
-Four exceptions, each fixed by file:
+Five exceptions, each fixed by file:
 
 - **`notes-learnings.md`** heads each sweep `## YYYY-MM-DD - <one line saying what it found>`, and each fact under it is its own `###` heading, not a bullet. A reader addresses sections, and a fact that is a bullet can be neither cited nor superseded on its own without taking the whole sweep with it. The file opens with an `## About this file` section that says which notes a learning links to.
 - **`notes-pr-reviews.md`** heads each review `## PR-STORY-<id>-<INITIALS>-YYYY-MM-DD`, keyed by the story so that every review of one story sorts together.
 - **`notes-meeting-notes.md`** has a `# UPCOMING` block above the months, holding `## PREP: <event>` sections for things that have not happened yet. A PREP section is current and undated; it moves into the dated history once the meeting happens.
+- **`notes-release-notes.md`** has a `# UPCOMING` block above the months, holding `## STAGED: <version or target>` sections for upcoming releases not yet tagged. A staged section is current and undated; it moves into the dated history as `## YYYY-MM-DD-<VERSION>` once the release ships.
 - Any dated file may close with `## Related`.
 
 **Backlog** (`user-stories.md`, `user-stories-completed.md`). Preserve the existing board format and stable story headings. When using sprint-board, its anatomy defines the board format. On graduation update inbound references to the completed section. The completed file groups incoming items under `# SWEEP-IN` and filed items under `# SORTED`.

@@ -24,14 +24,16 @@ SEEDS = {
     "00-brd.md": BRD,
     "01-north-star.md": TEMPLATE.parent / "north-star.md",
     "notes-pr-reviews.md": TEMPLATE.parent / "pr-review.md",
+    "notes-release-notes.md": TEMPLATE.parent / "release-notes.md",
 }
 REPO_SEEDS = {
     **CORE_SEEDS,
     **{p.name: p for p in REPO_VARIANTS.iterdir() if not p.name.startswith(".")},
     "notes-pr-reviews.md": TEMPLATE.parent / "pr-review.md",
+    "notes-release-notes.md": TEMPLATE.parent / "release-notes.md",
 }
 CORE_COUNT = 12
-REPO_COUNT = 13
+REPO_COUNT = 14
 SEED_COUNT = 19
 DELIVERABLES = SKILL / "templates" / "deliverables"
 # The deliverables folder's path for every seed file, mapped to its source, and the folders it makes.
@@ -54,12 +56,14 @@ class Base(unittest.TestCase):
 
 class TestSeed(Base):
     def test_reusable_documents_have_one_source(self) -> None:
-        for name in ("north-star", "pr-review", "adr", "design-approach", "solution-design"):
+        for name in ("north-star", "pr-review", "release-notes", "adr", "design-approach", "solution-design"):
             self.assertTrue((TEMPLATE.parent / f"{name}.md").is_file(), name)
         # Epic/Feature/Story templates live once in sprint-board/references/anatomy.md.
         self.assertFalse((TEMPLATE.parent / "user-story.md").exists())
         self.assertEqual(SEEDS["01-north-star.md"], TEMPLATE.parent / "north-star.md")
         self.assertEqual(SEEDS["notes-pr-reviews.md"], TEMPLATE.parent / "pr-review.md")
+        self.assertEqual(SEEDS["notes-release-notes.md"], TEMPLATE.parent / "release-notes.md")
+        self.assertEqual(REPO_SEEDS["notes-release-notes.md"], TEMPLATE.parent / "release-notes.md")
 
     def test_seed_writes_every_template_file(self) -> None:
         result = run("--target", str(self.tmp), "--name", "TEST")
@@ -300,14 +304,16 @@ class TestRepoMode(Base):
                 self.assertEqual(result.returncode, 0, result.stdout)
                 names = {p.name for p in (repo / "kb").iterdir()}
                 self.assertFalse(names & {"00-brd.md", "01-north-star.md", "notes-email-notes.md",
-                                          "notes-meeting-notes.md", "notes-release-notes.md",
-                                          "user-stories-research.md"})
+                                          "notes-meeting-notes.md", "user-stories-research.md"})
+                self.assertIn("notes-release-notes.md", names)
                 self.assertEqual(names, set(REPO_SEEDS))
                 self.assertEqual(len(names), REPO_COUNT)
                 self.assertIn("the repo's SPEC.md owns 00-brd.md, 01-north-star.md", result.stdout)
                 for variant in REPO_VARIANTS.iterdir():
                     self.assertTrue(filecmp.cmp(variant, repo / "kb" / variant.name, shallow=False),
                                     variant.name)
+                self.assertTrue(filecmp.cmp(TEMPLATE.parent / "release-notes.md",
+                                            repo / "kb" / "notes-release-notes.md", shallow=False))
                 shutil.rmtree(repo)
 
     def test_without_a_spec_the_full_seed_lands(self) -> None:
@@ -340,15 +346,14 @@ class TestRepoMode(Base):
                 self.assertEqual(lint.returncode, 0, lint.stdout)
 
     def test_core_and_repo_templates_link_no_project_only_roles(self) -> None:
-        for folder in (CORE, REPO_VARIANTS):
-            for p in folder.iterdir():
-                if p.name == "AGENTS.md":
-                    continue
-                self.assertNotRegex(
-                    p.read_text(encoding="utf-8"),
-                    r"\[\[00-brd|\[\[01-north-star|\(00-brd\.md\)|\(01-north-star\.md\)",
-                    f"{folder.name}/{p.name}",
-                )
+        files = [p for folder in (CORE, REPO_VARIANTS) for p in folder.iterdir() if p.name != "AGENTS.md"]
+        files.extend([TEMPLATE.parent / "pr-review.md", TEMPLATE.parent / "release-notes.md"])
+        for p in files:
+            self.assertNotRegex(
+                p.read_text(encoding="utf-8"),
+                r"\[\[00-brd|\[\[01-north-star|\(00-brd\.md\)|\(01-north-star\.md\)",
+                f"{p.parent.name}/{p.name}",
+            )
 
     def test_the_seed_lints_clean_and_a_rerun_changes_nothing(self) -> None:
         repo = self.repo()

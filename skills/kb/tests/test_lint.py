@@ -169,11 +169,14 @@ class LintTest(unittest.TestCase):
         notes = self.v / "notes-release-notes.md"
         self.assertTrue(notes.is_file(), "the seed carries the release-notes log")
         with notes.open("a") as f:
+            f.write("\n## STAGED: V1-5-0\n\n### WHAT CHANGED (STAGED)\n- upcoming export flag\n")
             f.write("\n## YYYY-MM-DD-V1-4-0\n\n### WHAT CHANGED\n- the export command takes a date range\n")
         self.assertClean()
         with notes.open("a") as f:
-            f.write("\n## v1.5.0\n\nno date\n")
-        self.assertOnly("dated", count=1)
+            f.write("\n## v1.5.0\n\nno date\n\n## STAGED:\n\nmissing target\n")
+        with (self.v / "notes-updates.md").open("a") as f:
+            f.write("\n## STAGED: V1-5-0\n\nnot a release-notes file\n")
+        self.assertOnly("dated", count=3)
 
     def test_dated_fires_on_an_undated_notes_h2_but_not_the_register(self) -> None:
         with (self.v / "notes-questions.md").open("a") as f:

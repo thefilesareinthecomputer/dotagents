@@ -17,7 +17,7 @@ The contract every note here satisfies is in [AGENTS.md](AGENTS.md). Read it bef
 - [notes-meeting-notes](notes-meeting-notes.md) - Standups, working sessions, refinements and planning, one dated section per meeting.
 - [notes-pr-reviews](notes-pr-reviews.md) - Story and pull-request reviews, each section carrying the item under review and its comment thread.
 - [notes-questions](notes-questions.md) - Open questions with no answer yet.
-- [notes-release-notes](notes-release-notes.md) - Release notes, one dated section per release, saying what changed and what each reader must do.
+- [notes-release-notes](notes-release-notes.md) - Verbose release notes and staged upcoming releases, covering what changed, why, reader actions and who has acted.
 - [notes-updates](notes-updates.md) - Status updates and per-topic write-ups, one dated section per update.
 
 ## Work

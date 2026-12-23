@@ -1,6 +1,6 @@
 # ADR 0001: Standard `docs/`, `tasks/` and `kb/` layout for repos
 
-Status: Accepted (2026-11-26; amended the same day: the vault moves from `docs/kb/` to `kb/`; amended 2026-12-14: the "Graphs and federation" section is superseded by the `kg` baseline, one `.kg/` at the repo root with no graph per lane, docs/SPEC.md "`kg` skill")
+Status: Accepted (2026-11-26; amended the same day: the vault moves from `docs/kb/` to `kb/`; amended 2026-12-14: the "Graphs and federation" section is superseded by the `kg` baseline, one `.kg/` at the repo root with no graph per lane, docs/SPEC.md "`kg` skill"; amended 2026-12-23: `docs/research/` is removed so all raw and working research stays in `tasks/research/` and verified conclusions fold into `docs/SPEC.md`, `docs/adr/` or `docs/designs/`, and `kb` composes `core-kb` with `project-kb` and `repo-kb` flavors)
 
 Decision owner: user
 

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Check a project knowledge vault against the contract in its AGENTS.md.
 
+Purpose: validate a flat Markdown knowledge base against the kb vault contract and report structural or format findings.
+Radius: run by hand or by the kb skill on one vault directory. Read-only: inspects *.md files and immediate subdirectories under the vault; writes nothing and reports findings via stdout and exit code.
+
     vault_lint.py <vault-path> [--json]
 
 Checks fire on positive evidence. Exit 0 clean, 1 on any finding or any file
@@ -41,6 +44,7 @@ ISO_DATE = r"\d{4}-\d{2}-\d{2}"
 # the suffix joins the date with a hyphen; a learnings sweep may follow it with " - <headline>"
 DATED_H2_RE = re.compile(rf"^## (({ISO_DATE}|YYYY-MM-DD)(-\S.*| - \S.*)?|PREP: \S.*|Related|About this file)$")
 PR_REVIEW_H2_RE = re.compile(r"^## PR-STORY-\S+$")  # reviews key on the story, dated at the end
+STAGED_RELEASE_H2_RE = re.compile(r"^## STAGED: \S.*$")  # upcoming release staged before tagging
 ISO_RE = re.compile(rf"\b{ISO_DATE}\b")
 PLACEHOLDER_RE = re.compile(r"\bYYYY-MM-DD\b")
 WIKILINK_RE = re.compile(r"\[\[([^\]\|#]+)(?:#([^\]\|]+))?(?:\|[^\]]*)?\]\]")
@@ -251,6 +255,8 @@ class Linter:
                 if level != 2 or DATED_H2_RE.match(h2):
                     continue
                 if name == "notes-pr-reviews.md" and PR_REVIEW_H2_RE.match(h2):
+                    continue
+                if name == "notes-release-notes.md" and STAGED_RELEASE_H2_RE.match(h2):
                     continue
                 self.add("dated", name, n, f"H2 '{text}' is not YYYY-MM-DD-...")
 

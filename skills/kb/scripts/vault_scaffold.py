@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Seed a Markdown knowledge base from core-kb plus optional flavors (project, repo).
 
+Purpose: copy the kb skill's core and flavor templates into a new or partial vault without overwriting existing files.
+Radius: run by hand or by the kb skill via --target/--name or --into. Reads templates/ under this skill; writes new files and folders only under the target vault (and <NAME>-DELIVERABLES/ under --target). Refuses symlinks, non-vault rules files, and non-flat non-vault folders; never overwrites.
+
     vault_scaffold.py --target <path> --name <NAME> [--flavor core|project|repo ...] [--dry-run]
     vault_scaffold.py --into <folder> [--flavor core|project|repo ...] [--dry-run]
 
 Every knowledge base starts from templates/core-kb/ (the contract, index, log, learnings, updates,
 questions, general notes, run sheet and story boards). Flavors layer on top:
 
-  project  Multi-repo / project-management flavor (templates/project-kb/ plus BRD, North Star
-           and PR reviews; 19 files total, plus <NAME>-DELIVERABLES/ under --target).
-  repo     Concise single-repo code KB flavor (templates/repo-kb/ plus PR reviews; 13 files total,
-           leaving requirements, ADRs, designs, changelog and raw research to the repo itself).
+  project  Multi-repo / project-management flavor (templates/project-kb/ plus BRD, North Star,
+           PR reviews and release notes; 19 files total, plus <NAME>-DELIVERABLES/ under --target).
+  repo     Concise single-repo code KB flavor (templates/repo-kb/ plus PR reviews and release notes;
+           14 files total, leaving requirements, ADRs, designs, concise CHANGELOG.md and raw
+           research to the repo itself).
   core     Core KB files only (12 files).
 
 When --flavor is omitted, --target defaults to project; --into defaults to repo when the enclosing
@@ -44,9 +48,11 @@ PROJECT_DOCUMENT_SEEDS = {
     "00-brd.md": SKILL_DIR / "templates" / "brd.md",
     "01-north-star.md": SKILL_DIR / "templates" / "north-star.md",
     "notes-pr-reviews.md": SKILL_DIR / "templates" / "pr-review.md",
+    "notes-release-notes.md": SKILL_DIR / "templates" / "release-notes.md",
 }
 REPO_DOCUMENT_SEEDS = {
     "notes-pr-reviews.md": SKILL_DIR / "templates" / "pr-review.md",
+    "notes-release-notes.md": SKILL_DIR / "templates" / "release-notes.md",
 }
 
 # The deliverables folder beside every workspace vault: its own seed, a copy of the templates its
