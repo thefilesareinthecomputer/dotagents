@@ -1,13 +1,22 @@
-"""The seeded status lines show the limits a session is under, in one order: session, weekly, then
-the spend limit a gateway sets (monthly in the usual enterprise case), which appears only when the
-input carries one. The Claude Code one also shows, beside the branch, the work not committed and not
-pushed, and above its two lines the step list of the repo's build in progress.
+"""Tests for the seeded Claude Code and Antigravity CLI status line scripts.
 
-BuildProgress runs the script against real git repos: one repo with a remote is built once for the
-class and copied per test.
+The Claude Code status line (.claude/sources/statusline.sh) reads Claude Code's
+schema (.rate_limits, .cost.total_cost_usd, .effort.level) and shows uncommitted/
+unpushed git counts and any active `build` step list above its two lines.
+
+The Antigravity CLI status line (.antigravity/sources/statusline.sh) reads
+Antigravity's native schema (.context_window.used_percentage aligned with the
+auto-compaction ceiling, .context_window.current_usage, .quota buckets with
+remaining_fraction/remaining_amount and reset_in_seconds, .cost.total_usd,
+.model.effort, .cycle_mode, .subagents, .task_count).
+
+BuildProgress runs the script against real git repos: one repo with a remote is
+built once for the class and copied per test.
 
 Run: python3 -m unittest tests/test_statusline.py
 """
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -18,15 +27,24 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = [ROOT / ".claude" / "sources" / "statusline.sh", ROOT / ".antigravity" / "sources" / "statusline.sh"]
+CLAUDE = ROOT / ".claude" / "sources" / "statusline.sh"
+ANTIGRAVITY = ROOT / ".antigravity" / "sources" / "statusline.sh"
+SCRIPTS = [CLAUDE]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 BASE = {"model": {"display_name": "M"}, "context_window": {"used_percentage": 10}}
 
 
-def line2(script: Path, payload: dict) -> str:
-    r = subprocess.run(["bash", str(script)], input=json.dumps(payload), capture_output=True, text=True, timeout=30)
+def run_statusline(script: Path, payload, env_extra: dict | None = None) -> tuple[str, list[str]]:
+    raw = payload if isinstance(payload, str) else json.dumps(payload)
+    env = {**os.environ, **(env_extra or {})}
+    r = subprocess.run(["bash", str(script)], input=raw, capture_output=True, text=True, timeout=30, env=env)
     assert r.returncode == 0, r.stderr
-    return ANSI.sub("", r.stdout).splitlines()[1]
+    return r.stdout, ANSI.sub("", r.stdout).splitlines()
+
+
+def line2(script: Path, payload: dict) -> str:
+    _, lines = run_statusline(script, payload)
+    return lines[1]
 
 
 def limits(**spend) -> dict:
@@ -251,6 +269,167 @@ class BuildProgress(unittest.TestCase):
         self.assertEqual(self.branch(render(repo)), "topic ↑?")
         git(repo, "checkout", "-q", "--detach")
         self.assertEqual(self.branch(render(repo)), git(repo, "rev-parse", "HEAD")[:7])
+
+
+class AntigravityStatusLine(unittest.TestCase):
+    def agy(self, payload, env_extra: dict | None = None) -> tuple[str, list[str]]:
+        return run_statusline(ANTIGRAVITY, payload, env_extra={**GIT_ENV, **(env_extra or {})})
+
+    def test_context_shows_compaction_percentage_and_active_window_tokens(self):
+        payload = {
+            "model": {"display_name": "Gemini Neon (High)", "effort": "high"},
+            "context_window": {
+                "context_window_size": 1048576,
+                "used_percentage": 107.2,
+                "total_input_tokens": 900000,
+                "current_usage": {
+                    "input_tokens": 400000,
+                    "cache_creation_input_tokens": 5000,
+                    "cache_read_input_tokens": 140000,
+                    "output_tokens": 1200,
+                },
+            },
+        }
+        raw, lines = self.agy(payload)
+        self.assertEqual(len(lines), 2, lines)
+        # Effort already in display_name "(High)" is not duplicated.
+        self.assertEqual(lines[0], "[Gemini Neon (High)]")
+        # Bar is clamped to 16 full blocks in red; compaction pct and raw window are distinct.
+        self.assertIn("\x1b[31m" + "█" * 16 + " 107% compact", raw)
+        self.assertEqual(lines[1], "█" * 16 + " 107% compact (545k/1M)")
+        # Never shows Claude-only placeholder rate limits.
+        self.assertNotIn("session --", lines[1])
+        self.assertNotIn("weekly --", lines[1])
+
+    def test_effort_shown_when_not_in_display_name_and_current_usage_fallback(self):
+        payload = {
+            "model": {"id": "gemini-4-neon", "display_name": "Gemini 4 Neon", "effort": "high"},
+            "cycle_mode": "plan",
+            "context_window": {
+                "context_window_size": 1048576,
+                "used_percentage": 0,
+                "total_input_tokens": 0,
+                "current_usage": None,
+            },
+        }
+        _, lines = self.agy(payload)
+        self.assertEqual(lines[0], "[Gemini 4 Neon] high plan")
+        self.assertEqual(lines[1], "░" * 16 + " 0% compact (1M)")
+
+        # When current_usage is null but total_input_tokens is reported, show it.
+        payload["context_window"]["used_percentage"] = 42.4
+        payload["context_window"]["total_input_tokens"] = 215000
+        _, lines = self.agy(payload)
+        self.assertEqual(lines[1], "█" * 6 + "░" * 10 + " 42% compact (215k/1M)")
+
+    def test_quota_buckets_show_remaining_percent_reset_and_colors(self):
+        payload = {
+            "model": {"id": "gemini-4-neon", "display_name": "Gemini Neon (High)"},
+            "context_window": {"context_window_size": 1048576, "used_percentage": 25},
+            "quota": {
+                "gemini-weekly": {"remaining_fraction": 0.9378, "reset_in_seconds": 560580},
+                "gemini-5h": {"remaining_fraction": 0.18, "reset_in_seconds": 10800},
+                "gemini-daily": {"remaining_fraction": 0.05, "reset_in_seconds": 2700},
+                "claude-5h": {"remaining_fraction": 0.50, "reset_in_seconds": 7200},
+                "gemini-disabled": {"remaining_fraction": 0.10, "disabled": True},
+                "gemini-missing": {"reset_in_seconds": 600},
+            },
+        }
+        raw, lines = self.agy(payload)
+        # Gemini model selects gemini-* buckets only, ordered 5h -> daily -> weekly.
+        self.assertTrue(
+            lines[1].endswith("· 5h 18% left (3h) · daily 5% left (45m) · weekly 94% left (6d)"),
+            lines[1],
+        )
+        # Threshold colors: 18% left -> yellow, 5% left -> red, 94% left -> green.
+        self.assertIn("\x1b[33m18% left", raw)
+        self.assertIn("\x1b[31m5% left", raw)
+        self.assertIn("\x1b[32m94% left", raw)
+        self.assertNotIn("claude-5h", lines[1])
+        self.assertNotIn("disabled", lines[1])
+        self.assertNotIn("missing", lines[1])
+
+    def test_quota_switches_family_for_claude_model_and_supports_remaining_amount(self):
+        payload = {
+            "model": {"id": "claude-sonnet", "display_name": "Claude Sonnet"},
+            "context_window": {"used_percentage": 12},
+            "quota": {
+                "gemini-5h": {"remaining_fraction": 0.99, "reset_in_seconds": 18000},
+                "claude-5h": {"remaining_fraction": 0.72, "reset_in_seconds": 3600},
+                "claude-weekly": {"remaining_amount": 42, "reset_in_seconds": 172800},
+            },
+        }
+        _, lines = self.agy(payload)
+        self.assertTrue(lines[1].endswith("· 5h 72% left (1h) · weekly 42 left (2d)"), lines[1])
+
+    def test_cost_and_activity_segments_render_only_when_present(self):
+        payload = {
+            "model": {"display_name": "Gemini Neon (Medium)"},
+            "context_window": {"context_window_size": 1048576, "used_percentage": 75},
+            "cost": {"total_usd": 0.4213, "estimated": True},
+            "subagents": [
+                {"name": "research", "role": "Reader", "status": "running"},
+                {"name": "research", "role": "Done", "status": "completed"},
+            ],
+            "task_count": 2,
+        }
+        raw, lines = self.agy(payload)
+        self.assertIn("\x1b[33m", raw)  # 75% compact is yellow
+        self.assertIn("· ~$0.42", lines[1])
+        self.assertIn("· 1 agent", lines[1])
+        self.assertIn("· 2 tasks", lines[1])
+
+        payload["cost"]["estimated"] = False
+        payload["subagents"] = [{"name": "research", "status": "completed"}]
+        payload["task_count"] = 0
+        _, lines = self.agy(payload)
+        self.assertIn("· $0.42", lines[1])
+        self.assertNotIn("~$0.42", lines[1])
+        self.assertNotIn("agent", lines[1])
+        self.assertNotIn("task", lines[1])
+
+    def test_git_dirty_and_ahead_counts_on_line_1(self):
+        with tempfile.TemporaryDirectory(prefix="agy-statusline-") as td:
+            root = Path(td).resolve()
+            repo = root / "work"
+            git(root, "init", "-q", "--bare", "-b", "main", str(root / "origin.git"))
+            git(root, "init", "-q", "-b", "main", str(repo))
+            (repo / "a.txt").write_text("1\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "init")
+            git(repo, "remote", "add", "origin", str(root / "origin.git"))
+            git(repo, "push", "-q", "-u", "origin", "main")
+            (repo / "a.txt").write_text("2\n")
+            git(repo, "commit", "-qam", "two")
+            (repo / "b.txt").write_text("new\n")
+            payload = {
+                "model": {"display_name": "Gemini Neon (High)"},
+                "workspace": {"current_dir": str(repo)},
+                "context_window": {"used_percentage": 5},
+            }
+            _, lines = self.agy(payload)
+            self.assertEqual(lines[0], "[Gemini Neon (High)] work ⎇ main +1 ↑1")
+
+    def test_malformed_input_and_terminal_escape_safety(self):
+        # Empty or invalid JSON never crashes (Antigravity disables after 30 failures).
+        for bad_raw in ("", "not json", "null", "[]"):
+            with self.subTest(bad_raw=bad_raw):
+                _, lines = self.agy(bad_raw)
+                self.assertEqual(len(lines), 2, lines)
+
+        # Control characters and bad numeric values are stripped/ignored safely.
+        payload = {
+            "model": {"display_name": "Neon\x1b]0;pwn\x07\nX"},
+            "cycle_mode": "plan\x1b[31m",
+            "context_window": {"used_percentage": "nan", "context_window_size": "bad"},
+            "cost": {"total_usd": "inf"},
+            "quota": {"bad\x1bkey": {"remaining_fraction": "oops", "reset_in_seconds": -5}},
+        }
+        raw, lines = self.agy(payload)
+        self.assertNotIn("\x1b]0;", raw)
+        self.assertNotIn("\x07", raw)
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn("0% compact", lines[1])
 
 
 if __name__ == "__main__":

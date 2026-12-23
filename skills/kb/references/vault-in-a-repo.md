@@ -16,9 +16,8 @@ Each writes within the vault contract in `kb/AGENTS.md`:
 
 Each operation can use the existing Markdown directly. Record decisions once in `docs/adr/` and link from dated evidence to the decision heading. Preserve the timeline when an ADR is superseded. Keep raw research in the project's research folder.
 
-All four `user-stories*` notes (`user-stories.md`, `-backlog`, `-completed`, `-research`) stay together in `kb/`.
+In a code repo (`--into kb` with `SPEC.md`), the default `repo-kb` flavor seeds the core notes plus `notes-pr-reviews.md` and leaves requirements (`docs/SPEC.md`), release notes (`CHANGELOG.md`) and raw research (`tasks/research/`) to the repo. Pass `--flavor project` (or `--flavor project --flavor repo`) when a repo also needs meeting/email logs or `user-stories-research.md`.
 The backlog note is the vault's own working file, edited by any agent on request.
-`user-stories-research.md` is the user's scratch note while working stories, drained into `notes-learnings.md` at the end of each increment.
 Where a plan exists, point to the active story section and update the link on graduation.
 
 ## Workspaces of several projects

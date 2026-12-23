@@ -24,7 +24,7 @@ A learning earns a place here by being mechanical and checkable: how a system ac
 | Kind | Notes | What it contributes |
 |---|---|---|
 | Work items | [user-stories](user-stories.md), [user-runsheet](user-runsheet.md), [user-stories-backlog](user-stories-backlog.md), [user-stories-completed](user-stories-completed.md) | What was asked for, what is being done about it, what closed |
-| Narrative | the `notes-*` files: [notes-meeting-notes](notes-meeting-notes.md), [notes-general-notes](notes-general-notes.md), [notes-email-notes](notes-email-notes.md), [notes-pr-reviews](notes-pr-reviews.md), [notes-updates](notes-updates.md) | Where it was argued, decided or reviewed, and on what date |
+| Narrative | the `notes-*` files: [notes-general-notes](notes-general-notes.md), [notes-updates](notes-updates.md), and optional flavor logs (`notes-meeting-notes.md`, `notes-email-notes.md`, `notes-pr-reviews.md`) | Where it was argued, decided or reviewed, and on what date |
 | Documents | the `docs-*` files | What was written down at the time, and what has since gone stale |
 | Code | the `code-*` files | What is actually true, which outranks every note |
 

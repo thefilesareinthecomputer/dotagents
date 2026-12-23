@@ -854,19 +854,50 @@ class TestCommentsBlock(unittest.TestCase):
     def test_scaffolded_story_carries_an_empty_comments_block(self):
         text = board_scaffold.render(json.loads(json.dumps(TestScaffoldLintContract.SPINE)))
         items, _ = board_lint.parse(text)
+        for feature in (i for i in items if i.kind == "feature"):
+            self.assertEqual(list(feature.blocks), ["DESCRIPTION", "COMMENTS"], feature.ref)
+            self.assertEqual(feature.blocks["COMMENTS"]["body"], [])
+            self.assertEqual(feature.state, "New", feature.ref)
         for story in (i for i in items if i.kind == "story"):
             names = list(story.blocks)
-            self.assertEqual(names[-2:], ["ACCEPTANCE CRITERIA", "COMMENTS"], story.ref)
+            self.assertEqual(names[-3:], ["ACCEPTANCE CRITERIA", "COMMENTS", "COMMENT DRAFTS"], story.ref)
             self.assertEqual(story.blocks["COMMENTS"]["body"], [])
+            self.assertEqual(story.blocks["COMMENT DRAFTS"]["body"], [])
+            self.assertEqual(story.state, "New", story.ref)
         flagged = {f[1] for f in board_lint.check(items, []) if f[2] == "empty-block"}
-        comment_lines = {s.blocks["COMMENTS"]["line"] for s in items if s.kind == "story"}
-        self.assertFalse(flagged & comment_lines)
+        verbatim_lines = {
+            s.blocks[b]["line"]
+            for s in items
+            for b in ("COMMENTS", "COMMENT DRAFTS")
+            if b in s.blocks
+        }
+        self.assertFalse(flagged & verbatim_lines)
+
+    def test_comment_drafts_block_is_verbatim_and_metadata_works_with_board_state(self):
+        draft = "**COMMENT DRAFTS**\n````\n- [ ] Draft reply for AB about the table\n````\n"
+        text = CLEAN_BOARD.replace(
+            "- Parent: FEATURE-NNNN02\n",
+            "- Owner: \n- Created date: 2026-12-23\n- Started date: \n- Closed date: \n- Parent: FEATURE-NNNN02\n- Branch: feature/ado-123\n",
+            1,
+        )
+        story = text.split("### STORY-NNNN04", 1)[0]
+        rest = text[len(story):]
+        board = story.rstrip("\n") + "\n\n" + draft + "\n---\n\n" + rest
+        self.assertEqual(lint_text(board), [])
+        updated, changed = board_state.set_state(board, "STORY-NNNN03", "Active", "seat-a", T0)
+        self.assertTrue(changed)
+        items, _ = board_lint.parse(updated)
+        self.assertEqual(items[2].state, "Active")
+        self.assertIn("COMMENT DRAFTS", items[2].blocks)
 
     def test_story_template_carries_an_empty_comments_block(self):
         anatomy = (SCRIPTS.parent / "references" / "anatomy.md").read_text(encoding="utf-8")
         template = anatomy.split("## Story template", 1)[1].split("`````", 2)[1]
         self.assertIn("**ACCEPTANCE CRITERIA**", template)
-        self.assertTrue(template.rstrip().endswith("**COMMENTS**\n````\n````"), template[-80:])
+        self.assertIn("**COMMENTS**\n````\n````", template)
+        self.assertTrue(template.rstrip().endswith("**COMMENT DRAFTS**\n````\n````"), template[-80:])
+        self.assertIn("- Branch:", template)
+        self.assertIn("- Created date:", template)
 
 
 T0 = datetime(2026, 1, 1, 9, 0, 0, tzinfo=timezone.utc)

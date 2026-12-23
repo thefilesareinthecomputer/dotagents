@@ -17,4 +17,4 @@ Everything else from a session goes where it is used:
 
 ## YYYY-MM-DD
 
-- seeded the vault from the kb project-kb template
+- seeded the vault from the kb template

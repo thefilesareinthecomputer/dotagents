@@ -312,22 +312,32 @@ def render(spine):
             parts.append(
                 f"## FEATURE-{ident}\n"
                 f"- [ ] {title}\n"
+                f"- Owner: \n"
+                f"- State: New\n"
                 f"- Parent: EPIC-{parent['_id']}\n"
                 f"{depends_line(node)}\n"
                 f"**DESCRIPTION**\n````\n"
                 f"{feature_body(body) if body else FEATURE_BODY.replace('{TRACE}', first_child.get(id(node), '000000'))}"
-                f"\n````\n"
+                f"\n````\n\n"
+                f"**COMMENTS**\n````\n````\n"
             )
         else:
             description, acceptance = story_bodies(body) if body else (STORY_BODY, STORY_AC)
             parts.append(
                 f"### STORY-{ident}\n"
                 f"- [ ] {title}\n"
+                f"- Owner: \n"
+                f"- State: New\n"
+                f"- Created date: \n"
+                f"- Started date: \n"
+                f"- Closed date: \n"
                 f"- Parent: FEATURE-{parent['_id']}\n"
-                f"{depends_line(node)}\n"
+                f"{depends_line(node)}"
+                f"- Branch: \n\n"
                 f"**DESCRIPTION**\n````\n{description}\n````\n\n"
                 f"**ACCEPTANCE CRITERIA**\n````\n{acceptance}\n````\n\n"
-                f"**COMMENTS**\n````\n````\n"
+                f"**COMMENTS**\n````\n````\n\n"
+                f"**COMMENT DRAFTS**\n````\n````\n"
             )
     return "\n---\n\n".join(parts)
 

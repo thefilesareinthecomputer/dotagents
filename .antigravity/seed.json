@@ -23,7 +23,7 @@
       "path": "~/.gemini/antigravity-cli/statusline.sh",
       "source": ".antigravity/sources/statusline.sh",
       "mode": "0755",
-      "note": "Antigravity's own status line script; reads .model.effort"
+      "note": "Antigravity-native status line script; reads compaction-aligned .context_window, .quota buckets, and .cost.total_usd"
     },
     {
       "element": "Settings",

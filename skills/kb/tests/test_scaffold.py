@@ -1,4 +1,4 @@
-"""Scaffolder: seeds 19 files, never overwrites, is byte-identical across runs, and writes no graph files."""
+"""Scaffolder: composes core-kb + flavors, never overwrites, is byte-identical across runs, and writes no graph files."""
 from __future__ import annotations
 
 import filecmp
@@ -12,12 +12,26 @@ from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent
 SCAFFOLD = SKILL / "scripts" / "vault_scaffold.py"
+CORE = SKILL / "templates" / "core-kb"
 TEMPLATE = SKILL / "templates" / "project-kb"
+REPO_VARIANTS = SKILL / "templates" / "repo-kb"
 BRD = SKILL / "templates" / "brd.md"
-# The vault filename of every seed file, mapped to its one source copy.
-SEEDS = {**{p.name: p for p in TEMPLATE.iterdir() if not p.name.startswith(".")}, "00-brd.md": BRD,
-         "01-north-star.md": TEMPLATE.parent / "north-star.md",
-         "notes-pr-reviews.md": TEMPLATE.parent / "pr-review.md"}
+# The vault filename of every seed file for each flavor composition, mapped to its one source copy.
+CORE_SEEDS = {p.name: p for p in CORE.iterdir() if not p.name.startswith(".")}
+SEEDS = {
+    **CORE_SEEDS,
+    **{p.name: p for p in TEMPLATE.iterdir() if not p.name.startswith(".")},
+    "00-brd.md": BRD,
+    "01-north-star.md": TEMPLATE.parent / "north-star.md",
+    "notes-pr-reviews.md": TEMPLATE.parent / "pr-review.md",
+}
+REPO_SEEDS = {
+    **CORE_SEEDS,
+    **{p.name: p for p in REPO_VARIANTS.iterdir() if not p.name.startswith(".")},
+    "notes-pr-reviews.md": TEMPLATE.parent / "pr-review.md",
+}
+CORE_COUNT = 12
+REPO_COUNT = 13
 SEED_COUNT = 19
 DELIVERABLES = SKILL / "templates" / "deliverables"
 # The deliverables folder's path for every seed file, mapped to its source, and the folders it makes.
@@ -40,8 +54,10 @@ class Base(unittest.TestCase):
 
 class TestSeed(Base):
     def test_reusable_documents_have_one_source(self) -> None:
-        for name in ("north-star", "pr-review", "user-story", "adr"):
+        for name in ("north-star", "pr-review", "adr", "design-approach", "solution-design"):
             self.assertTrue((TEMPLATE.parent / f"{name}.md").is_file(), name)
+        # Epic/Feature/Story templates live once in sprint-board/references/anatomy.md.
+        self.assertFalse((TEMPLATE.parent / "user-story.md").exists())
         self.assertEqual(SEEDS["01-north-star.md"], TEMPLATE.parent / "north-star.md")
         self.assertEqual(SEEDS["notes-pr-reviews.md"], TEMPLATE.parent / "pr-review.md")
 
@@ -262,12 +278,11 @@ class TestInto(Base):
 
 
 
-REPO_VARIANTS = SKILL / "templates" / "repo-kb"
 LINT = SKILL / "scripts" / "vault_lint.py"
 
 
 class TestRepoMode(Base):
-    """--into derives the roles a repo owns: a SPEC.md skips the BRD and the north star."""
+    """--into derives the roles a repo owns: a SPEC.md defaults to the concise repo-kb flavor."""
 
     def repo(self, spec: str | None = "docs/SPEC.md") -> Path:
         repo = self.tmp / "repo"
@@ -277,16 +292,19 @@ class TestRepoMode(Base):
             (repo / spec).write_text("# Spec\n")
         return repo
 
-    def test_a_repo_spec_skips_the_brd_and_north_star(self) -> None:
+    def test_a_repo_spec_uses_concise_repo_kb_flavor(self) -> None:
         for spec in ("docs/SPEC.md", "SPEC.md"):
             with self.subTest(spec=spec):
                 repo = self.repo(spec)
                 result = run("--into", str(repo / "kb"))
                 self.assertEqual(result.returncode, 0, result.stdout)
                 names = {p.name for p in (repo / "kb").iterdir()}
-                self.assertFalse(names & {"00-brd.md", "01-north-star.md"})
-                self.assertEqual(names, set(SEEDS) - {"00-brd.md", "01-north-star.md"})
-                self.assertIn("repo mode: the repo's SPEC.md owns 00-brd.md, 01-north-star.md", result.stdout)
+                self.assertFalse(names & {"00-brd.md", "01-north-star.md", "notes-email-notes.md",
+                                          "notes-meeting-notes.md", "notes-release-notes.md",
+                                          "user-stories-research.md"})
+                self.assertEqual(names, set(REPO_SEEDS))
+                self.assertEqual(len(names), REPO_COUNT)
+                self.assertIn("the repo's SPEC.md owns 00-brd.md, 01-north-star.md", result.stdout)
                 for variant in REPO_VARIANTS.iterdir():
                     self.assertTrue(filecmp.cmp(variant, repo / "kb" / variant.name, shallow=False),
                                     variant.name)
@@ -298,12 +316,39 @@ class TestRepoMode(Base):
         self.assertEqual({p.name for p in (repo / "kb").iterdir()}, set(SEEDS))
         self.assertTrue(filecmp.cmp(TEMPLATE / "index.md", repo / "kb" / "index.md", shallow=False))
 
-    def test_the_variant_set_is_exactly_the_files_that_link_a_skipped_role(self) -> None:
-        linking = {p.name for p in TEMPLATE.iterdir()
-                   if p.name not in ("AGENTS.md", "01-north-star.md")
-                   and re.search(r"\[\[00-brd|\[\[01-north-star|\(00-brd\.md\)|\(01-north-star\.md\)",
-                                 p.read_text())}
-        self.assertEqual(linking, {p.name for p in REPO_VARIANTS.iterdir()})
+    def test_explicit_flavors_core_repo_and_mix_all_lint_clean(self) -> None:
+        cases = (
+            ("core", ["--flavor", "core"], set(CORE_SEEDS), CORE_COUNT),
+            ("repo", ["--flavor", "repo"], set(REPO_SEEDS), REPO_COUNT),
+            ("mix", ["--flavor", "project", "--flavor", "repo"],
+             set(SEEDS) - {"00-brd.md", "01-north-star.md"}, SEED_COUNT - 2),
+        )
+        for label, flags, expected, count in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as td:
+                repo = Path(td) / "repo"
+                (repo / ".git").mkdir(parents=True)
+                (repo / "docs").mkdir()
+                (repo / "docs" / "SPEC.md").write_text("# Spec\n")
+                dest = repo / "kb"
+                result = run("--into", str(dest), *flags)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                names = {p.name for p in dest.iterdir()}
+                self.assertEqual(names, expected)
+                self.assertEqual(len(names), count)
+                lint = subprocess.run([sys.executable, str(LINT), str(dest), "--json"],
+                                      capture_output=True, text=True)
+                self.assertEqual(lint.returncode, 0, lint.stdout)
+
+    def test_core_and_repo_templates_link_no_project_only_roles(self) -> None:
+        for folder in (CORE, REPO_VARIANTS):
+            for p in folder.iterdir():
+                if p.name == "AGENTS.md":
+                    continue
+                self.assertNotRegex(
+                    p.read_text(encoding="utf-8"),
+                    r"\[\[00-brd|\[\[01-north-star|\(00-brd\.md\)|\(01-north-star\.md\)",
+                    f"{folder.name}/{p.name}",
+                )
 
     def test_the_seed_lints_clean_and_a_rerun_changes_nothing(self) -> None:
         repo = self.repo()
@@ -456,4 +501,4 @@ class TestSkillLayout(unittest.TestCase):
 
     def test_template_profiles_use_kb_suffix(self) -> None:
         subdirs = sorted(p.name for p in (SKILL / "templates").iterdir() if p.is_dir())
-        self.assertEqual(subdirs, ["deliverables", "project-kb", "repo-kb"])
+        self.assertEqual(subdirs, ["core-kb", "deliverables", "project-kb", "repo-kb"])

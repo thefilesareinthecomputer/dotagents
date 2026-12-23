@@ -72,7 +72,7 @@
     "claude_md_pointer": "@AGENTS.md",
     "folder_pointer_skip": ["fixtures", "fixture", "templates", "template", "node_modules"],
     "folders": {
-      "docs/": "lasting docs: SPEC.md, ARCHITECTURE.md, adr/, designs/, guides/, research/",
+      "docs/": "lasting docs: SPEC.md, ARCHITECTURE.md, adr/, designs/, guides/",
       "tasks/": "the agent's working notes: plan.md, handoff.md, SPEC-<NAME>.md, backlog/, completed/, research/",
       "kb/": "the project's knowledge vault, seeded by kb"
     },

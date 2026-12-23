@@ -39,6 +39,8 @@ OWNER_RE = re.compile(r"^-\s+Owner:\s*(.*)$")
 # Optional. The vocabulary is the board's own: this file never names a state value,
 # and the checks below discover the set from the board and judge only its shape.
 STATE_RE = re.compile(r"^-\s+State:\s*(.*)$")
+DATE_RE = re.compile(r"^-\s+(?:Created|Started|Closed)\s+date:\s*(.*)$")
+BRANCH_RE = re.compile(r"^-\s+Branch:\s*(.*)$")
 BLOCK_RE = re.compile(r"^\*\*([A-Z][A-Z ]+)\*\*\s*$")
 FENCE_RE = re.compile(r"^(`{3,})\s*$")
 LABEL_RE = re.compile(r"^\*\*([A-Z][A-Z /]+)\*\*:")
@@ -174,7 +176,7 @@ ROLE_WORDS = re.compile(
 # Blocks holding verbatim tracker history rather than authored prose. A story's
 # COMMENTS block is its append-only working record: it may be empty or absent, its
 # lines are evidence rather than criteria, and no content check reads it.
-VERBATIM_BLOCKS = {"COMMENTS", "STORY-EDITS-AND-NOTES"}
+VERBATIM_BLOCKS = {"COMMENTS", "COMMENT DRAFTS", "STORY-EDITS-AND-NOTES"}
 # Labeled sections quoting someone else's words, which are preserved as written
 # and so are not the board's prose to correct.
 VERBATIM_LABELS = {"ORIGINAL REQUEST"}

@@ -159,8 +159,8 @@ Choose destinations before the checkpoint. These are the two common cases.
 
 | What it is | Where it goes |
 |---|---|
-| A durable mechanical fact about the platform | `notes-learnings.md`, today's dated entry |
-| A produced or received artifact - a filled questionnaire, a circulated deck, an agenda, a submitted set of answers | `notes-updates.md`, under its own dated block |
+| A durable mechanical, platform or process fact that outlives the thread | `notes-learnings.md`, today's dated entry |
+| A general project update (team or ownership change, new EPIC or assignment, status/scope shift) or a produced/received artifact (questionnaire, deck, agenda, submitted answers) | `notes-updates.md`, under its own dated block |
 
 **Route by what the content is, never by which file it came from.** The files drained in section 6 do not map onto these two destinations: the run sheet holds artifacts alongside actions, and a working file holds mechanical findings alongside draft artifacts. Read each block, decide which of the two it is, and expect every source to feed both.
 

@@ -16,8 +16,8 @@ The checks behind it are the `layout.*` and `gitignore.baseline` rules of `../sc
 
 | Folder | Holds | Written by | Tracked in git |
 |---|---|---|---|
-| `docs/` | Lasting, verified knowledge: `SPEC.md`, `ARCHITECTURE.md`, `adr/`, `designs/`, `guides/`, `research/` | the agent, once the content is real | yes |
-| `tasks/` | The agent's working notes: `plan.md`, `handoff.md`, in-progress `SPEC-<NAME>.md`, `backlog/`, `completed/`, and records such as `reviews/` | the agent | not in a public repo |
+| `docs/` | Lasting, verified knowledge: `SPEC.md`, `ARCHITECTURE.md`, `adr/`, `designs/`, `guides/` | the agent, once the content is real | yes |
+| `tasks/` | The agent's working notes: `plan.md`, `handoff.md`, in-progress `SPEC-<NAME>.md`, `backlog/`, `completed/`, `research/`, and records such as `reviews/` | the agent | not in a public repo |
 | `kb/` | The project's knowledge vault: the user's run sheet, `notes-*` logs, `user-stories*` notes, learnings, questions | the user, and agents through the vault skills or when the user asks | not by default; yes in a private team repo |
 
 - `README.md`, `AGENTS.md`, `CLAUDE.md` (one line, `@AGENTS.md`) and `CHANGELOG.md` stay at the repo root, where tools and hosts look for them.
@@ -40,8 +40,7 @@ The checks behind it are the `layout.*` and `gitignore.baseline` rules of `../sc
 | A decision with the options that were weighed | `docs/adr/NNNN-title.md` |
 | A solution design for a feature | `docs/designs/` |
 | A guide or runbook the repo ships | `docs/guides/` |
-| Research in progress, raw: agent findings and outside material for work in flight | `tasks/research/` |
-| Research verified and worth keeping | `docs/research/`, graduated from `tasks/research/` |
+| Research (raw, scraped, or in-progress notes supporting active work) | `tasks/research/` (only verified conclusions graduate into `docs/SPEC.md`, `docs/adr/`, or `docs/designs/`; no `docs/research/`) |
 | The project's stories as the user sees them | the `user-stories*` notes in `kb/` |
 | The user's steps for the work in flight | `kb/user-runsheet.md` |
 | Meetings, chat, email, status updates | the matching `kb/notes-*` note |

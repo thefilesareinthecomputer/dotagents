@@ -126,9 +126,9 @@ Each entry's own file takes precedence over the summaries below: a skill's front
 | Skill | What it does |
 |---|---|
 | `kg` | Finds evidence across code and notes offline. Start with `explore` for bounded pages, zoom, multiple clues and [routes to a shared destination](docs/knowledge-management-kit.md#trace-a-shared-destination). Use `search` or `related` for ranked matches, `graph` and `recent` for relationships and changes, and `find`, `outline`, `open` and `links` for direct checks. |
-| `kb` | Seeds, adopts and lints flat Markdown knowledge bases (`project-kb` and `repo-kb` profiles). See the [Knowledge Management Kit guide](docs/knowledge-management-kit.md) for templates, evidence and companion skills. |
+| `kb` | Seeds, adopts and lints flat Markdown knowledge bases (`core-kb` plus `project-kb` and `repo-kb` flavors). See the [Knowledge Management Kit guide](docs/knowledge-management-kit.md) for templates, evidence and companion skills. |
 | `gather-learnings` | Sweeps a vault's dated notes and the running session into its learnings file, and keeps its question register current. |
-| `compact-notes` | Rewrites one meeting-note section into a fixed summary format, with a backup and a verify. |
+| `compact-notes` | Condenses verbose unstructured text, scratchpad dumps or dated meeting sections into takeaways, decisions, questions and actions, with backup and verify for in-place edits. |
 | `get-ready` | Orders user actions and agent handoffs for selected stories, or verifies a briefing. |
 | `pr-review` | Checks a diff against requirements and tests. Drafts PR comments and replies on request. |
 | `sprint-board` | Plans, writes and audits agile backlogs as markdown, with a scaffolder and a linter. A story's State field is read by the linter and queries, each story keeps an append-only COMMENTS record, and `board_state.py` sets a State and stamps that record in one checked write. |

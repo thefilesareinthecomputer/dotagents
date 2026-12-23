@@ -41,7 +41,7 @@ not give opinions, and its agents are told to write only to the run folder unles
 | `/deep-research <topic>` | Full: PLAN → researchers (max 3 concurrent) → VALIDATE → VERIFY when needed → SYNTHESIZE | Default. Substantive topic. |
 | `--inline <topic>` | Single agent: 3-5 searches, a fetch of the page behind each fact reported as confirmed, no subagent spawns | Quick check that still needs verification. |
 | `--deep <topic>` | Full with up to 6 angles, run in waves of 3, + a 2nd validator pass on flagged items | High-stakes; needs triangulation. Costs a second wave of wall-clock - say so before starting. |
-| `--save <path>` | Any of the above, plus persist the brief to `<path>` | When you want a durable artifact. Default is chat-only. |
+| `--save <path>` | Any of the above, plus persist the brief to `<path>` | When you want a durable artifact (default is chat-only; in a repo following the house layout, save under `tasks/research/`, never `docs/research/`). |
 | `--tailor` | No research run. Builds a project skill, `research-project`, that wraps this one | A repo wants research shaped by its own state, target and constraints. |
 
 ## Tailoring a project skill (`--tailor`)
