@@ -78,8 +78,9 @@ runs spawn a background app-server daemon unless `features.daemon_auto_start =
 false` is set. Native hooks use `~/.codex/hooks.json` with per-definition sha256
 trust in `config.toml`, but PreToolUse `ask` is documented as unsupported (a
 failed hook lets the tool call proceed), so hook activation requires native
-probes first. See [`SPEC-CODEX.md`](harnesses/SPEC-CODEX.md) and
-[`docs/research/codex-customization.md`](research/codex-customization.md).
+probes first. See [`SPEC-CODEX.md`](harnesses/SPEC-CODEX.md) (supporting raw
+research lives in the repo's working notes under `tasks/research/`, which are
+not published).
 
 ### Antigravity CLI (`agy`)
 Single Go binary sharing its harness with the Antigravity IDE. Reads `.agents/`

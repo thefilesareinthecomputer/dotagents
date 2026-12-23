@@ -1,6 +1,6 @@
 # SPEC - ~/.agents
 
-**Status:** active · **Last updated:** 2026-10-22
+**Status:** active · **Last updated:** 2026-12-23
 
 ## What this is
 
@@ -24,15 +24,15 @@ authors or forks (**36 skills** `agent-conference`, `agent-harness-configs-sync`
 **7 subagents** `my-security-reviewer`, `advisor`,
 `researcher`, `reader`, `worker`, `build-reviewer`,
 `build-reviewer-final`;
-**7 commands** `advisor`, and the agent-skills aliases `spec`, `plan`, `test`,
-`review`, `code-simplify`, `ship` (a skill is its own slash command, so none shadows one) - the aliases carry
-`disable-model-invocation: true`, so they exist for the user's slash invocation
-and fallback on stations without the plugin, without double-listing beside the
-plugin's own entries in the model's context).
+**1 command** `advisor` (everyday workflows live in `skills/*/SKILL.md`, which Claude Code also exposes as slash commands).
 
-`skills-archive/` holds retired-but-kept skills (`data-engineering`,
-`dimensional-data-modeling`, `django`, `docker`, `machine-learning`,
-`statistics`, `o-o-d-a-loop`, `plugin-update`, `obsidian-kg`, `obsidian`, `support-local`, `task`, `local-model-task` with its `support-local` agent, `lessons`), moved out of `skills/` so their descriptions
+`skills-archive/` holds retired-but-kept skills (`ai-slop-magic-eraser`,
+`cli-design`, `data-engineering`, `dimensional-data-modeling`, `django`,
+`docker`, `focus`, `goldfish`, `hook-design`, `kg-archived-2026-12-14`,
+`lessons`, `local-model-task` with its `support-local` agent,
+`machine-learning`, `meta-loop`, `o-o-d-a-loop`, `obsidian`, `obsidian-kg`,
+`plugin-update`, `project-knowledge-vault`, `skill-design`, `statistics`,
+`support-local`, `task`), moved out of `skills/` so their descriptions
 stop charging every session; restoring one is a `git mv` back plus
 `sync-skills.sh`. `hooks-archive/` does the same for hooks: each retired hook's last script and
 test, and `RETIRED.md`, one entry per retirement with its evidence and its lesson, read before a

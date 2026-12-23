@@ -40,7 +40,8 @@ STAMP_RE = re.compile(r"^-\s(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\s")
 # str.splitlines() splits on, and control, format and separator characters.
 UNSAFE_CATEGORIES = {"Cc", "Cf", "Zl", "Zp"}
 METADATA_RES = (board_lint.TITLE_RE, board_lint.PARENT_RE, board_lint.DEPENDS_RE,
-                board_lint.OWNER_RE, board_lint.STATE_RE)
+                board_lint.OWNER_RE, board_lint.STATE_RE, board_lint.DATE_RE,
+                board_lint.BRANCH_RE)
 FENCE = "````"
 
 

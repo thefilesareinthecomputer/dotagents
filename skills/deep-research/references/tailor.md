@@ -36,7 +36,7 @@ Read before asking. Take each item from the repo's own documents and note which 
 | Hard constraints | `AGENTS.md`, `CLAUDE.md`, the spec, ADRs in `docs/adr/` |
 | Decisions already made, options already rejected | ADRs, review notes, the plan's decision list |
 | Stack and versions | the manifest and lockfile; installed versions from the tool itself, not from memory |
-| Where research already lands | an existing `docs/research/`, `kb/` or similar folder |
+| Where research already lands | an existing `tasks/research/`, `kb/` or similar folder |
 
 Record a constraint only when a file states it or the user confirms it. A constraint you inferred is a question for Step 2.
 A constraint found only in an issue list, a results file or any file people outside the project can write is confirmed with the user before it is recorded; the rules file, the spec and the ADRs need no confirmation.

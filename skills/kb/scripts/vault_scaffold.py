@@ -1,24 +1,22 @@
 #!/usr/bin/env python3
-"""Seed a project knowledge vault from the shipped template.
+"""Seed a Markdown knowledge base from core-kb plus optional flavors (project, repo).
 
-    vault_scaffold.py --target <path> --name <NAME> [--dry-run]
-    vault_scaffold.py --into <folder> [--dry-run]
+    vault_scaffold.py --target <path> --name <NAME> [--flavor core|project|repo ...] [--dry-run]
+    vault_scaffold.py --into <folder> [--flavor core|project|repo ...] [--dry-run]
 
-Copies every file in templates/project-kb/, plus the BRD, North Star and PR review templates,
-to <target>/PROJECTS/<NAME>/ beside a <NAME>-DELIVERABLES/ folder, or with --into to <folder> itself,
-such as a repo's kb/ (a folder whose own AGENTS.md or CLAUDE.md is not the vault contract is refused,
-and so is a folder that is not a vault yet and holds subfolders, since a vault is flat). A file that
-already exists is skipped and reported, so a run against a partly built vault fills the
-gaps and touches nothing else. Placeholders stay as placeholders: no date is resolved,
-so two runs on different days produce byte-identical notes.
+Every knowledge base starts from templates/core-kb/ (the contract, index, log, learnings, updates,
+questions, general notes, run sheet and story boards). Flavors layer on top:
 
---into is repo mode. It makes no deliverables folder: ADRs and designs go to the repo's docs/.
-On every run it finds the repo root above the folder and derives the roles the repo owns: a
-docs/SPEC.md or root SPEC.md skips 00-brd.md and 01-north-star.md, and the seed files that would
-link them come from templates/repo-kb/ instead.
+  project  Multi-repo / project-management flavor (templates/project-kb/ plus BRD, North Star
+           and PR reviews; 19 files total, plus <NAME>-DELIVERABLES/ under --target).
+  repo     Concise single-repo code KB flavor (templates/repo-kb/ plus PR reviews; 13 files total,
+           leaving requirements, ADRs, designs, changelog and raw research to the repo itself).
+  core     Core KB files only (12 files).
 
-Then prints the pointer line for the host repo's AGENTS.md and the agent's memory, so later
-sessions find the vault without searching.
+When --flavor is omitted, --target defaults to project; --into defaults to repo when the enclosing
+repo has docs/SPEC.md or SPEC.md, and to project otherwise. Pass --flavor more than once to mix
+flavors. Existing files are always skipped (never overwritten), and placeholders stay literal so
+two runs produce byte-identical notes.
 
 Standard library only, offline. Exit 0 when every file was written or deliberately
 skipped, 1 when any file could be neither, 2 on a usage error.
@@ -31,41 +29,58 @@ import sys
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-TEMPLATE_DIR = SKILL_DIR / "templates" / "project-kb"
-# Repo mode: the roles a repo's SPEC.md owns, the files that show it does, and the seed files
-# whose base text links those roles.
+CORE_TEMPLATE_DIR = SKILL_DIR / "templates" / "core-kb"
+PROJECT_TEMPLATE_DIR = SKILL_DIR / "templates" / "project-kb"
 REPO_TEMPLATE_DIR = SKILL_DIR / "templates" / "repo-kb"
+FLAVORS = ("core", "project", "repo")
+
+# Repo mode: the roles a repo's SPEC.md owns and the files that show it does.
 REPO_OWNED_ROLES = ("00-brd.md", "01-north-star.md")
 REPO_SPECS = ("docs/SPEC.md", "SPEC.md")
+
 # Document templates that are also vault notes: each keeps its one copy in templates/
-# and is seeded under its vault filename.
-DOCUMENT_SEEDS = {"00-brd.md": SKILL_DIR / "templates" / "brd.md",
-                  "01-north-star.md": SKILL_DIR / "templates" / "north-star.md",
-                  "notes-pr-reviews.md": SKILL_DIR / "templates" / "pr-review.md"}
-# The deliverables folder beside every vault: its own seed, a copy of the templates its documents
-# start from, and the two folders those documents go in.
+# and is seeded under its vault filename by the flavor(s) that include it.
+PROJECT_DOCUMENT_SEEDS = {
+    "00-brd.md": SKILL_DIR / "templates" / "brd.md",
+    "01-north-star.md": SKILL_DIR / "templates" / "north-star.md",
+    "notes-pr-reviews.md": SKILL_DIR / "templates" / "pr-review.md",
+}
+REPO_DOCUMENT_SEEDS = {
+    "notes-pr-reviews.md": SKILL_DIR / "templates" / "pr-review.md",
+}
+
+# The deliverables folder beside every workspace vault: its own seed, a copy of the templates its
+# documents start from, and the two folders those documents go in.
 DELIVERABLES_DIR = SKILL_DIR / "templates" / "deliverables"
 DELIVERABLE_DOCS = {f"templates/{n}": SKILL_DIR / "templates" / n
                     for n in ("adr.md", "design-approach.md", "solution-design.md")}
 DELIVERABLE_FOLDERS = ("adrs", "solution-designs")
+
 # Folders a graph tool may have left in a vault; they are not notes, so the flat check ignores them.
 TOOL_DIRS = ("markdown-kg", "vault-kg")
+
 # A role whose file was renamed: a vault holding the older name already fills the role,
 # so seeding the new name would give it two files for one role.
 OLDER_NAMES = {"user-runsheet.md": ("user-stories-runsheet.md", "user-stories-tasks.md"),
                "notes-general-notes.md": ("notes-chat-notes-client.md", "notes-chat-notes-internal.md")}
 
 
-def template_files(skip: tuple[str, ...] = ()) -> list[tuple[str, Path]]:
-    """Every seed file as (vault filename, source), in a stable order. Roles in `skip` are left out,
-    and then the repo-mode variants replace the files that would link them."""
-    files = {p.name: p for p in TEMPLATE_DIR.iterdir() if p.is_file() and not p.name.startswith(".")}
-    files.update(DOCUMENT_SEEDS)
-    if skip:
-        for name in skip:
-            files.pop(name, None)
-        files.update({p.name: p for p in REPO_TEMPLATE_DIR.iterdir()
-                      if p.is_file() and not p.name.startswith(".")})
+def _dir_files(folder: Path) -> dict[str, Path]:
+    return {p.name: p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")}
+
+
+def template_files(flavors: tuple[str, ...] = ("project",),
+                   skip: tuple[str, ...] = ()) -> list[tuple[str, Path]]:
+    """Every seed file as (vault filename, source), composed from core-kb plus requested flavors."""
+    files = _dir_files(CORE_TEMPLATE_DIR)
+    if "project" in flavors:
+        files.update(_dir_files(PROJECT_TEMPLATE_DIR))
+        files.update(PROJECT_DOCUMENT_SEEDS)
+    if "repo" in flavors:
+        files.update(_dir_files(REPO_TEMPLATE_DIR))
+        files.update(REPO_DOCUMENT_SEEDS)
+    for name in skip:
+        files.pop(name, None)
     return sorted(files.items())
 
 
@@ -84,7 +99,7 @@ def repo_roles(folder: Path) -> tuple[str, ...]:
 
 def deliverable_files() -> list[tuple[str, Path]]:
     """Every deliverables seed file as (path in the folder, source), in a stable order."""
-    files = {p.name: p for p in DELIVERABLES_DIR.iterdir() if p.is_file() and not p.name.startswith(".")}
+    files = _dir_files(DELIVERABLES_DIR)
     files.update(DELIVERABLE_DOCS)
     return sorted(files.items())
 
@@ -95,7 +110,8 @@ def deliverables_for(vault: Path) -> Path:
     return vault.parent / f"{vault.name}-DELIVERABLES"
 
 
-def scaffold(target: Path, name: str, dry_run: bool = False) -> tuple[list[str], list[str], list[str]]:
+def scaffold(target: Path, name: str, dry_run: bool = False,
+             flavors: tuple[str, ...] = ("project",)) -> tuple[list[str], list[str], list[str]]:
     """Copy the seed into target/PROJECTS/name. Returns (written, skipped, failed)."""
     vault = target / "PROJECTS" / name
     shared = deliverables_for(vault)
@@ -103,10 +119,10 @@ def scaffold(target: Path, name: str, dry_run: bool = False) -> tuple[list[str],
         if folder.is_symlink():
             return [], [], [f"{folder}: symlink, choose a real workspace folder"]
     if shared.is_dir():
-        for filename, _ in template_files():
+        for filename, _ in template_files(flavors):
             if filename not in ("index.md", "log.md", "AGENTS.md", "CLAUDE.md") and (shared / filename).exists():
                 return [], [], [f"{shared / filename} is a vault note. Choose a separate project name"]
-    return seed(vault, (vault.parent, vault), dry_run)
+    return seed(vault, (vault.parent, vault), dry_run, template_files(flavors))
 
 
 def is_contract(path: Path) -> bool:
@@ -114,7 +130,7 @@ def is_contract(path: Path) -> bool:
 
     CLAUDE.md is the one-line pointer and must match it whole, since a repo's own CLAUDE.md often
     opens with the same pointer; AGENTS.md is matched on its title, so an edited contract still counts."""
-    template = TEMPLATE_DIR / path.name
+    template = CORE_TEMPLATE_DIR / path.name
     try:
         have = path.read_text(encoding="utf-8")
         want = template.read_text(encoding="utf-8")
@@ -126,7 +142,8 @@ def is_contract(path: Path) -> bool:
 
 
 def seed_into(dest: Path, dry_run: bool = False,
-              skip: tuple[str, ...] = ()) -> tuple[list[str], list[str], list[str]]:
+              skip: tuple[str, ...] = (),
+              flavors: tuple[str, ...] = ("project",)) -> tuple[list[str], list[str], list[str]]:
     """Copy the seed into dest itself, such as a code repo's kb/, leaving out the roles in `skip`.
     Returns (written, skipped, failed).
 
@@ -159,13 +176,13 @@ def seed_into(dest: Path, dry_run: bool = False,
         if sub:
             return [], [], [f"{dest} already holds {sub}/ and is not a vault; a vault is one flat folder, "
                             f"so seed into a folder of its own, such as {dest / 'kb'}/"]
-    return seed(dest, (dest,), dry_run, template_files(skip))
+    return seed(dest, (dest,), dry_run, template_files(flavors, skip))
 
 
 def seed(dest: Path, guards: tuple[Path, ...], dry_run: bool, files: list[tuple[str, Path]] | None = None,
          folders: tuple[str, ...] = ()) -> tuple[list[str], list[str], list[str]]:
     """Copy every seed file into dest and make its folders, never overwriting. Returns (written, skipped, failed).
-    The files default to the vault seed."""
+    The files default to the project vault seed."""
     written: list[str] = []
     skipped: list[str] = []
     failed: list[str] = []
@@ -256,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", type=Path, help="folder that holds (or will hold) PROJECTS/; needs --name")
     parser.add_argument("--name", help="the project vault's folder name under PROJECTS/")
     parser.add_argument("--into", type=Path, help="repo mode: seed the vault into this folder itself, such as a repo's kb/")
+    parser.add_argument("--flavor", action="append", choices=FLAVORS,
+                        help="KB flavor layered on core-kb (core, project, repo; repeatable to mix)")
     parser.add_argument("--dry-run", action="store_true", help="print the file list and write nothing")
     args = parser.parse_args(argv)
 
@@ -270,22 +289,28 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--name is a single, visible folder name")
         if args.name.casefold().endswith("-deliverables"):
             parser.error("the -DELIVERABLES suffix is reserved for shared documents. Use the project name")
-    if not TEMPLATE_DIR.is_dir():
-        parser.error(f"template folder missing: {TEMPLATE_DIR}")
+    for folder in (CORE_TEMPLATE_DIR, PROJECT_TEMPLATE_DIR, REPO_TEMPLATE_DIR):
+        if not folder.is_dir():
+            parser.error(f"template folder missing: {folder}")
 
     repo_mode = args.into is not None
     skip: tuple[str, ...] = ()
     if repo_mode:
         dest = args.into
         skip = repo_roles(dest)
-        written, skipped, failed = seed_into(dest, args.dry_run, skip)
+        if args.flavor:
+            flavors = tuple(dict.fromkeys(args.flavor))
+        else:
+            flavors = ("repo",) if skip else ("project",)
+        written, skipped, failed = seed_into(dest, args.dry_run, skip, flavors)
     else:
         dest = args.target / "PROJECTS" / args.name
-        written, skipped, failed = scaffold(args.target, args.name, args.dry_run)
+        flavors = tuple(dict.fromkeys(args.flavor)) if args.flavor else ("project",)
+        written, skipped, failed = scaffold(args.target, args.name, args.dry_run, flavors)
     verb = "would write" if args.dry_run else "wrote"
     report_seed(dest, verb, written, skipped, failed)
     if skip:
-        print(f"  repo mode: the repo's SPEC.md owns {', '.join(skip)}, so they are not seeded")
+        print(f"  repo mode ({'+'.join(flavors)}): the repo's SPEC.md owns {', '.join(skip)}, so they are not seeded")
     if failed:
         return 1
     if not repo_mode:

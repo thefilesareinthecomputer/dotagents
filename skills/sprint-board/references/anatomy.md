@@ -67,7 +67,9 @@ Two optional lines follow it. `- Predecessor: STORY-{id}` appears only where som
 `````
 ## FEATURE-000000
 - [ ] {Feature Title}
-- Parent: 
+- Owner: 
+- State: New
+- Parent: EPIC-000000
 - Predecessor: 
 
 **DESCRIPTION**
@@ -87,6 +89,10 @@ Two optional lines follow it. `- Predecessor: STORY-{id}` appears only where som
 **PRIMARY OWNER**: 
 **CONTRIBUTORS**: 
 ````
+
+**COMMENTS**
+````
+````
 `````
 
 ## Story template
@@ -94,8 +100,14 @@ Two optional lines follow it. `- Predecessor: STORY-{id}` appears only where som
 `````
 ### STORY-000000
 - [ ] {Story Title}
-- Parent: 
+- Owner: 
+- State: New
+- Created date: 
+- Started date: 
+- Closed date: 
+- Parent: FEATURE-000000
 - Predecessor: 
+- Branch: feature/ado-
 
 **DESCRIPTION**
 ````
@@ -131,11 +143,15 @@ _Starter queries, adapt or extend as needed._
 **COMMENTS**
 ````
 ````
+
+**COMMENT DRAFTS**
+````
+````
 `````
 
 The heading above each fence is the tracker's field name, and the fence is what gets pasted into it. So the criteria need no label of their own - they are the first thing in the field that is already called Acceptance Criteria - while the blocks after them do, because one tracker field is carrying three things.
 
-`**COMMENTS**` is the story's working record, written empty and filled by whoever works the story: state changes, evidence, verdicts. It is append-only, and audits read it as evidence and never rewrite it. No completion count, budget or register check reads it, and an older story without the block is still valid. State changes go through `scripts/board_state.py`, never a hand edit:
+`**COMMENTS**` is the story's working record, written empty and filled by whoever works the story: state changes, evidence, verdicts. It is append-only, and audits read it as evidence and never rewrite it. `**COMMENT DRAFTS**` is an optional verbatim scratch block for outbound tracker comments waiting to be pasted; neither block affects completion counts, budgets or register checks, and older items without them remain valid. State changes go through `scripts/board_state.py`, never a hand edit:
 
     python3 scripts/board_state.py BOARD.md STORY-NNNN03 Active --by <name> [--tick | --untick]
 

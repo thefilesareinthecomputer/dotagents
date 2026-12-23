@@ -2,6 +2,24 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.6.1 (2026-12-23)
+
+### Action needed
+
+- Stations using Antigravity CLI: run `python3 skills/agent-harness-configs-sync/scripts/seed.py apply --harness antigravity --only "Status line"` to install the updated Antigravity-native `~/.gemini/antigravity-cli/statusline.sh`.
+
+### Changed
+
+- `kb`: split templates into shared `templates/core-kb/` (12 files) plus optional flavors `templates/project-kb/` (multi-repo/PM, 19 files total) and `templates/repo-kb/` (concise single-repo code KB, 13 files total), with repeatable `--flavor core|project|repo` support in `vault_scaffold.py`. Removed the redundant `skills/kb/templates/user-story.md` so Feature and Story templates live in one home (`sprint-board/references/anatomy.md`).
+- `sprint-board`: aligned Feature and Story templates (`references/anatomy.md` and `scripts/board_scaffold.py`) with `Owner`, `State: New`, `Created/Started/Closed date`, `Parent`, `Branch`, Feature `COMMENTS`, and Story `COMMENT DRAFTS`, and updated `board_lint.py` and `board_state.py` to recognize them.
+- `repo` and `deep-research`: consolidated raw and working research into `tasks/research/` only (removed `docs/research/` and moved `codex-customization.md` into `tasks/research/`); verified conclusions graduate into `docs/SPEC.md`, `docs/adr/`, or `docs/designs/`.
+- `compact-notes` and `gather-learnings`: broadened `compact-notes` chat summarization to handle any unstructured verbose text or scratchpad dump alongside meeting transcripts, and expanded `gather-learnings`'s `notes-updates.md` scope to cover general project updates (team/ownership changes, new EPICs/assignments, status/scope shifts) as well as delivered artifacts.
+
+### Fixed
+
+- `.antigravity/sources/statusline.sh`: rewritten natively for Antigravity CLI's verified `statusLine` JSON schema (`agy 1.6.3`) - renders compaction-aligned `.context_window.used_percentage` (`<pct>% compact (<active>/<window>)`), active-family `.quota` buckets (`5h`, `daily`, `weekly` remaining + reset countdown, omitted when absent), `.cost.total_usd`, deduplicated `.model.effort`, `.cycle_mode`, git dirty/ahead counts, and running subagent/task counts in one `jq` pass with ANSI/control-character sanitization. Added dedicated unit tests in `tests/test_statusline.py`.
+- Cross-repo doc sweep: updated stale `skill-design`/`hook-design` references in `CONTRIBUTING.md` and `hooks-archive/AGENTS.md`, updated command and `skills-archive/` counts in `docs/SPEC.md`, updated `docs/harnesses/SPEC-ANTIGRAVITY.md` and `skills/agent-harness-configs-sync/SKILL.md`, and closed the resolved Proofread question in `kb/notes-questions.md`.
+
 ## 1.6.0 (2026-12-22)
 
 ### Action needed
