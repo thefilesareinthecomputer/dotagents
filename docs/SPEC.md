@@ -12,14 +12,14 @@ available to Claude Code (and other skill-aware agents) on every device.
 Third-party/upstream skills are **not** published here - they are consumed from
 installed plugins (e.g. `agent-skills@addy-agent-skills`), which auto-update and
 expose namespaced `plugin:skill` entries. This repo carries only what the user
-authors or forks (**39 skills** `agent-conference`, `agent-harness-configs-sync`,
-`agent-mail`, `agent-review`, `agent-team`, `ai-engineering`, `ai-slop-magic-eraser`,
+authors or forks (**38 skills** `agent-conference`, `agent-harness-configs-sync`,
+`agent-mail`, `agent-review`, `agent-team`, `ai-engineering`,
 `build`, `cli-design`, `cmon`, `compact-notes`, `compress-media`,
 `deep-research`, `fast`, `frontend-aesthetics`, `gather-learnings`, `get-ready`,
-`goldfish`, `hi`, `hook-design`, `kg`,
+`hi`, `hook-design`, `kg`,
 `my-security-review-checklist`, `notes`, `nuke`, `pr-review`,
-`project-knowledge-vault`, `reflect`, `repo`, `repo-device-sync`,
-`sanitize`, `scan`, `skill-design`, `sprint-board`, `system-resources`,
+`project-knowledge-vault`, `proofread`, `refcopy`, `reflect`, `repo`, `repo-device-sync`,
+`sanitize`, `scan`, `skill-design`, `spec`, `sprint-board`, `system-resources`,
 `teach-me`, `update`, `wrap-up`;
 **7 subagents** `my-security-reviewer`, `advisor`,
 `researcher`, `reader`, `worker`, `build-reviewer`,

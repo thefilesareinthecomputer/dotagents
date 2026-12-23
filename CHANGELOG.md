@@ -2,6 +2,27 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.5.0 (2026-12-22)
+
+### Action needed
+
+- Each machine: run `bash sync-skills.sh` to link `proofread` and prune the retired `goldfish` and `ai-slop-magic-eraser` links.
+
+### Added
+
+- `proofread`: one skill replacing `goldfish` and `ai-slop-magic-eraser`. Runs six modes (`spec`, `doc`, `skill`, `cli`, `code`, `tone`), fans out up to three fresh-context read-only `reader` subagents (`facts`, `structure`, `tone`), merges findings into one location-ordered list before the main session verifies and edits, and handles pasted text or scoped typo fixes in-session without spawning readers. Carries `slop_check.py`, its fixtures, tests, curator evals and merged trigger cases.
+
+### Removed
+
+- `goldfish` and `ai-slop-magic-eraser`, moved to `skills-archive/` via `git mv`; both names stay as routing phrases in `proofread`'s description.
+
+### Changed
+
+- `AGENTS.md`: two grammar fixes and one trailing space removed.
+- `repo`: the standard says what unblocks a merge when a required check was never started: the user raises the Actions budget, or removes the required check, merges and restores it.
+- Live references in `README.md`, `agents/advisor.md`, `docs/SPEC.md`, `docs/knowledge-management-kit.md`, `lib/AGENTS.md`, `lib/standards/readme-rules.md`, and sibling skills (`agent-team`, `cli-design`, `cmon`, `deep-research`, `skill-design`, `spec`) updated to `proofread`.
+- `README.md`: updated from a doc-mode `proofread` pass (removed five nonexistent `commands/*.md` rows, aligned `lib/`, `skills/`, `.<harness>/` and CLI table notes with the repo, and applied verified tone edits).
+
 ## 1.4.1 (2026-12-22)
 
 ### Changed

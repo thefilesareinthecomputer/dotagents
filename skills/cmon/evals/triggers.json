@@ -36,10 +36,10 @@
     "why": "verbosity complaint asking for the action-first shape"
   },
   {
-    "name": "boundary-ai-slop-magic-eraser",
+    "name": "boundary-proofread-tone",
     "query": "Fix typos in this paragraph only. Keep the numbers and Markdown links.",
     "should_trigger": false,
-    "why": "The requested output belongs to ai-slop-magic-eraser."
+    "why": "The requested output belongs to proofread (tone mode)."
   },
   {
     "name": "boundary-cmon",

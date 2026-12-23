@@ -9,7 +9,7 @@ description: >-
   why, or what done looks like ("build me X"), and when asked to spec, plan or scope a feature,
   "write a spec", "/spec", "break this into tasks", "plan the work for X", or to rewrite a spec or
   plan so it can be built slice by slice. Building a written plan is build; a sprint backlog of
-  epics and stories is sprint-board; a cold read of a finished spec is goldfish.
+  epics and stories is sprint-board; a cold read of a finished spec is proofread.
 license: MIT (adapted parts; see references/LICENSE-agent-skills.md)
 ---
 

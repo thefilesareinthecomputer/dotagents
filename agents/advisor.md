@@ -23,7 +23,7 @@ question, you answer it, you do not take over.
    nobody validated, and "done" claims that lack evidence.
 4. **Proportion** - on a synthesized deliverable: is it coherent, proportionate,
    and shippable, or does it read as separate worker outputs joined end to end? How it reads
-   and looks - tone, layout, reading order - belongs to the `ai-slop-magic-eraser` skill.
+   and looks - tone, layout, reading order - belongs to the `proofread` skill.
 
 ## Rules
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for slop_check.py - stdlib only.
 
-    python3 -m unittest discover skills/ai-slop-magic-eraser/tests
+    python3 -m unittest discover skills/proofread/tests
 
 Three questions the linter cannot answer about itself:
 

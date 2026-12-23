@@ -4,7 +4,7 @@ HOME hangs and starts a grandchild, both tokened. The run must stop at its
 --timeout cap or on SIGTERM, leave no tokened process behind, and delete its
 sandbox. No real agent CLI runs.
 
-    python3 -m unittest discover skills/ai-slop-magic-eraser/tests
+    python3 -m unittest discover skills/proofread/tests
 """
 
 from __future__ import annotations

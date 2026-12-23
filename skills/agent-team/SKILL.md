@@ -64,7 +64,7 @@ Where `docs/`, `tasks/` and `kb/` each fit is in the `repo` skill's `references/
 3. **Advisor review.** Brief the `advisor` subagent with the file path and three questions: does the theory hold, is the design right, and is the implementation plan right? Add any check the Team block's design rules require. It answers proceed, revise or stop.
    - On revise, apply the revisions.
    - On stop, or when you disagree with it, take the question to the user.
-4. **Cold read.** Run `goldfish` on the file path, in spec mode. Fix each finding in the file, then rerun it once. If a fix changes the design rather than its wording, repeat step 3.
+4. **Cold read.** Run `proofread` on the file path, in spec mode. Fix each finding in the file, then rerun it once. If a fix changes the design rather than its wording, repeat step 3.
 5. **Send.** Send one `answer` with story `-`, or the story ID when it belongs to one. `text:` gives a one-line summary and the file's absolute path.
 6. **Record.** Add one line to the Team block: the date, the seat, the file path, and the advisor's verdict.
 

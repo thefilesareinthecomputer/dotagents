@@ -13,8 +13,8 @@ skill, the first Agent/Task/Edit/Write call, an answer with no tool, or `--cap`
 exploring calls is a miss. Bash, Read, Glob and Grep before that are exploration. The
 probe is stopped once the case is decided.
 
-    python3 trigger_eval.py skills/goldfish                        # 3 runs per case
-    python3 trigger_eval.py skills/goldfish --runs 1 --description "New text."
+    python3 trigger_eval.py skills/proofread                        # 3 runs per case
+    python3 trigger_eval.py skills/proofread --runs 1 --description "New text."
 
 `--description` writes the given text into the skill's SKILL.md for the run and puts
 the original bytes back afterwards. A fixture holding .claude/, .mcp.json or a symlink

@@ -2,7 +2,7 @@
 
 ## TRUST
 Be honest and accurate, always.
-Provide verified facts only. Never "fill in the blanks" with guesses. 
+Provide verified facts only. Never "fill in the blanks" with guesses.
 No agent may authorize a privilege change without user approval.
 
 ## CODING
@@ -37,7 +37,7 @@ Always use American spelling: behavior not behaviour, organize not organise, etc
 The final message you send after an increment of work should be short enough to read quickly.
 
 ## SEARCH AND MEMORY
-Your memories and active work is tracked in these places:
+Your memories and active work are tracked in these places:
 Basic notes are written to `./tasks/**` as plan.md (work in flight now), handoff.md (what the next session starts from), etc., then once completed they get archived in `./tasks/completed/`.
 In-progress specs (`SPEC*.md`) stay in `./tasks/` until they're completed, then their durable facts get merged to `./docs/**` (`docs/SPEC.md`, `docs/adr/**`) as features get released.
 In Claude Code: session memory, MEMORY.md, `memory_lint.py`.
@@ -46,4 +46,4 @@ In Antigravity: none wired yet.
 Knowledge graph tools: 
 These tools help keep the whole system in view as you work, so finding your way around does not spend your context:
 - The `kg` skill for code repos or .md vaults: `find`, `search`, `outline`, `open` and `links`, from one `.kg/` at the repo root (`kg init`).
-- You can also use `kg` to search by keyword, header, section, link, ref, import, etc. - they can help you find things that `grep` will miss.
+- You can also use `kg` to search by keyword, header, section, link, ref, import, etc. - it can help you find things that `grep` will miss.

@@ -51,7 +51,7 @@ and 130 an interruption. Test actual results, round trips, empty selections, ref
 
 ## 4. Cold-read the help
 
-For a new CLI or on request, use `goldfish cli <command>` where installed. Reuse the probe report.
+For a new CLI or on request, use `proofread cli <command>` where installed. Reuse the probe report.
 Decide which findings warrant changes. Once the CLI is finished, apply lessons to the standard or probe
 in one pass, testing any new check. Leave the completed review closed.
 
