@@ -107,9 +107,8 @@ clobbers a real local entry. If it errors on a parent-level symlink, follow the
 message it prints. Hooks go through the repo's `sync-hooks.sh`, which the `Hooks` row runs.
 
 With Claude Code in scope and no `--element` or `--key`, `plan` and `apply` end with `prerequisites outside the
-seed: N of M in place`: the station git hooks, the
-private term list and, where local-security is installed, its nightly signature
-updates. The seeder applies none of them. Report the station as set up only when
+seed: N of M in place`: the station git hooks, git's bare-repository setting and the
+private term list. The seeder applies none of them. Report the station as set up only when
 every row reads `ok`; a `missing` row names the step the user takes.
 
 ## Phase 2 - Seed-file parity

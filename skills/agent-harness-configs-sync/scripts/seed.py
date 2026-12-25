@@ -730,10 +730,6 @@ def prerequisites(home: Path, repo: Path) -> list[tuple[str, bool, str]]:
     terms_ok = terms.is_file() and terms.stat().st_size > 0
     out.append(("private identifier term list", terms_ok,
                 "the user writes ~/.claude/private/identifier-terms.txt, one term per line"))
-    if shutil.which("local-security") and sys.platform == "darwin":
-        plist = home / "Library" / "LaunchAgents" / "com.local-security.signatures.plist"
-        out.append(("local-security nightly signature updates", plist.is_file(),
-                    "local-security schedule install --lane signatures"))
     return out
 
 

@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hook_stage import hook as stage_hook  # noqa: E402
 
-NOTICE_HOOKS = ["daily_scan_check.py", "reaper.py", "ollama_exposure_check.py",
+NOTICE_HOOKS = ["reaper.py", "ollama_exposure_check.py",
                 "plugin_update_check.py", "seed_drift_check.py", "agent-mail-check.sh"]
 
 

@@ -56,9 +56,6 @@ class Prerequisites(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.home, True)
-        self.which = seed.shutil.which
-        seed.shutil.which = lambda name: None   # no local-security on this fake station
-        self.addCleanup(setattr, seed.shutil, "which", self.which)
 
     def states(self):
         return {name: ok for name, ok, _ in seed.prerequisites(self.home, REPO)}
@@ -99,10 +96,17 @@ class Prerequisites(unittest.TestCase):
                        env=env, check=True, timeout=30)
         self.assertFalse(self.states()["git opens a bare repository only when named (--git-dir or GIT_DIR)"])
 
+    def test_no_prerequisite_checks_local_securitys_schedule(self):
+        # local-security installs and reports its own agents; this repo does not check them,
+        # whether or not its command is installed (prerequisites() looks up no command)
+        names = [name for name, _, _ in seed.prerequisites(self.home, REPO)]
+        self.assertEqual(len(names), 3, names)
+        self.assertFalse([n for n in names if "local-security" in n], names)
+
     def test_plan_prints_the_count(self):
         out = subprocess.run([sys.executable, str(SCRIPT), "plan", "--home", str(self.home), "--repo", str(REPO)],
                              text=True, capture_output=True, timeout=120).stdout
-        self.assertRegex(out, r"prerequisites outside the seed: \d of 4 in place")
+        self.assertRegex(out, r"prerequisites outside the seed: \d of 3 in place")
         # claude-mem is retired: no seed row and no prerequisite names it
         self.assertNotRegex(out, r"(?m)^\s+(fragment|missing|ok)\s+claude-mem")
 
@@ -450,15 +454,12 @@ class PlanCheck(unittest.TestCase):
         subprocess.run(["git", "config", "--global", "safe.bareRepository", "explicit"], env=env, check=True, timeout=30)
         (h / ".claude" / "private").mkdir()
         (h / ".claude" / "private" / "identifier-terms.txt").write_text("zorbulate\n")
-        cls.which = seed.shutil.which
-        seed.shutil.which = lambda name: None       # no local-security on the fake station
         rc, out = cls.seed("apply", "--force")
         if rc != 0:
             raise AssertionError(f"fixture apply failed ({rc}):\n{out}")
 
     @classmethod
     def tearDownClass(cls):
-        seed.shutil.which = cls.which
         shutil.rmtree(cls.home, ignore_errors=True)
 
     @classmethod

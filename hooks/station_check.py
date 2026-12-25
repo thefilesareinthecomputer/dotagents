@@ -23,7 +23,7 @@ sys.path.insert(0, str(HERE))
 CHECKS = (
     "agent-mail-check.sh", "reaper.py",
     "ollama_exposure_check.py", "plugin_update_check.py",
-    "seed_drift_check.py", "daily_scan_check.py",
+    "seed_drift_check.py",
 )
 TIMEOUT = 20
 

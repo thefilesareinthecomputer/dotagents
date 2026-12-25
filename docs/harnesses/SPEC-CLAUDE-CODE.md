@@ -542,8 +542,8 @@ station: it runs each check beside it once, in parallel, with the session's payl
 one merged message - the checks' notes for the user as one `systemMessage` and their notes for the
 model as one `additionalContext` - and nothing when no check has anything to say. The checks are
 `agent-mail-check.sh`, `reaper.py`,
-`ollama_exposure_check.py`, `plugin_update_check.py`,
-`seed_drift_check.py` and `daily_scan_check.py`; each is its own script with its own tests and
+`ollama_exposure_check.py`, `plugin_update_check.py` and
+`seed_drift_check.py`; each is its own script with its own tests and
 state, and none is wired on its own. A check that fails, runs past 20 s or prints something other
 than its JSON is named in the message, never dropped.
 Tests: `tests/station-hooks/test-station-check.py`.
@@ -728,26 +728,6 @@ A hook that is not installed cannot report itself, so the first install after it
 Tests: `tests/station-hooks/test-seed-drift-check.py`.
 
 Script: [`hooks/seed_drift_check.py`](../../hooks/seed_drift_check.py).
-
-### `daily_scan_check.py`
-
-SessionStart (matcher `startup`) - advisory, starts the day's scan when it has not run.
-Each session start asks `local-security signatures scan --check` with a 5 second deadline.
-When today's scan has finished or is running it prints nothing.
-When it has not run, the hook starts `local-security signatures scan --update` and prints nothing: the scan runs under `procguard.py --detached`, in its own process group, and is stopped with everything it started after 6600 seconds. It fetches the day's signatures and advisory databases, then reads and reports.
-Two sessions starting together are safe, since the job takes local-security's lock and the second ends having done nothing.
-The start is held while the kernel's memory pressure reads warn or critical (the hook reads it itself), and the next session start tries again.
-The user is told, once a day each and always with a pointer to `local-security status`, when: today's scan ran but did not finish whole (the tool's own line); a scan the hook started ended without a result (it is then started again, at most twice a day, and the user is told when the second also fails and no more are started); the newest fetch of the signatures or advisory databases failed (the tool's own second line, starting "signatures update: failed"); the start was held for memory.
-What was started and said today is in `agent-hooks/daily-scan.json` under the state folder, and what the scan and its watchdog printed in `agent-hooks/daily-scan.log`, cut to its last 500 lines past 256 KiB.
-A `local-security` that PATH resolves to a relative path is not run, and that is said.
-A notice appears at a session start, so a scan that fails mid-session is reported at the next one; any session that fires SessionStart decides the day's scan, a headless run included.
-Nothing reaches the agent's context.
-A check that cannot run (a crash, the deadline, an exit 1 without the tool's own "not yet today" line) says so; it never reads as a scan.
-With no `local-security` on PATH it prints nothing.
-Its test inputs are flags the binding never passes (`--bin`, `--deadline`).
-Tests: `tests/station-hooks/test-daily-scan-check.py`.
-
-Script: [`hooks/daily_scan_check.py`](../../hooks/daily_scan_check.py).
 
 ### `web_download.py` (a command, not a hook)
 
@@ -935,10 +915,8 @@ not layer 1.
    pinned Playwright entry, exactly as written there. `seed.py` does not seed it.
 8b. Set the prerequisites outside the seed, which `seed.py plan` lists until each
    is in place: the station git hooks (`sh ~/.agents/skills/sanitize/git-hooks/install-git-hooks.sh`);
-   `git config --global safe.bareRepository explicit`; the private term list at `~/.claude/private/identifier-terms.txt`,
-   copied by hand (without it `sanitize_guard.py` refuses every web call); and,
-   where `local-security` is installed, its nightly signature updates
-   (`local-security schedule install --lane signatures`).
+   `git config --global safe.bareRepository explicit`; and the private term list at `~/.claude/private/identifier-terms.txt`,
+   copied by hand (without it `sanitize_guard.py` refuses every web call).
 9. **Verify:** trying to `Read` a `.env` is denied with the stop-and-ask message; editing a file
    under `~/.claude` triggers the ask prompt; a whole-file `Read` of a file over
    200KB surfaces the size-advisory nudge (and still returns the file - it does
