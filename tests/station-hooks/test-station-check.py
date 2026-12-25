@@ -62,11 +62,16 @@ class StationCheck(unittest.TestCase):
     def test_a_broken_check_is_named_not_dropped(self):
         self.stub("seed_drift_check.py", "import sys; sys.stdin.read(); sys.exit(3)\n")
         self.stub("plugin_update_check.py", "import sys; sys.stdin.read(); print('not json')\n")
-        (self.dir / "daily_scan_check.py").unlink()
+        (self.dir / "reaper.py").unlink()
         msg = self.run_hook()["systemMessage"]
         self.assertIn("station check seed_drift_check.py did not run cleanly: exited 3", msg)
         self.assertIn("station check plugin_update_check.py did not run cleanly: printed text that is not JSON", msg)
-        self.assertIn("station check daily_scan_check.py did not run cleanly: exited 2", msg)
+        self.assertIn("station check reaper.py did not run cleanly: exited 2", msg)
+
+    def test_the_retired_daily_scan_check_is_not_run(self):
+        # local-security schedules its own scans; hooks-archive/RETIRED.md has the entry
+        self.assertNotIn("daily_scan_check.py", station_check.CHECKS)
+        self.assertFalse((REPO / "hooks" / "daily_scan_check.py").exists())
 
     def test_checks_run_in_parallel(self):
         for name in ("reaper.py", "seed_drift_check.py", "ollama_exposure_check.py"):

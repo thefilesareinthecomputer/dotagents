@@ -2,6 +2,17 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.6.3 (2026-12-25)
+
+### Action needed
+
+- Run `bash ~/.agents/sync-hooks.sh` to remove the installed copy of `daily_scan_check.py`, then restart open sessions.
+
+### Removed
+
+- `daily_scan_check.py`: retired to `hooks-archive/daily-scan-check/`. `station_check.py` no longer starts or reports `local-security`'s daily scan; `local-security` schedules and reports its own.
+- `agent-harness-configs-sync`: `seed.py` no longer lists `local-security`'s signatures launch agent as a prerequisite, so the prerequisite count is 3.
+
 ## 1.6.2 (2026-12-23)
 
 ### Added
