@@ -1,5 +1,6 @@
-"""Shared helper for path guards, copied beside them and never wired: the paths a shell command
-names, and one way to normalize a path. A guard matches what a call operates on, never prose.
+"""Purpose: parse command paths and normalize them for the station's path guards.
+Radius: inspects supplied command and path text in memory. Never executes commands,
+reads file contents or decides permissions. Copied beside the guards, never wired.
 Stdlib only, Python 3.9 or newer."""
 from __future__ import annotations
 
@@ -17,7 +18,8 @@ SPLIT = re.compile(r"""[\s'"`(){},;|&<>=:]+""")
 # (`-c`, `-lc`, `-ic`, `-e`, `-ne`, `-pe`). An exact-word list let `bash -lc '...'` through as prose.
 CODE_FLAG = re.compile(r"eval$|-[A-Za-z0-9]*[ce]$")
 # Programs whose first operand is pattern text, not a path: a regex for grep and rg, a script for sed.
-REGEX_VERBS = {"grep", "egrep", "fgrep", "rg", "sed"}
+SEARCH_VERBS = {"grep", "egrep", "fgrep", "rg"}
+REGEX_VERBS = SEARCH_VERBS | {"sed"}
 # jq's first operand is its filter, where a dotted name is a JSON path. Its flags are its own:
 # these take a name and a value, or a name and then a file that is read.
 JQ_NAME_VALUE = {"--arg", "--argjson"}
@@ -164,7 +166,7 @@ def body_paths(opener: str, body: str) -> list[str]:
     if prog in DATA_SINKS:
         return []
     if not INTERPRETER.match(prog):
-        return [p for p in shell_paths(body) if not thin_glob(p)]
+        return [p for p in _shell_paths(body, nested=True) if not thin_glob(p)]
     runs = bool(RUN_MARK.search(body))
     out: list[str] = []
     for quote, text in top_literals(body, "'\"" if prog.startswith("python") else "'\"`"):
@@ -255,8 +257,38 @@ def shell_paths(command: str, _in_code: bool = False) -> list[str]:
     return list(_shell_paths(command, _in_code))
 
 
+def _pattern_words(command: str) -> tuple[list[str], set[int]]:
+    """Like shlex.split, remembering only whole single-quoted words by position.
+    A literal backtick in a search regex is not command substitution. Mixed
+    quoting, malformed input and substitutions elsewhere remain conservative.
+    """
+    lexer = shlex.shlex(command, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    words: list[str] = []
+    literals: set[int] = set()
+    simple = True
+    start = 0
+    try:
+        for word in lexer:
+            end = lexer.instream.tell()
+            raw = command[start:end].strip(lexer.whitespace)
+            if raw == "'" + word + "'":
+                literals.add(len(words))
+            elif (any(m in raw for m in ("`", "(", "\\", "$'", "${", "$[", "<<", "#", ">|"))
+                  or raw.endswith(">&") or re.search(r"(?<![&<>])&(?![&>])", raw)):
+                # shlex can disagree with the shell about quotes and comments.
+                # A background separator can also leave a stale search verb.
+                simple = False
+            words.append(word)
+            start = end
+    except ValueError:
+        return command.split(), set()
+    return words, literals if simple else set()
+
+
 @lru_cache(maxsize=32)
-def _shell_paths(command: str, _in_code: bool = False) -> tuple:
+def _shell_paths(command: str, _in_code: bool = False, *, nested: bool = False) -> tuple:
     """Path-like words of a shell command. A quoted argument holding spaces is prose (a commit
     message) unless something runs it: it follows a code flag (CODE_FLAG), its command names a
     shell or a program that runs one (SHELLS), or it holds a substitution. Then it is code and
@@ -272,10 +304,15 @@ def _shell_paths(command: str, _in_code: bool = False) -> tuple:
             return tuple([p for opener, body in bodies for p in body_paths(opener, body)]
                          + [w for w in SPLIT.split(command) if w])
         command = mark_separators(command)
-    try:
-        words = shlex.split(command, posix=True)
-    except ValueError:              # an unbalanced quote: fall back to whitespace
-        words = command.split()
+    if (not nested and not _in_code and "<<" not in command and "'" in command
+            and any(m in command for m in SUBSTITUTION)):
+        words, literals = _pattern_words(command)
+    else:
+        literals = set()
+        try:
+            words = shlex.split(command, posix=True)
+        except ValueError:
+            words = command.split()
     out: list[str] = [p for opener, body in bodies for p in body_paths(opener, body)]
     prev = ""
     verb = ""
@@ -288,7 +325,7 @@ def _shell_paths(command: str, _in_code: bool = False) -> tuple:
     # a find that acts on what it finds (or hands it to xargs) reads those files, so its patterns count
     find_acts = bool(FIND_ACTIONS.intersection(words))
     runs_shell = False                  # a word of this command is a shell or runs one
-    for w in words:
+    for index, w in enumerate(words):
         if not _in_code and w == SEP:
             verb = ""
             runs_shell = False
@@ -301,6 +338,7 @@ def _shell_paths(command: str, _in_code: bool = False) -> tuple:
             prev = w
             continue
         if not _in_code:
+            literal_search = index in literals and verb in SEARCH_VERBS
             if not verb and not w.startswith("-") and "=" not in w:
                 verb = os.path.basename(w) or "\x01"
                 if verb in KEYWORDS:        # `do grep ...`: the program is the next word
@@ -325,8 +363,9 @@ def _shell_paths(command: str, _in_code: bool = False) -> tuple:
                         prev = w
                         continue
             elif skip_next_as_pattern:
+                # Unless proven literal, substitution markers need the normal path scan.
                 skip_next_as_pattern = False
-                if not any(mark in w for mark in SUBSTITUTION):   # the shell runs one of those
+                if literal_search or not any(mark in w for mark in SUBSTITUTION):
                     prev = w
                     continue
             elif skip_next_flag_val:
@@ -364,7 +403,7 @@ def _shell_paths(command: str, _in_code: bool = False) -> tuple:
                     continue
                 if need_pattern and not flag and w != "--":
                     need_pattern = False
-                    if not any(mark in w for mark in SUBSTITUTION):   # the shell runs one of those
+                    if literal_search or not any(mark in w for mark in SUBSTITUTION):
                         prev = w
                         continue
             elif verb == "find" and not find_acts and prev in FIND_PATTERN_FLAGS and names_nothing(w):
@@ -383,7 +422,8 @@ def _shell_paths(command: str, _in_code: bool = False) -> tuple:
             if runs_shell:
                 # a shell runs it: read it as a whole shell command (its globs are globs, its grep
                 # patterns are patterns), not as other code where `.*` is a regex
-                out += shell_paths(w)
+                # The outer shell may have expanded substitutions before this parse.
+                out += _shell_paths(w, nested=True)
             elif CODE_FLAG.match(prev) or any(mark in w for mark in SUBSTITUTION):
                 out += shell_paths(w, _in_code=True)
         else:

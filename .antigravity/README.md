@@ -5,7 +5,7 @@ the station spec is prose and lives in `docs/harnesses/`. Shared workflows stay 
 `AGENTS.md`, shared hooks in `hooks/`, and shared harness contracts in `docs/harnesses/`.
 
 - [SPEC-ANTIGRAVITY.md](../docs/harnesses/SPEC-ANTIGRAVITY.md): customization contracts checked against `agy 1.5.31` built-in docs, plus dated station observations and architecture.
-- [seed.json](seed.json): machine-readable seeding table read by `seed.py` (skills pointer, non-overwriting global guidance pointer, its own `sources/statusline.sh`, and `statusLine` + doc-derived/unprobed `permissions` fragment).
+- [seed.json](seed.json): machine-readable seeding table read by `seed.py` (skills pointer, non-overwriting global guidance pointer, translated Antigravity subagents under `~/.gemini/config/agents/`, its own `sources/statusline.sh`, and `statusLine` + doc-derived/unprobed `permissions` fragment).
 - [sources/AGENTS.md](sources/AGENTS.md): explicit shared-guidance pointer template for `~/.gemini/config/AGENTS.md`.
 - [sources/settings.json](sources/settings.json): seeded `statusLine` and doc-derived (unprobed) Deny > Ask > Allow `permissions` fragment for `~/.gemini/antigravity-cli/settings.json` (`deny`/`ask` unioned, `allow` replaced whole).
 - [sources/skills.json](sources/skills.json): illustrative manual `skills.json` template (`~/.agents/skills`); `seed.py` writes the resolved absolute path directly via `json-entries`.

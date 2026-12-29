@@ -112,7 +112,7 @@ class WebDownload(unittest.TestCase):
         # it under the temp folder finds the stand-in below and never the real scanner.
         station = Path(self.tmp.name) / "station"
         (station / "hooks").mkdir(parents=True)
-        for name in (TARGET.name, "_web_guard.py"):
+        for name in (TARGET.name, "_web_guard.py", "_intake.py"):
             (station / "hooks" / name).write_bytes(TARGET.with_name(name).read_bytes())
         self.target = station / "hooks" / TARGET.name
         self.fake_scan = station / "skills" / "scan" / "scripts" / "scan.py"

@@ -37,8 +37,10 @@
     },
     {
       "element": "Subagents",
-      "shape": "N/A",
-      "note": "Antigravity frontmatter differs from Claude-format agents/*.md; compatibility unverified"
+      "shape": "COPY",
+      "path": "~/.gemini/config/agents/",
+      "via": "sync-antigravity-agents",
+      "note": "translates agents/*.md frontmatter (tools, model, commandExecutionPolicy, skills) into ~/.gemini/config/agents/*.md via sync_antigravity_agents.py; tracks managed files in .sync-antigravity-agents and preserves unmanaged local agents"
     },
     {
       "element": "Commands",

@@ -31,6 +31,8 @@ from pathlib import Path
 AGENT_ROOTS = (".claude", ".agents", ".cursor")
 SPEC_NAMED = re.compile(r"tasks/SPEC-[A-Z0-9-]+\.md")
 ITEM = re.compile(r"^(?:- )?\*\*")
+# An approved spec is explicitly approved, actively building, or queued for build.
+APPROVED_STATUS = re.compile(r"^status:\s*(?:approved|building|queued)\b", re.I)
 # A Status line that approves only part of the spec, or holds a proposal, is not an approval.
 NOT_ALL_APPROVED = re.compile(r"\b(?:except|proposed|waiting|pending|not yet|draft)\b", re.I)
 MAIL_GUIDE = "HOW-TO-AGENT-MAIL.md"
@@ -132,7 +134,7 @@ def spec_loops(repo: Path, rel: str) -> list[str]:
     # The authoring tool owns requirement checks. Handoff reads the recorded decision.
     loops = []
     status = next((ln.strip() for ln in spec.read_text(encoding="utf-8").splitlines() if ln.startswith("Status:")), "")
-    if not status.lower().startswith("status: approved") or NOT_ALL_APPROVED.search(status):
+    if not APPROVED_STATUS.match(status) or NOT_ALL_APPROVED.search(status):
         loops.append(f"handoff: {rel} is not approved ({status or 'no Status line'}): ask the user now, "
                      "or name it in Next as the decision that blocks it")
     return loops

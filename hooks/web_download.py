@@ -9,7 +9,8 @@ writes the manifest and returns its path; the main session reviews it and runs t
 
 What one run does, in order, for each item:
 
-  1. Refuses anything but https (http only for loopback), a government or military host
+  1. Refuses a skill marketplace site (`_intake.py`, REFUSED_SITES), anything but https (http only
+     for loopback), a government or military host
      that is not named with --allow-host, and a host still blocked by a refusal earlier in
      this session.
   2. Reads the host's robots.txt once and skips a path it disallows for this tool, for
@@ -97,7 +98,7 @@ class SameSiteRedirects(urllib.request.HTTPRedirectHandler):
         old, new = urlsplit(req.full_url), urlsplit(newurl)
         old_host, new_host = (old.hostname or "").lower(), (new.hostname or "").lower()
         same_scheme = new.scheme == "https" or (new.scheme == "http" and old.scheme == "http")
-        if not same_scheme or site(old_host) != site(new_host):
+        if not same_scheme or site(old_host) != site(new_host) or sibling("_intake").refused_url(newurl):
             raise OtherSite(new_host or newurl[:60])
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -204,7 +205,9 @@ class Run:
         parts = urlsplit(url)
         host = self.guard.host_of(url)
         skip = ""
-        if not host:
+        if sibling("_intake").refused_url(url):
+            skip = "a skill marketplace site the user has ruled out (REFUSED_SITES in hooks/_intake.py)"
+        elif not host:
             skip = "not an http or https address"
         elif parts.scheme != "https" and not self.guard.is_local(host):
             skip = "not https"

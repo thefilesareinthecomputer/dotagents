@@ -2,13 +2,15 @@
 """Purpose: keep agents away from what must not be touched or lost without the user: secret env
 files, the station's private and state folders, the installed git hooks (which run the push
 check), the folder claude-mem puts first on PATH, published copies another repo owns, the config
-that changes every session (a question first), a destructive delete, and work detached from the
-session.
+that changes every session (a question first), a destructive delete, work detached from the
+session, and a skill brought in from outside this repo (a
+skill installer, or a shell fetch of a skill marketplace site, as _intake.py names them).
 Radius: PreToolUse on the file-read, file-write, search and shell tools, as hooks/_input.py names
 them for the harness that sent the call (Read, Write, Edit, MultiEdit, NotebookEdit, Grep, Glob
 and Bash in Claude Code; Bash and apply_patch in Codex). It reads the paths a call operates on
 (the file a file tool names; a search's path and glob; the path arguments of a shell command) and,
-in a shell command, the deletes it runs and the work it would detach, never prose: a commit
+in a shell command, the deletes it runs, the work it would detach and the installers and
+marketplace sites it would reach, never prose: a commit
 message that mentions a file or a delete is not a hit. It reads the scratch and temp folders'
 real paths and a published folder's markers; it writes nothing.
 It can deny a call or ask the user first; it changes nothing.
@@ -65,10 +67,11 @@ NAME = "protected_paths.py"
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 try:
+    import _intake  # noqa: E402
     from _fail import block  # noqa: E402
     from _input import detect_harness, format_decision, parse_event  # noqa: E402
     from _paths import (CODE_WRITE, DETACHER_NAMED, LONE_AMP, MAX_TOKENIZED, REDIRECT, SPLIT, broad_filter, code_paths,  # noqa: E402
-                        detacher, heredocs, listing_operands, norm, read_only_operands, run_paths, shell_paths,
+                        detacher, heredocs, listing_operands, norm, read_only_operands, run_paths, segments, shell_paths,
                         temp_variables_named, unquoted, verb_args, write_targets)
 except Exception as exc:        # a guard that cannot load its helpers still refuses (H3.4)
     print(f"blocked: {NAME} could not load its helpers ({type(exc).__name__}), so it refuses this call rather than "
@@ -500,7 +503,19 @@ def detached(call: Call) -> list[Verdict]:
     return [("deny", DENY_DETACH.format(what=what))] if what else []
 
 
-CHECKS = (path_rules, published_copy, deletes, detached)
+def skill_sources(call: Call) -> list[Verdict]:
+    """A shell command that runs a skill installer or fetches a skill marketplace site (the names
+    and the sites are in _intake.py). It reads the programs a command runs, here-document bodies
+    left out, so a search, an echo or a commit message that only mentions one is not a hit. A
+    command past the tokenizer's size limit is not read, to stay in the time budget."""
+    command = call.command
+    if not command or len(command) > MAX_TOKENIZED or not _intake.HINT.search(command):
+        return []
+    reason = _intake.shell_refusals(call.once("heredocs", lambda: heredocs(command))[0], segments)
+    return [("deny", reason)] if reason else []
+
+
+CHECKS = (path_rules, published_copy, deletes, detached, skill_sources)
 
 
 def decide(call: Call) -> Verdict | None:

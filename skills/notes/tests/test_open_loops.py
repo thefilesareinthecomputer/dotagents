@@ -215,6 +215,25 @@ class Handoff(unittest.TestCase):
         [loop] = self.loops(spec="# Export")
         self.assertIn("no Status line", loop)
 
+    def test_a_spec_in_building_or_queued_state_is_approved(self):
+        for status in (
+            "Status: building, S1 left (2026-01-01)",
+            "Status: queued after SPEC-OTHER.md, S1 left (2026-01-01)",
+        ):
+            with self.subTest(status=status):
+                self.assertEqual(self.loops(spec=SPEC.replace("Status: approved by the user 2026-01-01. Next slice: S1.", status)), [])
+
+    def test_a_parked_draft_or_awaiting_signoff_spec_is_flagged(self):
+        for status in (
+            "Status: parked, set aside (2026-01-01)",
+            "Status: draft, not approved (2026-01-01)",
+            "Status: built, awaiting sign-off (2026-01-01)",
+            "Status: building, except R2 (proposed, waiting for the user).",
+        ):
+            with self.subTest(status=status):
+                [loop] = self.loops(spec=SPEC.replace("Status: approved by the user 2026-01-01. Next slice: S1.", status))
+                self.assertIn("is not approved", loop)
+
     def test_a_spec_not_yet_approved_is_a_decision_to_ask_now(self):
         draft = SPEC.replace("Status: approved by the user 2026-01-01.", "Status: proposed, waiting for the user.")
         self.assertEqual(self.loops(spec=draft),

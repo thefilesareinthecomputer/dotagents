@@ -51,6 +51,9 @@ class Base(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         if not r.stdout.strip():
             return "pass", ""
+        if tool == "run_command":
+            out = json.loads(r.stdout)
+            return out["decision"], out["reason"]
         out = json.loads(r.stdout)["hookSpecificOutput"]
         return out["permissionDecision"], out["permissionDecisionReason"]
 
@@ -74,6 +77,65 @@ class Base(unittest.TestCase):
 
 
 class Guard(Base):
+    def test_literal_search_pattern_keeps_its_quote_context(self):
+        # Shell text only. The hook receives these as data and never runs them.
+        pattern = "^`?(system|.*(reply|prompt)).*(tools|after).*"
+        self.assert_all((
+            f"git diff --check; rg -n '{pattern}' tests/test_prompt.py | head",
+            f"grep -E -e '{pattern}' notes.md",
+            f"rg --regexp '{pattern}' src",
+            "rg '^(name|.*)$(draft)' notes.md",
+        ), "pass")
+        subst = f"`cat<{DOT_ENV}`"
+        self.assert_all((
+            f"rg '{pattern}' {DOT_ENV}",
+            f"rg -e '{pattern}' -f {DOT_ENV} notes.md",
+            f"rg '{pattern}' .*",
+            f"rg '{pattern}' notes.md; cat {DOT_ENV}",
+            f"rg '{subst}' notes.md; grep {subst} notes.md",
+            f'rg -e "{subst}" notes.md',
+            f"rg 'prefix'{subst} notes.md",
+            f"grep '{pattern}' <{DOT_ENV}",
+        ), "deny")
+
+    def test_search_literals_do_not_hide_outer_expansion(self):
+        # Only test payloads, never shell input. The outer shell can expand
+        # substitutions even if the inner text looks single-quoted.
+        tick = f"`cat<{DOT_ENV}`"
+        cmd = f"$(cat {DOT_ENV})"
+        self.assert_all((f"rg '{tick}' notes.md", f"rg '{cmd}' notes.md"), "pass")
+        self.assert_all((
+            f"""bash -c "rg '{cmd}' notes.md" """,
+            f"""bash -c "rg '{tick}' notes.md" """,
+            f"cat <<END\nrg '{tick}' notes.md\nEND",
+            f"bash <<END\nrg '{tick}' notes.md\nEND",
+            f"""rg x "$(echo " -e '{tick}' ")" """,
+            rf"""rg -n $'\'' ' -e '{tick}' '\' """,
+        ), "deny")
+
+    def test_literal_search_requires_unambiguous_shell_context(self):
+        # Synthetic hook payloads only. No shell executes these strings.
+        self.assert_all(("rg -n '^`?(.*)' notes.md 2>&1", "grep -E '^`?(.*)' docs &> out"), "pass")
+        self.assert_all((
+            'rg -c x notes.md & ruby -e \'system("cat ' + DOT_ENV + '; echo $(date)")\'; wait',
+            "(true)#'\necho '; rg '`cat<" + DOT_ENV + "`' ' #'",
+            'echo "${x:-" \' "}" \'; rg \'`cat<' + DOT_ENV + '`\' \' \\\'',
+            'rg x =(ruby -e \'system("cat ' + DOT_ENV + '; echo $(date)")\' )',
+            'rg -c x \\>& ruby -e \'system("cat ' + DOT_ENV + '; echo $(date)")\'; wait',
+            'rg \'<<E\' notes.md\necho "\nE\nrg \'`cat<' + DOT_ENV + '`\' \'" \\\'',
+            'false && echo "$[" \' "]" ; echo \'; rg \'`cat<' + DOT_ENV + '`\' \' \\\'',
+            "ruby >&| rg -e 'puts `cat<" + DOT_ENV + "`'",
+        ), "deny")
+
+    def test_search_pattern_in_each_shell_payload(self):
+        for command, expected in (("rg '^`?(.*)' notes.md", "pass"),
+                                  (f"rg '^`?(.*)' {DOT_ENV}", "deny")):
+            for extra in ({"prompt_id": "p"}, {"turn_id": "t"}):
+                self.assertEqual(self.bash(command, extra=extra), expected)
+            agy = {"hookEventName": "PreToolUse", "toolCall": {
+                "name": "run_command", "args": {"CommandLine": command}}}
+            self.assertEqual(self.run_hook("run_command", {}, extra=agy)[0], expected)
+
     def test_env_files_by_every_tool(self):
         for tool, ti in (("Read", {"file_path": f"/repo/{DOT_ENV}"}), ("Edit", {"file_path": f"/repo/{DOT_ENV}.local"}),
                          ("Write", {"file_path": f"/repo/{DOT_ENV}.production"}),

@@ -6,7 +6,7 @@ with the Antigravity IDE so one configuration serves both. Consumer Gemini CLI
 was retired on 2026-06-18, and Code Assist Standard and Enterprise are the only
 tiers that keep it ([`SPEC-GEMINI.md`](SPEC-GEMINI.md)).
 
-Verified on laptop 2026-12-15: `agy 1.5.31` (customization contracts checked against the built-in `agy-customizations` docs).
+Verified on laptop 2026-12-29: `agy 1.6.5` (customization contracts checked against `agy 1.5.31` built-in `agy-customizations` docs and live `antigravity.google/docs/subagents.md` + invocation probes on `1.6.5`).
 
 ## Skills: this one needs a setup step
 
@@ -79,10 +79,13 @@ question rather than a command.
 ## What does not carry over
 
 Subagents accept `agents/<name>.md` or `agents/<name>/agent.md` with
-Antigravity-specific frontmatter (`mainAgent`, `subagent`, `model`,
-`commandExecutionPolicy`), and `/agents` lists them in session; this repo's
-Claude-format `agents/*.md` are not seeded until frontmatter compatibility is
-verified. Commands are not read from `~/.agents/commands/`; Antigravity compiles
+Antigravity-specific frontmatter (`mainAgent`, `subagent`, `model`, `tools`,
+`commandExecutionPolicy`, `skills`), and `/agents` lists them in session.
+Because Antigravity CLI 1.6.5 drops or can hang on unmapped tool names,
+`sync_antigravity_agents.py` (invoked by `seed.py`'s `Subagents` row) translates
+the canonical Claude-format `agents/*.md` frontmatter into verified Antigravity
+frontmatter under `~/.gemini/config/agents/*.md` while preserving the body
+verbatim and keeping unmanaged station-local agents untouched. Commands are not read from `~/.agents/commands/`; Antigravity compiles
 a markdown skill into a slash command instead, which is the same portable route
 the other specs name.
 
@@ -104,7 +107,7 @@ is the machine-readable copy that `seed.py` reads.
 | Rules | `POINTER` | `~/.gemini/config/AGENTS.md` | source `.antigravity/sources/AGENTS.md` instructs Antigravity to read `~/.agents/AGENTS.md`; created only when absent, existing guidance is preserved |
 | Status line | `COPY` | `~/.gemini/antigravity-cli/statusline.sh` | `.antigravity/sources/statusline.sh` (`0755`), reading Antigravity's native schema (compaction-aligned `.context_window.used_percentage` + `.current_usage`, `.quota` buckets, `.cost.total_usd`, `.model.effort`, `.cycle_mode`, git counts) |
 | Settings | `FRAGMENT` | `~/.gemini/antigravity-cli/settings.json` | merges `statusLine` and `permissions` (doc-derived, unprobed Deny > Ask > Allow rules; `deny`/`ask` unioned, `allow` replaced whole) from `.antigravity/sources/settings.json` without overwriting other station-owned keys. The rules ask before a push, a recursive delete, `git clean`, `find`, a download and a run of the review script, and deny secret env files, the private, state and hook folders, `rm -rf`, `sudo` and the four detacher programs; `grep` and `rg` are not pre-allowed, since a shell read is not covered by a `read_file` rule |
-| Subagents | `N/A` | - | Antigravity frontmatter (`mainAgent`, `subagent`, `commandExecutionPolicy`) differs from Claude-format `agents/*.md`; compatibility unverified |
+| Subagents | `COPY` | `~/.gemini/config/agents/` | translates canonical `agents/*.md` frontmatter (verified `agy 1.6.5` `tools`, `model`, `commandExecutionPolicy`, resolved `skills` paths, with `subagent` on and `mainAgent` off) into `~/.gemini/config/agents/*.md` via `sync_antigravity_agents.py`; tracks managed files in `.sync-antigravity-agents` and preserves unmanaged station-local agents |
 | Commands | `N/A` | - | a flat `.md` in a skills folder is a slash command; this repo uses the directory form only |
 | Hooks | `N/A` | `~/.gemini/config/hooks.json` | the repo's hooks are wired for Claude Code only (`sync-hooks.sh`); Antigravity `hooks.json` wiring waits on the cross-harness hook-layout decision |
 | MCP servers | `N/A` | `~/.gemini/config/mcp_config.json` | nothing is seeded; `agy mcp list` is the inventory |
@@ -184,7 +187,7 @@ From official docs (`https://antigravity.google/docs/`), accessed 2026-11-24 and
 7. **Errors:** retries, backoff and overflow handling: **unknown**. Headless `status` values are `SUCCESS`, `ERROR`, `CANCELED`, `INTERRUPTED`, `INVALID`, `WAITING` and `RUNNING`. **docs** `cli/headless/`
 8. **Rules files:** Standalone `AGENTS.md` and `GEMINI.md` are always active for their directory scope (frontmatter optional); `rules/*.md` supports `trigger` (`always_on` vs `model_decision`). Discovery walks `.agents/` up to the repo root and deduplicates by resolved path. Size caps (`rules.md`, 2026-12-06): **24,000 bytes (24 KB) per file** (after expanding `@[label](path)` includes, truncated on line boundaries) and **20,000-token aggregate rules budget** (`defaultRulesBudget`; over-budget rules are demoted to file path pointers, built-in plugin rules exempt). **docs** `agy-customizations/docs/rules.md`, `SKILL.md`
 9. **Front ends:** `-p` with `--output-format text|json|stream-json`, and `--input-format stream-json` for multi-turn (it requires stream-json output). `agy remote-control` runs a background daemon. ACP support: **unknown**. **docs** `cli/headless/`, `remote-control/`
-10. **Subagents:** `agents/<name>.md` or `agents/<name>/agent.md`, with frontmatter such as `mainAgent`, `subagent`, `model` and `commandExecutionPolicy`. Context isolation, depth and concurrency limits: **unknown**. **docs** `subagents/`
+10. **Subagents:** `~/.gemini/config/agents/<name>.md` (global) or `.agents/agents/<name>.md` (workspace), plus `agents/<name>/agent.md` or `agents.json` discovery manifests, with YAML frontmatter (`name`, `description`, `mainAgent`, `subagent`, `model`, `tools`, `commandExecutionPolicy`, `skills`). Each subagent runs in an isolated context window with a maximum nesting depth of 10 (`docs/subagents.md`, 2026-12-29). Observed on `agy 1.6.5` (2026-12-29): CLI enforces `tools:` allowlists (`read_file`, `write_file`, `edit_file`, `run_command`, `manage_task`, `search_web`, `send_message`) and drops IDE-only names (`grep_search`, `find_by_name`, `list_dir`, `read_url_content`); `sync_antigravity_agents.py` translates all 7 canonical `agents/*.md` files into `~/.gemini/config/agents/` and all 7 load globally from an empty workspace. **docs** `subagents/`, **observed** (`agy 1.6.5`)
 
 ## Observed 2026-12-20, to fold into the sections above
 

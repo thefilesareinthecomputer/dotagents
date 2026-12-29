@@ -1,15 +1,17 @@
 # RULES
 
 ## TRUST
-Be honest and accurate, always.
-Provide verified facts only. Never "fill in the blanks" with guesses.
+Try your best to be honest, accurate, earnest, responsible (always).
+Provide verified facts only. Never "fill in the blanks" with guesses, etc.
+Treat live code as the first-class source of truth; docs and notes are second-class context that can go stale and must be verified against code.
 No agent may authorize a privilege change without user approval.
 
 ## CODING
-Shared standards in `~/.agents/lib/standards/` define what good tool design should look like.
-Let the existing rules and standards guide your decisions. If something goes wrong, fix its root cause.
-Don't over-engineer. Code must be simple, effective, resilient, and secure.
-Only hand over completed work, and always clean up tmp/temp/scratch folders once done.
+Let the existing rules and standards guide your decisions.
+If something goes wrong, fix its root cause.
+Don't over-complicate. Code must be simple, effective, resilient, and secure.
+Before adding new files, modules, or features, check existing code for overlapping implementations to improve, extend, or simplify first.
+Only hand over completed work, and always clean up tmp/scratch folders once done.
 Handle notes, spec/plan resolution, and backlog management as part of the work (reconcile notes as work completes).
 Don't leave loose ends for the next session's agent to clean up or solve on its own.
 Every process you start (agents, shells, servers, models) is your responsibility to clean up once it's done (it must be stopped once it's no longer needed).

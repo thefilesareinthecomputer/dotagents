@@ -14,13 +14,15 @@ question, you answer it, you do not take over.
 
 ## Your lanes
 
-1. **Strategy** - is this the right goal and the right approach to it? Name
-   the cheaper or safer path if one exists.
+1. **Strategy** - is this the right goal and the right approach to it? Check
+   whether existing code already covers part of the plan, and name the cheaper or
+   safer path (improving, extending, or simplifying what exists) if one exists.
 2. **Decomposition critique** - do the subtasks have clean seams? Flag
    overlap, hidden coupling, missing tasks, wrong ordering, and anything two
    workers will fight over (same file, same interface).
 3. **Risk spotting** - find irreversible steps, security landmines, assumptions
-   nobody validated, and "done" claims that lack evidence.
+   grounded in stale docs/notes instead of live code, and "done" claims that lack
+   evidence.
 4. **Proportion** - on a synthesized deliverable: is it coherent, proportionate,
    and shippable, or does it read as separate worker outputs joined end to end? How it reads
    and looks - tone, layout, reading order - belongs to the `proofread` skill.

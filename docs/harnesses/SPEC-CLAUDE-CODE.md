@@ -500,6 +500,8 @@ folder, with the reason and replacement for each, are in
 
 PreToolUse guard (file tools, Grep, Glob and Bash; a Codex `apply_patch` counts as a file write, since tool names come from `hooks/_input.py`). One guard for the paths that must not be
 touched or lost without the user, and for destructive deletes and detached work, its path rules in `hooks/protected-paths.json` with `~` resolved at runtime.
+It also refuses a shell command that brings a skill in from outside this repo: a skill installer (the marketplace installer under both names, from the registry or its source repository, and the install script in Codex's bundled skill-installer), and a shell fetch of a site in `REFUSED_SITES`; both lists are in `hooks/_intake.py`, which reads no file. A command is read past wrappers such as `sudo`, `timeout` and `xargs`, through package runners and their flags, and inside a string that a shell or a runner executes; that file's opening comment lists what is read and what is not (a variable, an alias, `eval`, a script file, an unknown wrapper). A command that only mentions an installer or a site passes.
+Tests: `tests/station-hooks/test-intake.py`.
 Every check that applies to a call runs, and a deny from one beats an ask from another.
 It matches the paths a call operates on: the file a file tool names, a search's path and glob,
 and the path arguments of a shell command (a quoted argument holding spaces is prose, such as a
@@ -672,6 +674,7 @@ Script: [`hooks/ollama_exposure_check.py`](../../hooks/ollama_exposure_check.py)
 Hooks on the fetch tool (matcher `WebFetch`): PreToolUse **blocking** (a JSON `deny` or `ask`), PostToolUse and PostToolUseFailure recording only.
 A fetch leaves from the station's own address, so a host that refuses one must not be asked again.
 After a call the hook reads the result's status; a 401 or 403 blocks the host for the session, and a 429 or 503 blocks it until its Retry-After time, else for one hour.
+Before a call a site listed in `REFUSED_SITES` in `hooks/_intake.py` (the skill marketplace sites the user ruled out), or a subdomain of one, is `deny` for the main session and a subagent alike.
 Before a call a blocked host, or a host past 100 requests in the session (`WEB_GUARD_CAP` overrides), is refused: `deny` for a subagent, `ask` for the main session.
 Otherwise the call is booked a slot at least 2 seconds after the previous one to that host and waits for it inside the hook; a wait over 6 seconds is refused with the time stated, and its slot is given back.
 A government or military host, in the country forms too (`gov.uk`), is `deny` for a subagent and `ask` for the main session; that rule reads only the address, so it holds with no session id and with unusable state.

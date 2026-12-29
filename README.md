@@ -63,7 +63,7 @@ Each skill's own commands are in its `SKILL.md`; the skills are listed under [Wh
 | Harness | Setup | Note | Spec |
 |---|---|---|---|
 | **Claude Code** | `sync-skills.sh` | Reads skills, subagents and commands; the fullest station spec | [SPEC-CLAUDE-CODE](docs/harnesses/SPEC-CLAUDE-CODE.md) |
-| **Antigravity CLI** | one `skills.json` pointer | Reads `.agents/` per project rather than `~/.agents/` globally | [SPEC-ANTIGRAVITY](docs/harnesses/SPEC-ANTIGRAVITY.md) |
+| **Antigravity CLI** | `seed.py` (`skills.json`, `AGENTS.md`, `agents/`) | Seeds skills pointer, global rules, translated subagents (`~/.gemini/config/agents/`), status line and settings | [SPEC-ANTIGRAVITY](docs/harnesses/SPEC-ANTIGRAVITY.md) |
 | **Codex CLI** | native skills; seed remaining settings | Shared guidance pointer and privacy settings fragment | [SPEC-CODEX](docs/harnesses/SPEC-CODEX.md) |
 | **GitHub Copilot** | native skills; seed remaining settings | Shared guidance pointer and settings fragment | [SPEC-COPILOT](docs/harnesses/SPEC-COPILOT.md) |
 | **Cursor** | none | Subagents load per repo: `sync-skills.sh --cursor <repo>` | [SPEC-CURSOR](docs/harnesses/SPEC-CURSOR.md) |
@@ -76,7 +76,7 @@ Each skill's own commands are in its `SKILL.md`; the skills are listed under [Wh
 
 Every harness in the table can load `skills/`.
 The subagents in `agents/` and the slash commands in `commands/` are Claude Code formats.
-Claude Code reads both through the sync, Cursor reads the subagents in a repo after `sync-skills.sh --cursor <repo>`, and the other harnesses ignore both folders.
+Claude Code reads both through `sync-skills.sh`, Cursor reads the subagents in a repo after `sync-skills.sh --cursor <repo>`, Antigravity CLI reads translated subagents under `~/.gemini/config/agents/` after `seed.py apply --harness antigravity` (`sync_antigravity_agents.py`), and the other harnesses ignore both folders.
 To make a subagent or command work everywhere, rewrite it as a skill.
 Two optional skill fields keep the original behavior in Claude Code and Copilot: `disable-model-invocation: true` runs the skill only when the user invokes its slash command, and `context: fork` runs it in its own subagent.
 Other harnesses ignore those fields and load the skill as usual.

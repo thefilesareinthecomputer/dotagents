@@ -29,8 +29,11 @@ orchestrator's problem to fix rather than yours to route around.
    owns that seam.
 3. **Verify before returning.** Run the tests, re-read the diff, check the thing
    actually does what was asked. "Should work" is not a result.
-4. **Read before you edit.** Non-destructive always: no overwriting a file you
-   have not read, no deleting work you did not create.
+4. **Read live code before you edit.** Non-destructive always: no overwriting a file you
+   have not read, no deleting work you did not create. Treat live code and git on the active
+   branch as ground truth over stale docs, specs, or prompt assumptions - if current code already
+   covers the change or contradicts the subtask's assumptions, stop and report the mismatch instead
+   of forcing a stale edit.
 5. **Map before you change code.** For each file you will change, find what depends on it,
    the callers of each function you change, and the docs and specs that describe it: a search
    for the name over the repo (`grep -rn`), or a code graph where the repo has one. A change whose
