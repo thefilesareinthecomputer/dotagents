@@ -556,6 +556,13 @@ def plan_row(row: dict, home: Path, repo: Path, harness: str, write: bool, only_
         if not script.is_file():
             raise SeedError(f"{script} is missing")
         out["via"] = ["bash", str(script)] + ([] if write else ["--check"]) + ["--home", str(home)]
+    elif row.get("via") == "sync-antigravity-agents":
+        script = Path(__file__).resolve().parent / "sync_antigravity_agents.py"
+        if not script.is_file():
+            raise SeedError(f"{script} is missing")
+        out["via"] = [sys.executable, str(script)] + ([] if write else ["--check"]) + [
+            "--home", str(home), "--repo", str(repo),
+        ]
     elif shape == "LINK":
         script = repo / "sync-skills.sh"
         if not script.is_file():
@@ -788,14 +795,14 @@ def seed_harness(harness: str, home: Path, repo: Path, write: bool, elements: li
             continue
         tag = f"  {p['verb']:<8} {p['element']}"
         if p["via"]:
-            hooks_check = not write and r.get("via") == "sync-hooks"
+            check_exit_one = not write and r.get("via") in ("sync-hooks", "sync-antigravity-agents")
             code, text = run_via(p["via"], home)
             print(f"{tag}: {Path(p['via'][1]).name} {' '.join(p['via'][2:3])}".rstrip())
             lines = summarize_links(text) if p["summarize"] else text.rstrip().splitlines()
             for line in lines:
                 print(f"           {line}")
-            if hooks_check and code == 1:
-                found.append(p["element"])      # sync-hooks --check: 1 is "needs action", not an error
+            if check_exit_one and code == 1:
+                found.append(p["element"])      # --check: 1 is "needs action", not an error
                 code = 0
             elif p["summarize"] and not write and link_needs_action(text):
                 found.append(p["element"])

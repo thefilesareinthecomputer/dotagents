@@ -1,15 +1,16 @@
 # Spec format
 
-The four sections `scripts/spec_check.py` reads, and the Status line. A spec has more sections than these (the goal, non-goals, decisions for the user); the checker ignores them.
+The four sections `scripts/spec_check.py` reads, and the Status line. A spec has more sections than these (the goal, existing code, non-goals, decisions for the user); the checker ignores them.
 
 Each is a level-2 heading (`##`); the checker takes the first heading that starts with the section's name, so no earlier heading may start with "Plan" or "Requirements". A section runs to the next `#` or `##` line, fenced code included, so a fenced example holds no such line; a `###` heading stays inside its section.
 
 ## Status
 
-One line near the top: `Status: <state>, <what is left> (YYYY-MM-DD)`. The state is one of three, so the specs in `tasks/` read as a queue and not a pile:
+One line near the top: `Status: <state>, <what is left> (YYYY-MM-DD)`. The date records when the spec was written or last verified against live code; update it on edits so `build` can spot stale specs. Before Step 4 approval, use `draft` or `proposed`. Once approved, four states keep the specs in `tasks/` reading as a queue rather than a pile:
 
-- **building**: the one spec being built now.
-- **queued after `SPEC-<NAME>.md`**: written or approved, waiting its turn; the handoff's Next lists the queue in this order.
+- **building**: approved and being built now.
+- **queued after `SPEC-<NAME>.md`**: approved, waiting its turn; the handoff's Next lists the queue in this order. Before promoting a `queued` or `parked` spec to `building`, run the activation check against live code and git on the active branch and refresh its date.
+- **built, awaiting sign-off**: all slices built and verified; stays in `tasks/` until the user signs off and it moves to `tasks/completed/`.
 - **parked**: set aside on the user's word; the file moves to `tasks/backlog/` with a `backlog.md` line.
 
 ## Intent

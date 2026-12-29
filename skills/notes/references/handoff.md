@@ -5,7 +5,7 @@ Write a concise handoff using current evidence. Reuse any prior sweep.
 ## 1. Check relevant state
 
 - Confirm what changed and what remains open. Clean up your own temporary files and processes. Respect other work in progress.
-- In Git, inspect status and the latest commit. Verify tracking state when relevant. Distinguish cached refs from a fresh remote check. With no Git, use the files and available checks directly.
+- In Git, inspect active branch, status, latest commit, and recent history (`git log`) as ground truth over existing notes. Verify tracking state when relevant and distinguish cached refs from a fresh remote check. Note when a change exists only in the working tree versus an installed, seeded, or deployed version. With no Git, use current files, modified times, and available checks directly.
 - Finish authorized work. A request for a note alone gives no permission to commit, push, merge, send mail or change other files.
 - In a Git project, `python3 <notes skill>/scripts/open_loops.py --repo <repo>` lists outstanding work, unread mail, handoff structure and the recorded approval of a named spec. Exit 1 lists findings and exit 2 means verification failed. Explain blockers. The authoring process owns the detailed spec audit.
 
@@ -32,10 +32,10 @@ Pick one as **Next**: the one the user asked to happen first, in their words, el
 
 ## 3. Write the note
 
-`tasks/handoff.md`, overwritten each session (a previous one still open moves to `tasks/completed/handoff-<date>.md` first, with its open items carried into the new note). The next session opens on one item, never a survey, and `/hi` reports the Next section only. Sections:
+`tasks/handoff.md`, rewritten in place each session after accounting for every dropped item (archive the prior note to `tasks/completed/handoff-<date>.md` only if it holds unmerged content not carried forward). The next session opens on one item, never a survey, and `/hi` reports the Next section only. Sections:
 
-1. **Next**: exactly one item, written so the next session can do the work from the note. It holds the pointer (step 2), the steps in order with the files, functions and commands each one touches, what this session found out that the next would otherwise rediscover (a draft that is wrong, a trap in the code, a choice the spec leaves open), what is out of scope, the done line, and only the decisions that block it.
-2. **State, as verified by command** (step 1): only what the Next item or the station's safety depends on.
+1. **Next**: exactly one item, written so the next session can do the work from the note. Start only that single item's opening line with `**` (use plain `- Label:` for its sub-bullets so `open_loops.py` counts one Next item). It holds the pointer (step 2), the steps in order with the files, functions and commands each one touches, what this session found out that the next would otherwise rediscover (a draft that is wrong, a trap in the code, a choice the spec leaves open), what is out of scope, the done line, and only the decisions that block it.
+2. **State, as verified by command** (step 1): only what the Next item or the station's safety depends on; include the verifying command in backticks on every `- ` line (required by `open_loops.py`).
 3. **Later - not the next session's work**: one line each, a pointer and the reason it waits; no detail, no order beyond the first line.
 4. **Rulings the user gave this session, in their words**: quoted, never paraphrased. A ruling already recorded in a spec, a rule or memory is not repeated here.
 5. **Gotchas this session hit**: only the ones the Next item can hit; the rest go to the session record.
@@ -44,7 +44,7 @@ Most of the note is Next. When the other four sections together are longer than 
 
 What the session shipped is in `git log` and the session record in `completed/`, not the note.
 
-For work a spec plans, name the spec, the slice to start from and, where the plan has a `Story` column, the stories. The note restates neither the spec's requirements nor the stories' detail; it adds what the spec does not hold, which is the order of the work, the code it touches and what this session learned about it.
+For work a spec or older plan covers, check its date against recent commits and live code first: if the code moved since it was written, flag it as needing re-verification instead of copying stale assumptions into the handoff. Name the spec, the slice to start from and, where the plan has a `Story` column, the stories. The note restates neither the spec's requirements nor the stories' detail; it adds what the spec does not hold, which is the order of the work, the code it touches and what this session learned about it.
 
 Add a `Station:` line under the title. No secrets, home paths, hostnames or personal identifiers: `tasks/` is committed.
 

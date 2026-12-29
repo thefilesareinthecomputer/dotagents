@@ -19,6 +19,7 @@ A slice is **one behavior a caller would notice**: a command that now refuses a 
 
 ## Rules inside a slice
 
+- **Verify current code first.** Before coding a slice, check live code and git on the active branch so you improve, extend, or simplify what already exists instead of duplicating it or building against stale assumptions.
 - **Simplest thing first.** No abstraction before its third use; three plain lines beat a premature helper.
 - **Scope.** Touch only what the slice needs. Adjacent cleanups, import tidying, extra features and modernized syntax are not part of it. Something worth fixing outside the slice is one backlog line.
 - **One kind of change per slice.** A refactor and a feature are two slices, and two commits.

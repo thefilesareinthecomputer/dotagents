@@ -8,7 +8,10 @@ description: >-
 
 # Notes
 
-Reuse the session evidence and checks already completed on unchanged material. Under wrap-up, perform only the requested documentation work once. Return the result to the caller. Do not run another closeout, invoke the other steps or change agent memory.
+Purpose: Record verified session outcomes in project files, keep hot docs lean, and retire finished work.
+Radius: Runs on `/notes`, `/notes handoff`, or specific doc-update requests; reads live code, git state, and project docs/notes; writes only project documentation and `tasks/` files (never agent memory, git actions, or external messages).
+
+Reuse the session evidence and checks already completed on unchanged material. Treat live code, active branch, commit history, and file modified times as first-class truth; docs and notes are second-class and get updated to match code (keep working-copy changes distinct from any installed, seeded, or deployed version). Distinguish current-state docs (`README.md`, `docs/SPEC.md`, `handoff.md` - must match live code now) from forward-looking plans and specs (`tasks/plan.md`, `tasks/SPEC-*.md` - dated future deltas that lose grounding as code moves on; flag aged ones for re-verification instead of carrying stale assumptions forward). Under wrap-up, perform only the requested documentation work once, return the result to the caller, and do not run another closeout or change agent memory.
 
 ## Choose the scope
 

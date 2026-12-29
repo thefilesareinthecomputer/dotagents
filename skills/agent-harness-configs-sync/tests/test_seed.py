@@ -1098,11 +1098,18 @@ class AntigravityBaseline(unittest.TestCase):
         self.assertIn({"path": str((REPO / "skills").resolve())}, json.loads(skills_ptr.read_text())["entries"])
         agents_ptr = self.home / ".gemini" / "config" / "AGENTS.md"
         self.assertTrue(agents_ptr.is_file())
-        paths = [settings, statusline, skills_ptr, agents_ptr]
+        agents_dir = self.home / ".gemini" / "config" / "agents"
+        worker_agent = agents_dir / "worker.md"
+        self.assertTrue(worker_agent.is_file())
+        self.assertIn("subagent: true\n", worker_agent.read_text())
+        self.assertIn("commandExecutionPolicy: sandbox\n", worker_agent.read_text())
+        paths = [settings, statusline, skills_ptr, agents_ptr, worker_agent]
         before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in paths}
         again = run("apply", "--harness", "antigravity", "--force", *self.args)
         self.assertEqual(again.returncode, 0, again.stderr + again.stdout)
         self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in paths})
+        check = run("plan", "--harness", "antigravity", "--force", "--check", *self.args)
+        self.assertEqual(check.returncode, 0, check.stderr + check.stdout)
         self.assertFalse((self.home / ".claude").exists())
         self.assertFalse((self.home / ".gemini" / "config" / "hooks.json").exists())
 

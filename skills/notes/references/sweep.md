@@ -17,9 +17,11 @@ step 2.** Walking it again costs full price and risks the two passes
 disagreeing. Same for a git assessment already run this turn.
 
 Otherwise list concretely: **completed** (with paths), **learned**, **resolved**,
-**decided** (and the why), **planned**, **changed**. Pull from the conversation
-and the tree, cross-checked against `git status` and `git diff`. **Do not invent
-progress.**
+**decided** (and the why), **planned**, **changed**. Pull from live code first,
+cross-checked against `git status`, `git diff`, active branch, recent `git log`,
+and file modified times, treating docs and notes as second-class context. Where a
+working tree differs from an installed, seeded, or deployed version, state which
+one holds the change. **Do not invent progress.**
 
 ## Step 2 - Locate and measure
 
@@ -48,7 +50,7 @@ closed** - step 6 opens them by heading map.
 into the files that exist and record the conversion as a `handoff.md` entry. Never
 convert a layout during a sweep.
 
-Measure the existing hot files by line count. Check active specs for a dated status and a current next action. For parked work, confirm the backlog pointer and decision needed. Use existing project checks where required. Report unresolved findings with their reason. No sibling skill is required.
+Measure the existing hot files by line count. Check active specs and plans for a dated status, compare their dates against recent commits and file modified times, and flag any aged forward-looking plan or spec as needing re-verification against live code rather than copying its assumptions into `handoff.md` as current truth. For parked work, confirm the backlog pointer and decision needed. Use existing project checks where required. Report unresolved findings with their reason. No sibling skill is required.
 
 | File | Budget | Over |
 |------|--------|------|
@@ -87,8 +89,10 @@ not the procedure, and move the whole section if it qualifies.
 
 ## Step 3 - Update the bundle
 
-Merge findings into `plan.md`, `handoff.md` and any in-flight feature spec. Edit
-surgically, preserve each file's voice. **Do not touch `README.md` or `SPEC.md`** -
+Merge verified findings into `plan.md`, `handoff.md` and any in-flight feature spec. Edit
+surgically, preserve each file's voice, and keep current-state descriptions true to
+live code while keeping forward-looking plans/specs clearly dated and non-duplicative
+(point at a spec rather than restating it). **Do not touch `README.md` or `SPEC.md`** -
 note anything they make false for step 6.
 
 **A hot file is a working index, not a narrative.** One entry is a few lines:
@@ -106,9 +110,18 @@ Finished work leaves the hot files for **today's** `plan-completed-YYYY-MM-DD.md
 (date from the environment or `date +%F`, never guessed), headed `## YYYY-MM-DD`.
 **Relocate, never delete.**
 
-A shipped feature spec **moves as a file**:
+A signed-off feature spec **moves as a file**:
 `git mv tasks/SPEC-NAME.md tasks/completed/SPEC-NAME-YYYY-MM-DD.md` (plain `mv` where
-`tasks/` is untracked). Never paste a spec body into the log.
+`tasks/` is untracked). Never paste a spec body into the log. If a spec is built but
+awaiting user sign-off, leave it in `tasks/` with `Status: built, awaiting sign-off (YYYY-MM-DD)`
+and ask for sign-off (under `wrap-up`, pass it to Step 3's One Question so Step 4 moves it
+before the commit).
+
+After moving any spec or graduating stories, update or clear pointers to them in `tasks/plan.md`,
+`tasks/handoff.md`, and (when present) drain completed steps from `kb/user-runsheet.md` so no hot
+file points to a moved path or finished step. If an unfinalized tracked build ledger remains in
+`tasks/build/<slug>.json` with all slices closed, finalize or report it rather than leaving it
+dangling.
 
 **Propose its graduation.** A spec that ships, or a `kb/` learning the user has
 verified, has durable facts that belong in `docs/`: what the system now is becomes a
@@ -141,10 +154,12 @@ assert untrue.
 grep -nE '^#{1,5} ' README.md $(ls docs/SPEC.md SPEC.md 2>/dev/null)
 ```
 
-Heading by heading: did this session invalidate this? A renamed path, a changed
-command, a retired mechanism, a shipped thing still called planned, a count that
-moved. Read and edit only where the answer is yes. Correct what is false and
-nothing else - no session history, no regeneration, no end-to-end read.
+Heading by heading: did this session invalidate this, or does live code on the
+active branch already contradict it? Check for a renamed path, a changed command, a
+retired mechanism, a shipped thing still called planned, a count that moved, or a
+working-copy edit described as installed/live. Read and edit only where the answer
+is yes. Correct what is false and nothing else - no session history, no
+regeneration, no end-to-end read.
 
 **Then the rest of the repo.** For each name, path, flag, value or behavior the
 session changed, one `git grep -n` for the old form finds every file still

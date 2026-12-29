@@ -220,9 +220,10 @@ mechanism, the at-risk query and the recovery.
 
 ## Report
 
-After a successful pull or push, update any tracked doc that records the last
-sync, pull or push state. Do this without asking, and do not mention docs that
-were already current.
+After a successful pull, update any tracked doc that records the last sync or pull
+state (for a push, include any sync-state doc update before committing in Phase 4
+so it rides in the same push and never leaves the working tree dirty afterward). Do
+this without asking, and do not mention docs that were already current.
 
 Then report a compact table whose columns are branch, state found, action taken
 and final state, with one line for uncommitted work.

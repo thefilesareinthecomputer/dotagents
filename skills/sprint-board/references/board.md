@@ -126,8 +126,7 @@ the tracker; if the user transfers them by hand, see [Sizing the delivery](#sizi
 
 ### 1. Establish the end state
 
-**Greenfield.** Get the goal to the point where success is observable. If the ask
-is vague, run `interview-me`; if the idea itself is unformed, `idea-refine` first.
+**Greenfield.** Get the goal to the point where success is observable. When an approved `tasks/SPEC-<NAME>.md` already exists for this work, reuse its `## Intent`, `## Existing code`, and approved scope directly instead of re-interviewing. Otherwise, if the ask is vague or unformed, run the `spec` skill's interview (`../spec/references/interview.md`) first.
 Exit with the outcome, the horizon, the team, the systems in play, and what is out
 of scope.
 
@@ -145,12 +144,7 @@ system, or an interview with the user; `references/grounding.md` has the four
 questions it must answer and how to survey each kind. With no source at all, say
 so, proceed on stated assumptions, and mark the board as written that way.
 
-Survey the source before decomposing, in its own vocabulary. Record a short
-inventory (what exists, its state, where you saw it) and an identifier glossary,
-one name per line in a file, for `board_lint.py --glossary`. Search the source for
-the capability before writing any story that builds it: where it exists, the story
-becomes run it, extend it or correct it. Anything the source cannot answer is a
-stated unknown, and becomes an investigation story that sequences first.
+Survey the source before decomposing, in its own vocabulary. In an existing codebase, inspect live code and git state on the active branch first (treat docs and notes as second-class context to verify against code). Record a short inventory (what exists, its state, where you saw it) and an identifier glossary, one name per line in a file, for `board_lint.py --glossary`. Search the source for overlapping implementations before writing any story that adds new files, modules, or features: where something already exists, frame the story around the delta from current state to target state (run, improve, extend, or simplify it). Anything the source cannot answer is a stated unknown, and becomes an investigation story that sequences first.
 
 A large repo may be surveyed by parallel read-only agents, one area each, when the
 user has allowed delegation; verify anything a story will depend on.
@@ -158,7 +152,7 @@ user has allowed delegation; verify anything a story will depend on.
 ### 3. Plan the route, and gate it
 
 Write the path from baseline to end state as about ten ordered outcomes, each with
-the evidence that proves it. Present it and wait for approval.
+the evidence that proves it. Present it and wait for approval (when an approved `tasks/SPEC-<NAME>.md` already defines the ordered slices and scope, derive the route from it without re-gating already-approved scope).
 
 ### 4. Decompose
 
@@ -229,7 +223,7 @@ anything left as TBD and why.
 A roadmap is the board's epics in the order the product will reach them. Run the
 stages in order; each one states its gate.
 
-1. **Lock the roadmap.** Offer `interview-me` on the outcomes, the horizon, who reads the roadmap and what is out of scope. Restate the answers as a short brief - outcomes in order, each with its evidence - and wait for approval. The brief is Step 1's end state and Step 3's route.
+1. **Lock the roadmap.** Offer the `spec` skill's interview (`../spec/references/interview.md`) on the outcomes, the horizon, who reads the roadmap and what is out of scope. Restate the answers as a short brief - outcomes in order, each with its evidence - and wait for approval. The brief is Step 1's end state and Step 3's route.
 2. **New board or delta.** Find any existing board (Step 0). With none, propose a new one. With one, run Step 2 and list the delta: outcomes no item covers, and items no outcome needs. Wait for approval. A delta never edits existing items.
 3. **Write the new items.** Run Steps 4 to 7 for the new items only, with the skeleton gate at Step 5. In a delta, new items take `NNNN` placeholders under real parents.
 4. **Reorder separately.** If the new items change where existing items belong, propose the moves (item, from, to, why) and wait for approval before any existing item moves.
@@ -265,7 +259,7 @@ written set is a delivery choice, not a smaller epic.
 
 ## Editing an existing file
 
-Targeted `Edit` calls on the blocks that change; never regenerate the whole file.
+Before editing an existing board item, verify its baseline and delta against current code and git state on the active branch so edits do not carry stale assumptions forward. Targeted `Edit` calls on the blocks that change; never regenerate the whole file.
 Before overwriting a block that has content, show what is being replaced. Prose
 someone else wrote is a source: move misplaced content to the right slot rather
 than deleting it.

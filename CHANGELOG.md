@@ -2,6 +2,47 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.6.6 (2026-12-29)
+
+### Fixed
+
+- `tests/station-hooks/test-intake.py`: drop two synthetic URL-userinfo test cases that matched the email detector during mirror publish checks.
+
+## 1.6.5 (2026-12-29)
+
+### Action needed
+
+- Stations using Antigravity CLI: run `python3 ~/.agents/skills/agent-harness-configs-sync/scripts/seed.py apply --harness antigravity --element Subagents` to seed translated subagents into `~/.gemini/config/agents/`, then restart open sessions.
+
+### Added
+
+- `agent-harness-configs-sync`: added `scripts/sync_antigravity_agents.py` and wired `.antigravity/seed.json`'s `Subagents` `COPY` row to translate canonical `agents/*.md` frontmatter (verified `agy 1.6.5` `tools`, `model`, `commandExecutionPolicy`, resolved `skills` paths, `subagent: true`, `mainAgent: false`) into `~/.gemini/config/agents/*.md`, tracking managed files in `.sync-antigravity-agents` while preserving unmanaged local agents.
+
+### Documentation
+
+- `README.md`, `docs/harnesses/SPEC-ANTIGRAVITY.md`, `docs/harnesses/CONTROL-GRID.md`, `.antigravity/README.md`, and `skills/agent-harness-configs-sync/SKILL.md`: documented Antigravity CLI global subagent seeding and `agy 1.6.5` verified frontmatter/tool behavior.
+
+## 1.6.4 (2026-12-29)
+
+### Action needed
+
+- Run `bash ~/.agents/sync-hooks.sh`, then restart open sessions.
+
+### Added
+
+- `hooks/_intake.py`: one rule source for skills brought in from outside the repo. `REFUSED_SITES` holds three skill marketplace sites (`skills.sh`, `skill.sh`, `add-skill.vercel.sh`), subdomains included; the installers are `skills`, `add-skill` and the install script in Codex's bundled skill-installer. It reads no file.
+- `web_fetch_guard.py` denies a fetch of a refused site; `web_download.py` skips one; `protected_paths.py` denies a shell command that runs an installer or fetches a refused site, in Claude Code and Codex. A command that only mentions one passes.
+
+### Changed
+
+- `AGENTS.md`: state that live code is first-class truth over second-class docs and notes, and check existing code for overlapping implementations before adding new files, modules, or features.
+- `spec`, `sprint-board`, `build`, `notes`, `reflect`, `wrap-up`, `repo-device-sync`, and subagents (`advisor`, `build-reviewer`, `build-reviewer-final`, `reader`, `worker`): ground planning, spec/build activation, story start and closeout, slice validation, and wrap-up in live code, active branch, commit history, and working-vs-installed state; add freshness and activation checkpoints, prevent stale-criteria review loops, replace retired `interview-me`/`idea-refine` references in `sprint-board`, avoid duplicating spec criteria across boards and plans, and keep push sync-state bookkeeping inside the commit rather than post-push.
+
+### Fixed
+
+- `hooks/_paths.py`: keep single-quoted literal search patterns for `grep`, `egrep`, `fgrep`, and `rg` out of command-substitution scans in unambiguous shell context while staying conservative for nested shells, heredocs, and ambiguous syntax.
+- `notes/scripts/open_loops.py`: accept `Status: building` and `Status: queued` specs alongside `Status: approved` while still flagging `draft`, `proposed`, `parked`, `built, awaiting sign-off`, and partial qualifiers.
+
 ## 1.6.3 (2026-12-25)
 
 ### Action needed

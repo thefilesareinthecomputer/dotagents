@@ -8,6 +8,9 @@ description: >-
 
 # Reflect - session memory reconciliation
 
+Purpose: Reconcile durable agent memory against verified session facts, pruning stale or redundant entries.
+Radius: Runs on `/reflect` or memory review/prune requests; reads live code/git state and the active harness's memory store; proposes additions, edits, and removals and writes only to the memory store after user approval (never edits repo files).
+
 Two questions about what the session surfaced:
 
 1. **Durable knowledge that should outlive the session?** → permanent memory.
@@ -34,9 +37,13 @@ is `notes`:
 - **Discussed** - preferences and corrections on how you should work.
 - **Changed** - anything making a previously-true statement false.
 
-Pull from the conversation and the tree; if wrap-up or notes already
-reconstructed the session, start from that. **Do not invent insight that was
-not there.** Nothing durable and nothing contradicted: say so, skip to step 5.
+Pull from live code, git state/history, and the conversation; if wrap-up or notes
+already reconstructed the session, start from that verified snapshot instead of
+redoing the survey. Treat live code on the active branch as first-class truth and
+keep working-copy changes distinct from installed, seeded, or deployed state so
+memory never records an unshipped assumption as settled fact. **Do not invent
+insight that was not there.** Nothing durable and nothing contradicted: say so,
+skip to step 5.
 
 ## Step 2 - Compile proposals (no writes)
 
@@ -52,9 +59,11 @@ required:
    on something sessions rarely touch (a dead repo, a one-off cleanup, a
    station's leftovers) fails here even when tests 1, 3 and 4 pass.
 3. **Is it durable?** True next month. Work in flight belongs in `handoff.md`.
-4. **Is it non-derivable?** Not recoverable from code, tests, git history,
-   `AGENTS.md`, `README.md`, a skill body or the session record - those already
-   load, or are one grep away when the subject comes up.
+4. **Is it non-derivable?** Not recoverable from live code, tests, git history,
+   `AGENTS.md`, `README.md`, a skill body or the session record - those are the
+   source of truth, already load, or are one grep away. Never copy current
+   implementation details or forward-looking plan state into memory, where code
+   will outrun it silently.
 5. **Does no existing memory cover it?** Grep first. **Extending an existing file
    beats creating a neighbor** - two entries on one subject split recall.
 
@@ -64,20 +73,22 @@ the third item is the weakest, drop it before presenting rather than letting
 the user do the pruning.
 
 **Route before proposing.** Only a belief specific to THIS repo becomes a memory:
-universal principles go to global `~/.claude/CLAUDE.md`, an invariant to the rule, skill
-or code that already owns the behavior, procedures to a skill, and client/project facts
-to that project's own docs - never
-here, since a copy has no staleness detection and will silently contradict its source.
+universal principles go to global rules (`AGENTS.md` / `~/.claude/CLAUDE.md`), an
+invariant to the rule, skill or code that already owns the behavior, procedures to
+a skill, and client/project facts to that project's own docs - never here, since a
+copy has no staleness detection and will silently contradict its source.
 
-Draft per the memory rules in `~/.claude/CLAUDE.md`, already loaded and not
-restated here.
+Draft per the active harness's memory rules (for Claude Code, `~/.claude/CLAUDE.md`,
+already loaded and not restated here).
 
 ### B. Stale memory
 
-One grep of the memory folder for the old name/value finds every memory that
-now contradicts the truth. A hit inside the repo goes to `notes` as a report
-line, never proposed as an edit here: two skills correcting one file is how a
-sweep takes half an hour and lands contradictory wording.
+One grep of the memory folder for the old name/value - plus a check of any memory
+touching files, branches, or tools this session worked on - finds every memory that
+now contradicts live code, git history, or installed state. A hit inside the repo
+goes to `notes` as a report line, never proposed as an edit here: two skills
+correcting one file is how a sweep takes half an hour and lands contradictory
+wording.
 
 Capture `file:line`, old text, proposed new text. A plan, not edits. **The
 proposed text is shorter or equal**: a stale claim is deleted or rewritten in
@@ -102,8 +113,9 @@ Memory index size tiers:
 **Start at the oldest, but age is not the criterion** - it is the cheapest place
 to begin: `ls -t *.md | tail -15`. Look for **superseded** entries (delete, do not
 hedge-rewrite), **near-duplicates** (merge into the better one), **expired
-scaffolding** (shipped work, fixed bugs, retired tools - these read as permanent
-because nothing dates them), **never-recalled trivia** (if you cannot name a
+scaffolding and stale plans** (shipped work, fixed bugs, retired tools, or old
+forward-looking plans/workarounds that live code has moved past - these read as
+permanent because nothing dates them), **never-recalled trivia** (if you cannot name a
 situation where it changes what you do, it is not earning its line), and **rules
 in disguise** - a corrective or prohibitive memory ("never", "always") applied in
 most sessions. Check what already enforces it first: a hook, setting or rule that

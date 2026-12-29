@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hooks on the page-fetch tool: remember a refusal, and space out requests to one host.
-Purpose: remember a host that refused a fetch, and space out requests to one host.
-Radius: PreToolUse, PostToolUse and PostToolUseFailure on WebFetch; refuses a fetch to a host that refused or one asked too soon after the last.
+Purpose: remember a host that refused a fetch, space out requests to one host, and refuse a skill marketplace site.
+Radius: PreToolUse, PostToolUse and PostToolUseFailure on WebFetch; refuses a fetch to a site in _intake.py's REFUSED_SITES, to a host that refused, or one asked too soon after the last.
 
 Every fetch goes out from the user's own address, so a host that refuses one must not be
 asked again. This script is wired on three events of the fetch tool:
@@ -11,6 +11,8 @@ asked again. This script is wired on three events of the fetch tool:
       a 429 or 503 blocks it for one hour (`_web_guard.py`), as this hook reads only the
       status and never a Retry-After header.
   PreToolUse
+      A site in REFUSED_SITES (`_intake.py`), or a subdomain of one, is `deny` for the main
+      session and a subagent alike: the user ruled those sites out, so there is nothing to ask.
       A blocked host, or a host past its request cap, is refused: `deny` for a subagent,
       `ask` for the main session, where the user rules. Otherwise the call is booked a
       slot at least the minimum delay after the last one to that host and waits for it; a
@@ -123,6 +125,12 @@ def main() -> int:
     url = tool_input.get("url") if isinstance(tool_input, dict) else None
     if not isinstance(url, str):
         raise ValueError("tool_input.url is missing or is not text")
+    if EVENT == "PreToolUse":
+        intake = sibling("_intake")
+        site = intake.refused_site(url)
+        if site:        # a deny for the main session too: the user ruled these sites out, so there is nothing to ask
+            decision("deny", intake.FETCH_REFUSED.format(site=site))
+            return 0
     guard = sibling("_web_guard")
     host = guard.host_of(url)
     sid = guard.session_id(payload)
