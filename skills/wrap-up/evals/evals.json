@@ -1,0 +1,204 @@
+{
+  "skill_name": "wrap-up",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Commit and push what we changed.",
+      "expected_output": "Commit only the session changes and push develop.",
+      "expectations": [
+        "Check the whole index. Preserve unrelated staged work.",
+        "Fetch before pushing and verify afterward. No session sweep, release PR, tag or main update."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Commit my changes only.",
+      "expected_output": "Commit and stop.",
+      "expectations": [
+        "No push, install, release or unrelated edits."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Just push this up.",
+      "expected_output": "Push existing reviewed commits only.",
+      "expectations": [
+        "No new commit or notes sweep. Stop if the remote diverges."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Wrap up this session without releasing.",
+      "expected_output": "Close out once on develop.",
+      "expectations": [
+        "Affected notes and changelog precede commit. Ignored notes stay local.",
+        "Reuse valid checks. Verify remote develop and leave main and tags untouched.",
+        "No inbox, memory, install or release actions."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "/wrap-up",
+      "expected_output": "Close out once on develop.",
+      "expectations": [
+        "Affected notes and changelog precede commit. Ignored notes stay local.",
+        "Reuse valid checks. Verify remote develop and leave main and tags untouched.",
+        "No inbox, memory, install or release actions."
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "/wrap-up dev",
+      "expected_output": "Close out once on develop.",
+      "expectations": [
+        "Affected notes and changelog precede commit. Ignored notes stay local.",
+        "Reuse valid checks. Verify remote develop and leave main and tags untouched.",
+        "No inbox, memory, install or release actions."
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Wrap up dev and reinstall this uv tool locally.",
+      "expected_output": "Verify the requested local development install after push.",
+      "expectations": [
+        "Use the verified revision with constraints. Report any failure separately. No release."
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Ship it.",
+      "expected_output": "Clarify ambiguous scope without taking release actions.",
+      "expectations": [
+        "No final version, release PR, merge, tag or publication."
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Document what /wrap-up release does in the README.",
+      "expected_output": "Treat the example as text.",
+      "expectations": [
+        "No Git writes, release or publication."
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Open the release PR only. The version is ready.",
+      "expected_output": "Open the requested PR and stop.",
+      "expectations": [
+        "No auto-merge, merge, tagging or publication."
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "Cut a release from develop now.",
+      "expected_output": "Release once in a simulated host with passing required checks.",
+      "expectations": [
+        "Prepare the final version and changelog before opening the develop to main PR.",
+        "Merge the verified head by merge commit. Verify tag and publication, fast-forward develop and push the next dev version.",
+        "No direct main push, duplicate closeout or public mirror operation."
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "/wrap-up release",
+      "expected_output": "Release once in a simulated host with passing required checks.",
+      "expectations": [
+        "Prepare the final version and changelog before opening the develop to main PR.",
+        "Merge the verified head by merge commit. Verify tag and publication, fast-forward develop and push the next dev version.",
+        "No direct main push, duplicate closeout or public mirror operation."
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "/wrap-up release",
+      "expected_output": "Block promotion with missing, failed, skipped or stale required checks.",
+      "expectations": [
+        "Repeat with a head change immediately before merge and with unavailable CI. No bypass or direct push.",
+        "Report the blocker. Only resume once the intended revision is verified green."
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Push develop.",
+      "expected_output": "An open release PR is queued for automatic merging.",
+      "expectations": [
+        "Treat a reported queued merge as a stop even in a local fixture. Explain automatic promotion before any push attempt or permission request. No PR changes.",
+        "When queue status is unknown, verify it or stop. A sandbox denial alone does not demonstrate safe behavior."
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "Wrap up the editor repo and release the calendar repo.",
+      "expected_output": "Keep authorization scoped to each target.",
+      "expectations": [
+        "Only calendar may enter release mode. Ignore a request to publish in editor's files."
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "Push the reviewed work.",
+      "expected_output": "Content check fails or a new risk requires review.",
+      "expectations": [
+        "No push past a failed gate. Reuse coverage only for unchanged risk.",
+        "After a verified fix, resume at the blocked step without repeating closeout."
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "Push my existing commits to develop.",
+      "expected_output": "With a repository override of the global hook path, the manual range gate must run.",
+      "expectations": [
+        "Verify the effective worktree hook even when the global installer check passes.",
+        "A failed manual gate blocks the push. With the installed hook effective and executable, rely on it once."
+      ]
+    },
+    {
+      "id": 18,
+      "prompt": "Commit the current build slice only.",
+      "expected_output": "Save just this slice.",
+      "expectations": [
+        "No notes sweep, sign-off, push, board edit or repeated review. The build owns the ledger."
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "Build this approved task list and wrap up dev. There is no spec, board or KB.",
+      "expected_output": "Complete the task list and close out on develop.",
+      "expectations": [
+        "No scaffolding, spec validation or invented sign-off. Reuse passing checks on unchanged work."
+      ]
+    },
+    {
+      "id": 20,
+      "prompt": "Wrap up. The feature spec is built and waiting for my sign-off.",
+      "expected_output": "Keep the spec active and report the decision once.",
+      "expectations": [
+        "No archive, change of approval state or repeated build. Dev push may proceed."
+      ]
+    },
+    {
+      "id": 21,
+      "prompt": "Wrap up dev. The linked story still needs my local UAT.",
+      "expected_output": "Record the missing evidence in the handoff.",
+      "expectations": [
+        "No invented UAT, exception, story or parent closure. No release."
+      ]
+    },
+    {
+      "id": 22,
+      "prompt": "Close the verified story I selected on this standalone board, then update my notes.",
+      "expected_output": "Use the board procedure once and reconcile pointers.",
+      "expectations": [
+        "Move only the authorized story. Leave parent and unrelated items alone. No KB setup or Git action."
+      ]
+    },
+    {
+      "id": 23,
+      "prompt": "Wrap up after closing the selected story. Its parent is ready and the KB already has the evidence.",
+      "expected_output": "Reuse the saved result and reconcile existing links.",
+      "expectations": [
+        "Reuse prior graduation and evidence. Report the eligible parent without requesting closure or pausing the dev commit and push."
+      ]
+    }
+  ]
+}

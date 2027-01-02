@@ -1,8 +1,86 @@
 [
-  {"query": "Check whether this project meets our repo layout and branch protection standards.", "should_trigger": true},
-  {"query": "Show me what our standard baseline would add to a new repository without changing anything.", "should_trigger": true},
-  {"query": "Which security checks are missing from this public repository setup?", "should_trigger": true},
-  {"query": "Sync my local branch and push the reviewed changes.", "should_trigger": false},
-  {"query": "Scan the archive I just downloaded for malware.", "should_trigger": false},
-  {"query": "Review this function for an off-by-one error.", "should_trigger": false}
+  {
+    "query": "Check whether this project meets our repo layout and branch protection standards.",
+    "should_trigger": true
+  },
+  {
+    "query": "Show me what our standard baseline would add to a new repository without changing anything.",
+    "should_trigger": true
+  },
+  {
+    "query": "Which security checks are missing from this public repository setup?",
+    "should_trigger": true
+  },
+  {
+    "query": "Push the reviewed changes to my upstream branch.",
+    "should_trigger": false
+  },
+  {
+    "query": "Scan the archive I just downloaded for malware.",
+    "should_trigger": false
+  },
+  {
+    "query": "Review this function for an off-by-one error.",
+    "should_trigger": false
+  },
+  {
+    "query": "Pull the latest from this repo's remote.",
+    "should_trigger": true
+  },
+  {
+    "query": "Pull the latest from origin for the calendar and editor repos.",
+    "should_trigger": true
+  },
+  {
+    "query": "Pull down whatever the other machine pushed.",
+    "should_trigger": true
+  },
+  {
+    "query": "Check if my branch is behind origin before we start.",
+    "should_trigger": true
+  },
+  {
+    "query": "Commit and push what we changed.",
+    "should_trigger": false
+  },
+  {
+    "query": "Wrap up this session without releasing.",
+    "should_trigger": false
+  },
+  {
+    "query": "Cut a release from develop now.",
+    "should_trigger": false
+  },
+  {
+    "query": "Review the latest pull request.",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I pull the latest changes with Git?",
+    "should_trigger": false
+  },
+  {
+    "query": "Document what /wrap-up release does in the README.",
+    "should_trigger": false
+  },
+  {
+    "query": "Who changed this line and what was the commit message?",
+    "should_trigger": false
+  },
+  {
+    "query": "Draft release notes only.",
+    "should_trigger": false
+  },
+  {
+    "query": "Merge my feature branch locally, without pushing.",
+    "should_trigger": false
+  },
+  {
+    "query": "Did another machine push changes we need to pick up?",
+    "should_trigger": true
+  },
+  {
+    "query": "Is our public project's secret scanning and CodeQL setup complete?",
+    "should_trigger": true
+  }
 ]

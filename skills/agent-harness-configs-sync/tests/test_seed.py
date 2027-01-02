@@ -375,7 +375,19 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(t["features"], {"memories": False, "daemon_auto_start": False})
         self.assertEqual(t["analytics"], {"enabled": False})
         self.assertEqual(t["otel"], {"metrics_exporter": "none"})
-        self.assertEqual(t["memories"], {"disable_on_external_context": True})
+        self.assertNotIn("memories", t)
+
+    def test_codex_memory_preferences_survive_sync(self):
+        privacy = next(row for row in seed.load_table(REPO, "codex") if row["element"] == "Privacy and hygiene")
+        for choice in ("true", "false"):
+            with self.subTest(disable_on_external_context=choice):
+                text = ("[features]\nmemories = true\n[memories]\ngenerate_memories = true\n"
+                        f"use_memories = true\ndisable_on_external_context = {choice}\n")
+                merged, _ = seed.merge_toml(text, privacy["keys"])
+                config = seed.harness_probe.toml_loads(merged)
+                self.assertTrue(config["features"]["memories"])
+                self.assertEqual(config["memories"], seed.harness_probe.toml_loads(text)["memories"])
+                self.assertEqual(seed.merge_toml(merged, privacy["keys"])[1], [])
 
     def test_if_present_fragment_skipped_when_file_absent(self):
         repo = Path(tempfile.mkdtemp())
@@ -941,7 +953,6 @@ class CodexSourceLayout(unittest.TestCase):
         self.assertEqual(privacy[0]["keys"], {
             "analytics.enabled": False,
             "otel.metrics_exporter": "none",
-            "memories.disable_on_external_context": True,
             "feedback.enabled": False,
             "features.daemon_auto_start": False,
             "shell_environment_policy.ignore_default_excludes": False,
@@ -975,6 +986,80 @@ class CodexSourceLayout(unittest.TestCase):
         self.assertEqual(seed.dot_dir(REPO, "claude-code"), REPO / ".claude")
 
 class CodexBaseline(unittest.TestCase):
+    def roles(self, action, *extra):
+        return run(action, "--harness", "codex", "--force", "--element", "Subagents", *self.args, *extra)
+
+    def test_codex_roles_are_portable_and_idempotent(self):
+        folder = self.home / ".codex/agents"
+        self.assertEqual(self.roles("plan", "--check").returncode, 1)
+        self.assertFalse(folder.exists())
+        first = self.roles("apply")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        names = {p.stem for p in (REPO / "agents").glob("*.md")} - {"worker"}
+        self.assertEqual({p.stem for p in folder.glob("*.toml")}, names | {"general"})
+        for path in folder.glob("*.toml"):
+            text = path.read_text()
+            self.assertIn(f'name = "{path.stem}"', text)
+            self.assertNotIn("sandbox_mode =", text)
+            self.assertNotIn("model =", text)
+            self.assertIn("developer_instructions =", text)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertIn("fast/SKILL.md", (folder / "general.toml").read_text())
+        self.assertIn("my-security-review-checklist/SKILL.md", (folder / "my-security-reviewer.toml").read_text())
+        self.assertIn('model_reasoning_effort = "medium"', (folder / "researcher.toml").read_text())
+        target = folder / "reader.toml"
+        initial = target.stat().st_mtime_ns
+        self.assertEqual(self.roles("plan", "--check").returncode, 0)
+        self.assertEqual(self.roles("apply").returncode, 0)
+        self.assertEqual(target.stat().st_mtime_ns, initial)
+        changed = target.read_text() + "# local change\n"
+        target.write_text(changed)
+        self.assertNotEqual(self.roles("apply").returncode, 0)
+        self.assertEqual(target.read_text(), changed)
+
+    def test_codex_roles_respect_names_and_reseed_changed_sources(self):
+        source = self.home / "fixtures"
+        folder = self.home / ".codex/agents"
+        agents = source / "agents"
+        agents.mkdir(parents=True)
+        entry = agents / "worker.md"
+        entry.write_text("---\nname: worker\ndescription: Test role.\ntools: Read\n---\nFirst task.\n")
+        row = next(r for r in seed.load_table(REPO, "codex") if r["element"] == "Subagents")
+        def plan():
+            return seed.plan_row(row, self.home, source, "codex", False)
+        path, contents, mode = plan()["writes"][0]
+        seed.write_text_atomic(path, contents, self.home, mode)
+        self.assertEqual(plan()["writes"], [])
+        entry.write_text(entry.read_text().replace("First task.", "Second task."))
+        self.assertIn("Second task.", plan()["diff"])
+        local = folder / "local.toml"
+        local.write_text('name = "general"\ndescription = "mine"\ndeveloper_instructions = "local"\n')
+        with self.assertRaises(seed.SeedError):
+            plan()
+        local.write_text('name = "local"\ndescription = "mine"\ndeveloper_instructions = "local"\n')
+        self.assertEqual(len(plan()["writes"]), 1)
+        (agents / "general.md").write_text(entry.read_text().replace("worker", "general"))
+        with self.assertRaises(seed.SeedError):
+            plan()
+
+    def test_codex_roles_preserve_existing_roles_and_never_follow_links(self):
+        folder = self.home / ".codex/agents"
+        folder.mkdir(parents=True)
+        other = self.home / "elsewhere"
+        other.write_text("unrelated")
+        target = folder / "reader.toml"
+        target.symlink_to(other)
+        self.assertNotEqual(self.roles("apply").returncode, 0)
+        self.assertEqual(other.read_text(), "unrelated")
+        self.assertEqual(list(folder.iterdir()), [target])
+        target.unlink()
+        target.write_text("local")
+        self.assertNotEqual(self.roles("apply").returncode, 0)
+        self.assertEqual(target.read_text(), "local")
+        folder.rename(self.home / "moved")
+        folder.symlink_to(self.home / "moved", target_is_directory=True)
+        self.assertNotEqual(self.roles("apply").returncode, 0)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

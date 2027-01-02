@@ -28,7 +28,8 @@ the result. It needs the `claude` CLI signed in, and macOS or Linux:
   or a Read of its `SKILL.md`, is a hit. A Skill call naming another skill, the
   first Agent/Task/Edit/Write call, an answer with no tool, or 8 exploring calls is
   a miss. Bash, Read, Glob and Grep before that are exploration. Each run records
-  its verdict, reason and tool sequence, so a failure explains itself.
+  its verdict, reason and tool sequence. A/B reports break out reads on flagged
+  cases. A read can be reference lookup. Check behavior before claiming execution.
 - **The model is pinned** to a full ID (`claude-sonnet-5-5`), and a probe that
   reports another model stops the run.
 

@@ -1,24 +1,12 @@
 #!/usr/bin/env python3
-"""open_loops - name the chores a session must close before it writes its handoff.
+"""Purpose: Report unfinished local work, mail and handoff issues before closeout.
+Radius: Reads local Git tracking state (no fetch), inboxes, handoff and the named spec.
 
-Usage:
   open_loops.py [--repo PATH]
 
-Reports, for the repo at PATH (default: the current folder):
-  uncommitted  paths git status shows as changed or untracked
-  unpushed     commits the branch's upstream lacks, or a branch with no upstream
-  mail         unprocessed agent mail: top-level *.md in .claude/, .agents/ or .cursor/ inbox/,
-               apart from HOW-TO-AGENT-MAIL.md
-  handoff      tasks/handoff.md handing over a chore: a Next section missing or holding more than
-               one item, the spec it names missing or not yet approved, or a
-               State line that names no command
-
-It reads the local tracking ref and does not fetch; run `git fetch` first for a current answer.
-Each finding names the fix. A loop that must stay open (it needs the user's word) is named in the
-handoff with that reason; everything else is closed before the session ends.
-
-Exit codes: 0 no open loops; 1 open loops, one line each on stdout; 2 bad usage, not a git work tree,
-or a git command that failed or timed out (the state is unknown, never reported clean).
+Report uncommitted and unpushed work, missing upstream, outstanding messages,
+invalid Next or State sections and unresolved spec decisions. Record blockers
+needing the user's word. Exit 0 clean, 1 findings, 2 usage or verification error.
 """
 from __future__ import annotations
 
@@ -66,21 +54,21 @@ def find_loops(repo: Path) -> list[str]:
     paths = [line[3:] for line in status.splitlines() if line]
     if paths:
         shown = ", ".join(paths[:5]) + (", ..." if len(paths) > 5 else "")
-        loops.append(f"uncommitted: {plural(len(paths), 'path')} ({shown}): commit what this session made; "
-                     "ask the user about changes it did not make")
+        loops.append(f"uncommitted: {plural(len(paths), 'path')} ({shown}): "
+                     "identify session changes before any authorized commit")
 
     branch = git(repo, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
     if branch:
         upstream = git(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
         if upstream.returncode != 0:
-            loops.append(f"unpushed: {branch} has no upstream: push it with -u, or merge and delete it")
+            loops.append(f"unpushed: {branch} has no upstream: confirm the intended remote before any push")
         else:
             ahead = int(git_ok(repo, "rev-list", "--count", "@{u}..HEAD").strip())
             if ahead:
                 loops.append(f"unpushed: {branch} is {plural(ahead, 'commit')} ahead of "
-                             f"{upstream.stdout.strip()}: push it")
+                             f"{upstream.stdout.strip()}: leave local unless a push is authorized")
     else:
-        loops.append("unpushed: HEAD is detached: check out a branch and push it")
+        loops.append("unpushed: HEAD is detached: identify the intended branch before any push")
 
     for root in AGENT_ROOTS:
         inbox = repo / root / "inbox"
@@ -88,7 +76,7 @@ def find_loops(repo: Path) -> list[str]:
             unread = [p for p in inbox.glob("*.md") if p.is_file() and p.name != MAIL_GUIDE]
             if unread:
                 loops.append(f"mail: {plural(len(unread), 'unprocessed message')} in {root}/inbox: "
-                             "read each one, act on it, then delete it")
+                             "report pending mail for agent-mail")
     return loops + handoff_loops(repo)
 
 
@@ -118,26 +106,30 @@ def handoff_loops(repo: Path) -> list[str]:
     items = sum(1 for line in parts["next"] if ITEM.match(line))
     if items > 1:
         loops.append(f"handoff: Next holds {items} items: keep one, move the rest to Later")
-    named = SPEC_NAMED.search("\n".join(parts["next"]))
+    next_item = "\n".join(parts["next"]).strip()
+    named = SPEC_NAMED.search(next_item)
     if named:
-        loops += spec_loops(repo, named.group(0))
+        loops += spec_loops(repo, named.group(0), next_item)
     for line in parts.get("state", []):
         if line.startswith("- ") and "`" not in line:
             loops.append(f"handoff: State line names no command ({line.strip()}): show it by a command, or close it now")
     return loops
 
 
-def spec_loops(repo: Path, rel: str) -> list[str]:
+def spec_loops(repo: Path, rel: str, next_item: str) -> list[str]:
     spec = repo / rel
     if not spec.is_file():
         return [f"handoff: Next names {rel}, which does not exist: fix the pointer"]
     # The authoring tool owns requirement checks. Handoff reads the recorded decision.
-    loops = []
     status = next((ln.strip() for ln in spec.read_text(encoding="utf-8").splitlines() if ln.startswith("Status:")), "")
+    if re.match(r"Status:\s*built(?: and verified)?[,;]\s*awaiting (?:(?:the )?user(?:'s)? )?sign-off", status, re.I):
+        if "sign-off" in next_item.splitlines()[0].lower() and "/build" not in next_item.lower():
+            return []
+        return [f"handoff: {rel} is built. Name the pending sign-off in Next instead of starting another build."]
     if not APPROVED_STATUS.match(status) or NOT_ALL_APPROVED.search(status):
-        loops.append(f"handoff: {rel} is not approved ({status or 'no Status line'}): ask the user now, "
-                     "or name it in Next as the decision that blocks it")
-    return loops
+        return [f"handoff: {rel} is not approved ({status or 'no Status line'}): ask the user now, "
+                "or name it in Next as the decision that blocks it"]
+    return []
 
 
 def main(argv: list[str] | None = None) -> int:

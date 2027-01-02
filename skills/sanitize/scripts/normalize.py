@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Normalized matching for the sanitize engine.
+"""Purpose: Match split terms and encoded runs for the sanitize engine.
+Radius: Pure text and offset handling. No I/O or policy decisions.
 
 A term list alone leaks under normalization: split tokens, inserted punctuation,
 Unicode confusables, zero-width characters and base64 or hex encodings all defeat a
@@ -73,6 +74,41 @@ def fold_char(ch: str) -> str:
     return "".join(out)
 
 
+_SCORE = re.compile(r"[ \t]*([0-9]+)(?:[ \t]+of[ \t]+|[ \t]*/[ \t]*)([0-9]+)[ \t]*")
+_ALIGNMENT = re.compile(r"[ \t]*:?-{3,}:?[ \t]*")
+
+
+def _score_joins(text: str) -> set[tuple[int, int]]:
+    """Only the left denominator through the next numerator in a pipe table."""
+    result: set[tuple[int, int]] = set()
+    if "|" not in text or "---" not in text:
+        return result
+    previous = columns = offset = 0
+    for line in text.splitlines(keepends=True):
+        start = offset
+        offset += len(line)
+        row = line.strip(" \t\r\n")
+        if not (row.startswith("|") and row.endswith("|")) or "\\|" in row or "`" in row:
+            previous = columns = 0
+            continue
+        cells = row[1:-1].split("|")
+        if len(cells) != columns:
+            columns = 0
+        if previous == len(cells) and all(_ALIGNMENT.fullmatch(c) for c in cells):
+            columns = previous
+        elif columns:
+            pos = start + line.index("|") + 1
+            denominator = None
+            for cell in cells:
+                score = _SCORE.fullmatch(cell)
+                if score and denominator is not None:
+                    result.add((denominator, pos + score.end(1)))
+                denominator = pos + score.start(2) if score else None
+                pos += len(cell) + 1
+        previous = len(cells)
+    return result
+
+
 def normalized_view(text: str) -> tuple[str, list[int]]:
     """The text with whitespace, punctuation and zero-width characters removed and
     confusables folded, plus a map from each normalized index to its original index."""
@@ -109,16 +145,28 @@ def normalized_hits(text: str, terms: set[str]) -> list[tuple[int, int]]:
     if not norm:
         return []
     spans: list[tuple[int, int]] = []
+    score_joins = None
     for term in terms:
         nt = normalize_term(term)
         if len(nt) < MIN_NORMALIZED_TERM:
             continue
         flags = re.I if (term == term.upper() or term == term.lower()) else 0
-        for m in re.finditer(re.escape(nt), norm, flags):
+        pattern = re.compile(re.escape(nt), flags)
+        pos = 0
+        while (m := pattern.search(norm, pos)) is not None:
+            pos = m.end()
             start = index[m.start()]
             end = index[m.end() - 1] + 1
-            if _edge_ok(text, start, end):
-                spans.append((start, end))
+            if not _edge_ok(text, start, end):
+                continue
+            if nt.isdecimal() and "|" in text[start:end]:
+                if score_joins is None:
+                    score_joins = _score_joins(text)
+                if (start, end) in score_joins:
+                    # The next score may itself match, starting inside the discarded span.
+                    pos = m.start() + 1
+                    continue
+            spans.append((start, end))
     return merge_spans(spans)
 
 

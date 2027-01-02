@@ -272,7 +272,7 @@ the reason for the report.
    changed files under `<skill-dir>/resources/`, check that the staged list holds
    nothing else, commit with a message naming the tools and notes
    added (never the target repo), and push to the branch's upstream with `git push`, or
-   through `<home-repo>`'s `repo-device-sync` skill where it is installed. A commit or
+   through `<home-repo>`'s `wrap-up` skill where it is installed. A commit or
    push gate that refuses goes to the user with its message; this run does not retry
    around it.
 

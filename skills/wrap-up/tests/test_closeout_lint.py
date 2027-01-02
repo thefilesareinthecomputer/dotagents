@@ -400,7 +400,7 @@ class TestTiering(LintCase):
 
 
 class TestStaysQuiet(LintCase):
-    CHAIN = ("wrap-up", "notes", "reflect", "repo-device-sync", "agent-mail",
+    CHAIN = ("wrap-up", "notes", "repo",
              "my-security-review-checklist")
 
     def test_the_chains_own_skills_are_clean(self) -> None:

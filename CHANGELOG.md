@@ -2,6 +2,35 @@
 
 What each release changes, newest first, for machines pulling this repo. Releases from 1.0.0 on are numbered; earlier sections are dated.
 
+## 1.6.8 (2027-01-01)
+
+### Fixed
+
+- Sanitize keeps adjacent Markdown scores from creating a numeric identifier across columns. It still detects terms within a cell, in ordinary pipe-separated text and in longer matches.
+
+## 1.6.7 (2027-01-01)
+
+### Added
+
+- The Codex station seed translates shared Markdown subagents into personal roles. The shared worker appears as `general` alongside Codex's built-in worker.
+
+### Fixed
+
+- Agent Review and Agent Conference recognize Codex `exec` events that wrap a complete library call. The probe still flags overlapping, unfinished or unexplained calls and tools outside the library.
+- Explicit conference effort overrides now take precedence over saved defaults, preserving the DeepSeek Flash exception. Trigger comparisons distinguish skill file reads from invocation without changing scoring.
+
+### Action needed
+
+- After pulling, refresh Claude Code skill links to remove the retired entry. For Codex roles, review the Subagents plan in the [Codex setup guide](docs/harnesses/SPEC-CODEX.md#shared-subagents) and start a fresh session after applying changes.
+
+### Changed
+
+- Retired `repo-device-sync` to separate safe pulls from release decisions. Use `/repo pull` for one or several repos. `/wrap-up` defaults to dev, updates affected notes and pushes to `develop`. A standalone commit or push stays scoped to that action.
+- A queued or automatic release blocks a development push until the risk clears. Explicit releases use a checked PR into `main`. The workflow and template validate PRs targeting `main` and publish after merge. Repository audits check for required CI.
+- Closeout leaves spec sign-off, story transitions and build ledgers with their owners. Task lint accepts pending sign-off and still flags stale decisions.
+- Codex station sync preserves local memory preferences, including whether chats using web search or MCP tools can contribute.
+- Agent Review and Agent Conference Ask prioritize actionable findings. Mandatory gates remain blocking when retries end.
+
 ## 1.6.6 (2026-12-29)
 
 ### Fixed

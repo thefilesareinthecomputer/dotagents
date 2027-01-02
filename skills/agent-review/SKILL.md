@@ -6,25 +6,22 @@ disable-model-invocation: true
 
 # agent-review
 
-Each run is one read-only review of files you name, by one harness on one model.
-The script stages those files, and nothing else, into a staging folder,
-each through the `sanitize` skill on the way. It then makes one headless call to
-the harness, started in an empty folder, with the clean files inlined into the
-prompt with line numbers, no tool granted by this script, and one turn. The model reads the files
-in the message and hands text back; the script writes the review into the repo's
-`tasks/reviews/` under a dated name. Nothing the harness produces is applied
-anywhere. Every harness works the same way; multi-step agent work belongs to the
-task skills.
+Purpose: Get one independent answer from one reviewer about selected files.
+
+Radius: On an explicit request, stage the approved files through `sanitize`,
+run one reviewer from a separate folder and save the answer under `tasks/reviews/`
+by default. Inline mode supplies numbered text. Library mode lets the reviewer
+inspect the staged files. Nothing in the answer is applied automatically.
+
 Where `docs/`, `tasks/` and `kb/` each fit is in the `repo` skill's `references/layout.md`.
 
 ## The procedure
 
-1. **Shape the ask.** Turn what the user says into a brief: the question or review
-   target in one or two sentences, what a complete answer covers, what is out of
-   scope. Write it to a scratch file. When the ask is a question and what the user wants from the answer is not clear, settle it first by the spec skill's interview steps (`../spec/references/interview.md`) and put the user's statement of intent, in their words, at the top of the brief. For a code review, fill in
-   `references/code-review-brief.md`, which sets six fixed questions (fit to purpose, correctness, security
-   and safety, simplification, standards, tests), a severity per finding and example code for each fix, so every
-   harness answers the same form and two reviews compare line by line.
+1. **Shape the ask.** Write a short brief with the decision, constraints and
+   scope. Ask for clarification only if the answer would change the review.
+   For code, use [the code review brief](references/code-review-brief.md).
+   For a question without files, use `conference.py ask --members <seat>`
+   in [Agent Conference](../agent-conference/SKILL.md) for one answer.
 2. **Propose the file list.** Name every file the review needs and nothing more,
    with one line on why each is in. **Wait for the user's approval before running.**
 3. **Run** with the approved list, then read the review at the path the script

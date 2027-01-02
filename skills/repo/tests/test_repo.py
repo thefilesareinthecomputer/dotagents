@@ -532,9 +532,9 @@ class TestGitHubRules(TempRepo):
     def test_a_compliant_working_repo_passes(self):
         meta = {"private": True, "default_branch": "develop", "allow_merge_commit": True,
                 "delete_branch_on_merge": False}
-        classic = {"required_pull_request_reviews": {}, "enforce_admins": {"enabled": True},
+        classic = {"required_status_checks": {"contexts": ["tests"]}, "required_pull_request_reviews": {}, "enforce_admins": {"enabled": True},
                    "allow_force_pushes": {"enabled": False}, "allow_deletions": {"enabled": False}}
-        dev = dict(classic, required_pull_request_reviews=None)
+        dev = dict(classic, required_pull_request_reviews=None, required_status_checks=None)
         r = self.repo("working", meta, {
             "repos/o/r/branches/main/protection": (200, classic), "repos/o/r/rules/branches/main": (200, []),
             "repos/o/r/branches/develop/protection": (200, dev), "repos/o/r/rules/branches/develop": (200, []),
@@ -542,6 +542,51 @@ class TestGitHubRules(TempRepo):
             "repos/o/r/automated-security-fixes": (200, {"enabled": True})})
         got = {x.rule: x.status for x in rp.check_github(r, STD)}
         self.assertEqual({k for k, v in got.items() if v not in (rp.PASS, rp.SKIP)}, set())
+
+    def test_main_ci_requires_a_named_check(self):
+        endpoint = "repos/o/r/branches/main/protection"
+        rules = "repos/o/r/rules/branches/main"
+        repo = self.repo("working", {"private": True}, {
+            endpoint: (200, {}), rules: (200, []),
+            "repos/o/r/branches/develop/protection": (404, None),
+            "repos/o/r/rules/branches/develop": (200, []),
+            "repos/o/r/vulnerability-alerts": (204, None),
+            "repos/o/r/automated-security-fixes": (200, {"enabled": True})})
+
+        def status():
+            return {x.rule: x.status for x in rp.check_github(repo, STD)}["github.required_ci"]
+
+        self.assertEqual(status(), rp.DRIFT)
+        for checks in ({"contexts": [""]}, {"checks": []}):
+            repo.cache[endpoint] = (200, {"required_status_checks": checks})
+            self.assertEqual(status(), rp.DRIFT)
+        repo.cache[endpoint] = (200, {"required_status_checks": {"checks": [{"context": "tests"}]}})
+        self.assertEqual(status(), rp.PASS)
+        self.write("VERSION", "1.0.1.dev0")
+        self.assertEqual(status(), rp.DRIFT)
+        repo.cache[endpoint] = (404, None)
+        repo.cache[rules] = (200, [{"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "version"}]}}])
+        self.assertEqual(status(), rp.PASS)
+        repo.cache[rules] = (200, [{"type": "required_status_checks", "parameters": {}}])
+        self.assertEqual(status(), rp.UNCHECKED)
+        repo.cache[rules] = (403, None)
+        self.assertEqual(status(), rp.UNCHECKED)
+
+    def test_template_limits_validation_to_main_prs(self):
+        template = (SKILL / "template/release/release.yml").read_text()
+        self.assertIn("  pull_request:\n    branches: [main]", template)
+        self.assertNotIn("dev-version:", template)
+        self.assertIn("SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}", template)
+        self.assertIn("SOURCE_REF: ${{ github.head_ref }}", template)
+        guard = template.split("SOURCE_REF:", 1)[1].split("run: |", 1)[1].split("      - uses:", 1)[0]
+        for branch, source, allowed in [("develop", "project", True), ("Develop", "project", False),
+                                        ("develop", "fork", False), ("topic", "project", False)]:
+            env = dict(os.environ, SOURCE_REF=branch, SOURCE_REPO=source, GITHUB_REPOSITORY="project")
+            result = subprocess.run(["sh", "-ec", guard], env=env, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode == 0, allowed, (branch, source, result.stderr))
+        self.assertIn("github.base_ref == 'main'", template)
+        self.assertIn("gh release create", template)
 
     def test_release_tags_need_a_ruleset_that_blocks_moving_them(self):
         """Installs trust v<version> tags, so the tags cannot be deleted or moved (2026-12-12)."""
@@ -697,6 +742,14 @@ class TestGitHubRules(TempRepo):
         body = rp.protection_body(r, "main", True, STD["branches"]["working"])
         self.assertEqual(body["required_status_checks"], {"strict": True, "contexts": ["CodeQL"]})
         self.assertTrue(body["required_linear_history"])
+        checks = {"strict": True, "checks": [{"context": "version", "app_id": 7}]}
+        r.cache["repos/o/r/branches/main/protection"] = (200, {"required_status_checks": checks})
+        body = rp.protection_body(r, "main", True, STD["branches"]["working"])
+        self.assertEqual(body["required_status_checks"], checks)
+        self.assertIn("required checks version", rp.plan_fix("github.protect_main", r, STD)[0])
+        checks["contexts"] = ["version", "other"]
+        with self.assertRaises(rp.UsageError):
+            rp.protection_body(r, "main", True, STD["branches"]["working"])
         self.assertIsNotNone(body["required_pull_request_reviews"])
         r.cache["repos/o/r/branches/develop/protection"] = (200, {"restrictions": {"users": [{"login": "x"}]}})
         with self.assertRaises(rp.UsageError):

@@ -55,7 +55,7 @@ In another harness, use its direct invocation mechanism. A requested draft or re
 
 Start from the active handoff. Reuse existing stories and an approved plan. During a build, capture one verified finding with its source and resume the same task. For a batch of meetings, reconcile the chosen window instead. Verify decisions against the primary material and preserve unresolved questions. A handoff records where to resume. The learning records what changed and why.
 
-A separate development workflow can reuse these files. If wrap-up is coordinating closeout, let it collect documentation, Git sync and approved reflection once. None of these steps requires a second copy of a completed check.
+For development closeout, [wrap-up](../skills/wrap-up/SKILL.md) reuses verified evidence and updates affected notes once. [Sprint-board](../skills/sprint-board/SKILL.md) owns story moves and parent decisions. Leave pending acceptance open. Include reflection only when requested.
 
 ## Trace a shared destination
 

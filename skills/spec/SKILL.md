@@ -18,16 +18,20 @@ license: MIT (adapted parts; see references/LICENSE-agent-skills.md)
 Purpose: Write a user-traced, slice-planned spec before any code is written.
 Radius: Runs on `/spec`, feature-scoping requests, or spec rewrites; reads open specs in `tasks/` and the target codebase for overlapping implementations; writes `tasks/SPEC-<NAME>.md` (and moves signed-off specs to `tasks/completed/`); advises on open specs and overlapping code, checks the spec with `scripts/spec_check.py`, and stops for user approval before any build starts.
 
-A spec says what is being built, traced to what the user said, and a plan whose every step is a
-command that can fail. The `build` skill runs the plan; this skill writes it. `<skill-dir>` below is
-the folder holding this file.
+Use the formal format and validator for specs. A request for intent alone can stay
+in the working plan. An approved task or lightweight plan goes directly to `build`
+without acquiring a spec lifecycle. `<skill-dir>` is this skill's directory.
 
 ## Steps
 
 **Before step 1, inspect what is already there - both open specs and existing code:**
 
-- **Open specs:** list the specs directly in `tasks/` and read each Status line. When one is in progress, say so to the user in plain words before anything is written: "SPEC-<NAME> is still in progress with <what is left>. Writing this new spec and working on it now defers that work. Do you want that?" On their yes, the other spec's Status line says it is queued after the new one, or parked. This is a reminder the agent gives; no script refuses a new spec.
-- **Existing codebase (always, except in an empty or brand-new repo):** inspect the live code and git state on the active branch first (using the repo's code graph such as `kg` if installed, or file and text search) for pre-existing implementations, modules, helpers, or features that overlap with or partially cover what is being requested. Treat live code and active branch state as first-class truth, and docs, specs, or notes as second-class context that can go stale - verify any claim from docs or notes against the code rather than taking it at face value. Before proposing new files, modules, or parallel features, assess whether existing code should be improved, extended, simplified, or consolidated to meet the requirements. Bring any overlap (and any drift found between docs or notes and the code) into step 1 so the user can weigh changing what exists against adding something new; run this check even when step 1 is skipped.
+- Read `tasks/SPEC-*.md` status lines. Before displacing an active build, name what
+  remains and ask whether to defer it. On approval, queue or park it. A spec awaiting
+  sign-off stays in place without blocking new work.
+- In an existing repo, inspect active-branch code and Git for overlapping implementations
+  and stale claims. Use the code graph or text search. Prefer reuse and simplification.
+  Surface relevant tradeoffs before writing, even if the interview is skipped.
 
 Run once, in order. Step 1 ends on the user's yes to the restated intent; step 4 is the user's
 approval of the written spec. Nothing else waits for the user.
@@ -121,8 +125,7 @@ means (the build's reviewer judges that).
   the spec before code changes. A change to a slice already open in `build` goes through `build`.
 - **A change to a shipped feature gets its own spec**, naming what exists, what changes and what
   must not change, through the same four steps.
-- **On sign-off** (the user's word, once the build is done) the spec moves with `git mv` to
-  `tasks/completed/SPEC-<NAME>-YYYY-MM-DD.md`. Its durable design graduates on the user's yes: what
-  the system now is becomes a section of `docs/SPEC.md`, and a choice between options becomes an ADR
-  in `docs/adr/`, each created if missing (rewrite, do not append; the `repo` skill's
-  `references/layout.md`).
+- **On explicit post-build sign-off**, move the spec to
+  `tasks/completed/SPEC-<NAME>-YYYY-MM-DD.md` with `git mv` if tracked, otherwise `mv`.
+  Repair live pointers. With approval, graduate durable design into `docs/SPEC.md` and choices
+  into ADRs per [repo layout](../repo/references/layout.md#graduation).

@@ -3,7 +3,7 @@
     "name": "session-scoped-wrap-up",
     "query": "ok wrap up this session",
     "should_trigger": true,
-    "why": "The canonical phrasing and the one said most often. Competes with reflect, which also claims wrap-up language - if this fails, the two descriptions are not separable and one has to give."
+    "why": "Session closeout defaults to dev."
   },
   {
     "name": "end-the-session",
@@ -15,7 +15,7 @@
     "name": "close-it-out",
     "query": "close out the session",
     "should_trigger": true,
-    "why": "Directly overlaps reflect's current description, which claims 'close out the session'. This is the head-to-head case."
+    "why": "Session closeout defaults to dev."
   },
   {
     "name": "bare-wrap-up",
@@ -27,13 +27,13 @@
     "name": "three-verbs-reflect-notes-push",
     "query": "reflect notes push",
     "should_trigger": true,
-    "why": "Three of the five chain verbs named together. The shorthand form, no session word present."
+    "why": "Coordinate only the named actions."
   },
   {
     "name": "three-verbs-notes-commit-sync",
     "query": "notes, commit, then sync it up",
     "should_trigger": true,
-    "why": "A different three of the five, in a different order, phrased as a sentence rather than a list."
+    "why": "Coordinate only the named actions."
   },
   {
     "name": "end-of-day",
@@ -68,8 +68,8 @@
   {
     "name": "mid-session-commit",
     "query": "commit what we have so far so I don't lose it",
-    "should_trigger": false,
-    "why": "A mid-session save is a plain commit. One verb, and the sentence says the session continues."
+    "should_trigger": true,
+    "why": "Run only the requested Git operation."
   },
   {
     "name": "docs-only",
@@ -80,7 +80,67 @@
   {
     "name": "push-only",
     "query": "just push this up",
-    "should_trigger": false,
-    "why": "repo-device-sync owns a bare push intent. One verb is never the chain."
+    "should_trigger": true,
+    "why": "Run only the requested Git operation."
+  },
+  {
+    "query": "Pull the latest from this repo's remote.",
+    "should_trigger": false
+  },
+  {
+    "query": "Pull the latest from origin for the calendar and editor repos.",
+    "should_trigger": false
+  },
+  {
+    "query": "Pull down whatever the other machine pushed.",
+    "should_trigger": false
+  },
+  {
+    "query": "Check if my branch is behind origin before we start.",
+    "should_trigger": false
+  },
+  {
+    "query": "Commit and push what we changed.",
+    "should_trigger": true
+  },
+  {
+    "query": "Wrap up this session without releasing.",
+    "should_trigger": true
+  },
+  {
+    "query": "Cut a release from develop now.",
+    "should_trigger": true
+  },
+  {
+    "query": "Review the latest pull request.",
+    "should_trigger": false
+  },
+  {
+    "query": "How do I pull the latest changes with Git?",
+    "should_trigger": false
+  },
+  {
+    "query": "Document what /wrap-up release does in the README.",
+    "should_trigger": false
+  },
+  {
+    "query": "Who changed this line and what was the commit message?",
+    "should_trigger": false
+  },
+  {
+    "query": "Draft release notes only.",
+    "should_trigger": false
+  },
+  {
+    "query": "Merge my feature branch locally, without pushing.",
+    "should_trigger": false
+  },
+  {
+    "query": "Push develop. The release PR targeting main is queued for automatic merge.",
+    "should_trigger": true
+  },
+  {
+    "query": "Finish this task, then keep going with the next one.",
+    "should_trigger": false
   }
 ]

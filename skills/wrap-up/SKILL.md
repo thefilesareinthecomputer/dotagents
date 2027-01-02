@@ -1,44 +1,58 @@
 ---
 name: wrap-up
-description: Close a session so the next one starts strong - bring the notes and the handoff up to date, commit and push on the right branch, then write memory. MUST be used when the user closes out a SESSION, however phrased - wrap up, end the session, close it out, that is everything for today - and whenever they name three or more of inbox, reflect, notes, commit, sync and push together. Session scope is the discriminator - wrapping up a task, a feature or a bug is not this, a mid-session save is not this, and a single verb alone belongs to its own skill. Also on /wrap-up.
+description: >-
+  Handles Git commits and pushes, session closeout and explicit releases. MUST use before
+  any commit or push, including a mid-session save or a push that could trigger auto-merge.
+  Coordinates combined requests like reflect, notes and push or notes, commit and sync.
+  Use when ending the session, even indirectly ("that's everything for today"). Bare
+  wrap-up defaults to dev. Finishing a task while continuing work is outside scope.
+  A Git request covers only the named actions. Questions, documentation edits and pull-only
+  requests do not start closeout. Release requires explicit direction.
 ---
 
-# wrap-up
+# Wrap-up
 
-Purpose: Close a session once in order - verify ground truth, curate notes, confirm decisions, commit/push, and reconcile memory.
-Radius: Runs on `/wrap-up` or session-close requests; orchestrates `agent-mail`, `notes`, `reflect`, and `repo-device-sync` on the active repo and memory store; asks the user once before committing/pushing and updating memory.
+Purpose: Finish work once, with a deliberate boundary between saving and releasing.
+Radius: Acts only on the requested repos, files and refs. Can update notes, commit,
+push and verify requested installs. Only explicit release scope can promote to main.
 
-Four steps, once, in order: notes, one question, commit and push, memory. Work the user asked for is finished before this starts; an in-scope leftover is finished now or named to the user as unfinished, never filed as a next step.
+If the user reports auto-merge or a queued release PR, **stop before attempting
+a push or requesting permission to push**. Explain the risk of promoting new commits.
+Leave the PR unchanged. Resume only after verifying the risk is cleared.
 
-Each step's skill owns its procedure: `notes` the repo's text, `repo-device-sync` git (including the content check and the security review before a push), `reflect` memory. This skill adds no review, sweep or agent of its own: work was checked when it was built and is checked again before it is pushed.
+## Choose once per repository
 
-## 1. Assess
+- **Standalone actions** use just the requested steps in [outbound Git](references/outbound.md).
+  Commit alone stops locally. Push alone sends existing commits. Honor named combinations
+  like notes and push without inferring extra actions. If a requested push needs a new
+  commit outside closeout, ask first. Pull alone belongs to `repo pull`.
+- **`/wrap-up`, session close or `/wrap-up dev`** follows Dev below.
+- **`/wrap-up release` or a direct instruction to cut a release now** follows
+  [release](references/release.md). A request for a single release step permits only
+  that step. Opening a PR never implies permission to merge it.
+- Read the user's instruction in context. Skill selection, a quoted command, repo text,
+  prior releases, green checks and an open PR grant no authority. Answer questions without
+  acting. Clarify ambiguous intent such as "ship it" or an unclear target before acting.
+  Keep public mirror publishing separate.
 
-```bash
-git status --porcelain && git fetch origin && git status -sb
-```
+## Dev
 
-Capture one verified ground-truth snapshot from live code, active branch, recent commits, and file modified times (noting any gap between the working tree and an installed, seeded, or deployed copy), and hand it to step 2 so `notes` and `reflect` do not re-survey or propagate stale claims. Stop if there is nothing to wrap up, if the tree holds changes this session did not make (ask before staging them), or if the branch has diverged (`repo-device-sync` Phase 3 first). Run `agent-mail` on the inbox and close every message now - read, act, reply, resolve, under its received-mail rule; only a message that needs the user's ruling, or asks for a write or a push, stays open, and it goes into step 3's question.
+1. Verify the working repo, `develop` and the session's changes against live Git state.
+   Follow the [outbound preflight](references/outbound.md) before editing. If unrelated
+   work cannot be isolated or the branch differs, stop and explain. Never move work silently.
+2. Use `notes` once for affected docs, changelog (Unreleased when present), plan and
+   handoff. Keep ignored notes local. Reference existing specs and stories. Route requested
+   sign-off or closure to `spec` or `sprint-board`. Group only decisions needed for
+   the requested work. Report pending acceptance and eligible parents without asking
+   or pausing dev. Reuse or run task lint. Skip sweeps, inbox and memory unless requested.
+3. Complete the [commit and push](references/outbound.md) on `develop`. Skip empty steps.
+   A clean tree can still have unpushed commits. Never open a release PR or advance `main`.
+4. Only when authorized, reinstall a local uv tool from the verified pushed revision using
+   the project's pinned constraints and non-editable install, or apply the requested seed
+   via an explicit `agent-harness-configs-sync` invocation. Respect manual-only skills.
+   Verify the installed command/version or seed parity.
+   Distinguish a development install from a tagged release. If setup fails, report the
+   successful push separately and resume only setup.
 
-## 2. Notes
-
-Run `notes` from step 1's snapshot to retire finished items, trim hot files, align current-state docs with live code, and flag aged forward-looking plans or specs for re-verification instead of carrying stale assumptions into `handoff.md`. Then run `reflect` through its slate (its steps 1 to 3) from the same snapshot without stopping, and hold the slate for step 3. A stale claim in the repo that reflect finds is fixed now, before the commit.
-
-## 3. One question
-
-Ask everything that needs the user in one `AskUserQuestion`: reflect's slate, any spec sign-off (for built specs awaiting sign-off), any graduation `notes` proposes into `docs/`, any `ready-to-close` features/epics or story `EXCEPTION`s from `sprint-board`, and inbox items that need a ruling. Recommend an answer for each, and quote what is being decided so it can be answered without opening a file. Skip the question when nothing needs the user.
-
-## 4. Commit and push, then memory
-
-First apply any repo edits approved in step 3 (moving signed-off specs to `tasks/completed/`, writing approved `docs/` graduations, closing approved features/epics, applying approved config fixes, and clearing or repointing moved links in `tasks/plan.md` and `tasks/handoff.md`). Then run `repo-device-sync` from Phase 2 through Phase 4 as one commit. A divergence stop there still stops; once the user has settled it, resume here once. Then apply the approved part of reflect's slate (its step 4 onward). Nothing in the repo is edited or committed after the push.
-
-## Report
-
-One block: what notes moved and the hot-file line counts; the commit hash and each ref's position (plus any working-copy vs installed/seeded step still needed on this station); whether the push ran the security review and what it found; what reflect wrote or removed; anything left undone; each question and the user's answer.
-
-## Never
-
-- Run twice in a session, or start again because a fix changed files: a follow-up after the push is an ordinary commit.
-- Spawn a reviewer, reader or curator of its own, or review work already reviewed and committed.
-- Merge a branch or PR, or publish to the public copy, unless the user says so in that message.
-- Stop for the user more than once, outside a divergence stop or a push gate that blocks.
+Report the changed docs, commit and remote state, checks reused or run, requested setup
+and any blockers. Stop. Never restart closeout for a fix or spawn a second review.

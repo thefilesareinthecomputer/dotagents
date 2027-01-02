@@ -75,6 +75,15 @@ class DescriptionParserTest(unittest.TestCase):
         import trigger_ab
         self.parse = trigger_ab.description_of
 
+    def test_reference_read_is_distinct_from_invocation_without_changing_scores(self):
+        import trigger_ab
+        row = {"query": "Document the command", "should_trigger": False, "runs": 1, "triggers": 1, "pass": False}
+        old = {"results": [dict(row, detail=[{"reason": "skill"}])]}
+        new = {"results": [dict(row, detail=[{"reason": "read-skill"}])]}
+        comparison = trigger_ab.compare(old, new)
+        self.assertEqual(comparison["cand_passed"], 0)
+        self.assertIn("SKILL.md reads: old 0, new 1", trigger_ab.report("demo", comparison))
+
     def test_scalar_forms(self):
         self.assertEqual(self.parse("---\nname: a\ndescription: Plain words.\n---\nbody\n"), "Plain words.")
         self.assertEqual(self.parse("---\ndescription: \"Quoted words.\"\n---\n"), "Quoted words.")

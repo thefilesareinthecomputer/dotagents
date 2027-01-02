@@ -1883,6 +1883,18 @@ class TestCheapFixes(Base):
     def setUpClass(cls):
         cls.cf = load_module()
 
+    def test_explicit_effort_overrides_saved_seat_default(self):
+        from unittest.mock import patch
+        table = {"neon": {"harness": "antigravity", "model": "gemini-4-neon", "effort": "high"}}
+        with patch.object(self.cf, "load_seats", return_value=(table, [], "")):
+            for pins, level, expected in [({}, None, "high"), ({}, "low", "low"),
+                                           ({"neon": "medium"}, "low", "medium")]:
+                seat = self.cf.roster(["neon"], {}, pins, level)["neon"]
+                self.assertEqual(seat["effort"], expected)
+            table["ollama-deepseek-v4-1-flash"] = dict(harness="ollama", model="deepseek-v4.1-flash:cloud", effort="low")
+            name = "ollama-deepseek-v4-1-flash"
+            self.assertEqual(self.cf.roster([name], {}, {}, "high")[name]["effort"], "low")
+
     def test_a_seat_is_ready_only_on_the_bare_word(self):
         for ok in ("READY", "ready.", "  Ready!\n", "READY..."):
             self.assertTrue(self.cf.is_ready_reply(ok), ok)

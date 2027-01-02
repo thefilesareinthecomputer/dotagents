@@ -6,7 +6,7 @@ agent guidance in `AGENTS.md`, and shared harness contracts in `docs/harnesses/`
 
 - [SPEC-CODEX.md](../docs/harnesses/SPEC-CODEX.md): dated observations of station behavior.
 - [sources/AGENTS.md](sources/AGENTS.md): explicit shared-guidance pointer template.
-- [seed.json](seed.json): the existing six privacy keys plus a non-overwriting shared-guidance pointer.
+- [seed.json](seed.json): privacy settings, shared guidance, rules, hooks and translated personal roles.
 
 From the repository root, inspect the proposed station changes with:
 
@@ -17,6 +17,12 @@ python3 skills/agent-harness-configs-sync/scripts/seed.py plan --harness codex
 Review the plan before applying station settings. This source migration does not
 apply them. Never copy a complete user config, authentication state, plugin state,
 or project trust into this folder. No executable project config is added here.
+
+## Local memory preferences
+
+The seed leaves memory generation, recall and eligibility for chats using web search
+or MCP tools to each Codex installation. See [Codex memory settings](../docs/harnesses/SPEC-CODEX.md#local-memory-preferences).
+Keep generated memories out of this repository.
 
 ## Working progress
 
@@ -53,6 +59,7 @@ python3 skills/agent-harness-configs-sync/scripts/seed.py apply --harness codex
 ```
 
 Check the same plan again for drift. Config values and private paths in a local
-plan are local output; do not paste them into reviews or commit them. Hooks,
-agent definitions, MCP registrations and project trust are not installed by this
-baseline. The station spec labels historical observations and unverified behavior.
+plan are local output; do not paste them into reviews or commit them. MCP registrations and project trust remain local.
+The Subagents row generates personal TOML from the shared agent definitions, preserving
+Codex's built-in worker by naming the shared role `general`. See the
+[role and permission details](../docs/harnesses/SPEC-CODEX.md#shared-subagents). The station spec labels historical observations and unverified behavior.

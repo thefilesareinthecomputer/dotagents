@@ -89,39 +89,23 @@ not the procedure, and move the whole section if it qualifies.
 
 ## Step 3 - Update the bundle
 
-Merge verified findings into `plan.md`, `handoff.md` and any in-flight feature spec. Edit
-surgically, preserve each file's voice, and keep current-state descriptions true to
-live code while keeping forward-looking plans/specs clearly dated and non-duplicative
-(point at a spec rather than restating it). **Do not touch `README.md` or `SPEC.md`** -
-note anything they make false for step 6.
+Update `plan.md` and `handoff.md` from verified work. Preserve their voice and link
+to the current spec. Save README and durable spec corrections for step 6.
 
-**A hot file is a working index, not a narrative.** One entry is a few lines:
-state, blocker, next action, pointer. Point rather than restate. Keep exact names,
-paths, commands and one-line whys; cut narration, replayed debate, rejected
-options and history kept "for context". **Concision is not the goal, density is** -
-an entry omitting the blocker is as broken as a paragraph retelling the week.
+Keep each entry short. Include state, blocker, next action and source. Preserve exact
+commands, paths and reasons. Drop replayed debate and historical narration.
 `references/hot-file-entries.md` has an example per type and a routing table.
 
 ## Step 4 - Relocate to cold storage
 
-**Close what the session finished, first.** List every user story, spec, plan line and loose working file the session created or worked on. For each one the work completed: tick its boxes with the evidence (the command, the commit, the record), and move it to its completed place in this pass (a story through the board's own tool, where the repo has one). For each one partly done: a dated line saying what is missing and who it waits for. A file written for the session that is neither (a request, an audit, a log) moves to `completed/` or `backlog/` now. The handoff's first Next item is then what the user asked for next, not what was just closed.
+Reconcile touched items before writing the next action. Tick completed plan items with
+evidence and move them to today's `tasks/completed/plan-completed-YYYY-MM-DD.md` under
+`## YYYY-MM-DD`. Date partial work and name the missing check or decision and owner.
+File loose records in `completed/` and unscheduled work in `backlog/`. Preserve originals.
 
-Finished work leaves the hot files for **today's** `plan-completed-YYYY-MM-DD.md`
-(date from the environment or `date +%F`, never guessed), headed `## YYYY-MM-DD`.
-**Relocate, never delete.**
-
-A signed-off feature spec **moves as a file**:
-`git mv tasks/SPEC-NAME.md tasks/completed/SPEC-NAME-YYYY-MM-DD.md` (plain `mv` where
-`tasks/` is untracked). Never paste a spec body into the log. If a spec is built but
-awaiting user sign-off, leave it in `tasks/` with `Status: built, awaiting sign-off (YYYY-MM-DD)`
-and ask for sign-off (under `wrap-up`, pass it to Step 3's One Question so Step 4 moves it
-before the commit).
-
-After moving any spec or graduating stories, update or clear pointers to them in `tasks/plan.md`,
-`tasks/handoff.md`, and (when present) drain completed steps from `kb/user-runsheet.md` so no hot
-file points to a moved path or finished step. If an unfinalized tracked build ledger remains in
-`tasks/build/<slug>.json` with all slices closed, finalize or report it rather than leaving it
-dangling.
+Report pending sign-off, board decisions and unfinished ledgers without changing their
+state. After an authorized move, repair plan and handoff links and retire finished steps
+from any applicable run sheet. Preserve pending user actions.
 
 **Propose its graduation.** A spec that ships, or a `kb/` learning the user has
 verified, has durable facts that belong in `docs/`: what the system now is becomes a

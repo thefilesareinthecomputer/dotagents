@@ -567,6 +567,8 @@ class TestHarnessRoute(unittest.TestCase):
         seen = self.spawned(ar._run_codex, self.cfg("codex"))
         argv = seen["argv"]
         self.assertEqual(argv[:2], [ar.SANDBOX_EXEC, "-f"])
+        self.assertIn("--no-subagents", argv)
+        self.assertIn("Every exec must invoke a library tool", seen["stdin"])
         for feature in ("shell_tool", "unified_exec", "multi_agent", "view_image"):
             self.assertIn(feature, [argv[i + 1] for i, a in enumerate(argv) if a == "--disable"])
         self.assertIn("mcp_servers.library.default_tools_approval_mode=\"approve\"", argv)
@@ -576,15 +578,39 @@ class TestHarnessRoute(unittest.TestCase):
         self.assertEqual(argv[argv.index("-C") + 1], str(seen["cwd"]))
         self.assertNotEqual(seen["cwd"], self.root)
 
-    def test_codex_records_any_tool_of_its_own(self):
-        events = [{"type": "item.completed", "item": {"type": "mcp_tool_call"}},
-                  {"type": "item.completed", "item": {"type": "command_execution"}},
-                  {"type": "item.completed", "item": {"type": "agent_message", "text": "Written."}}]
-        done = subprocess.CompletedProcess([], 0, "\n".join(json.dumps(e) for e in events), "")
-        with mock.patch.object(ar, "_spawn", lambda *a, **k: done), mock.patch.object(ar, "cli_path", lambda n: f"/bin/{n}"), \
-                mock.patch.object(ar, "profile_holds", lambda *a: None):
-            res = ar._run_codex(self.cfg("codex"), self.brief, self.tmp, 60, self.work)
-        self.assertEqual(res["usage"]["own_tool_items"], {"command_execution": 1})
+    def test_codex_library_only_exempts_verified_exec_wrappers(self):
+        def event(phase, ident, kind="tool_call", **fields):
+            return {"type": "item." + phase, "item": dict(id=ident, type=kind, **fields)}
+
+        start, end = (event(phase, "a", tool="exec") for phase in ("started", "completed"))
+        second = event("started", "b", tool="exec")
+        other_end = event("completed", "b", tool="exec")
+        read, done = (event(phase, "r", "mcp_tool_call", server="library", tool="read")
+                      for phase in ("started", "completed"))
+        foreign = event("completed", "x", "mcp_tool_call", server="other", tool="read")
+        unknown = event("completed", "x", "mcp_tool_call", server="library", tool="other")
+        command = event("completed", "x", "command_execution")
+        answer = event("completed", "msg", "agent_message", text="Written.")
+        cases = [
+            ("direct library", [read, done], {}),
+            ("wrapped library", [start, read, done, end], {}),
+            ("opaque", [start, end], {"tool_call": 1}),
+            ("foreign server", [foreign], {"mcp_tool_call": 1}),
+            ("unknown tool", [unknown], {"mcp_tool_call": 1}),
+            ("other activity", [start, read, done, command, end], {"command_execution": 1}),
+            ("missing start", [start, done, end], {"tool_call": 1}),
+            ("crossed start", [read, start, done, end], {"tool_call": 1}),
+            ("overlap", [start, second, read, done, other_end, end], {"tool_call": 2}),
+            ("unfinished", [start, second], {"unfinished_exec": 2}),
+            ("wrong end", [start, read, done, other_end], {"tool_call": 1, "unfinished_exec": 1}),
+        ]
+        for label, events, expected in cases:
+            with self.subTest(label=label), mock.patch.object(ar, "cli_path", return_value="/bin/unused"), \
+                    mock.patch.object(ar, "profile_holds"), mock.patch.object(ar, "_spawn") as spawn:
+                stream = "\n".join(json.dumps(e) for e in events + [answer])
+                spawn.return_value = subprocess.CompletedProcess([], 0, stream, "")
+                res = ar._run_codex(self.cfg("codex"), self.brief, self.tmp, 60, self.work)
+                self.assertEqual(res["usage"]["own_tool_items"], expected)
 
     def test_cursor_writes_its_workspace_config_and_runs_under_the_profile(self):
         with mock.patch.object(ar, "snapshot_cursor_config", lambda: None), \

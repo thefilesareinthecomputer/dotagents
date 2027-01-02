@@ -208,7 +208,11 @@ terminal. The seeded settings deny the same flag when an agent passes it.
    shorter or mixed-case term matches as typed, and no word character may touch either
    edge. Terms are matched on the raw text, then on a normalized view (whitespace and punctuation
    dropped, confusables and full-width letters folded, zero-width characters removed),
-   then inside base64 and hex runs decoded once. The report splits these as `term`,
+   then inside base64 and hex runs decoded once. In a Markdown table with outer pipes,
+   two adjacent scores (`n of m` or `n/m`) can accidentally join the first denominator
+   to the second numerator. Only that exact normalized numeric match is ignored.
+   Literal terms, within-cell matches and ordinary pipe splits still count.
+   The report splits these as `term`,
    `term-normalized` and `term-encoded`, so a noisy view shows up as its own number.
    In `copy`, `check`, `filter` and `doctor`, a list that is missing, unreadable, not
    UTF-8 or holds no terms is a refusal (exit `2`); `--no-station-terms` runs without it

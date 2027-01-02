@@ -1,6 +1,6 @@
 ---
 name: agent-harness-configs-sync
-description: Seeds a new device or idempotently reconciles an existing one against each harness's station sources in .<harness>/ - pulls ~/.agents first and alerts on behavioral deltas, plans installed harnesses with seed.py (one skill with per-harness modes or all) and applies approved items without overwriting station-owned keys, then runs harness-specific parity and inventory checks (Claude Code settings, hooks, statuslines, keybindings, plugins and CLI deps; Antigravity version, remote-control, MCP and plugins; Codex strict-config and MCP inventory). Invoked explicitly (/agent-harness-configs-sync [harness]) when setting up a machine, syncing a harness station, or auditing drift. External installs are opt-in; git commits and pushes belong to repo-device-sync.
+description: Seeds a new device or idempotently reconciles an existing one against each harness's station sources in .<harness>/ - pulls ~/.agents first and alerts on behavioral deltas, plans installed harnesses with seed.py (one skill with per-harness modes or all) and applies approved items without overwriting station-owned keys, then runs harness-specific parity and inventory checks (Claude Code settings, hooks, statuslines, keybindings, plugins and CLI deps; Antigravity version, remote-control, MCP and plugins; Codex strict-config and MCP inventory). Invoked explicitly (/agent-harness-configs-sync [harness]) when setting up a machine, syncing a harness station, or auditing drift. External installs are opt-in; git commits and pushes belong to wrap-up.
 disable-model-invocation: true
 ---
 
@@ -26,7 +26,7 @@ station may hold a deliberate improvement the spec has not absorbed yet, so
 ## Phase 0 - Pull the latest spec, then vet what arrived
 
 Reconciling against a stale spec defeats the point, so update `~/.agents`
-first, using the `repo-device-sync` ritual (fetch, deletion pre-flight,
+first, using `repo pull` (fetch, deletion pre-flight,
 `--ff-only`; divergence or uncommitted work there is stop-and-ask).
 
 Then vet the inbound changes before applying anything: review what the pull
@@ -70,7 +70,7 @@ Pass `--harness <name>` (or `all`) to scope Phase 1 and the follow-up checks:
 |---|---|---|---|
 | `claude-code` | `.claude/` | `sync-skills.sh`, `CLAUDE.md` pointer, `settings.json` fragment, `sync-hooks.sh`, statuslines, keybindings, `rules/tests.md` | Phases 2 to 5 below (plugins, `jq`/`node`/`python3`) |
 | `antigravity` | `.antigravity/` | `~/.gemini/config/skills.json` pointer, `~/.gemini/config/AGENTS.md` pointer, `~/.gemini/config/agents/*.md` translated subagents (`sync_antigravity_agents.py`), Antigravity `statusline.sh` (`0755`), `statusLine` + `permissions` fragment in `~/.gemini/antigravity-cli/settings.json` | Report only: `agy --version`, `agy remote-control status` (must be off, invariant 7), `agy mcp list`, `agy plugin list`, `jq --version` |
-| `codex` | `.codex/` | native `~/.agents/skills/`, `~/.codex/AGENTS.md` pointer, six-key privacy/daemon fragment in `~/.codex/config.toml` | Report only: `codex exec --strict-config -s read-only --ephemeral --json 'Reply with exactly OK' </dev/null`, `codex mcp list` |
+| `codex` | `.codex/` | native `~/.agents/skills/`, `~/.codex/AGENTS.md` pointer, translated `~/.codex/agents/*.toml` roles (shared worker becomes `general`), five-key privacy/daemon fragment in `~/.codex/config.toml` | Report only: `codex exec --strict-config -s read-only --ephemeral --json 'Reply with exactly OK' </dev/null`, `codex mcp list` |
 | `copilot` | `.copilot/` | native `~/.agents/skills/`, `~/.copilot/copilot-instructions.md` pointer, four-key `~/.copilot/settings.json` fragment | Report only: `copilot instruction list`, `copilot skill list`; `harness_probe.py` remote-control column reads `off` |
 | other (`cursor`, `goose`, `pi`) | `.cursor/`, `.goose/`, `.pi/` | their `seed.json` rows | `harness_probe.py` remote-control column reads `off` |
 
@@ -100,6 +100,11 @@ account setting that the probe reads from the CLI's cache, a running
 passed to each session, and Antigravity's remote-control daemon is never
 started. After an apply the remote-control
 column of `harness_probe.py` reads `off`.
+
+For Codex, inspect the [role mapping and inherited limits](../../docs/harnesses/SPEC-CODEX.md#shared-subagents).
+Check discovery offline with `codex debug prompt-input` from a neutral folder. Inspect the
+available role names locally without sharing the prompt. The seed preserves the built-in worker
+and stops on conflicting names, modified roles or unsafe destinations.
 
 The `LINK` row runs `sync-skills.sh`, which creates the Claude Code symlinks and
 also runs by hand (`bash ~/.agents/sync-skills.sh`). It is idempotent and never
@@ -203,7 +208,7 @@ state.
 
 ## When NOT to use
 
-Committing or pushing this repo (or any repo) is `repo-device-sync`. A one-off
+Committing or pushing this repo (or any repo) is `wrap-up`. A one-off
 settings.json tweak the user dictates is `update-config`, not a parity sweep.
 Phases 2 to 5 are Claude Code's; other harnesses run Phase 1 plus their row's
 report-only checks in the Harness modes table above.

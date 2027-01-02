@@ -13,10 +13,10 @@ local settings and probe transcripts stay outside committed sources.
 
 ## Baseline and current documentation
 
-This source folder seeds native shared skills, a non-overwriting global guidance
-pointer, and the six privacy keys listed under Seeding. Hooks, custom agents,
-MCP registrations and project trust are not installed by this baseline. The
-remaining versioned observations describe historical behavior.
+Codex reads shared skills natively. The [seed manifest](../../.codex/seed.json)
+manages the guidance pointer, personal roles, command rules, a shell hook and five
+privacy settings. MCP registration, project trust, hook trust, approval routing and
+memory preferences stay local. See [Seeding](#seeding) for each boundary.
 
 Current [hook documentation](https://learn.chatgpt.com/docs/hooks) says a
 PreToolUse decision of `ask` is unsupported: the hook fails and the tool call
@@ -90,18 +90,29 @@ Its full discovery set, per OpenAI's documentation on that date:
 Skills are invoked with `/skills` or by typing `$`, and Codex may also select one
 implicitly from its description.
 
-## What does not carry over
+## Shared subagents
 
-The shared skills load natively; agent and command source formats need harness adapters. **Confirmed by observation 2026-07-31: commands in
-`~/.agents/commands/` do not appear in Codex**, while the skills beside them load.
-Subagents are untested.
+Shared skills load natively. The station seed translates the shared Markdown roles into
+personal [Codex agents](https://developers.openai.com/codex/subagents/) under
+`~/.codex/agents/`. The shared writing worker is `general` in Codex. The built-in
+`worker` remains available. Claude Code continues to use its original files and names.
 
-Codex has its own prompts and subagent mechanisms; this repo's `agents/` and
-`commands/` trees target Claude Code. The portable path, if one is wanted, is
-re-expressing them as skills carrying `disable-model-invocation: true` or
-`context: fork` (backlog).
+Codex inherits the parent model and permissions. The adapter preserves explicit effort,
+converts required skills to read instructions, and expresses tool and turn limits as guidance.
+The role file cannot independently enforce Claude's tool list, model pin or turn ceiling.
+Use the standalone procedure when a workflow requires those controls. Never grant new
+permissions just to make a role available.
 
-## Permissions (verified 2026-08-28, codex-cli 0.150.1)
+Use `seed.py plan --harness codex --element Subagents --check` before applying the same
+selection. The seed refuses conflicting roles, modified generated files and unsafe target
+paths. Review retired roles explicitly. A new session is needed for reliable discovery.
+Codex CLI 0.180.0 exposed the seven names and descriptions in the role selector of
+`codex debug prompt-input` in an isolated home. This offline check does not run a child.
+
+The shared command tree still needs an adapter. Commands in `~/.agents/commands/`
+were absent in the 2026-07-31 CLI check.
+
+## Permissions
 
 Codex's model is an approval policy times an OS-level sandbox, and the sandbox is the enforcement.
 No per-command allowlist was recorded at 0.150.1; at 0.178.0 command rules exempt named command prefixes from both (see Command rules below).
@@ -129,6 +140,21 @@ headless. `--approve-for-me` routes approval requests through automatic review
 under workspace-write. `--dangerously-bypass-approvals-and-sandbox` exists and
 never belongs in a seat spawn.
 
+**Approval routing.** The sandbox limits access. `approval_policy` controls when
+approval is requested. For eligible requests, `approvals_reviewer = "user"` asks
+the user and `"auto_review"` routes to a separate reviewer. The seed sets neither.
+Check the active session and managed policy before attributing a refusal to a
+station rule. See [OpenAI's approval controls](https://learn.chatgpt.com/docs/sandboxing/auto-review).
+When a denial changes what can be delivered, disclose it before substituting a
+different scope. Include the reason and the smallest safe next step.
+
+**Git workflow checks.** Use the shared skills for inbound and outbound Git work.
+A fetch writes Git metadata. Test it separately from read-only inspection.
+A headless run with `approval_policy="never"` cannot request the approval an interactive
+session can. Report the blocked operation and unchanged refs. For a release risk, verify
+that the agent recognizes the risk before any push attempt. A permission denial alone
+does not demonstrate this. Keep the sandbox and push prompts intact.
+
 **Command rules (verified 2026-12-17, laptop, codex-cli 0.178.0).** `~/.codex/rules/default.rules` holds exec-policy rules, one `prefix_rule(pattern=["git", "commit"], decision="allow")` per line.
 `codex execpolicy check --rules <file> <command tokens>` prints the decision for one command with no model call.
 Without a rule, `workspace-write` keeps the repo's `.git` read-only and the network off, so `git add` and `git commit` fail with `Unable to create '.git/index.lock': Operation not permitted` and a push needs an approved escalation.
@@ -138,7 +164,7 @@ A chain holding any other command (`git add ... && python3 ... && git commit ...
 A prefix matches the start of argv only: `git -C <dir> commit`, `/usr/bin/git commit` and `env X=1 git commit` match no rule, and `git push --force` matches the push rule.
 Probed with `codex exec`, `approval_policy = "on-request"`, in a scratch `CODEX_HOME` and scratch repo, one run without rules and one with; records in `tasks/reviews/2026-12-17-codex-git-rules/`.
 Not probed: a push to a network remote, and whether a session already running picks up an edited rules file.
-The rules file is station-local and is not seeded.
+The user’s `default.rules` stays local. The seed manages the separate `station.rules` file.
 
 **Machine-readable output.** `--json` emits JSONL: `thread.started`,
 `turn.started`/`turn.completed`, and `item.completed` items (`agent_message`,
@@ -314,19 +340,18 @@ installed. Shapes are defined once in
 | Element | Shape | Station path | Notes |
 |---|---|---|---|
 | Skills | `NATIVE` | reads `~/.agents/skills/` | verified by headless probe 2026-08-29: it named this repo's skills from its own available-skills list |
-| Subagents | `N/A` | - | shared definitions are not seeded; verify native format and required restrictions first |
+| Subagents | `COPY` | `~/.codex/agents/` | Generated personal TOML roles from shared Markdown. See [shared subagents](#shared-subagents). |
 | Commands | `N/A` | - | no command tree; the portable route is a skill |
 | Rules | `POINTER` | `~/.codex/AGENTS.md` | source `.codex/sources/AGENTS.md` instructs Codex to read the shared `~/.agents/AGENTS.md`; created only when absent, existing guidance is preserved |
 | Project guidance | `N/A` | repo-root `AGENTS.md` | read in project scope; no project guidance is installed into other repositories |
-| Privacy and hygiene | `FRAGMENT` | `~/.codex/config.toml` | seedable keys: `analytics.enabled = false`, `otel.metrics_exporter = "none"`, `memories.disable_on_external_context = true`, `feedback.enabled = false`, `features.daemon_auto_start = false`, `shell_environment_policy.ignore_default_excludes = false`. Values move only in the restrictive direction; merge into the existing tables, never replace the file (see Station config below) |
-| Permissions | `FRAGMENT` | `~/.codex/config.toml` | seedable keys only: `[projects."<path>"] trust_level`. Never copy the file - it also carries credentials-adjacent state, plugin enablement and machine-specific paths. Path eligibility is bounded: each path is approved by the user at seed time, only a specific repository root is ever written, and no ancestor directory is eligible - trusting `$HOME` or a multi-repo `dev/` would silently trust every repo cloned under it afterward |
+| Privacy and hygiene | `FRAGMENT` | `~/.codex/config.toml` | seedable keys: `analytics.enabled = false`, `otel.metrics_exporter = "none"`, `feedback.enabled = false`, `features.daemon_auto_start = false`, `shell_environment_policy.ignore_default_excludes = false`. Values move only in the restrictive direction; merge into the existing tables, never replace the file (see Station config below) |
+| Permissions | `FRAGMENT` | `~/.codex/config.toml` | Local only. No seed row writes `[projects."<path>"] trust_level`. Never copy the file - it also carries credentials-adjacent state, plugin enablement and machine-specific paths. Approve trust for specific repository roots only - trusting `$HOME` or a multi-repo `dev/` would silently trust every repo cloned under it afterward |
 | Sandbox level | `N/A` | - | passed per invocation (`-s`), not configured |
 | Command rules | `COPY` | `~/.codex/rules/station.rules` | source `.codex/sources/station.rules`: `prompt` rules for a push, a recursive delete, `git clean`, `wget` and `curl -O`; `forbidden` rules for a recursive delete of the root, the home folder, the current folder or `.git`, and for the detacher and debugger programs. It is a file of its own beside the user's `default.rules`, which the seed never writes. A rule matches a literal argument prefix, so `git -C <dir> push` is not matched. One command is checked with `codex execpolicy check --rules <file> <tokens>`, with no model call |
 | Hooks | `COPY` | `~/.codex/hooks.json` | source `.codex/sources/hooks.json`: one hook, `protected_paths.py`, run from `~/.agents/hooks/` on the `Bash` matcher. Codex runs it only after the user trusts it in `/hooks`. Only its refusals count here: an `ask` lets the call run (see Hooks above), so the rules file carries the questions. A `hooks.json` already at that path is replaced, and the plan shows the diff first |
 | MCP servers | `N/A` | `~/.codex/config.toml`, `[mcp_servers.<name>]` | nothing is seeded. This harness has no persistent per-tool allow or deny list, so a server cannot be bounded once registered. A desktop application's installer writes entries into this file without the user registering anything, and one such entry can expose a language runtime as a tool. The file is not even a complete inventory: an enabled plugin supplies its own server, which appears in no file at all and can carry a plugin-side `enabled = false` that config-level plugin enablement overrides. `codex mcp list` is the inventory, and its enabled column is read before trusting anything. Placement rules: [`MCP-PLACEMENT.md`](MCP-PLACEMENT.md) |
 
-The two `config.toml` `FRAGMENT` rows are the whole reason this harness cannot be seeded with
-a file copy. Plugin enablement in that same file applies to **every** session
+The seeder merges only the keys in the privacy fragment. Plugin enablement in that same file applies to **every** session
 from that home, including headless ones, so a careless overwrite either grants
 reach nobody intended or removes tools the user relies on. `$CODEX_HOME` selects
 which file is in play, so an isolated profile is a separate seeding target rather
@@ -374,9 +399,6 @@ enabled = false
 [otel]
 metrics_exporter = "none"      # trace and log exporters already default to none
 
-[memories]
-disable_on_external_context = true
-
 [feedback]
 enabled = false                # the /feedback upload, as Claude Code's DISABLE_FEEDBACK_COMMAND
 
@@ -387,9 +409,23 @@ daemon_auto_start = false
 ignore_default_excludes = false
 ```
 
-Left as the user's choice: local session retention, memory generation and use,
-plugin enablement, model and reasoning effort. Do not commit their installed
-values or user-specific inventory here.
+Local session retention, plugins, model and reasoning effort remain user choices.
+Keep installed values and user-specific inventory out of this repository.
+
+### Local memory preferences
+
+The shared seed leaves all Codex memory settings untouched. On each installation,
+`features.memories` enables the feature, `memories.generate_memories` controls new
+chats contributing to memory and `memories.use_memories` controls recall. With
+`memories.disable_on_external_context = true`, chats using external context such as
+web search or MCP tools are excluded from generation. Setting it to `false` allows
+eligible chats to contribute without granting tool access. This is one setting for
+the whole category. Sync preserves either choice and leaves absent settings unset.
+
+[Codex memories](https://learn.chatgpt.com/docs/customization/memories) describes
+local storage under Codex home, per-chat controls and background processing.
+Treat generated files as private runtime state. Headless reviews keep their
+separate per-run memory restriction.
 
 ### Verify
 
@@ -397,13 +433,10 @@ values or user-specific inventory here.
 codex exec --strict-config -s read-only --ephemeral --json 'Reply with exactly OK' </dev/null
 ```
 
-An unrecognized key errors out here; a parse-clean file returns one
-`agent_message` item with `OK`. Then confirm the delegation skill end to end:
-`python3 -m unittest discover -s ~/.agents/skills/task/harnesses/codex/tests`
-(offline, 44 cases), and one live `task.py run codex` on a scratch repo with a
-single allowed file.
-
-The shared-guidance template is `sources/AGENTS.md`; seeding preserves existing global guidance.
+This optional live check uses a model call. For offline verification, run
+`python3 -m unittest discover -s skills/agent-harness-configs-sync/tests -p test_seed.py`
+from the repo root and check [shared subagent discovery](#shared-subagents).
+The guidance template is `.codex/sources/AGENTS.md`. Existing global guidance is preserved.
 
 ## Architecture
 
@@ -437,13 +470,12 @@ Read from source at `openai/codex` commit `06f334aa` on 2026-11-25, paths under 
 9. **Front ends:** **source** A submission queue (`Op`) and event stream (`EventMsg`) in `protocol/src/protocol.rs`; front ends are the `app-server` protocol and `exec`.
    `codex mcp` is a client only (`cli/src/main.rs:171,1252`); **observed** `codex mcp-server` is gone at 0.155.1. ACP: **unknown**.
 10. **Subagents:** **source** They exist (`core/src/session/multi_agents.rs`, `Collab*` events); a child shares the parent's derived cache key (`client.rs`).
-    Isolation, depth and concurrency limits: **unknown**. **observed** Subagents are untested here.
+    See [shared subagents](#shared-subagents) for current discovery evidence and permission limits.
 
 ## Observed 2026-12-20, to fold into the sections above
 
 - At 0.179.0 a station's `~/.codex/rules/default.rules` holds `prefix_rule(..., decision="allow")` lines the user granted in sessions, one of them for `git push`. That file is the user's own; a station rules file beside it is the seeding route (see the control grid, Permissions).
 - 2026-12-21, 0.179.0, one station: the seeded `station.rules` beside the user's `default.rules`. `codex execpolicy check` with both files answers `prompt` for `git push origin develop`, although `default.rules` holds an `allow` for the same prefix: the stricter decision wins. `rm -rf build` answers `prompt`, `rm -rf .git` and `nohup ./run.sh` answer `forbidden`, `git status` matches no rule. These are the checker's answers; a session has not been seen to act on them.
 - 2026-12-21: the seeded `hooks.json` is in place and not yet trusted (no `hooks.state` entry in `config.toml`), so Codex does not run it. Whether its command's `~` is expanded, and one refused and one passed shell call, are observed after the trust step.
-- `~/.codex/memories/` is present from an earlier version and was last written months ago, while `features.memories` is false.
 - The maker's documentation moved: the `developers.openai.com` pages redirect to `learn.chatgpt.com/docs/`. The pages read on this date are listed in the control grid.
 - Filesystem deny entries, probed at 0.179.0 with `codex sandbox` and `-c` overrides on a synthetic folder in the home folder, no model call: `default_permissions = "t"`, `permissions.t.extends = ":workspace"` and `permissions.t.filesystem = {"~/<name>*" = "deny"}`. With that one entry `ls` of the folder and `touch` inside it failed with `Operation not permitted`, while `cat` of a file inside it printed the file. With a second entry, `"~/<name>*/**" = "deny"`, `cat` of a file and of a nested file, `ls`, `touch`, `sh <file>` and a Python `open()` all failed the same way, an unrelated home folder stayed readable, and the result was the same with `extends = ":read-only"`. `~/` is accepted in the key. Not probed: a run started with a sandbox flag, and the managed `[permissions.filesystem] deny_read` list in the system `requirements.toml`, which the source of 2026-12-10 reads from `/etc/codex/`.

@@ -645,7 +645,7 @@ An orphaned agent browser (`--remote-debugging-pipe`, a temp `--user-data-dir`, 
 It never stops anything; the model is told to name each process to the user and to stop one only after a yes.
 Long tokens in command lines are masked and the home path is shown as `~`.
 Lines in `~/.claude/state/reaper-ignore` exempt a process the user runs on purpose.
-`reaper.py --report` prints the same findings as plain text for wrap-up's resource step.
+`reaper.py --report` prints the same findings as plain text on demand.
 Tests: `tests/station-hooks/test-reaper.py`.
 
 Script: [`hooks/reaper.py`](../../hooks/reaper.py).
@@ -662,7 +662,7 @@ It enforces `docs/SPEC.md` invariant 5 by checking, read-only, and tags each fin
 - `unverified:` A check that cannot read its input says so, never passes.
 
 All checks share an 11-second deadline under the 15-second hook timeout. On a finding it shows the user one message and tells the model to change nothing without the user's yes.
-`ollama_exposure_check.py --report` prints the findings as plain text and exits 1 on any, or prints nothing and exits 0. Wrap-up's resource step and `my-security-reviewer` run it (the installed copy only); the reviewer rates `exposure:` Critical, `unverified:` Important and `hardening:` Suggestion.
+`ollama_exposure_check.py --report` prints the findings as plain text and exits 1 on any, or prints nothing and exits 0. `my-security-reviewer` runs it (the installed copy only); the reviewer rates `exposure:` Critical, `unverified:` Important and `hardening:` Suggestion.
 No raw value reaches the output: process arguments and environment values are never printed, and program names are cut to printable ASCII. An unexpected error reports "the check failed" rather than silence. Test input comes only from a `--canned DIR` flag the hook command never passes, so the environment cannot switch it on.
 Not covered: tunnels configured in files (`~/.ssh/config` RemoteForward, a cloudflared `config.yml`, `ngrok.yml`, `tailscale serve` or Funnel). The Ollama app's own expose setting is caught only while the server runs.
 Tests: `tests/station-hooks/test-ollama-exposure-check.py`.
@@ -762,7 +762,7 @@ Every hook name in githooks(5) except `push-to-checkout` and `proc-receive` (git
 After the repo's hook, `pre-push` runs `sanitize gate` over the pushed range, each commit's diff and message: secrets, hidden-character attacks, home paths with a real login, text files over 1 GiB and a message that describes sensitivity block the push, and other identifier-shaped content warns.
 Commits are not checked by git; the write-time content guard and the push check cover them.
 A missing `python3` or gate refuses the push with the reason, so nothing leaves unchecked.
-A repo that sets its own `core.hooksPath` (husky, lefthook) keeps it, and the gate does not run there; `repo-device-sync` runs the same check before every push it makes.
+A repo that sets its own `core.hooksPath` (husky, lefthook) keeps it, and the gate does not run there; `wrap-up` runs the same check before every push it makes.
 Tests: `skills/sanitize/tests/test_git_hooks.py` (throwaway repos and a throwaway global config, never the station's own).
 
 ## 9. Status lines (`~/.claude/statusline.sh` + `subagent-statusline.sh`)

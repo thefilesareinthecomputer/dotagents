@@ -34,7 +34,7 @@ Pick one as **Next**: the one the user asked to happen first, in their words, el
 
 `tasks/handoff.md`, rewritten in place each session after accounting for every dropped item (archive the prior note to `tasks/completed/handoff-<date>.md` only if it holds unmerged content not carried forward). The next session opens on one item, never a survey, and `/hi` reports the Next section only. Sections:
 
-1. **Next**: exactly one item, written so the next session can do the work from the note. Start only that single item's opening line with `**` (use plain `- Label:` for its sub-bullets so `open_loops.py` counts one Next item). It holds the pointer (step 2), the steps in order with the files, functions and commands each one touches, what this session found out that the next would otherwise rediscover (a draft that is wrong, a trap in the code, a choice the spec leaves open), what is out of scope, the done line, and only the decisions that block it.
+1. **Next**: one bold opening line with the action and pointer. For a built spec awaiting sign-off, name that decision here. Use plain bullets for ordered steps, files, commands, traps, limits, blocking decisions and the done line.
 2. **State, as verified by command** (step 1): only what the Next item or the station's safety depends on; include the verifying command in backticks on every `- ` line (required by `open_loops.py`).
 3. **Later - not the next session's work**: one line each, a pointer and the reason it waits; no detail, no order beyond the first line.
 4. **Rulings the user gave this session, in their words**: quoted, never paraphrased. A ruling already recorded in a spec, a rule or memory is not repeated here.

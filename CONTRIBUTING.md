@@ -21,12 +21,13 @@ The sync script is idempotent and never overwrites a real local entry in
 
 Branch from `develop` and target it. `main` changes only by a release pull request from `develop`, merged with a merge commit.
 
-A release, on the maintainer's word, cut in the upstream repo (a published copy carries `VERSION` and the scripts, not the release workflow):
+Run development checks locally, including `python3 .github/scripts/version.py check-dev VERSION` on development versions. Test Dependabot updates before incorporating them on `develop`. Hosted validation runs on release PRs.
 
-1. `python3 .github/scripts/version.py release` (a patch; `minor` or `major` only on the user's word or when the change's impact calls for it): sets `VERSION` and names the changelog's `## Unreleased` section after it.
-2. `python3 .github/scripts/measure.py --suite > tasks/reviews/<version>/numbers.md`: the release's numbers, cited in the pull request.
-3. A pull request from `develop` into `main`; CI's `version` check must pass. After the merge, CI tags `v<version>` and publishes the release.
-4. On `develop`, after it fast-forwards to `main`: `python3 .github/scripts/version.py next`, committed, opens the next patch as a dev version.
+For a maintainer-authorized upstream release, follow [wrap-up release](skills/wrap-up/references/release.md)
+and the [root VERSION procedure](skills/repo/references/standard.md#versions-for-every-other-working-repo).
+Create the release's review folder, run `python3 .github/scripts/measure.py --suite > tasks/reviews/<version>/numbers.md`
+and cite the results in the PR. The `version` check is required. Published copies carry
+`VERSION` and the scripts without the release workflow.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org),
 scoped to what you touched: `feat(docker):`, `fix(sync):`, `docs(readme):`. One

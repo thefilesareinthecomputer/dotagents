@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-12-12",
+  "last_updated": "2027-01-01",
   "about": "The house repo standard as values. scripts/repo.py checks a repo against it by rule id, and references/standard.md gives the reason for each rule. Edit a value here, never in a skill that cites it, and set last_updated to that day.",
   "kinds": {
     "working": "a repo where work happens, public or private",
@@ -52,6 +52,7 @@
     "skip_segment_prefixes": ["fixture-", "fixture_"]
   },
   "release": {
+    "version_check": "version",
     "marker": "gh release create|action-gh-release|release-action|git tag\\b|git push[^\\n]*(--tags|refs/tags/|[\"' ]v[$0-9{])"
   },
   "github_release_tags": {

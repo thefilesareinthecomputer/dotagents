@@ -53,6 +53,40 @@ class TestNormalizedTermHits(unittest.TestCase):
     def hits(self, text, terms=T):
         return nz.normalized_hits(text, terms)
 
+    def test_independent_score_cells_do_not_form_one_numeric_term(self):
+        for scores in ("| run | 11 of 48 | 32 of 48 |", "| run | 11/48 | 32/48 |"):
+            table = "| Run | Old | New |\n|---|---:|---:|\n" + scores
+            with self.subTest(scores=scores):
+                self.assertEqual(self.hits(table, {"4832"}), [])
+                self.assertEqual(self.hits(table, {"48-32"}), [])
+                self.assertIn("[TERM]", sz.scrub_text(table + "\n48-32", {"48-32"}, {}))
+                self.assertEqual(sz.scrub_text(table, {"4832"}, {}), table)
+                mixed = table + "\nSee 48-32 here."
+                self.assertEqual(sz.scrub_text(mixed, {"4832"}, {}), table + "\nSee [TERM] here.")
+
+    def test_cross_column_match_cannot_consume_a_real_match_in_the_next_score(self):
+        table = "| Old | New |\n|---|---|\n| 5/12 | 12/12 |"
+        self.assertEqual(sz.scrub_text(table, {"1212"}, {}), table.replace("12/12", "[TERM]"))
+
+    def test_score_exception_keeps_longer_terms_in_plain_and_encoded_text(self):
+        table = "| Name | Old | New |\n|---|---|---|\n| abc | 11/48 | 32/45 |"
+        for term in ("abc114832", "114832", "483245"):
+            with self.subTest(term=term):
+                self.assertTrue(self.hits(table, {term}))
+                enc = base64.b64encode(table.encode()).decode()
+                self.assertEqual(sz.scrub_text(enc, {term}, {}), "[TERM]")
+        self.assertTrue(self.hits(table, {"4832", "abc114832"}))
+
+    def test_score_exception_preserves_split_terms_and_literal_matches(self):
+        header = "| Old | New |\n|---|---|\n"
+        for sample in ("48 | 32", "| 11 of 48 | 32 of 48 |", header + "| 48 | 32 |",
+                       header + "| 48-32 | 1 of 3 |", header + "| 48/32 | 1/3 |",
+                       header + "| 11 of 48 \\| 32 of 48 |", header + "| 11 of 48 | 32 replies |"):
+            with self.subTest(sample=sample):
+                self.assertTrue(self.hits(sample, {"4832"}))
+        self.assertTrue(self.hits(header + "| zorbu | late |"))
+        self.assertIn("[TERM]", sz.scrub_text(header + "| 4832 | 32 of 48 |", {"4832"}, {}))
+
     def test_split_with_spaces(self):
         self.assertEqual(self.hits("see z o r b u l a t e here"), [(4, 21)])
 
