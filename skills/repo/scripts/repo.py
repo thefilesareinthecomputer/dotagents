@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""repo - hold a repo to the house standard.
+"""Purpose: Check repository setup and contents against the house standard.
+Radius: Audit and rules report only. Baseline can write approved local files and GitHub settings.
 
   repo.py audit [PATH] [--kind KIND] [--setup-only] [--offline] [--json]   read-only report
   repo.py baseline [PATH] [--rule RULE] [--public] [--yes] [--dry-run]   lay out or fix
@@ -535,15 +536,42 @@ def protection(repo: Repo, branch: str) -> dict:
     st2, rules = repo.gh(f"repos/{repo.slug}/rules/branches/{branch}")
     if st not in (200, 404) or st2 not in (200, 404):
         return {"unknown": True}
-    types = {r.get("type") for r in rules} if isinstance(rules, list) else set()
+    if (st == 200 and not isinstance(classic, dict)) or (st2 == 200 and (
+            not isinstance(rules, list) or any(not isinstance(r, dict) for r in rules))):
+        return {"unknown": True}
+    rules = rules if st2 == 200 else []
+    types = {r.get("type") for r in rules}
     c = classic if isinstance(classic, dict) and st == 200 else {}
+    # Both protection APIs can contribute to the effective set of required checks.
+    checks = c.get("required_status_checks") or {}
+    if not isinstance(checks, dict):
+        return {"unknown": True}
+    contexts = checks.get("contexts") or []
+    if not isinstance(contexts, list):
+        return {"unknown": True}
+    required = {name for name in contexts if isinstance(name, str) and name.strip()}
+    groups = [checks.get("checks", [])]
+    for rule in rules:
+        if rule.get("type") == "required_status_checks":
+            params = rule.get("parameters")
+            if not isinstance(params, dict):
+                return {"unknown": True}
+            groups.append(params.get("required_status_checks"))
+    for group in groups:
+        if not isinstance(group, list):
+            return {"unknown": True}
+        for check in group:
+            name = check.get("context") if isinstance(check, dict) else None
+            if isinstance(name, str) and name.strip():
+                required.add(name)
     # a ruleset binds admins only when it is enforced and nobody may bypass it
     ruleset_admins = False
-    for rid in {r.get("ruleset_id") for r in rules if r.get("type") == "pull_request"} if isinstance(rules, list) else ():
+    for rid in {r.get("ruleset_id") for r in rules if r.get("type") == "pull_request" and r.get("ruleset_id")}:
         st3, rs = repo.gh(f"repos/{repo.slug}/rulesets/{rid}")
         if st3 == 200 and isinstance(rs, dict) and rs.get("enforcement") == "active" and not rs.get("bypass_actors"):
             ruleset_admins = True
     return {
+        "checks": required,
         "exists": bool(c) or bool(types),
         "pr": c.get("required_pull_request_reviews") is not None or "pull_request" in types,
         "admins": (c.get("enforce_admins") or {}).get("enabled", False) or ruleset_admins,
@@ -558,7 +586,7 @@ def check_github(repo: Repo, std: dict) -> list[Result]:
     ids = ["github.default_branch", "github.protect_main", "github.merge_settings", "github.dependabot_alerts",
            "github.security_updates", "github.secret_scanning", "github.codeql"]
     if repo.kind == "working":
-        ids.insert(2, "github.protect_develop")
+        ids[2:2] = ["github.required_ci", "github.protect_develop"]
     if not repo.gh_ok:
         return [Result(i, UNCHECKED, repo.gh_note) for i in ids]
     b, sec, slug = std["branches"][repo.kind], std["security"][repo.kind], repo.slug
@@ -576,6 +604,15 @@ def check_github(repo: Repo, std: dict) -> list[Result]:
         out.append(res("github.protect_main", not gaps, "missing: " + ", ".join(gaps) if gaps else
                        "PR required, no force-push, no deletion"))
     if repo.kind == "working":
+        if main.get("unknown"):
+            out.append(Result("github.required_ci", UNCHECKED, "cannot read required checks on main"))
+        else:
+            checks = main["checks"]
+            version = std["release"]["version_check"] if (repo.path / "VERSION").is_file() else None
+            ok = version in checks if version else bool(checks)
+            out.append(res("github.required_ci", ok,
+                           "required on main: " + ", ".join(sorted(checks)) if ok else
+                           f"require the {version or 'project CI'} check on main in branch protection or a ruleset"))
         dev = protection(repo, b["integration"])
         if dev.get("unknown"):
             out.append(Result("github.protect_develop", UNCHECKED, "protection could not be read"))
@@ -871,8 +908,19 @@ def protection_body(repo: Repo, branch: str, require_pr: bool, std_branch: dict)
     elif reviews:
         reviews = {k: reviews.get(k) for k in ("required_approving_review_count", "dismiss_stale_reviews",
                                                "require_code_owner_reviews") if k in reviews}
-    body = {"required_status_checks": {"strict": bool(checks.get("strict")), "contexts": checks.get("contexts") or []}
-            if checks else None,
+    # Keep app-bound checks bound. Sending only legacy contexts loses the required provider.
+    required = None
+    if checks:
+        required = {"strict": bool(checks.get("strict"))}
+        if checks.get("checks"):
+            named = checks["checks"]
+            if (not isinstance(named, list) or any(not isinstance(c, dict) or not c.get("context") for c in named)
+                    or set(checks.get("contexts") or []) - {c["context"] for c in named}):
+                raise UsageError(f"{branch} has inconsistent required checks; preserve them by setting protection by hand")
+            required["checks"] = named
+        else:
+            required["contexts"] = checks.get("contexts") or []
+    body = {"required_status_checks": required,
             "enforce_admins": std_branch.get("enforce_admins", True) or bool((cur.get("enforce_admins") or {}).get("enabled")),
             "required_pull_request_reviews": reviews, "restrictions": None,
             "allow_force_pushes": False, "allow_deletions": False}
@@ -982,7 +1030,8 @@ def plan_fix(rule: str, repo: Repo, std: dict) -> tuple[str, callable] | None:
         say, make = ("", None) if main else branch_to_make(repo, branch, b["stable"])
         body = protection_body(repo, branch, main, b)
         checks = body["required_status_checks"]
-        kept = [k for k, v in (("required checks " + ", ".join(checks["contexts"]) if checks else "", checks),
+        names = [] if not checks else checks.get("contexts") or [c["context"] for c in checks.get("checks", [])]
+        kept = [k for k, v in (("required checks " + ", ".join(names), checks),
                                ("its review settings", not main and body["required_pull_request_reviews"])) if v]
         return (say + f"protect {branch}: {'PR required, ' if main else ''}no force-push, no deletion, admins included"
                 + (f"; keeps {', '.join(kept)}" if kept else "")), \
@@ -1074,6 +1123,7 @@ RULES = {
     "dependabot.config": "weekly updates with a 7-day cooldown for every ecosystem (working repos)",
     "github.default_branch": "develop for a working repo, main for a publish copy",
     "github.protect_main": "main takes changes only by PR; no force-push or deletion",
+    "github.required_ci": "main requires CI (the version check for VERSION repos), configured by hand",
     "github.protect_develop": "develop refuses force-push and deletion (working repos)",
     "github.merge_settings": "merge commits on and branch deletion off (working); rebase only (publish copy)",
     "github.dependabot_alerts": "Dependabot alerts on",

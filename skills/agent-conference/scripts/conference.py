@@ -375,8 +375,10 @@ def roster(members: list[str], models: dict[str, str], efforts: dict[str, str], 
             table = load_seats()[0]
             if m in table:
                 s = table[m]
-                cfgs[m] = ar.resolve(s["harness"], models.get(m) or s["model"],
-                                     efforts.get(m) or s.get("effort") or effort,
+                # A named override wins. Preserve the documented low-effort preset exception.
+                default = s.get("effort") or MEMBER_EFFORTS.get(m)
+                level = efforts.get(m) or (default if m in MEMBER_EFFORTS else effort or default)
+                cfgs[m] = ar.resolve(s["harness"], models.get(m) or s["model"], level,
                                      allow_cloud=s["harness"] == "ollama", window=s.get("window"),
                                      fallback=s.get("fallback"))
                 if s.get("max_tool_calls"):

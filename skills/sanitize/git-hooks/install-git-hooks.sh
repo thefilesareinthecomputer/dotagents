@@ -14,7 +14,7 @@
 # link: a half-edited source file is never live in every repo at once. A core.hooksPath still on
 # the old station folder (~/.agents/hooks) is replaced without --force, since it was this
 # installer's own. A repo that sets its own core.hooksPath (husky, lefthook) keeps it, and the
-# content check does not run there; repo-device-sync runs the same check before every push.
+# content check does not run there; wrap-up runs the same check before every push.
 set -eu
 
 src=$(cd "$(dirname "$0")" && pwd -P)

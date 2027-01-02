@@ -1,26 +1,12 @@
 #!/usr/bin/env python3
-"""Check a repo's tasks/ folder against the layout's lifecycle rules (references/layout.md), plus a dated
-Status line on every spec.
+"""Purpose: Check task budgets, placement, dated spec status and aging.
+Radius: Reads local tasks and git history. Reports fixes without editing.
 
   tasks_lint.py [REPO] [--days N] [--parked-days N]
 
-Findings, one line each on stdout, exit 1 when there is any:
-  - tasks/plan.md over 200 lines, tasks/handoff.md over 60 (the hot-file budgets)
-  - a tasks/SPEC-*.md with no `Status:` line carrying a date (YYYY-MM-DD) in its first 15 lines
-  - a tasks/SPEC-*.md untouched for N days (default 7): a spec directly in tasks/ claims it is being
-    built this week, so a stale one belongs in tasks/backlog/ or tasks/completed/
-  - any other file directly in tasks/ (a dated record, request, audit, patch or log) untouched for N
-    days: it belongs in tasks/completed/ or tasks/backlog/
-  - a parked tasks/backlog/SPEC-*.md with no dated `Status:` line, so nothing says what is built and
-    what is left; one whose Status date is more than --parked-days old (default 30), which needs the
-    user's ruling (finish, fold or drop); and one tasks/backlog/backlog.md does not name
-Parking a spec is not an exit from the checks: a parked spec leaves them only by being finished and
-folded to tasks/completed/, or dropped, on the user's word.
-"Touched" is the file's last commit, or its modification time when it has uncommitted changes or no
-commit (untracked, or a gitignored tasks/).
-A repo with no tasks/ folder has nothing to check: it says so and exits 0. Given a tasks/ folder itself
-(it holds plan.md or handoff.md), it says so and checks that folder's repo.
-Exit 0 clean, 1 findings, 2 usage or a git error. Stdlib only, Python 3.9 or newer.
+Active specs (including pending sign-off) and loose files age by last commit
+or local modification. Parked specs age by status date and need backlog links.
+Exit 0 clean or no tasks folder, 1 findings, 2 usage or git error.
 """
 from __future__ import annotations
 
@@ -33,9 +19,8 @@ from pathlib import Path
 
 BUDGETS = {"plan.md": 200, "handoff.md": 60}
 STATUS = re.compile(r"^\W*status\b.*:", re.I)      # "Status: ..." or "**Status (2026-12-02):** ..."
-# A Status line that says nobody is building the spec: it is finished, parked or replaced.
-NOT_BEING_BUILT = re.compile(r"built and verified|no open build|scope parked|superseded|awaiting (?:the )?user(?:'s)? sign-off"
-                             r"|awaiting sign-off", re.I)
+PENDING = re.compile(r"awaiting (?:(?:the )?user(?:'s)? )?sign-off", re.I)
+INACTIVE = re.compile(r"no open build|scope parked|superseded|^\W*status:\s*(?:parked|signed[- ]off)\b", re.I)
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 DAY = 86400
 
@@ -92,20 +77,18 @@ def findings(repo: Path, days: int, parked_days: int = 30) -> list[str]:
         if status_date(spec) is None:
             out.append(f"{rel}: no dated Status: line in its first 15 lines. Next step: add `Status: <what is "
                        "left, in one sentence> (YYYY-MM-DD)` under the Station: line.")
-        said = next((line for line in spec.read_text(encoding="utf-8", errors="replace").splitlines()[:15]
-                     if STATUS.search(line) and NOT_BEING_BUILT.search(line)), None)
-        if said:
-            out.append(f"{rel}: its own Status line says it is finished, parked or replaced, and a spec in tasks/ "
-                       "is one being built this week. Next step: if it is built, check its acceptance commands, "
-                       "ask the user for the sign-off now and fold it to tasks/completed/SPEC-<NAME>-YYYY-MM-DD.md; "
-                       "if it is parked, move it to tasks/backlog/ with a backlog.md line.")
+        status = next((line for line in spec.read_text(encoding="utf-8", errors="replace").splitlines()[:15]
+                       if STATUS.search(line)), "")
+        pending = PENDING.search(status)
+        if INACTIVE.search(status) or ("built and verified" in status.lower() and not pending):
+            out.append(f"{rel}: inactive spec. Move parked work to tasks/backlog/ and link it in backlog.md. "
+                       "Move signed-off or superseded work to tasks/completed/. Confirm sign-off before archiving.")
             continue
         age = (now - last_touched(repo, rel, dirty)) / DAY
         if age > days:
-            out.append(f"{rel}: untouched for {int(age)} days, so it is not being built this week. Next step: "
-                       "finish it, or park it in tasks/backlog/ with a dated Status line saying what is built "
-                       "and what is left and a backlog.md line (parked specs are checked too), or, once signed "
-                       "off, fold it to tasks/completed/SPEC-<NAME>-YYYY-MM-DD.md.")
+            action = ("Follow up on sign-off. Keep the spec here until the user signs off." if pending else
+                      "Verify remaining work, park it with a backlog link, or archive it after sign-off.")
+            out.append(f"{rel}: untouched for {int(age)} days. Next step: {action}")
     for f in sorted(p for p in tasks.iterdir() if p.is_file() and not p.name.startswith(".")):
         # what belongs directly in tasks/: the hot files, a standing reference (an all-capitals name such
         # as PUBLISHING.md) and a spec being built. A dated record, request, audit, patch or log does not.
@@ -115,7 +98,7 @@ def findings(repo: Path, days: int, parked_days: int = 30) -> list[str]:
         age = (now - last_touched(repo, rel, dirty)) / DAY
         if age > days:
             out.append(f"{rel}: a loose file directly in tasks/, untouched for {int(age)} days. Only the plan, the "
-                       "handoff, standing references and specs being built sit there. Next step: move it to "
+                       "handoff, standing references and active specs sit there. Next step: move it to "
                        "tasks/completed/ if its work is done, or to tasks/backlog/ with a backlog.md line if it "
                        "is real and unscheduled, and repoint what names it.")
     backlog = tasks / "backlog"
@@ -142,6 +125,9 @@ def findings(repo: Path, days: int, parked_days: int = 30) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description="Check a repo's tasks/ folder against its own rules.")
     ap.add_argument("repo", nargs="?", default=".", help="repo root (default: the current folder)")
     ap.add_argument("--days", type=int, default=7, help="days a spec in tasks/ may go untouched (default 7)")

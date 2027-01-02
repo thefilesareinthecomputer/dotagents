@@ -49,8 +49,8 @@ bindings:
 | Harness | Config home | Sees `~/.agents/skills/` | Sandboxing & permissions | Hooks / extensibility | Invariant 7 (remote / telemetry) | Source folder |
 |---|---|---|---|---|---|---|
 | **Claude Code** | `~/.claude/` | No (`LINK` via `sync-skills.sh`) | `settings.json` Deny > Ask > Allow rules + PreToolUse hook guards; Bash sandbox currently off on station (**observed**) | Shell hooks on 4+ events wired by `sync-hooks.sh` from `hooks/manifest.json` (**observed**) | `disableRemoteControl`, telemetry env vars (**observed**) | [`SPEC-CLAUDE-CODE`](harnesses/SPEC-CLAUDE-CODE.md) |
-| **Codex CLI** | `~/.codex/` | Yes, native (**observed**) | Approval policy + OS sandbox (`read-only`, `workspace-write`, `danger-full-access`); **bounds writes, not reads** (**observed**); no per-command allowlist | `~/.codex/hooks.json` in Claude-like shape with per-definition sha256 trust in `config.toml`; PreToolUse `ask` documented unsupported (**doc-derived**, **observed** capture) | Six-key `config.toml` fragment (`daemon_auto_start = false`, `analytics.enabled = false`, `otel.metrics_exporter = "none"`, `feedback.enabled = false`, etc.) (**observed**) | [`SPEC-CODEX`](harnesses/SPEC-CODEX.md) |
-| **Antigravity CLI (`agy`)** | `~/.gemini/config/` (customizations), `~/.gemini/antigravity-cli/` (state) | No globally (`POINTER` in `~/.gemini/config/skills.json`, **observed**); yes per project (`.agents/`, **doc-derived**) | `settings.json` Deny > Ask > Allow rules (unprobed) + terminal Seatbelt sandbox on macOS by default (**doc-derived**) | Six events in `hooks.json`; camelCase protojson; user/workspace `PreToolUse` and `Stop` hooks fail open on malformed JSON (**doc-derived**) | `agy remote-control` daemon never started; telemetry opt-out key unverified (**observed**) | [`SPEC-ANTIGRAVITY`](harnesses/SPEC-ANTIGRAVITY.md) |
+| **Codex CLI** | `~/.codex/` | Yes, native (**observed**) | [Command rules, sandbox and approvals](harnesses/SPEC-CODEX.md#permissions) | `~/.codex/hooks.json` in Claude-like shape with per-definition sha256 trust in `config.toml`; PreToolUse `ask` documented unsupported (**doc-derived**, **observed** capture) | Five-key privacy fragment. Local memory choices are preserved. | [`SPEC-CODEX`](harnesses/SPEC-CODEX.md) |
+| **Antigravity CLI (`agy`)** | `~/.gemini/config/` (customizations), `~/.gemini/antigravity-cli/` (state) | No globally (`POINTER` in `~/.gemini/config/skills.json`, **observed**); yes per project (`.agents/`, **doc-derived**) | `settings.json` Deny > Ask > Allow rules (unprobed) + terminal Seatbelt sandbox on macOS by default (**doc-derived**) | Six events in `hooks.json`; camelCase protojson; user/workspace `PreToolUse` and `Stop` hooks fail open on malformed JSON (**doc-derived**) | Remote control off. [ACP telemetry opt-out](harnesses/SPEC-ANTIGRAVITY.md#headless-evaluation) is command-specific. | [`SPEC-ANTIGRAVITY`](harnesses/SPEC-ANTIGRAVITY.md) |
 | **GitHub Copilot** | `~/.copilot/` (shared by CLI + VS Code) | Yes, native; strictest `SKILL.md` parser (**observed**) | Per-session / editor controls; content exclusion is GitHub org/enterprise web UI only (**doc-derived**) | `~/.copilot/hooks/` and `.github/hooks/` (**doc-derived**, not seeded) | Per-session `--no-remote-export`; no persistent telemetry off switch at 1.0.81 (**observed**) | [`SPEC-COPILOT`](harnesses/SPEC-COPILOT.md) |
 | **Cursor** | `~/.cursor/` (shared by IDE + `cursor-agent` CLI) | Yes, native (**observed**) | CLI `~/.cursor/cli-config.json` + project `.cursor/cli.json` permissions (separate from IDE `permissions.json`); CLI has rewritten tightened modes (**observed**); `/task cursor` uses external `sandbox-exec` | Six events documented; CLI reported to send shell events only (**doc-derived**, partly disproved) | Account privacy mode (`privacyCache`); `cursor-agent worker` never run (**observed**) | [`SPEC-CURSOR`](harnesses/SPEC-CURSOR.md) |
 | **Pi** | `~/.pi/agent/` | Yes, native (`<name>/SKILL.md` directories only) (**doc-derived**) | **No built-in permission system**; bounded only by external OS sandbox (`sandbox-exec`) (**ruling**, **doc-derived**) | No shell hooks; in-process TypeScript extensions + `--tools` / `--exclude-tools` (**doc-derived**) | `PI_TELEMETRY=0` in shell profile; no remote-control daemon (**observed**) | [`SPEC-PI`](harnesses/SPEC-PI.md) |
@@ -68,12 +68,12 @@ into `~/.claude/settings.json`. Safety enforcement is a combination of
 guards. See [`SPEC-CLAUDE-CODE.md`](harnesses/SPEC-CLAUDE-CODE.md).
 
 ### Codex CLI
-Reads `~/.agents/skills/` natively and loads global rules from
-`~/.codex/AGENTS.md` (seeded as a non-overwriting pointer from
-`.codex/sources/AGENTS.md`). Enforcement is an approval policy paired with an
-OS write sandbox (`-s read-only | workspace-write | danger-full-access`), not a
-per-command allowlist; crucially, **reads are not confined by the sandbox**, so
-read isolation requires an OS account or container boundary. Interactive TUI
+Reads skills natively. The seed points to shared guidance through the global
+`AGENTS.md`, translates [personal roles](harnesses/SPEC-CODEX.md#shared-subagents)
+and installs command rules alongside user rules. The sandbox controls access.
+Approval policy determines when permission is needed and the reviewer setting
+determines who decides. Workspace write access alone does not isolate reads.
+Interactive TUI
 runs spawn a background app-server daemon unless `features.daemon_auto_start =
 false` is set. Native hooks use `~/.codex/hooks.json` with per-definition sha256
 trust in `config.toml`, but PreToolUse `ask` is documented as unsupported (a
@@ -86,7 +86,8 @@ not published).
 Single Go binary sharing its harness with the Antigravity IDE. Reads `.agents/`
 per workspace (**doc-derived**) but not `~/.agents/` globally, so
 `~/.gemini/config/skills.json` points it at `~/.agents/skills` and
-`~/.gemini/config/AGENTS.md` points it at `~/.agents/AGENTS.md`. Permissions
+`~/.gemini/config/AGENTS.md` points it at `~/.agents/AGENTS.md`. The seed translates
+shared roles into `~/.gemini/config/agents/`. Permissions
 (doc-derived, unprobed) follow Deny > Ask > Allow in
 `~/.gemini/antigravity-cli/settings.json`, paired with a Seatbelt terminal
 sandbox on macOS by default (**doc-derived**). Lifecycle hooks live in

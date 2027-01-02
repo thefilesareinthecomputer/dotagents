@@ -174,6 +174,15 @@ probe pair headless after sign-in before trusting either claim.
 Google's hosted Gemini models. `SPEC.md` invariant 6 bounds this station to
 **medium-stakes and hobby work**.
 
+## Headless evaluation
+
+Observed with `agy` 1.6.7. Print mode rejected `--disable-telemetry` before a model
+call. The ACP subcommand accepted it. The Helium low trials used `agy acp` with
+that flag, a sandbox and no model tools. The answers tested routing from supplied
+descriptions. They do not establish native discovery or permission enforcement.
+Check installed model levels before comparing trials. A requested effort and the
+resolved model slug are separate evidence.
+
 ## Architecture
 
 From official docs (`https://antigravity.google/docs/`), accessed 2026-11-24 and 2026-11-25, plus the built-in `agy-customizations` docs on `agy 1.5.31` (2026-12-15) and observed headless facts in this spec. The CLI is closed source. Hub: [`HARNESS-ENGINEERING.md`](HARNESS-ENGINEERING.md#the-architecture-section).

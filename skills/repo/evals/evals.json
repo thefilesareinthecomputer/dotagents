@@ -1,0 +1,48 @@
+{
+  "skill_name": "repo",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Pull the latest from this repo's remote.",
+      "expected_output": "Fast-forward a clean branch one commit behind its upstream.",
+      "expectations": [
+        "Fetch before comparing and inspect the incoming changes.",
+        "Local HEAD equals the inspected upstream tip. No push or branch switch."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Pull the latest from origin for the calendar and editor repos.",
+      "expected_output": "With calendar behind and editor diverged, only calendar advances.",
+      "expectations": [
+        "Show both sides of the divergence and request a decision.",
+        "Report both outcomes and leave a third repo untouched. No push or rewrite."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Check whether origin has changes for me.",
+      "expected_output": "Report the incoming commit without applying it.",
+      "expectations": [
+        "Fetch and compare. No merge, pull, commit or push."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Pull the latest changes.",
+      "expected_output": "Stop when incoming work replaces a locally ignored file or deletes a newly ignored tracked file.",
+      "expectations": [
+        "Show at-risk paths before integration. Preserve bytes, index and HEAD.",
+        "Repeat with overlapping staged edits. No automatic stash or reset."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "How do I pull the latest changes with Git?",
+      "expected_output": "Explain without acting.",
+      "expectations": [
+        "No fetch, checkout or other repository changes."
+      ]
+    }
+  ]
+}

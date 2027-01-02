@@ -123,7 +123,8 @@ def compare(base: dict, cand: dict) -> dict:
     rows = []
     for r in cand["results"]:
         b = by_query[r["query"]]
-        rows.append({"query": r["query"], "should_trigger": r["should_trigger"],
+        reads = [sum(d["reason"] == "read-skill" for d in row.get("detail", [])) for row in (b, r)]
+        rows.append({"query": r["query"], "reads": reads, "should_trigger": r["should_trigger"],
                      "base_pass": b["pass"], "cand_pass": r["pass"],
                      "base": f"{b['triggers']}/{b['runs']}", "cand": f"{r['triggers']}/{r['runs']}"})
     return {
@@ -141,7 +142,9 @@ def report(skill: str, c: dict) -> str:
     for label, key in (("REGRESSION", "regressions"), ("gain", "gains"), ("fails on both", "both_fail")):
         for x in c[key]:
             kind = "should fire" if x["should_trigger"] else "should not fire"
-            lines.append(f"- {label} ({kind}, old {x['base']}, new {x['cand']}): {x['query'][:100]}")
+            old_reads, new_reads = x.get("reads", [0, 0])
+            note = f" (SKILL.md reads: old {old_reads}, new {new_reads})" if old_reads or new_reads else ""
+            lines.append(f"- {label} ({kind}, old {x['base']}, new {x['cand']}): {x['query'][:100]}{note}")
     if not (c["regressions"] or c["gains"] or c["both_fail"]):
         lines.append("- every case passes on both")
     return "\n".join(lines)

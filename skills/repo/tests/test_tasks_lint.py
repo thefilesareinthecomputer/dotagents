@@ -72,10 +72,22 @@ class Lint(unittest.TestCase):
             self.assertIn("tasks/completed/", f)
             self.assertIn("tasks/backlog/", f)
 
+    def test_pending_signoff_is_active_until_stale(self):
+        for status in ("built, awaiting sign-off", "built and verified; awaiting user sign-off"):
+            with self.subTest(status=status):
+                self.commit("tasks/SPEC-A.md", f"Status: {status} (2026-12-16)\n")
+                self.assertEqual(tl.findings(self.root, 7), [])
+        self.commit("tasks/SPEC-A.md", "Status: built, awaiting sign-off (2025-11-01)\n", date=OLD)
+        [finding] = tl.findings(self.root, 7)
+        self.assertIn("untouched", finding)
+        self.assertIn("sign-off", finding)
+        self.assertNotIn("park it", finding)
+
     def test_a_spec_whose_status_says_it_is_finished_or_parked_is_named_at_once(self):
         """Seen 2026-12-20: three specs sat in tasks/ for days saying, in their own Status lines, that
         nothing was being built. A fresh touch date must not hide that."""
-        for status in ("built and verified; awaiting user sign-off (2026-12-16)",
+        for status in ("signed off (2026-12-16)", "built and verified (2026-12-16)",
+                       "parked (2026-12-16)",
                        "approved 2026-12-16, with the remaining scope parked. No open build.",
                        "superseded by SPEC-B (2026-12-20)"):
             with self.subTest(status=status):

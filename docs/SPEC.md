@@ -1,6 +1,6 @@
 # SPEC - ~/.agents
 
-**Status:** active · **Last updated:** 2026-12-23
+**Status:** active · **Last updated:** 2027-01-01
 
 ## What this is
 
@@ -12,13 +12,13 @@ available to Claude Code (and other skill-aware agents) on every device.
 Third-party/upstream skills are **not** published here - they are consumed from
 installed plugins (e.g. `agent-skills@addy-agent-skills`), which auto-update and
 expose namespaced `plugin:skill` entries. This repo carries only what the user
-authors or forks (**36 skills** `agent-conference`, `agent-harness-configs-sync`,
+authors or forks (**35 skills** `agent-conference`, `agent-harness-configs-sync`,
 `agent-mail`, `agent-review`, `agent-team`, `ai-engineering`,
 `build`, `cmon`, `compact-notes`, `compress-media`,
 `deep-research`, `fast`, `frontend-aesthetics`, `gather-learnings`, `get-ready`,
 `hi`, `kb`, `kg`,
 `my-security-review-checklist`, `notes`, `nuke`, `pr-review`,
-`proofread`, `refcopy`, `reflect`, `repo`, `repo-device-sync`,
+`proofread`, `refcopy`, `reflect`, `repo`,
 `sanitize`, `scan`, `spec`, `sprint-board`, `system-resources`,
 `teach-me`, `tool-design`, `update`, `wrap-up`;
 **7 subagents** `my-security-reviewer`, `advisor`,
@@ -31,7 +31,7 @@ authors or forks (**36 skills** `agent-conference`, `agent-harness-configs-sync`
 `docker`, `focus`, `goldfish`, `hook-design`, `kg-archived-2026-12-14`,
 `lessons`, `local-model-task` with its `support-local` agent,
 `machine-learning`, `meta-loop`, `o-o-d-a-loop`, `obsidian`, `obsidian-kg`,
-`plugin-update`, `project-knowledge-vault`, `skill-design`, `statistics`,
+`plugin-update`, `project-knowledge-vault`, `repo-device-sync`, `skill-design`, `statistics`,
 `support-local`, `task`), moved out of `skills/` so their descriptions
 stop charging every session; restoring one is a `git mv` back plus
 `sync-skills.sh`. `hooks-archive/` does the same for hooks: each retired hook's last script and
@@ -109,12 +109,10 @@ assembly step, so:
   Keep it in sync with the live station; it contains no personal constants by
   rule (`my-security-review-checklist` §8).
 
-**Two kinds of `SPEC-*` file, and they do not mix.** A station spec,
-`docs/harnesses/SPEC-<HARNESS>.md`, is long-lived: one per agent harness, always describing current state, never
-retiring. `tasks/SPEC-FEATURE-NAME.md` is ephemeral: one per in-flight feature,
-graduating into this spec (`docs/SPEC.md`) or an ADR in `docs/adr/` and moving to `tasks/completed/` when it ships. The test is
-whether the document outlives the work it describes. Nothing external forces this
-layout - the `agent-skills` plugin hardcodes no doc paths (checked 2026-07-31).
+**Station and feature specs.** Station specs in `docs/harnesses/` describe current
+behavior. A feature spec stays in `tasks/` through implementation and pending
+acceptance. After explicit sign-off, archive it in `tasks/completed/` and fold
+approved design facts into this spec or an ADR. See the [layout](../skills/repo/references/layout.md).
 
 ## Harness and model policy
 
@@ -122,8 +120,9 @@ layout - the `agent-skills` plugin hardcodes no doc paths (checked 2026-07-31).
 target the open Agent Skills standard, so they load unchanged wherever
 `~/.agents/skills/` is read. Claude Code is the tier 1 workhorse and the only
 harness carrying all three trees, because `commands/` has no portable equivalent
-anywhere. Cursor is the one partial exception on `agents/`: it reads
-`~/.claude/agents/`, so `sync-skills.sh` reaches it too. The others are
+anywhere. Cursor also reads the Claude agent directory. The station seed translates
+shared roles for [Codex](harnesses/SPEC-CODEX.md#shared-subagents) and
+[Antigravity](harnesses/SPEC-ANTIGRAVITY.md). The others are
 deliberate lanes rather than redundancy: **goose** is the open-source lane,
 chosen for mature governance and a desktop GUI; **opencode** is the
 provider-agnostic OSS lane, and the cheapest place to ask what a harness actually
@@ -195,9 +194,20 @@ foothold. This is not a preference to weigh against convenience.
 
 ## Workflow to propagate a change
 
-1. Add/edit a skill under `skills/<name>/`.
-2. Commit + push (`develop`). `main` takes changes only by a release pull request from `develop`, which sets the version with `.github/scripts/version.py release` (a patch by default, `minor` or `major` when called for); CI tags `v<version>` after the merge (`CONTRIBUTING.md`).
-3. On each machine: `git pull && bash ~/.agents/sync-skills.sh`.
+[Build](../skills/build/SKILL.md) accepts an approved plan, task or spec.
+[Notes](../skills/notes/SKILL.md) records evidence and blockers. Only the build owns
+its ledger. [Spec](../skills/spec/SKILL.md) sign-off and [board](../skills/sprint-board/SKILL.md)
+closure remain separate decisions. Neither is a prerequisite for saving work on develop.
+
+[Wrap-up](../skills/wrap-up/SKILL.md) defaults to dev and stops on `develop`.
+Standalone commits and pushes stay scoped to the request. A queued or automatic
+merge blocks the push until the promotion risk is cleared. Only an explicit
+[release](../skills/wrap-up/references/release.md) promotes through a PR from
+`develop` to `main` with passing CI. See [Contributing](../CONTRIBUTING.md).
+
+On each machine, use [repo pull](../skills/repo/references/pull.md) to update safely,
+then refresh Claude links with `bash ~/.agents/sync-skills.sh` where applicable.
+Review [station changes](harnesses/README.md) separately from Git synchronization.
 
 ## `kg` skill
 

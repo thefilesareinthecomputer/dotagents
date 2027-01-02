@@ -69,7 +69,7 @@ class OpenLoops(unittest.TestCase):
         self.addCleanup(scratch.unlink)
         code, out, _ = self.run_main("--repo", str(self.repo))
         self.assertEqual(code, 1)
-        self.assertIn("uncommitted: 1 path (scratch.txt): commit what this session made; ask the user about changes it did not make", out)
+        self.assertIn("uncommitted: 1 path (scratch.txt): identify session changes before any authorized commit", out)
 
     def test_a_modified_tracked_file_is_named_by_its_full_path(self):
         readme = self.repo / "README.md"
@@ -84,7 +84,7 @@ class OpenLoops(unittest.TestCase):
         self.addCleanup(git, self.repo, "reset", "-q", "--hard", "HEAD~1")
         code, out, _ = self.run_main("--repo", str(self.repo))
         self.assertEqual(code, 1)
-        self.assertIn("unpushed: develop is 1 commit ahead of origin/develop: push it", out)
+        self.assertIn("unpushed: develop is 1 commit ahead of origin/develop: leave local unless a push is authorized", out)
 
     def test_a_branch_with_no_upstream_is_an_open_loop(self):
         git(self.repo, "checkout", "-q", "-b", "side")
@@ -92,7 +92,7 @@ class OpenLoops(unittest.TestCase):
         self.addCleanup(git, self.repo, "checkout", "-q", "develop")
         code, out, _ = self.run_main("--repo", str(self.repo))
         self.assertEqual(code, 1)
-        self.assertIn("unpushed: side has no upstream: push it with -u, or merge and delete it", out)
+        self.assertIn("unpushed: side has no upstream: confirm the intended remote before any push", out)
 
     def test_unread_agent_mail_is_an_open_loop(self):
         mail = self.inbox / "20261214000000-001__hello.md"
@@ -100,7 +100,7 @@ class OpenLoops(unittest.TestCase):
         self.addCleanup(mail.unlink)
         code, out, _ = self.run_main("--repo", str(self.repo))
         self.assertEqual(code, 1)
-        self.assertIn("mail: 1 unprocessed message in .claude/inbox: read each one, act on it, then delete it", out)
+        self.assertIn("mail: 1 unprocessed message in .claude/inbox: report pending mail for agent-mail", out)
 
     def test_a_folder_that_is_not_a_git_repo_is_refused_with_the_fix(self):
         code, _, err = self.run_main("--repo", str(self.tmp))
@@ -223,11 +223,20 @@ class Handoff(unittest.TestCase):
             with self.subTest(status=status):
                 self.assertEqual(self.loops(spec=SPEC.replace("Status: approved by the user 2026-01-01. Next slice: S1.", status)), [])
 
-    def test_a_parked_draft_or_awaiting_signoff_spec_is_flagged(self):
+    def test_pending_signoff_can_be_handed_over_but_not_rebuilt(self):
+        status = "Status: built, awaiting sign-off (2026-01-01)"
+        handoff = "## Next\n**Await user sign-off** on tasks/SPEC-EXPORT.md"
+        self.assertEqual(self.loops(handoff, status), [])
+        [loop] = self.loops(handoff + "\n- Run /build", status)
+        self.assertIn("sign-off", loop)
+        [loop] = self.loops(spec=status)
+        self.assertIn("sign-off", loop)
+        self.assertNotIn("not approved", loop)
+
+    def test_a_parked_draft_or_partial_spec_is_flagged(self):
         for status in (
             "Status: parked, set aside (2026-01-01)",
             "Status: draft, not approved (2026-01-01)",
-            "Status: built, awaiting sign-off (2026-01-01)",
             "Status: building, except R2 (proposed, waiting for the user).",
         ):
             with self.subTest(status=status):

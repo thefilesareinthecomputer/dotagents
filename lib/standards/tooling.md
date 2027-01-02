@@ -51,7 +51,7 @@ Tooling never steers a model, or a person, into a loop with no defined end. Agen
 4. A finished step stays finished: fixes from a review or check are not sent back through that review.
 5. Work has a defined target and an exit: an acceptance criterion that can be checked, a list that is processed once, a budget that is stated. Open-ended "improve", "keep checking" or "monitor" steps name when they stop.
 6. Nothing that is written to grows without an exit: every log, ledger, record or list names how it shrinks, which step does it, and when.
-7. A hook or check that can block repeatedly has a cap, and past the cap it lets the work through with a message the user sees.
+7. Bound retries. At the cap, report an advisory finding and continue. A mandatory check that has not passed stops the protected action. Explain the blocker and how to resume (T1.1, T2).
 
 ## T4. One truth, no contradictions
 

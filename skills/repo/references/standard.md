@@ -1,7 +1,6 @@
 # Why each rule
 
-The values are in `../standard.json`; this file gives the reason for each rule id, and what
-`baseline` cannot do. The folder layout itself is `layout.md`.
+See [standard values](../standard.json) and [folder layout](layout.md).
 
 ## Layout
 
@@ -12,7 +11,7 @@ The values are in `../standard.json`; this file gives the reason for each rule i
 - **`layout.folder_claude_md`** - a folder with its own `AGENTS.md` (folder rules, such as
   `tasks/AGENTS.md`) has a `CLAUDE.md` beside it that is only `@AGENTS.md`, for the same reason.
   Folders named `fixtures`, `fixture`, `templates`, `template` or `node_modules`, or starting with
-  `fixture-`, hold data, not the repo's rules, and are left out. A `CLAUDE.md` that is a link to
+  `fixture-`, hold data and are left out. A `CLAUDE.md` that is a link to
   its sibling `AGENTS.md` also counts. `baseline` writes a missing pointer and
   never overwrites a `CLAUDE.md` that says more; that one is moved into `AGENTS.md` by hand.
 - **`layout.folders`** - a working repo has `docs/` (lasting) and `tasks/` (working notes); see
@@ -43,12 +42,18 @@ The values are in `../standard.json`; this file gives the reason for each rule i
   PR. A publish copy defaults to `main`, which is what visitors should see.
 - **`github.protect_main`** - `main` takes changes only by a pull request, admins included,
   with no force-push and no deletion. Merges from `develop` use a merge commit so `develop`
-  keeps its history and fast-forwards after; the route is `repo-device-sync` step 3.
+  keeps its history and fast-forwards after; see [release execution](../../wrap-up/references/release.md).
 - **`github.protect_develop`** - `develop` refuses force-push and deletion; work is pushed to it
-  directly.
+  directly. Test Dependabot changes locally and integrate them on `develop` by remote merge
+  or local integration and push. Release them together or in a separate release PR.
+- **`github.required_ci`** - working repos require named checks on main through classic
+  protection or effective branch rules. For root `VERSION` repos include the template's
+  `version` job. Set the required checks by hand using the project's actual CI jobs.
+  The audit checks configured names and baseline preserves app-bound checks. Verify the project checks and their results on the
+  candidate revision before merging.
 - **`github.merge_settings`** - merge commits on and "delete branch on merge" off in a working
   repo, so merging a `develop` PR never tries to remove `develop`. A merged feature or story branch
-  is deleted by hand instead, locally and on origin (`repo-device-sync`, branch parity). A publish copy takes rebase
+  is removed only after verifying its merge and authorization, never during routine sync. A publish copy takes rebase
   merges only: a rebase keeps the locally made publish commit's author, while a squash or merge
   commit is authored by GitHub under the account's profile name, which can be a real name.
 
@@ -65,8 +70,8 @@ The values are in `../standard.json`; this file gives the reason for each rule i
   `baseline` generates the file from the repo's manifests.
 - **Tested bumps and releases** (checked by hand). Updates are tested and staged on `develop`
   and reach `main` with the next release PR; a blocking one (a security fix, broken CI or a
-  broken build) goes first. A bump counts as tested when CI ran the real code path that uses it;
-  where the tests fake that dependency, run the real behavior by hand before the release and note
+  broken build) goes first. Exercise the real code path locally before integration.
+  Where the tests fake that dependency, run the real behavior by hand before the release and note
   it in the release PR. Each repo names those dependencies in its CONTRIBUTING. While updates wait
   on `develop`, cut a release at least monthly, and give every shipped bump a CHANGELOG line.
 - **`github.secret_scanning`** - public repos scan for secrets and refuse a push that holds one.
@@ -97,7 +102,7 @@ dependency, so the lock reaches an install only through a committed constraints 
   the lock's export. The audit finds a workflow that runs `uv export` and names the file.
 - **`uv.release_job`** (warning) - after a merge to `main`, CI tags `v<version>` and publishes a
   release; that workflow has no `paths-ignore`, so a docs-only release is tagged too.
-- **CI triggers** (design rule, checked by hand when a workflow is written or changed) - a push to `develop` starts no workflow run. Tests and checks run on a pull request into `main`, the tag job runs after the merge, and everything else is run locally. Open the release PR once `develop` holds the release, since each push to `develop` while it is open re-runs its checks. A workflow that deploys `develop` to a dev environment is the exception.
+- **CI triggers** (design rule, checked by hand when a workflow is written or changed) - ordinary feature and development pushes and PRs targeting `develop` use local checks. Hosted validation runs on a PR targeting `main`, the tag job runs after the merge, and everything else is run locally. Open the release PR once `develop` holds the release, since each push to `develop` while it is open re-runs its checks. A workflow that deploys `develop` to a dev environment is the exception.
 - **Release write scope** (design rule, checked by hand when a release workflow is written or
   changed) - every job sets `permissions:`, or the workflow sets them at the top. The job that holds
   `contents: write` runs none of the repo's code: no `actions/checkout` and no local `uses: ./`.
@@ -136,11 +141,13 @@ A working repo that is not a uv tool keeps the same release flow with a root `VE
 `baseline --rule version.file` lays it out from `template/release/`: `VERSION`, `.github/scripts/version.py` and `.github/workflows/release.yml`.
 
 - **`version.file`** (warning) - a root `VERSION` holds the version, `X.Y.Z` or `X.Y.Z.devN`.
-- **`version.dev_version`** - checked only with `develop` checked out: its version is a dev release. After each release, `version.py next` moves `develop` to the next patch's `.dev0` and opens a `## Unreleased` changelog section.
+- **`version.dev_version`** - checked only with `develop` checked out: its version is a dev release. After each release, `python3 .github/scripts/version.py next` moves `develop` to the next patch's `.dev0` and opens a `## Unreleased` changelog section.
 - **`version.release_job`** (warning) - after a merge to `main`, CI tags `v<version>` and publishes a release, with no `paths-ignore`.
 - **CI triggers** - as for a uv tool above: a push to `develop` starts no workflow run.
-- **The release PR** runs `version.py release`, which sets the final number and names the changelog section after it. CI refuses a pull request into `main` whose version is not final, higher than `main`'s, and named by a `## <version>` section; `main`'s protection requires that check. `github.release_tags` then keeps each tag from moving.
-- **When GitHub will not start jobs** (a private repo whose included Actions amount is used up; the refused job's annotation says so) - the release does not wait for the billing cycle. Run the refused checks locally (`version.py check` against `main`'s `VERSION`, and the tests) and show the user the results. Where `main` requires the refused check and its protection includes admins, the merge stays blocked for everyone: the user raises the Actions budget, or removes the required check, merges and restores it. The agent never passes `--admin`, never edits protection or a ruleset, and never pushes to `main`. After the merge, confirm `VERSION` at the merge commit is the final version and that no `v<version>` tag exists, then create the tag with the workflow's own command: `gh release create v<version> --target <the merge commit> --title v<version> --generate-notes`. On a repo with `github.release_tag_creation` the ruleset refuses that command: report it and wait for Actions. Say in the release PR that the checks ran locally. This is the one case where a `v*` tag is made by hand, and it holds for a uv tool too.
+- **The release PR** runs `python3 .github/scripts/version.py release`, which sets the final number and names the changelog section after it. CI refuses a pull request into `main` whose version is not final, higher than `main`'s, and named by a `## <version>` section; `main`'s protection requires that check. `github.release_tags` then keeps each tag from moving.
+- **Unavailable CI** - restore required checks and rerun them on the intended head. Local
+  checks help diagnose the problem. They cannot replace passing CI. Never bypass a check,
+  push directly to main, weaken protection or create release tags manually.
 - **The size of a release** is a patch by default, in a uv tool too. It is a minor or a major only when the user says so, or when the change's impact plainly calls for it: a removed or changed interface that callers rely on is a major, a new capability callers can use is a minor. The release PR names the size and, for anything above a patch, why. A `.dev` on `develop` already past the next patch decides the size unasked, so both `dev_version` rules warn on it.
 
 ## Contents (audit only)

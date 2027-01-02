@@ -349,7 +349,8 @@ sleeping laptop stalls the vendors' connections.
   `seats` prints both panels and every seat's harness, panel, model and effort, grouped by
   harness, and calls no model.
 - `--model member=name` swaps a seated member's model; `--effort level` applies to
-  every member and `--effort member=level` to one. An override that names a member
+  the panel over saved seat defaults (except DeepSeek Flash below).
+  `--effort member=level` takes precedence for that seat. An override that names a member
   not on the panel is refused, never ignored. `--stage2-effort level` sets the review round alone, where ranking is a
   smaller job than answering, and a `member=level` pin still wins there.
 - **Your seats file** sets your panel: `~/.config/agent-conference/seats.json`

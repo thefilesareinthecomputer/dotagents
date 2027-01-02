@@ -30,8 +30,8 @@ The checks behind it are the `layout.*` and `gitignore.baseline` rules of `../sc
 
 | Content | Goes to |
 |---|---|
-| A feature spec being built | `tasks/SPEC-<NAME>.md` |
-| A written spec nobody is building yet | `tasks/backlog/` |
+| A spec in progress, queued or awaiting sign-off | `tasks/SPEC-<NAME>.md` |
+| A parked or unscheduled spec | `tasks/backlog/` |
 | The current workstream and the session handoff | `plan.md` and `handoff.md` in `tasks/` |
 | The plan of record for a large initiative | `kb/user-stories-<initiative>.md`, in `sprint-board`'s format: the one home for stories |
 | Shipped records and retired specs | `tasks/completed/` |

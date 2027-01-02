@@ -47,6 +47,7 @@ forms:
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import datetime as _dt
 import fcntl
 import hashlib
@@ -1165,9 +1166,7 @@ CODEX_LIBRARY_OFF = ("shell_tool", "unified_exec", "goals", "multi_agent", "view
                      "skill_search", "tool_suggest")
 CLI_STATE.setdefault("codex", ("~/.codex", ("config.toml", "AGENTS.md", "AGENTS.override.md", "rules", "skills",
                                             "prompts", "plugins", "hooks.json")))
-# The codex JSONL items that are not a tool of the CLI's own; any other completed item in a library
-# call (a command, a file change, a web search) is counted under `own_tool_items`.
-CODEX_PLAIN_ITEMS = ("agent_message", "reasoning", "mcp_tool_call", "error", "todo_list")
+CODEX_PLAIN_ITEMS = ("agent_message", "reasoning", "error", "todo_list")
 HARNESS_HOMES = {"claude": "~/.claude", "codex": "~/.codex", "cursor": "~/.cursor", "antigravity": "~/.gemini",
                  "copilot": "~/.copilot"}
 # What a CLI reads under the home folder besides its state and install, found by the probe: Cursor's
@@ -1494,6 +1493,47 @@ def _run_claude(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pa
             "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error[:500] if error else None}
 
 
+def _codex_own_tools(items: list) -> dict:
+    """Codex can wrap library calls in exec. Exempt only a single, unambiguous
+    wrapper with a complete library call inside it. Count other tools independently."""
+    own = Counter()
+    open_execs = set()
+    wrapper = None
+    pending = set()
+    verified = False
+    for phase, item in items:
+        kind = item.get("type")
+        ident = item.get("id")
+        tool = item.get("tool")
+        if kind == "tool_call" and tool == "exec":
+            if phase == "item.started":
+                wrapper = ident if not open_execs else None
+                open_execs.add(ident)
+                pending.clear()
+                verified = False
+                continue
+            open_execs.discard(ident)
+            matched = wrapper and ident == wrapper and verified and not pending
+            wrapper = None
+            if matched:
+                continue
+        elif kind == "mcp_tool_call" and item.get("server") == "library" and tool in library.TOOL_NAMES:
+            if wrapper and ident:
+                if phase == "item.started":
+                    pending.add((ident, tool))
+                elif (ident, tool) in pending:
+                    pending.remove((ident, tool))
+                    verified = True
+                else:
+                    wrapper = None
+            continue
+        if phase == "item.completed" and kind not in CODEX_PLAIN_ITEMS:
+            own[str(kind)[:40]] += 1
+    if open_execs:
+        own["unfinished_exec"] = len(open_execs)
+    return dict(own)
+
+
 def _run_codex(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Path) -> dict:
     """`codex exec` in its read-only sandbox, ephemeral, user config ignored, the prompt on
     stdin (`-`), parsed from its JSONL events."""
@@ -1513,6 +1553,9 @@ def _run_codex(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pat
     env = None
     if on_library:
         server = library_server_argv(cfg, root)
+        argv.append("--no-subagents")
+        prompt = ("Use only the library MCP tools. If discovering tools in code mode, include the first "
+                  "library call in that same exec. Every exec must invoke a library tool.\n" + prompt)
         for feature in CODEX_LIBRARY_OFF:
             argv += ["--disable", feature]
         # json.dumps writes a TOML basic string and array: the same quoting and escapes
@@ -1530,16 +1573,15 @@ def _run_codex(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pat
     if isinstance(proc, dict):
         return proc
     text, usage, errors = None, None, []
-    own_tools: dict[str, int] = {}   # library mode: any completed item that is not a message, reasoning or an MCP call
+    items = []
     for line in proc.stdout.splitlines():
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
             continue
         item = ev.get("item") if isinstance(ev.get("item"), dict) else {}
-        if ev.get("type") == "item.completed" and item.get("type") not in CODEX_PLAIN_ITEMS:
-            kind = str(item.get("type"))[:40]
-            own_tools[kind] = own_tools.get(kind, 0) + 1
+        if on_library and ev.get("type") in ("item.started", "item.completed"):
+            items.append((ev["type"], item))
         if ev.get("type") == "item.completed" and item.get("type") == "agent_message":
             text = item.get("text") or text
         elif ev.get("type") == "turn.completed":
@@ -1549,7 +1591,7 @@ def _run_codex(cfg: dict, brief_path: Path, stage: Path, timeout: int, work: Pat
     error = errors[0] if errors else (None if text else (proc.stderr.strip()[-300:] or "the reply had no content"))
     usage = dict(usage or {}, **meta)
     if on_library:
-        usage["own_tool_items"] = own_tools   # the probe fails on any; a run records them
+        usage["own_tool_items"] = _codex_own_tools(items)   # the probe fails on any; a run records them
     return {"text": None if error else text, "usage": usage, "model_reported": None,
             "exit_code": EXIT_FAILED if error else EXIT_OK, "error": error}
 

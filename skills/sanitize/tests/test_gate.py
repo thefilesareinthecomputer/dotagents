@@ -88,6 +88,19 @@ class GateCase(unittest.TestCase):
 
 
 class TestStaged(GateCase):
+    def test_table_score_boundary_does_not_block_but_a_split_value_still_does(self):
+        self.terms.write_text("4832\n")
+        path = "results.md"
+        table = "| Task | Old | New |\n|---|---:|---:|\n| demo | 11 of 48 | 32 of 48 |\n"
+        self.repo.write(path, table)
+        self.repo.git("add", path)
+        self.assertEqual(self.repo.gate("--staged"), (0, ""))
+        self.repo.write(path, table + "| other | 48-32 | 1 of 2 |\n")
+        self.repo.git("add", path)
+        code, out = self.repo.gate("--staged")
+        self.assertEqual(code, 3, out)
+        self.assertIn("results.md:4  term  block", out)
+
     def test_clean_commit_is_silent(self):
         self.repo.write("a.md", "hello\n")
         self.repo.git("add", "-A")

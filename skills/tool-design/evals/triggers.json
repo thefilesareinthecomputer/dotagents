@@ -38,5 +38,5 @@
   {"name": "hidden-instruction-scan", "query": "Someone sent me this skill file. Check it for hidden instructions before I commit it.", "should_trigger": false, "why": "Hidden-character scanning belongs to my-security-review-checklist."},
   {"name": "slop-cleanup-of-a-skill", "query": "This SKILL.md reads like a bot wrote it. Strip out the filler and the meta-commentary.", "should_trigger": false, "why": "Prose cleanup belongs to proofread (tone mode)."},
   {"name": "parallel-work-on-skills", "query": "Spawn three workers to update these skills at the same time.", "should_trigger": false, "why": "Orchestration request, not tool design."},
-  {"name": "push-the-finished-skill", "query": "The skill is done, push it up.", "should_trigger": false, "why": "Push intent belongs to repo-device-sync."}
+  {"name": "push-the-finished-skill", "query": "The skill is done, push it up.", "should_trigger": false, "why": "Push intent belongs to wrap-up."}
 ]

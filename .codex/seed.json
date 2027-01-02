@@ -17,8 +17,10 @@
     },
     {
       "element": "Subagents",
-      "shape": "N/A",
-      "note": "shared agent definitions are not seeded yet; native format and required restrictions need verification"
+      "shape": "COPY",
+      "path": "~/.codex/agents/",
+      "via": "codex-agents",
+      "note": "Generate Codex TOML roles from the shared Markdown. Map worker to general. Preserve native worker and local files."
     },
     {
       "element": "Commands",
@@ -33,7 +35,6 @@
       "keys": {
         "analytics.enabled": false,
         "otel.metrics_exporter": "none",
-        "memories.disable_on_external_context": true,
         "feedback.enabled": false,
         "features.daemon_auto_start": false,
         "shell_environment_policy.ignore_default_excludes": false

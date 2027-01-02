@@ -64,7 +64,7 @@ Each skill's own commands are in its `SKILL.md`; the skills are listed under [Wh
 |---|---|---|---|
 | **Claude Code** | `sync-skills.sh` | Reads skills, subagents and commands; the fullest station spec | [SPEC-CLAUDE-CODE](docs/harnesses/SPEC-CLAUDE-CODE.md) |
 | **Antigravity CLI** | `seed.py` (`skills.json`, `AGENTS.md`, `agents/`) | Seeds skills pointer, global rules, translated subagents (`~/.gemini/config/agents/`), status line and settings | [SPEC-ANTIGRAVITY](docs/harnesses/SPEC-ANTIGRAVITY.md) |
-| **Codex CLI** | native skills; seed remaining settings | Shared guidance pointer and privacy settings fragment | [SPEC-CODEX](docs/harnesses/SPEC-CODEX.md) |
+| **Codex CLI** | Native skills and `seed.py` | Shared guidance, translated roles, command rules, hooks and privacy settings. Memory preferences stay local. | [SPEC-CODEX](docs/harnesses/SPEC-CODEX.md) |
 | **GitHub Copilot** | native skills; seed remaining settings | Shared guidance pointer and settings fragment | [SPEC-COPILOT](docs/harnesses/SPEC-COPILOT.md) |
 | **Cursor** | none | Subagents load per repo: `sync-skills.sh --cursor <repo>` | [SPEC-CURSOR](docs/harnesses/SPEC-CURSOR.md) |
 | **deepagents** | in code | Skill paths are passed to `create_deep_agent` | [SPEC-DEEPAGENTS](docs/harnesses/SPEC-DEEPAGENTS.md) |
@@ -105,10 +105,14 @@ Each entry's own file takes precedence over the summaries below: a skill's front
 | `cmon` | Restates the last verbose reply in as few words as possible, then holds that register. |
 | `fast` | Re-reads the global rules and the session's instructions, then finishes the work heads-down at full speed with no shortcuts, speaking only for blockers. Fires on `/fast` or when the user urges speed; the `worker` subagent preloads it. |
 | `notes` | Updates a named document, writes a focused handoff or reconciles session documentation. |
-| `reflect` | End-of-session memory reconciliation, applied only after the user approves it. |
-| `wrap-up` | Closes a session: file review, docs and handoff, commit and push, then memory. |
-| `repo-device-sync` | Multi-device git ritual: fetch and diff before work, re-fetch before every push. |
-| `repo` | The house repo standard and its checker: folder layout, gitignore baseline, the develop-to-main branch model and its protection, Dependabot alerts and weekly updates, secret scanning and CodeQL on public repos. `/repo baseline` lays out a new repo or brings one to the standard a fix at a time; `/repo audit` reports setup and contents (open dependency alerts, the offline OSV check, a sanitize sweep) read-only. |
+| [reflect](skills/reflect/SKILL.md) | Reviews lasting memory on request and applies approved changes where a writable store exists. |
+| [wrap-up](skills/wrap-up/SKILL.md) | Handles scoped commits and pushes. `/wrap-up` and `/wrap-up dev` close a session on `develop`. `/wrap-up release` promotes through a checked PR into `main`. |
+| [repo](skills/repo/SKILL.md) | Use `/repo pull` for safe updates across one or more repos, `/repo audit` to check repository standards and `/repo baseline` for setup. |
+
+For routine work, ask to pull, commit or push only what you need. A session close updates
+affected notes before committing. If a push could promote work through a queued or
+automatic merge, resolve that risk before retrying. [Release instructions](CONTRIBUTING.md#branches-and-commits)
+cover the separate promotion step.
 
 **Orchestration and delegation**
 
@@ -118,8 +122,8 @@ Each entry's own file takes precedence over the summaries below: a skill's front
 | `build` | Implements an approved spec, plan or task list: a focused failing test, the smallest complete change, the relevant suite once at the end, self-review by default and one independent review for a security-sensitive change. A tracked build runs through `slices.py`: each slice opens with a command that fails and closes on that command with its review deferred to the final, which needs the full test suite passing at HEAD and a `build-reviewer-final` pass; `BUILD_STRICT_REVIEW=1` restores a `build-reviewer` per slice and the count-based stops. `slices.py show` prints the build as a step list with each gate's state, which the Claude Code status line shows during a build. |
 | `agent-team` | `/agent-team lead` runs live sessions in other repos by direct message: seats own their boards and commits, the lead checks each delivery with `packet_check.py` and a scratch clone, and the user approves every push in the seat. |
 | `deep-research` | Multi-angle web research with parallel researchers, cross-validated and cited. |
-| `agent-review` | One outside model reviews a user-approved file set in a single headless call with no tools. |
-| `agent-conference` | Panel review for high-stakes questions: several harnesses answer, rank each other blind, and a chair synthesizes. |
+| [agent-review](skills/agent-review/SKILL.md) | One outside reviewer examines approved files inline or through a read-only library. |
+| [agent-conference](skills/agent-conference/SKILL.md) | Use Ask for independent answers or a panel for blind peer review and synthesis. |
 
 **Knowledge, vaults and planning**
 
@@ -131,7 +135,7 @@ Each entry's own file takes precedence over the summaries below: a skill's front
 | `compact-notes` | Condenses verbose unstructured text, scratchpad dumps or dated meeting sections into takeaways, decisions, questions and actions, with backup and verify for in-place edits. |
 | `get-ready` | Orders user actions and agent handoffs for selected stories, or verifies a briefing. |
 | `pr-review` | Checks a diff against requirements and tests. Drafts PR comments and replies on request. |
-| `sprint-board` | Plans, writes and audits agile backlogs as markdown, with a scaffolder and a linter. A story's State field is read by the linter and queries, each story keeps an append-only COMMENTS record, and `board_state.py` sets a State and stamps that record in one checked write. |
+| [sprint-board](skills/sprint-board/SKILL.md) | Plans, checks and closes selected stories on a standalone board or in a KB. Parent closure needs a separate decision. |
 | `teach-me` | Teaches a topic and certifies understanding with a scored retrieval check. |
 | `ai-engineering` | AI and agent stack knowledge from a dated catalog, with read, write, build and cross-pollinate modes. |
 

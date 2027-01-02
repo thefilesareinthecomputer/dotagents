@@ -8,9 +8,11 @@ description: Implement an approved spec, plan or task list. Use /build for the n
 Purpose: Implement an approved spec, plan, or task list slice by slice against live code and user intent.
 Radius: Runs on `/build` or implementation of an approved spec/plan; reads specs, stories, and live code/git state; writes code, tests, and spec adjustments that preserve `## Intent` (plus build ledger state when tracking); stops on unmet intent changes, unresolved blockers, or missing authorization.
 
-Use the existing spec and its acceptance criteria. Reuse approval. Skip completed and parked work.
-Before coding, check when the spec or story was created and last updated (`Status:` date, `COMMENTS`, or git history) against live code and git on the active branch. Live code and git are first-class truth; specs, stories, and notes are second-class once time has passed. If the dates are stale or relevant code moved since they were written, verify the remaining delta against current code first: adjust stale assumptions or slices that still serve `## Intent` (updating the spec and its `Status:` date before coding), or stop and ask the user if `## Intent` itself is affected or the work is already done.
-For a clear, current request, start coding. Keep planning, bookkeeping and progress reports brief.
+Work from the approved task, plan, story or spec as given. Reuse approval and evidence.
+Skip completed or parked work. No board, KB or formal spec is required for a clear task.
+Check dates, story comments and the remaining work against live code and Git before coding.
+For a spec, follow [its update rules](../spec/SKILL.md#while-it-is-built-and-after).
+Stop for missing or changed intent. Report work already done instead of rebuilding it.
 
 For multi-step work, keep one short working list in the session. Use Claude Code tasks or
 Codex `update_plan` when available. Update it on step changes, including verification and review.
@@ -18,16 +20,14 @@ Keep one step active and mark completion only from evidence. A tracked build alr
 Claude Code's list. Use chat for decisions, blockers and results. No ledger is needed for this display.
 
 1. Reproduce the missing behavior with a focused test. For refactors, establish the passing baseline.
-2. Implement the smallest complete change. Run affected checks, fix regressions and continue.
-   Batch related changes. Reuse valid results. Follow repository rules for commits and testing.
-3. At the end, inspect the diff against the agreed scope and run the relevant suite once.
-   When building from a spec, update its `Status:` line to `built, awaiting sign-off (YYYY-MM-DD)`
-   (unless the user already signed off) rather than leaving `Status: building` behind or moving it
-   before sign-off. Report what works, failures and anything unverified. Leave the workspace clean.
-
-Build to the spec's Intent section and current code rather than blindly following stale slice wording. When a slice or its acceptance command meets reality badly or has gone stale, a change that still serves `## Intent` is allowed: write the change into the spec first (updating its `Status:` date), then build it, and report it at the end. A change that does not serve the intent, or a spec with no Intent section, goes back to the user before any code.
-
-**Validate on live behavior, then move on.** For each slice, verify that the requested behavior and requirements are fulfilled on live code and that nothing broke, then proceed. Never get stuck in a loop chasing outdated file paths, old notes, or arbitrary criteria that went stale after the spec was written: update the stale criterion in the spec if intent holds, or surface it once to the user and stop retrying.
+2. Implement the smallest complete change. Verify each slice on live behavior. If a step
+   or check is stale, record the correction before coding and report it. Reuse passing
+   checks on unchanged work. Build owns slice commits and ledger updates. Follow the
+   [commit safeguards](../wrap-up/references/outbound.md#commit) without starting closeout.
+3. Inspect the final diff and run the relevant suite once. Report results, gaps and any
+   adjusted checks. Leave the workspace clean. For a completed formal spec only, set
+   `Status: built, awaiting sign-off (YYYY-MM-DD)` unless already signed off.
+   Keep pending specs in place. Story closure, push and release need their own authority.
 
 Use judgment. Fix routine defects without returning them to the user. If a fix or validation check fails twice for the same cause, stop retrying, re-check live code, git state, and `## Intent`, and change approach or escalate. Ask only for a real unresolved decision, missing
 authorization or a blocker you cannot resolve. Preserve permission, privacy and safety boundaries.
@@ -43,7 +43,7 @@ ledger or reviewer agents for new builds unless explicitly required.
 For changed trust boundaries, check authorization at use, untrusted input, path escapes,
 secret exposure and destructive failure paths. Test relevant denials and preservation of data.
 When a security review runs, record the exact commit range reviewed (`<base>..<HEAD>`) and verdict
-so `repo-device-sync` can cite and reuse it at push time without a second pass.
+so `wrap-up` can cite and reuse it at push time without a second pass.
 Use one consolidated review and at most one focused verification of fixes. Do not restart
 the broad review. If material risk or a required check remains unresolved, stop and report
 the exact blocker and evidence. Never claim success or waive a required gate.

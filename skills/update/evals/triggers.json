@@ -12,5 +12,5 @@
  {"name": "readme-edit", "query": "update the README to describe the new install steps", "should_trigger": false,
   "why": "the word update meaning edit a document"},
  {"name": "git-pull", "query": "pull the latest changes from origin and push my commit", "should_trigger": false,
-  "why": "git sync belongs to repo-device-sync"}
+  "why": "repo handles pulls and wrap-up handles pushes"}
 ]

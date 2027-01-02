@@ -16,7 +16,7 @@ the probe in the `agent-harness-configs-sync` skill.
 |---|---|---|---|
 | [`SPEC-CLAUDE-CODE.md`](SPEC-CLAUDE-CODE.md) | [`.claude/`](../../.claude/README.md) | Claude Code | `sync-skills.sh` |
 | [`SPEC-ANTIGRAVITY.md`](SPEC-ANTIGRAVITY.md) | [`.antigravity/`](../../.antigravity/README.md) | Antigravity CLI (`agy`) | `~/.gemini/config/skills.json`, written by `seed.py` |
-| [`SPEC-CODEX.md`](SPEC-CODEX.md) | [`.codex/`](../../.codex/README.md) | OpenAI Codex CLI | none for skills, reads `~/.agents/skills`; a six-key `config.toml` privacy fragment |
+| [`SPEC-CODEX.md`](SPEC-CODEX.md) | [`.codex/`](../../.codex/README.md) | OpenAI Codex CLI | native skills, translated roles, command rules, hooks and a five-key privacy fragment |
 | [`SPEC-COPILOT.md`](SPEC-COPILOT.md) | [`.copilot/`](../../.copilot/README.md) | GitHub Copilot (VS Code + CLI) | none for skills, reads `~/.agents/skills`; shared guidance pointer and four-key `settings.json` fragment |
 | [`SPEC-CURSOR.md`](SPEC-CURSOR.md) | [`.cursor/`](../../.cursor/README.md) | Cursor (IDE + CLI) | none, reads `~/.agents/skills` |
 | [`SPEC-GOOSE.md`](SPEC-GOOSE.md) | [`.goose/`](../../.goose/README.md) | goose | none, reads `~/.agents/skills` |
@@ -96,14 +96,11 @@ Only one of the three trees in this repo is portable.
 so a harness that reads it needs no install step and its spec has little to say
 about skills.
 
-**`agents/` is not, with one exception.** Every harness names its own subagent
-directory. Cursor is the exception: it reads `~/.claude/agents/` as a
-compatibility location, so `sync-skills.sh` delivers this repo's subagents there
-too, at no extra cost. Gemini CLI's `~/.gemini/agents/*.md` uses the same
-YAML-frontmatter-plus-prompt shape, so those are mechanically compatible even
-though neither reads the other's path. Copilot's `*.agent.md`, opencode's
-`agent/*.md` and Antigravity's `agents/<name>/agent.md` each differ enough that
-nothing ports without conversion. Pi ships no subagents at all by design.
+**Subagent formats vary.** Claude Code links the shared Markdown roles. Cursor
+can use those links. The [Codex adapter](SPEC-CODEX.md#shared-subagents) writes
+personal TOML roles. The [Antigravity adapter](SPEC-ANTIGRAVITY.md) writes global
+Markdown roles with CLI-specific tool names. Review each harness's seed plan
+before applying changes. Skills and subagents have separate discovery paths.
 
 **`commands/` is not, and the formats differ.** Claude Code uses markdown at
 `~/.claude/commands/*.md`; Gemini CLI uses **TOML** at `~/.gemini/commands/*.toml`.
